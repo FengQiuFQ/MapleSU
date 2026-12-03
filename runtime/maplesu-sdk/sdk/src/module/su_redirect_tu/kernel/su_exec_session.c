@@ -482,7 +482,7 @@ static void msu_su_session_resume(struct callback_head *work)
         session->receipt.exec_id = READ_ONCE(MSU_DYN_FIELD(current, task_struct, self_exec_id));
         session->receipt.state |= MSU_SU_SESSION_EXECUTED;
         session->ready = true;
-        if (!session->identity_valid) msu_su_session_end_locked(session);
+        if (!session->identity_valid || error) msu_su_session_end_locked(session);
     } else {
         session->receipt.error = -ESTALE;
         msu_su_session_end_locked(session);

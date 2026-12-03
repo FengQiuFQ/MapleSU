@@ -9374,51 +9374,6 @@
       "reason": "Retained project recovery or SDK baseline input; source-checkpoint inventory, not runtime acceptance."
     },
     {
-      "path": "manager/src/main/assets/ultra-manager-claim/android12-5.10/claim.so",
-      "bytes": 28488,
-      "sha256": "aedecd20b4e2f3652262e5872cf0e4af805d24b8a612cdeb08eba2933ca22d7f"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/android13-5.15/claim.so",
-      "bytes": 30352,
-      "sha256": "1f07d01dd48046d7b898931bfa8300dcdcfbe3ba1408eba50d4e20c0bdbabe09"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/claim.so",
-      "bytes": 31304,
-      "sha256": "b6ec1df7f1579bbda07d6a286916469479cfb488378cee9a250b85463bd1eb65"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/claim.so",
-      "bytes": 31432,
-      "sha256": "3ff4eabfab22d26a233388672bf4ece823e05ed32fa9107abe2352b2e6237c1e"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/claim.so",
-      "bytes": 33496,
-      "sha256": "6195c9ba7491c2a31c3abb65e6c788c09a95bed27f91bee5a405a902713472d8"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/claim.so",
-      "bytes": 32824,
-      "sha256": "63abcf8d6a7b63a905d9851d89af1fa9ff94e08002f87521b121ce2281f33638"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/bootstrap.bin",
-      "bytes": 1308,
-      "sha256": "a5e0a9c1c3e9797fefdbdce54958fee12595a4ac4c5efd2fd15401712925497e"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/manifest.json",
-      "bytes": 9475,
-      "sha256": "2826eb4dea4ab15fc093c405e0760a12fb8d6f845c9905e8fdd2aaf2f4d37275"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-manager-claim/materializer.bin",
-      "bytes": 1968,
-      "sha256": "d5b98b09df7c29011e0f2314399d30850e4924454ecfed2959b3ae377b9b9532"
-    },
-    {
       "path": "manager/src/main/jniLibs/arm64-v8a/libadbroot.so",
       "bytes": 2431784,
       "sha256": "e2b213ab6c7ef480c9d77058d168aa1d7bf9435d2efdee308fc000fa7cf40929"
@@ -15982,8 +15937,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/module/su_redirect_tu/kernel/su_exec_session.c",
-      "bytes": 31127,
-      "sha256": "24714d183fbd41bc941b6e0760776bbafb967ef570422f19033a25e03f3792a1"
+      "bytes": 31136,
+      "sha256": "ef4be7e034bfeeca765f74a2def98eabb5519ff6b09d1ba7946df5df865c08bd"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/module/su_redirect_tu/kernel/su_exec_session.h",
@@ -19889,6 +19844,241 @@
       "path": "tools/native_toolchain.py",
       "bytes": 4289,
       "sha256": "43400a635b11f0c7839dac47bc5583fefa4baaf4e750ce1a524f390c978c19b5"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/catalog-kmi.json",
+      "bytes": 1686,
+      "sha256": "c878280f6d50c02dd1a408a3fd5a90f985e268f1044b80125e5826446d0d1085"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/3f3e6b6116a41ef86f6c4881377995741e8f8f48e90cc4ae92a7b8033ecb5b59/bridge.ko",
+      "bytes": 1102432,
+      "sha256": "d777e575e51f4e9cb22ce87d501526704f94b3e8de15b49b9f831119b7904dd7"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/3f3e6b6116a41ef86f6c4881377995741e8f8f48e90cc4ae92a7b8033ecb5b59/BUNDLE-SOURCES.json",
+      "bytes": 30920,
+      "sha256": "e62d6039d10d5eed3bb1de23c5e31546f31a0c474cdcf3055cb010ba8a756903"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/3f3e6b6116a41ef86f6c4881377995741e8f8f48e90cc4ae92a7b8033ecb5b59/COMPONENT-PROOF.json",
+      "bytes": 677,
+      "sha256": "174471a4be761a6d0396f7b299708af770a4082ab665a5da0549c71f2fd13645"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/3f3e6b6116a41ef86f6c4881377995741e8f8f48e90cc4ae92a7b8033ecb5b59/manifest.json",
+      "bytes": 696,
+      "sha256": "3f3e6b6116a41ef86f6c4881377995741e8f8f48e90cc4ae92a7b8033ecb5b59"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/3f3e6b6116a41ef86f6c4881377995741e8f8f48e90cc4ae92a7b8033ecb5b59/ultra-init",
+      "bytes": 449512,
+      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/674118568e8ec0534f9da91bfd99c30062bff4f9a86bf27ee84ad9a347af27c8/bridge.ko",
+      "bytes": 1028768,
+      "sha256": "9d6cd9af4298dc8bec80656d42d3fc70d7ef427cedc2a49cd5de2c63d81dfdfc"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/674118568e8ec0534f9da91bfd99c30062bff4f9a86bf27ee84ad9a347af27c8/BUNDLE-SOURCES.json",
+      "bytes": 30894,
+      "sha256": "ff90863da83402fe86028c383bef6d0627e2a8195623a4b417ad3abb8b5a0d97"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/674118568e8ec0534f9da91bfd99c30062bff4f9a86bf27ee84ad9a347af27c8/COMPONENT-PROOF.json",
+      "bytes": 676,
+      "sha256": "313dafe67c4e01052ed83a7c735520398c90134b4d52a4a336d2bb16527beab3"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/674118568e8ec0534f9da91bfd99c30062bff4f9a86bf27ee84ad9a347af27c8/manifest.json",
+      "bytes": 680,
+      "sha256": "674118568e8ec0534f9da91bfd99c30062bff4f9a86bf27ee84ad9a347af27c8"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/674118568e8ec0534f9da91bfd99c30062bff4f9a86bf27ee84ad9a347af27c8/ultra-init",
+      "bytes": 449512,
+      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/7846a92ef445bf4447c2470d4fb2ac115f48864380c10a6f56dc81a947759e56/bridge.ko",
+      "bytes": 1464112,
+      "sha256": "ffe652a30b7ea2016c9dd5f5f32e83d8c4327b613264663b5d9f6d8994a8a92a"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/7846a92ef445bf4447c2470d4fb2ac115f48864380c10a6f56dc81a947759e56/BUNDLE-SOURCES.json",
+      "bytes": 31522,
+      "sha256": "dff1541b24c3655ae4155ed45f82fc8a0963e2917c5417d75930e62ce509627a"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/7846a92ef445bf4447c2470d4fb2ac115f48864380c10a6f56dc81a947759e56/COMPONENT-PROOF.json",
+      "bytes": 688,
+      "sha256": "936ce410fd02a05cf29eb8dc59ab059f5d1eefcea68c63702f4de2d4cabe0d5e"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/7846a92ef445bf4447c2470d4fb2ac115f48864380c10a6f56dc81a947759e56/manifest.json",
+      "bytes": 692,
+      "sha256": "7846a92ef445bf4447c2470d4fb2ac115f48864380c10a6f56dc81a947759e56"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/7846a92ef445bf4447c2470d4fb2ac115f48864380c10a6f56dc81a947759e56/ultra-init",
+      "bytes": 449512,
+      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/a9cb375aaa66281045d64272a90c6264ff920ca3e6026c6dba29e4108c85edc4/bridge.ko",
+      "bytes": 992744,
+      "sha256": "6d1c0c3ebae37a87693b9d59f8875a6ba08e40475ea07413e7b527d9edea1ef2"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/a9cb375aaa66281045d64272a90c6264ff920ca3e6026c6dba29e4108c85edc4/BUNDLE-SOURCES.json",
+      "bytes": 30965,
+      "sha256": "33d2229fc2c7c8c99c1515a37e622898a058292c1d3d1f773579d18dd8cee0df"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/a9cb375aaa66281045d64272a90c6264ff920ca3e6026c6dba29e4108c85edc4/COMPONENT-PROOF.json",
+      "bytes": 675,
+      "sha256": "4755a2e10cce47405b143e8829ceb1593982271aeb7c570d8cf1f010e1c4e591"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/a9cb375aaa66281045d64272a90c6264ff920ca3e6026c6dba29e4108c85edc4/manifest.json",
+      "bytes": 697,
+      "sha256": "a9cb375aaa66281045d64272a90c6264ff920ca3e6026c6dba29e4108c85edc4"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/a9cb375aaa66281045d64272a90c6264ff920ca3e6026c6dba29e4108c85edc4/ultra-init",
+      "bytes": 449512,
+      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/c37bab87d6eea5f81f64449794895cae9d41d20e8b31dd59d1698ab0716c7a9e/bridge.ko",
+      "bytes": 1097976,
+      "sha256": "51b14fa8ca8dcbcd0f8569caa6be912fdbd2dcda850e13dbfc5458ec96552583"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/c37bab87d6eea5f81f64449794895cae9d41d20e8b31dd59d1698ab0716c7a9e/BUNDLE-SOURCES.json",
+      "bytes": 30906,
+      "sha256": "0b49440903949e4f60ebfb87a93926211d76b44bf6a9f4b89293840ed9fb1214"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/c37bab87d6eea5f81f64449794895cae9d41d20e8b31dd59d1698ab0716c7a9e/COMPONENT-PROOF.json",
+      "bytes": 677,
+      "sha256": "b6f23892ec2dd09271f0667e8171ad6dd78848645e733442abe30b0ab9565373"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/c37bab87d6eea5f81f64449794895cae9d41d20e8b31dd59d1698ab0716c7a9e/manifest.json",
+      "bytes": 678,
+      "sha256": "c37bab87d6eea5f81f64449794895cae9d41d20e8b31dd59d1698ab0716c7a9e"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/c37bab87d6eea5f81f64449794895cae9d41d20e8b31dd59d1698ab0716c7a9e/ultra-init",
+      "bytes": 449512,
+      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/f490cd8da98590dbea886e6e0eb43724b578c8a6515c00d92693c760b3aaa2e8/bridge.ko",
+      "bytes": 1567600,
+      "sha256": "3212d90f5d0da80b72ab9db6b232bea67a68be55a0bb1e12f7a0309c6b94377e"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/f490cd8da98590dbea886e6e0eb43724b578c8a6515c00d92693c760b3aaa2e8/BUNDLE-SOURCES.json",
+      "bytes": 31576,
+      "sha256": "f54ffa0885d472589fe83e97cf3ad6d396fcf34e833f4464e1895d6a2ec11eb2"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/f490cd8da98590dbea886e6e0eb43724b578c8a6515c00d92693c760b3aaa2e8/COMPONENT-PROOF.json",
+      "bytes": 688,
+      "sha256": "86df2989b3c402a68b2f9491ab6e66472762615ba5d010c8cfa32b9adcb6a148"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/f490cd8da98590dbea886e6e0eb43724b578c8a6515c00d92693c760b3aaa2e8/manifest.json",
+      "bytes": 715,
+      "sha256": "f490cd8da98590dbea886e6e0eb43724b578c8a6515c00d92693c760b3aaa2e8"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/f490cd8da98590dbea886e6e0eb43724b578c8a6515c00d92693c760b3aaa2e8/ultra-init",
+      "bytes": 449512,
+      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/bootstrap.bin",
+      "bytes": 3212,
+      "sha256": "da5a9128212a7149b24c8b4b0f40f4939a6b385cd0789deb189a615a48cad41d"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/claim.so",
+      "bytes": 384312,
+      "sha256": "27fdcf45cc9689ac0852f8e42d70b99e778b1d5357d4e02ddf82234feb081b66"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/metadata-000.json.xz.part",
+      "bytes": 163024,
+      "sha256": "f6f3a6afd9fb8c693d0367e832c49fb79a481dad2e786abd796a34f61fabfc07"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/bootstrap.bin",
+      "bytes": 3212,
+      "sha256": "da5a9128212a7149b24c8b4b0f40f4939a6b385cd0789deb189a615a48cad41d"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/claim.so",
+      "bytes": 380352,
+      "sha256": "17c5ec33b8364fb98a9c92ef3ddce0297024fa190b63c41e8c1d3329717a31dd"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/metadata-000.json.xz.part",
+      "bytes": 164528,
+      "sha256": "0ee793b4ed21d52ba09079053479cf2c3ef74d1e6c2d6b766697b59e375d796e"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/bootstrap.bin",
+      "bytes": 3212,
+      "sha256": "fe218651a61149ffa85f18e0772b02947e7b3d952622ab4ed587215fdad8107a"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/claim.so",
+      "bytes": 418568,
+      "sha256": "e98cae518053cc3c2bccae5080613a0d0eda47d70a4d2ec0619f0f8e7486fcab"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/metadata-000.json.xz.part",
+      "bytes": 170812,
+      "sha256": "a2e40cfe8433e936e36a05ccc9c88bd00d79587aa21b873027bd0a6418a1ce44"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/bootstrap.bin",
+      "bytes": 3212,
+      "sha256": "fe218651a61149ffa85f18e0772b02947e7b3d952622ab4ed587215fdad8107a"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/claim.so",
+      "bytes": 409984,
+      "sha256": "9113132eefbc57c09842a8f1c5e7dd840dde41294d9b3bca2d6396075a8134de"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/metadata-000.json.xz.part",
+      "bytes": 171084,
+      "sha256": "47e57730037094f47949e4179b098dbf16690df64594f2dcd43ef5b98fc737d2"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/bootstrap.bin",
+      "bytes": 3212,
+      "sha256": "fe218651a61149ffa85f18e0772b02947e7b3d952622ab4ed587215fdad8107a"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/manifest.json",
+      "bytes": 53112,
+      "sha256": "83e67f00f3140ea86ce7869139f3d109d6d250250ab8f6e3f23b7c5b30274629"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/materializer.bin",
+      "bytes": 2440,
+      "sha256": "727b262d8081f4cfc9663de0c93a49dc7b4ffbac57f9698cc562a0f7c6545fac"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-manager-claim/permissions.bin",
+      "bytes": 884,
+      "sha256": "d7be7669f6f0c3dbc871ba086486ab63ffd42346ad3d751b8ea53eed11a865c4"
     }
   ]
 }
