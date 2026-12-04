@@ -332,10 +332,13 @@ internal object UltraKernelTaskProfileTarget {
             "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_NATIVE_TYPES"
         }
         val lifecycle = report.getValue("relocations").jsonObject.getValue("lifecycle").jsonObject
-        for ((name, callers) in mapOf("msu_task_profile_trace_open" to setOf("msu_su_runtime_post_fs_data"),
-            "msu_task_profile_trace_close" to setOf("msu_su_runtime_post_fs_data", "msu_su_runtime_close",
-                "msu_su_runtime_revoke_install", "msu_su_runtime_discarded"))) {
-            require(lifecycle.getValue(name).jsonArray.flatMap { it.jsonObject.getValue("callers").jsonArray }
+        for ((name, callers) in mapOf("msu_task_profile_trace_open" to setOf("msu_su_runtime_start"),
+            "msu_task_profile_trace_close" to setOf("msu_su_runtime_start", "msu_su_runtime_close",
+                "msu_su_runtime_revoke_install", "msu_su_runtime_discarded"),
+            "msu_su_runtime_start" to setOf("msu_su_runtime_post_fs_data", "msu_su_runtime_start_work"))) {
+            require(lifecycle.getValue(name).jsonArray.map { it.jsonObject }
+                .filter { it["type"]?.jsonPrimitive?.intOrNull in setOf(282, 283) }
+                .flatMap { it.getValue("callers").jsonArray }
                 .map { it.jsonPrimitive.content }.containsAll(callers)) { "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_LIFECYCLE:$name" }
         }
         require(report.getValue("relocations").jsonObject.getValue("targetBind").jsonObject
