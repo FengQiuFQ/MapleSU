@@ -89,7 +89,8 @@ class UltraKernelGzipTailTest {
                     credential.initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
             credential, baseKernelSha256 = UltraKernelSpec.sha256(raw))
             .let { it.withDerived(it.apply(raw).derived) }
-        val text = plan.specText(plan.credential)
+        // Match Flow's canonical text and Builder's retained generated-spec digest.
+        val text = plan.specText()
         val asset = UltraKernelGeneratedAsset.of(plan, base.length(), 0, text)
         val candidate = UltraKernelBuilder(File(directory, "builder")).generate(base, asset, UltraKernelSpec.parse(text))
         val report = BootImageInspector.inspect(candidate.image)

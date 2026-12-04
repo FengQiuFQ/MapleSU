@@ -2,6 +2,10 @@ package dev.maplesu.manager.ultrakernel
 
 import dev.maplesu.image.BootImageInspector
 import dev.maplesu.image.KernelCompression
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -16,6 +20,9 @@ import java.util.concurrent.TimeUnit
 
 class UltraKernelMemoryContractTest {
     @Test fun rawBuilderFitsDeviceSizedHeapWithRetainedManagerLoad() = child("builder", 256)
+
+    @Test fun legacyBuilderAndExactRecoveryFitDeviceSizedHeapWithRetainedManagerLoad() =
+        child("builder-legacy", 256)
 
     @Test fun rawPlanReadAvoidsAnExtraKernelSizedArray() = child("read", 160)
 
@@ -86,6 +93,9 @@ class UltraKernelMemoryContractTest {
         val process = ProcessBuilder(
             File(System.getProperty("java.home"), "bin/java").path,
             "-Xms" + heapMiB + "m", "-Xmx" + heapMiB + "m", "-XX:+UseSerialGC",
+            // ART can use the full device heap for these large arrays. Reserve a small young
+            // generation so desktop SerialGC does not impose a separate ~170 MiB old-gen cap.
+            "-XX:NewRatio=15",
             // Retain the complete Builder frame while codecs/hashers can JIT. This also covers
             // runtimes that retain local references longer than an optimizing desktop JIT.
             "-XX:CompileCommand=exclude,dev.maplesu.manager.ultrakernel.UltraKernelBuilder::generate",
@@ -95,7 +105,8 @@ class UltraKernelMemoryContractTest {
             assertTrue("memory probe timed out", process.waitFor(60, TimeUnit.SECONDS))
             val output = process.inputStream.bufferedReader().readText()
             assertEquals(output, 0, process.exitValue())
-            assertTrue(output, output.contains(if (mode == "builder") "BUILDER_OK" else "READ_OK"))
+            assertTrue(output, output.contains(if (mode.startsWith("builder")) "BUILDER_OK" else "READ_OK"))
+            println(output.trim())
         } finally { process.destroyForcibly() }
     }
 
@@ -108,7 +119,11 @@ class UltraKernelMemoryContractTest {
         private const val KERNEL_BYTES = 36661760
 
         @JvmStatic fun main(args: Array<String>) {
-            val base = fixture(File(args[1]), KERNEL_BYTES)
+            val legacy = args[0] == "builder-legacy"
+            val base = fixture(File(args[1]), KERNEL_BYTES, legacy)
+            // Fixture/plan preparation precedes the measured operation. No decoded kernel is
+            // handed to Builder or retained by this frame while the Manager load is alive.
+            val generated = if (legacy) generatedAsset(base) else null
             // The measured device heap also holds Manager/UI state. Keep this load reachable
             // through the production operation rather than relying on an allocation counter.
             val pressure = Array(96) { ByteArray(1024 * 1024).also { it[0] = 1 } }
@@ -123,6 +138,29 @@ class UltraKernelMemoryContractTest {
                         check(File(candidate.image.parentFile, "candidate-memory.json").isFile)
                         println("BUILDER_OK kernelBytes=" + report.kernelSize + " bootSha=" + candidate.bootSha256)
                     }
+                    "builder-legacy" -> {
+                        val asset = requireNotNull(generated)
+                        val inputSha = UltraKernelSpec.sha256(base)
+                        val out = File(base.parentFile, "out")
+                        val spec = UltraKernelSpec.parse(asset.plan.specText())
+                        val candidate = UltraKernelBuilder(out).generate(base, asset, spec)
+                        check(candidate.differingBytes == asset.generated!!.changedBytes)
+                        check(candidate.kernelSha256 == asset.expectedKernelSha256)
+                        check(candidate.baseBootSha256 == inputSha && UltraKernelSpec.sha256(base) == inputSha)
+                        verifyLegacyOutput(candidate.image, asset.expectedKernelSha256)
+                        val receipt = File(out, "candidate-${asset.id}.json")
+                        check(receipt.isFile)
+                        check(Json.parseToJsonElement(receipt.readText()).jsonObject
+                            .getValue("readbackVerified").jsonPrimitive.boolean)
+                        val recovered = requireNotNull(UltraKernelOriginalRecovery(UltraKernelMemoryAssets(emptyMap()))
+                            .recover(candidate.image, out, emptyList(), File(base.parentFile, "recovery"), generatedOnly = true))
+                        check(recovered.source == UltraKernelOriginalRecovery.Source.IMAGE_BOUND_EXACT_INPUT)
+                        check(recovered.image.length() == base.length() && UltraKernelSpec.sha256(recovered.image) == inputSha)
+                        check(UltraKernelSpec.sha256(base) == inputSha)
+                        println("BUILDER_OK format=LZ4_LEGACY rawBytes=$KERNEL_BYTES retainedMiB=96" +
+                            " maxHeap=" + Runtime.getRuntime().maxMemory() + " kernelSha=" + candidate.kernelSha256 +
+                            " recoverySha=" + inputSha + " inputUnchanged=true")
+                    }
                     "read" -> {
                         val raw = UltraKernelPlan.readKernel(base)
                         check(raw.size == KERNEL_BYTES && raw[56] == 'A'.code.toByte())
@@ -133,21 +171,49 @@ class UltraKernelMemoryContractTest {
             } finally { Reference.reachabilityFence(pressure) }
         }
 
-        private fun fixture(work: File, kernelBytes: Int): File {
+        private fun generatedAsset(base: File): UltraKernelGeneratedAsset {
+            val raw = UltraKernelPlan.readKernel(base)
+            val credential = UltraKernelCredential.of("Aa1".repeat(16))
+            val plan = UltraKernelPlan.fromRecords("6.6.89-memory-fixture",
+                listOf(UltraKernelPlan.PatchRecord("fixture", 8192, ByteArray(48), "Aa1".repeat(16).toByteArray()),
+                    UltraKernelPlan.PatchRecord("path", 16384, ByteArray(UltraKernelCredential.INIT_PATH_FIELD),
+                        credential.initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
+                credential, baseKernelSha256 = UltraKernelSpec.sha256(raw))
+                .let { it.withDerived(it.apply(raw).derived) }
+            return UltraKernelGeneratedAsset.of(plan, base.length(), BootImageInspector.inspect(base).ramdiskSize,
+                plan.specText())
+        }
+
+        private fun verifyLegacyOutput(image: File, expectedSha: String) {
+            val report = BootImageInspector.inspect(image)
+            check(report.compression == "LZ4_LEGACY")
+            val raw = UltraKernelPlan.readKernel(image)
+            check(raw.size == KERNEL_BYTES && UltraKernelSpec.sha256(raw) == expectedSha)
+            check(raw.copyOfRange(8192, 8192 + 48).contentEquals("Aa1".repeat(16).toByteArray()))
+        }
+
+        private fun fixture(work: File, kernelBytes: Int, legacy: Boolean = false): File {
             work.mkdirs()
             return File(work, "base.img").also { file ->
                 val header = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
                 header.put("ANDROID!".toByteArray(Charsets.US_ASCII))
-                header.putInt(8, kernelBytes).putInt(12, 71).putInt(20, 1584).putInt(40, 4)
                 val rawHeader = ByteArray(4096)
                 byteArrayOf(65, 82, 77, 100).copyInto(rawHeader, 56)
                 "Linux version 6.6.89-memory-fixture\n".toByteArray(Charsets.US_ASCII).copyInto(rawHeader, 512)
+                val component = if (legacy) KernelCompression.encode(ByteArray(kernelBytes).apply {
+                    rawHeader.copyInto(this)
+                }, "LZ4_LEGACY") else null
+                val componentBytes = component?.size ?: kernelBytes
+                // The Legacy case also exercises the normal recovery entry, so give it a valid
+                // kernel-only AOSP container instead of this read-only fixture's dummy ramdisk.
+                val ramdisk = if (legacy) ByteArray(0) else ByteArray(71) { 0x72 }
+                header.putInt(8, componentBytes).putInt(12, ramdisk.size).putInt(20, 1584).putInt(40, 4)
                 RandomAccessFile(file, "rw").use { output ->
                     output.setLength(0)
                     output.write(header.array())
-                    output.write(rawHeader)
-                    output.seek(4096L + (kernelBytes.toLong() + 4095) / 4096 * 4096)
-                    output.write(ByteArray(71) { 0x72 })
+                    output.write(component ?: rawHeader)
+                    output.seek(4096L + (componentBytes.toLong() + 4095) / 4096 * 4096)
+                    output.write(ramdisk)
                     output.setLength(if (kernelBytes == KERNEL_BYTES) 100663296 else output.filePointer.let { (it + 4095) / 4096 * 4096 })
                 }
             }

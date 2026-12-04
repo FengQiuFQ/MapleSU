@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
@@ -41,6 +43,26 @@ public final class KernelCompression {
             default:
                 throw new IOException("UNSUPPORTED_COMPRESSION:" + format);
         }
+    }
+
+    /** Verify a complete legacy stream and hash its decoded bytes using at most one block of scratch. */
+    public static String decodedLegacySha256(byte[] compressed, int limit) throws IOException {
+        cancelled();
+        if (limit <= 0 || limit > MAX_KERNEL_BYTES) throw new IOException("INVALID_DECODE_LIMIT");
+        byte[] scratch = new byte[Math.min(BLOCK_SIZE, limit)];
+        final MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException error) {
+            throw new IOException("SHA256_UNAVAILABLE", error);
+        }
+        legacyBlocks(compressed, limit, scratch, digest);
+        StringBuilder hex = new StringBuilder(64);
+        for (byte value : digest.digest()) {
+            hex.append(Character.forDigit((value >>> 4) & 15, 16));
+            hex.append(Character.forDigit(value & 15, 16));
+        }
+        return hex.toString();
     }
 
     /**
@@ -90,7 +112,7 @@ public final class KernelCompression {
             case "XZ": XzCodec.decode(original, MAX_KERNEL_BYTES, consumed); break;
             case "ZSTD": ZstdCodec.decode(original, MAX_KERNEL_BYTES, consumed); break;
             // Legacy LZ4 has no end marker; EOF must be a validated block boundary.
-            case "LZ4_LEGACY": decodeLegacy(original, MAX_KERNEL_BYTES); break;
+            case "LZ4_LEGACY": legacyBlocks(original, MAX_KERNEL_BYTES, null, null); break;
         }
         int end = consumed[0];
         byte[] encoded = encode(raw, format);
@@ -181,11 +203,22 @@ public final class KernelCompression {
     }
 
     private static byte[] decodeLegacy(byte[] input, int limit) throws IOException {
-        if (input.length < 4 || !Arrays.equals(LZ4_MAGIC, Arrays.copyOf(input, 4))) {
+        // Legacy streams have no decoded-size field. Validate and count first so
+        // decoding needs only its exact final array, without growing/copying it.
+        int length = legacyBlocks(input, limit, null, null);
+        cancelled();
+        byte[] output = new byte[length];
+        if (legacyBlocks(input, length, output, null) != length) throw new IOException("INVALID_LZ4_DECODED_SIZE");
+        return output;
+    }
+
+    /** A null output validates the same block grammar without retaining decoded bytes. */
+    private static int legacyBlocks(byte[] input, int limit, byte[] output, MessageDigest digest) throws IOException {
+        if (input.length < 4 || input[0] != LZ4_MAGIC[0] || input[1] != LZ4_MAGIC[1]
+                || input[2] != LZ4_MAGIC[2] || input[3] != LZ4_MAGIC[3]) {
             throw new IOException("INVALID_LZ4_MAGIC");
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int position = 4;
+        int position = 4, count = 0;
         while (position < input.length) {
             cancelled();
             if (input.length - position < 4) throw new IOException("TRUNCATED_LZ4_BLOCK_HEADER");
@@ -194,23 +227,27 @@ public final class KernelCompression {
             position += 4;
             if (size == 0 || size > BLOCK_SIZE + BLOCK_SIZE / 255 + 16
                     || size > input.length - position) throw new IOException("INVALID_LZ4_BLOCK_SIZE");
-            byte[] block = decodeBlock(input, position, (int) size, Math.min(BLOCK_SIZE, limit - out.size()));
-            out.write(block);
+            int decoded = decodeBlock(input, position, (int) size, Math.min(BLOCK_SIZE, limit - count),
+                    output, digest == null ? count : 0);
+            if (digest != null) digest.update(output, 0, decoded);
+            count += decoded;
             position += (int) size;
         }
-        if (out.size() == 0) throw new IOException("EMPTY_KERNEL");
-        return out.toByteArray();
+        if (count == 0) throw new IOException("EMPTY_KERNEL");
+        return count;
     }
 
-    private static byte[] decodeBlock(byte[] input, int start, int size, int limit) throws IOException {
-        byte[] output = new byte[Math.max(0, limit)];
+    private static int decodeBlock(byte[] input, int start, int size, int limit,
+                                   byte[] output, int outputOffset) throws IOException {
         int in = start, end = start + size, count = 0;
         while (in < end) {
+            cancelled();
             int token = input[in++] & 255;
             int literals = token >>> 4;
             if (literals == 15) {
                 int next;
                 do {
+                    if ((in & 65535) == 0) cancelled();
                     if (in == end) throw new IOException("TRUNCATED_LZ4_LENGTH");
                     next = input[in++] & 255;
                     if (literals > limit - next) throw new IOException("DECOMPRESSION_LIMIT");
@@ -219,7 +256,7 @@ public final class KernelCompression {
             }
             if (literals > end - in) throw new IOException("TRUNCATED_LZ4_LITERALS");
             if (literals > limit - count) throw new IOException("DECOMPRESSION_LIMIT");
-            System.arraycopy(input, in, output, count, literals);
+            if (output != null) System.arraycopy(input, in, output, outputOffset + count, literals);
             in += literals;
             count += literals;
             if (in == end) break;
@@ -231,6 +268,7 @@ public final class KernelCompression {
             if ((token & 15) == 15) {
                 int next;
                 do {
+                    if ((in & 65535) == 0) cancelled();
                     if (in == end) throw new IOException("TRUNCATED_LZ4_LENGTH");
                     next = input[in++] & 255;
                     if (match > limit - next) throw new IOException("DECOMPRESSION_LIMIT");
@@ -238,10 +276,18 @@ public final class KernelCompression {
                 } while (next == 255);
             }
             if (match > limit - count) throw new IOException("DECOMPRESSION_LIMIT");
-            for (int i = 0; i < match; i++) { output[count] = output[count - distance]; count++; }
+            if (output == null) {
+                count += match;
+            } else {
+                for (int i = 0; i < match; i++) {
+                    if ((i & 65535) == 0) cancelled();
+                    output[outputOffset + count] = output[outputOffset + count - distance];
+                    count++;
+                }
+            }
         }
         if (count == 0) throw new IOException("EMPTY_LZ4_BLOCK");
-        return Arrays.copyOf(output, count);
+        return count;
     }
 
     private static byte[] readBounded(InputStream in, int limit) throws IOException {

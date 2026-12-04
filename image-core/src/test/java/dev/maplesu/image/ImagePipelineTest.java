@@ -78,6 +78,7 @@ public final class ImagePipelineTest {
         BootImageInspectorTest.main(new String[0]);
         ZstdIntegrityTest.main(new String[0]);
         passed += CodecCancellationTest.check();
+        passed += KernelCompressionLegacyTest.check();
         Random random = new Random(20261024);
         for (String format : new String[]{"GZIP", "LZ4_LEGACY", "RAW_ARM64", "LZ4_FRAME", "ZSTD", "XZ"}) {
             for (int length : new int[]{1, 14, 15, 16, 269, 270, 271, 4096, 65536, 8388617}) {

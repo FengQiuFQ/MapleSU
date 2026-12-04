@@ -260,6 +260,7 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
             }
             val originalComponent = readKernelComponent(base, source)
             val raw = decodeKernelComponent(originalComponent, source.compression)
+            val decodedKernelBytes = raw.size
             val release = UltraKernelSpec.releaseOf(raw)
             // Series, not release: `6.6.50` may be patched with the `6.6.89` asset ("6.6.89 匹配 6.6").
             check(KernelSeries.same(release, asset.kernelRelease)) {
@@ -325,10 +326,15 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                 ) { "ULTRA_KERNEL_RECOVERY_PREIMAGE_MISMATCH" }
                 // RAW bytes are already a private, independently patched result. Encoding them
                 // again would only duplicate the whole kernel while both input arrays are live.
-                val containerBytes = if (source.compression == "RAW_ARM64") {
-                    if (Thread.currentThread().isInterrupted) throw java.io.IOException("CANCELLED")
-                    result.kernel
-                } else KernelCompression.encodeKernelComponent(result.kernel, originalComponent, source.compression)
+                val containerBytes = when (source.compression) {
+                    "RAW_ARM64" -> {
+                        if (Thread.currentThread().isInterrupted) throw java.io.IOException("CANCELLED")
+                        result.kernel
+                    }
+                    // The original legacy stream was decoded above and has no trailing container bytes.
+                    "LZ4_LEGACY" -> KernelCompression.encode(result.kernel, source.compression)
+                    else -> KernelCompression.encodeKernelComponent(result.kernel, originalComponent, source.compression)
+                }
                 container.writeBytes(containerBytes)
                 val output = File(workspace, "candidate-${asset.id}-${kernelSha.take(12)}.img")
                 output.delete()
@@ -395,8 +401,14 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                 check(after.kernelSize == containerBytes.size.toLong()) { "ULTRA_KERNEL_OUTPUT_KERNEL_SIZE" }
                 check(after.compression == source.compression) { "ULTRA_KERNEL_OUTPUT_COMPRESSION" }
                 val componentSha = verifyKernelComponent(output, after, containerBytes)
-                val readbackKernelSha = if (after.compression == "RAW_ARM64") componentSha
-                    else UltraKernelSpec.sha256(decodeKernel(output, after))
+                // The full encoded component was compared with disk above. Reuse that buffer
+                // for the round-trip check instead of reading another component-sized array.
+                val readbackKernelSha = when (after.compression) {
+                    "RAW_ARM64" -> componentSha
+                    "LZ4_LEGACY" -> KernelCompression.decodedLegacySha256(
+                        containerBytes, decodedKernelBytes)
+                    else -> UltraKernelSpec.sha256(decodeKernelComponent(containerBytes, after.compression))
+                }
                 // The image must read back as exactly the kernel that was just built. In pinned mode
                 // that is the asset's digest (checked above); in the derived modes it is the digest
                 // computed here - either way the bytes on disk are proven to be the bytes that were

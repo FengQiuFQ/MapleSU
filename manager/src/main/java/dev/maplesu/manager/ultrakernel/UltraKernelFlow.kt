@@ -283,8 +283,7 @@ internal class UltraKernelFlow internal constructor(
         deploymentNamespace: UltraKernelDeploymentNamespace? = null,
     ): Preparation {
         onNotice("正在根据目标内核生成补丁：$release")
-        val kernel = UltraKernelPlan.readKernel(base)
-        val plan = specGenerator(deploymentNamespace).generate(kernel)
+        val plan = specGenerator(deploymentNamespace).generate(base)
         val evidence = plan.evidence
         evidence?.let { evidence ->
             onNotice(
