@@ -641,6 +641,10 @@ int msu_su_nonroot_mount_source_create(const maplesu_host_instance *host,
     raw_spin_lock_init(&source->lock); mutex_init(&source->scan);
     INIT_WORK(&source->work,source_work); atomic64_set(&source->generation,1);
     source->host = *host; source->boot_cred = msu_dynamic_get_cred(boot_cred);
+    /* Early initramfs roots can be world-writable before switch_root. The
+     * constructor retains identity only; refresh validates PID1's current root
+     * before any file access. Keep consumers closed until that refresh succeeds. */
+    source->error = -EAGAIN;
     refcount_set(&snapshot->refs,1); snapshot->generation = 1; source->snapshot = snapshot;
     rcu_read_lock(); init = find_task_by_pid_ns(1,&init_pid_ns);
     if (init) msu_dynamic_get_task_struct(init);
@@ -653,7 +657,6 @@ int msu_su_nonroot_mount_source_create(const maplesu_host_instance *host,
     }
     msu_dynamic_task_unlock(init); msu_dynamic_put_task_struct(init);
     if (error) goto fail;
-    if (!protected_inode(msu_dynamic_d_inode(source->root.dentry),true,false)) { error = -EPERM; goto fail; }
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6,0,0)
     source->group = fsnotify_alloc_group(&source_ops,0);
 #else
