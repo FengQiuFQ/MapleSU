@@ -545,8 +545,11 @@ int reap_once(void) {
         snprintf(status_path, sizeof(status_path), "/proc/%ld/status", pid);
         std::string status;
         if (!text_file(status_path, status, 4096)) continue;
-        const size_t uid = status.find("Uid:");
-        if (uid == std::string::npos || status.compare(uid + 4, 5, "\t0\t") != 0) continue;
+        const size_t uid_line = status.find("\nUid:");
+        const size_t uid_value = uid_line != std::string::npos
+            ? uid_line + 5
+            : (status.rfind("Uid:", 0) == 0 ? 4 : std::string::npos);
+        if (uid_value == std::string::npos || status.compare(uid_value, 5, "\t0\t0\t") != 0) continue;
         // Identity, not a name prefix: only processes younger than this attempt.
         if (g_self_starttime != 0) {
             snprintf(status_path, sizeof(status_path), "/proc/%ld/stat", pid);

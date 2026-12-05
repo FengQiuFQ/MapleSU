@@ -472,7 +472,13 @@ static void daemon_loop(int ready_fd) {
             short events = items[i + 1].revents;
             if (!events) continue;
             std::string update;
-            if (events & POLLIN) update = receive_packet(task.control);
+            if (events & POLLIN) {
+                try {
+                    update = receive_packet(task.control);
+                } catch (const std::exception&) {
+                    update.clear();
+                }
+            }
             if (update == "ready") { if (task.state != "stopping") task.state = "running"; }
             else if (update.rfind("leader ", 0) == 0) task.leader_exit = atoi(update.c_str() + 7);
             else if (update == "done" || update == "stopped" || update.empty()) {

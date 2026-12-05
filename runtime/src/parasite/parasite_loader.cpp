@@ -76,9 +76,10 @@ int64_t monotonic_ms() {
 }
 
 int run_capture(const char* const argv[], char* output, size_t output_size, int* exec_errno) {
+    if (output != nullptr && output_size > 0) output[0] = '\0';
     if (exec_errno != nullptr) *exec_errno = 0;
     int pipe_fds[2];
-    if (pipe(pipe_fds) != 0) return -1;
+    if (pipe2(pipe_fds, O_CLOEXEC) != 0) return -1;
     pid_t pid = fork();
     if (pid < 0) {
         close(pipe_fds[0]);
@@ -119,11 +120,17 @@ int run_capture(const char* const argv[], char* output, size_t output_size, int*
             used += copied;
             if (monotonic_ms() >= deadline) break;
         }
-        if (got == 0) eof = true;
+        if (got == 0 || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            eof = true;
+        }
         if (!exited) {
             const pid_t waited = waitpid(pid, &status, WNOHANG);
             if (waited == pid) exited = true;
-            else if (waited < 0 && errno != EINTR) { close(pipe_fds[0]); return -1; }
+            else if (waited < 0 && errno != EINTR) {
+                if (output != nullptr && output_size > 0) output[used] = '\0';
+                close(pipe_fds[0]);
+                return -1;
+            }
         }
         if (exited && eof) break;
         const int64_t remaining = deadline - monotonic_ms();
@@ -179,7 +186,7 @@ void* start_thread(void*) {
         static_cast<long>(getpid()), static_cast<unsigned long>(getuid()), ticks);
     if (length < 0 || static_cast<size_t>(length) >= sizeof(command)) return nullptr;
     for (const char* candidate : kSuCandidates) {
-        char output[256];
+        char output[256] = {};
         int exec_errno = 0;
         const char* argv[] = {candidate, "-c", command, nullptr};
         int status = run_capture(argv, output, sizeof(output), &exec_errno);
