@@ -46,6 +46,7 @@ struct source_snapshot {
     refcount_t refs;
     u64 generation;
     struct nsproxy *global;
+    const struct cred *cred;
     maplesu_installation_state_v3 installation;
     u32 count;
     char *bytes;
@@ -87,6 +88,7 @@ static void snapshot_put(struct source_snapshot *snapshot)
 {
     if (snapshot && refcount_dec_and_test(&snapshot->refs)) {
         if (snapshot->global) msu_dynamic_put_nsproxy(snapshot->global);
+        if (snapshot->cred) msu_dynamic_put_cred(snapshot->cred);
         kvfree(snapshot->bytes); kvfree(snapshot);
     }
 }
@@ -118,7 +120,7 @@ static bool protected_inode(const struct inode *inode, bool directory, bool stat
 }
 /* Each component has a retained path and O_NOFOLLOW, including the final one.
  * O_NONBLOCK prevents opening a substituted FIFO from waiting before type check.
- * Called only on the producer, under the actual factory boot credential. */
+ * Called only on the producer, under its retained live PID1 credential. */
 static struct file *open_protected(struct msu_su_nonroot_mount_source *source,
     const char *absolute, bool directory, bool state)
 {
@@ -510,6 +512,27 @@ static int refresh_root(struct msu_su_nonroot_mount_source *source)
     msu_dynamic_put_nsproxy(source->global); source->global = global;
     return 0;
 }
+/* The constructor can run before PID1 enters Android's init SELinux domain.
+ * Retain the live native subject, as protected installation I/O does; never
+ * mutate PID1, manufacture init_cred, or borrow an application's root grant. */
+static const struct cred *source_live_cred(void)
+{
+    struct task_struct *init;
+    const struct cred *cred;
+    rcu_read_lock(); init = find_task_by_pid_ns(1,&init_pid_ns);
+    if (init) msu_dynamic_get_task_struct(init);
+    rcu_read_unlock();
+    if (!init) return ERR_PTR(-ENOENT);
+    cred = get_task_cred(init); msu_dynamic_put_task_struct(init);
+    if (MSU_DYN_FIELD(cred, cred, user_ns) != &init_user_ns ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, uid)) ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, euid)) ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, fsuid)) ||
+        !cap_raised(MSU_DYN_FIELD(cred, cred, cap_effective),CAP_SYS_ADMIN)) {
+        msu_dynamic_put_cred(cred); return ERR_PTR(-EPERM);
+    }
+    return cred;
+}
 static int capture_error(const char *stage, int error)
 {
     static atomic_t logs = ATOMIC_INIT(0);
@@ -524,19 +547,29 @@ static int capture(struct msu_su_nonroot_mount_source *source,struct source_snap
     struct kstat before, final;
     char stored[39], running[39];
     size_t a, b, length;
+    const struct cred *saved;
     const char *stage = "ledger-watch";
     int error = refresh_root(source);
     if (error) return capture_error("root",error);
     snapshot->global = source->global; msu_dynamic_get_nsproxy(snapshot->global);
+    snapshot->cred = source_live_cred();
+    if (IS_ERR(snapshot->cred)) {
+        error = PTR_ERR(snapshot->cred); snapshot->cred = NULL;
+        return capture_error("credential",error);
+    }
+    saved = override_creds(snapshot->cred);
+    stage = "directories";
     error = watch_directories(source);
-    if (error == -ENOENT) return 0; /* nearest existing ancestor is watched */
-    if (error) return capture_error("directories",error);
+    if (error == -ENOENT) { error = 0; goto out; } /* nearest existing ancestor is watched */
+    if (error) goto out;
+    stage = "ledger-open";
     ledger = open_protected(source,SOURCE_DIRECTORY "/ledger",false,true);
     if (IS_ERR(ledger)) {
         error = PTR_ERR(ledger); ledger = NULL;
-        if (error == -ENOENT) { drop_watch(source,6); return 0; }
-        return capture_error("ledger-open",error);
+        if (error == -ENOENT) { drop_watch(source,6); error = 0; }
+        goto out;
     }
+    stage = "ledger-watch";
     error = watch_file(source,ledger,6);
     if (error) goto out;
     snapshot->bytes = kvmalloc(MSU_SU_NONROOT_MOUNT_MAX_BYTES+1U,GFP_KERNEL);
@@ -591,12 +624,12 @@ out:
     if (actual) fput(actual);
     if (boot) fput(boot);
     if (ledger) fput(ledger);
+    revert_creds(saved);
     return capture_error(stage,error);
 }
 int msu_su_nonroot_mount_source_refresh(struct msu_su_nonroot_mount_source *source)
 {
     struct source_snapshot *fresh, *old = NULL;
-    const struct cred *saved;
     unsigned long irq;
     u64 generation;
     int error;
@@ -611,9 +644,7 @@ int msu_su_nonroot_mount_source_refresh(struct msu_su_nonroot_mount_source *sour
     fresh = kvzalloc(sizeof(*fresh),GFP_KERNEL);
     if (!fresh) { error = -ENOMEM; goto publish_error; }
     refcount_set(&fresh->refs,1); fresh->generation = generation;
-    saved = override_creds(source->boot_cred);
     error = capture(source,fresh);
-    revert_creds(saved);
     raw_spin_lock_irqsave(&source->lock,irq);
     if (source->closed) { if (!error) error = -ESHUTDOWN; }
     else if ((u64)atomic64_read(&source->generation) != generation) { if (!error) error = -EAGAIN; }
@@ -758,7 +789,7 @@ int msu_su_nonroot_mount_source_take(struct msu_su_nonroot_mount_source *source,
     view->source = source; view->snapshot = snapshot;
     view->mounts = (struct msu_su_nonroot_mounts){.registry=registry,.installation=snapshot->installation,
         .live_generation=&source->generation,.generation=snapshot->generation,.full_uid=uid,
-        .classification=MSU_SU_NONROOT_APP,.cred=source->boot_cred,.entries=view->entries,.count=snapshot->count};
+        .classification=MSU_SU_NONROOT_APP,.cred=snapshot->cred,.entries=view->entries,.count=snapshot->count};
     msu_dynamic_task_lock(current);
     view->child = MSU_DYN_FIELD(current, task_struct, nsproxy);
     if (view->child) msu_dynamic_get_nsproxy(view->child);

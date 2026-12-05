@@ -33,6 +33,7 @@ fixture = r'''
 #define cap_raised(bits,cap) ((bits)&(1ULL<<(cap)))
 #define IS_ERR(p) ((uintptr_t)(p) >= (uintptr_t)-4095)
 #define PTR_ERR(p) ((long)(p))
+#define ERR_PTR(v) ((void *)(long)(v))
 #define raw_spin_lock_init(p) ((void)(p))
 #define mutex_init(p) ((void)(p))
 #define INIT_WORK(p,f) ((void)(p), (void)(f))
@@ -46,7 +47,7 @@ struct dentry { struct inode *inode; };
 struct path { struct dentry *dentry; int *mnt; };
 struct fs_struct { struct path root; };
 struct nsproxy { int *mnt_ns; int refs; };
-struct task_struct { struct fs_struct *fs; struct nsproxy *nsproxy; int refs; };
+struct task_struct { struct fs_struct *fs; struct nsproxy *nsproxy; int refs; const struct cred *cred; };
 struct cred { void *user_ns; unsigned uid,euid,fsuid; uint64_t cap_effective; };
 struct source_snapshot { int refs; uint64_t generation; };
 struct msu_su_nonroot_mount_source {
@@ -67,6 +68,7 @@ static bool source_sleepable(void) { return sleepable; }
 static void source_work(void) {}
 static const struct cred *msu_dynamic_get_cred(const struct cred *c) { ++credential_refs; return c; }
 static void msu_dynamic_put_cred(const struct cred *c) { assert(c); --credential_refs; }
+static const struct cred *get_task_cred(struct task_struct *t) { return msu_dynamic_get_cred(t->cred); }
 static void snapshot_put(struct source_snapshot *s) { free(s); }
 static void rcu_read_lock(void) {}
 static void rcu_read_unlock(void) {}
@@ -98,7 +100,17 @@ int main(void) {
     struct cred cred={&init_user_ns,0,0,0,1ULL<<CAP_SYS_ADMIN};
     maplesu_host_instance host={1,2};
     struct msu_su_nonroot_mount_source *s=NULL;
-    init_task=(struct task_struct){&fs,&global,0};
+    init_task=(struct task_struct){&fs,&global,0,&cred};
+    const struct cred *held=source_live_cred();
+    assert(held==&cred && credential_refs==1 && !init_task.refs);
+    struct cred replacement=cred;
+    init_task.cred=&replacement;
+    const struct cred *fresh=source_live_cred();
+    assert(fresh==&replacement && held==&cred && credential_refs==2);
+    msu_dynamic_put_cred(fresh); msu_dynamic_put_cred(held);
+    replacement.fsuid=10001;
+    assert(PTR_ERR(source_live_cred())==-EPERM && !credential_refs && !init_task.refs);
+    init_task.cred=&cred;
     assert(!protected_inode(&early,true,false));
     assert(msu_su_nonroot_mount_source_create(&host,&cred,&s)==0);
     assert(s && s->error==-EAGAIN && early_refs==1 && global.refs==1);
