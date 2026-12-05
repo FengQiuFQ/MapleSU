@@ -578,7 +578,11 @@ internal object UltraKernelManagerClaimCarrier {
                     cursor += count
                 }
             }
-            if (chunks.size > 256) throw UltraKernelGenerateException(UltraKernelGenerateCodes.CAVE_UNAVAILABLE,
+            // 256 was tuned against 6.6.x kernels. Android 16 / 6.12 kernels have a far more fragmented
+// .text, so the same claim payload splits into more chunks (measured 280 on
+// 6.12.58-android16-6-g0a092cc0037a-abogki521987229-4k); the limit only guards against a
+// runaway scan, the real capacity check is the cave size below.
+        if (chunks.size > 1024) throw UltraKernelGenerateException(UltraKernelGenerateCodes.CAVE_UNAVAILABLE,
                 "MANAGER_CLAIM:chunks=${chunks.size}")
             if (chunks.size * 8 > tableBudget) {
                 tableBudget = chunks.size * 8
