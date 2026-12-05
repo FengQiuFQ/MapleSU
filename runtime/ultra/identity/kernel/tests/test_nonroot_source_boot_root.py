@@ -1,12 +1,15 @@
 """Execute production source construction/root refresh across Android switch_root."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 
-SOURCE = Path(__file__).resolve().parents[1] / "su_nonroot_mount_source.c"
-source = SOURCE.read_text()
+parser = argparse.ArgumentParser()
+parser.add_argument("--source", type=Path,
+                    default=Path(__file__).resolve().parents[1] / "su_nonroot_mount_source.c")
+source = parser.parse_args().source.read_text()
 
 
 def section(start, end):

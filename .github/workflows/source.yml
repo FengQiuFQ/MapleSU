@@ -37,6 +37,9 @@ jobs:
         run: python -m unittest discover -s tools/tests -p "test_ksu_source.py" -v
       - name: Verify host tools and JVM contracts
         run: python tools/check_host.py
+      - name: Verify non-root mount source across switch_root
+        if: runner.os == 'Linux'
+        run: python runtime/ultra/identity/kernel/tests/test_nonroot_source_boot_root.py
       - name: Install native test dependencies
         run: python -m pip install -r requirements-native.txt
       - name: Prepare pinned host JVM dependencies
