@@ -58,7 +58,8 @@ class CooperativeSuClient(
 
     private val application: Context = context.applicationContext
     private val expectedSigners: Set<String> = expectedSignerSha256.mapTo(LinkedHashSet()) { it.lowercase() }
-    private val lock = Any()
+    private val connectLock = Any()
+    private val stateLock = Any()
 
     @Volatile private var bound: Bound? = null
     @Volatile private var closed = false
@@ -77,31 +78,52 @@ class CooperativeSuClient(
     /**
      * Binds the entry, verifying the Manager's installation and signature first.
      *
-     * Idempotent: a second call on a connected client returns the same instance.
+     * Idempotent while the current binding is alive; reconnects if the remote executor died.
      */
-    @Synchronized
     fun connect(timeoutMillis: Long = DEFAULT_CONNECT_TIMEOUT_MILLIS): CooperativeSuClient {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "SU_CONNECT_ON_MAIN_THREAD: connect() blocks while it binds; call it from a worker thread"
         }
-        if (closed) throw CooperativeSuException("SU_CLIENT_CLOSED")
-        if (bound != null) return this
-        verifyManagerInstallation()
-        val deadline = SystemClock.elapsedRealtime() + timeoutMillis
-        var last: CooperativeSuException? = null
-        while (SystemClock.elapsedRealtime() < deadline) {
-            try {
-                bound = bindOnce(deadline)
-                return this
-            } catch (failure: CooperativeSuException) {
-                last = failure
-                if (failure.code != "SU_EXECUTOR_NOT_READY" && failure.code != "SU_BINDING_DIED") throw failure
-                // Discovery returns no endpoint until policy and executor are ready.
-                // Retry within the deadline; this connection never starts elevation.
-                SystemClock.sleep(RETRY_DELAY_MILLIS)
+        synchronized(connectLock) {
+            val stale: Bound? = synchronized(stateLock) {
+                if (closed) throw CooperativeSuException("SU_CLIENT_CLOSED")
+                val current = bound
+                if (current != null && current.endpoint.asBinder().isBinderAlive) return this
+                bound = null
+                current
             }
+            if (stale != null) runCatching { application.unbindService(stale.connection) }
+            verifyManagerInstallation()
+            val deadline = SystemClock.elapsedRealtime() + timeoutMillis
+            var last: CooperativeSuException? = null
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (closed) throw CooperativeSuException("SU_CLIENT_CLOSED")
+                try {
+                    val created = bindOnce(deadline)
+                    val accepted = synchronized(stateLock) {
+                        if (closed) {
+                            false
+                        } else {
+                            bound = created
+                            true
+                        }
+                    }
+                    if (!accepted) {
+                        runCatching { application.unbindService(created.connection) }
+                        throw CooperativeSuException("SU_CLIENT_CLOSED")
+                    }
+                    return this
+                } catch (failure: CooperativeSuException) {
+                    last = failure
+                    if (failure.code != "SU_EXECUTOR_NOT_READY" && failure.code != "SU_BINDING_DIED") throw failure
+                    if (closed) throw CooperativeSuException("SU_CLIENT_CLOSED")
+                    // Discovery returns no endpoint until policy and executor are ready.
+                    // Retry within the deadline; this connection never starts elevation.
+                    SystemClock.sleep(RETRY_DELAY_MILLIS)
+                }
+            }
+            throw last ?: CooperativeSuException("SU_CONNECT_TIMEOUT", "no binding within ${timeoutMillis}ms")
         }
-        throw last ?: CooperativeSuException("SU_CONNECT_TIMEOUT", "no binding within ${timeoutMillis}ms")
     }
 
     /** The verified restricted endpoint. */
@@ -123,11 +145,12 @@ class CooperativeSuClient(
     fun start(request: SuRequest): SuSession {
         val endpoint = service
         val frame = request.encode()
-        val stdin = ParcelFileDescriptor.createPipe()
-        val stdout = ParcelFileDescriptor.createPipe()
-        val stderr = ParcelFileDescriptor.createPipe()
+        val createdPipes = ArrayList<ParcelFileDescriptor>(6)
         var remote: INativeSuSession? = null
         try {
+            val stdin = ParcelFileDescriptor.createPipe().also { createdPipes.addAll(it) }
+            val stdout = ParcelFileDescriptor.createPipe().also { createdPipes.addAll(it) }
+            val stderr = ParcelFileDescriptor.createPipe().also { createdPipes.addAll(it) }
             val owner = Binder()
             remote = try {
                 // Root reads stdin from the first end and writes stdout/stderr into
@@ -148,9 +171,8 @@ class CooperativeSuClient(
             runCatching { stderr[1].close() }
             return session
         } catch (failure: Throwable) {
-            // No path may leak a descriptor: close all six ends on every failure.
-            listOf(stdin[0], stdin[1], stdout[0], stdout[1], stderr[0], stderr[1])
-                .forEach { runCatching { it.close() } }
+            // No path may leak a descriptor: close all created ends on every failure.
+            createdPipes.forEach { runCatching { it.close() } }
             runCatching { remote?.close() }
             throw if (failure is CooperativeSuException) failure
             else CooperativeSuException.normalize(failure, "SU_SESSION_START_FAILED")
@@ -158,13 +180,14 @@ class CooperativeSuClient(
     }
 
     override fun close() {
-        synchronized(lock) {
+        val current = synchronized(stateLock) {
             if (closed) return
             closed = true
-            val current = bound
+            val existing = bound
             bound = null
-            if (current != null) runCatching { application.unbindService(current.connection) }
+            existing
         }
+        if (current != null) runCatching { application.unbindService(current.connection) }
     }
 
     // --- Binding ------------------------------------------------------------
