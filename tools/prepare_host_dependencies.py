@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 MAVEN_BASE = "https://repo.maven.apache.org/maven2/"
@@ -42,6 +44,19 @@ def verify(path: Path, record: dict) -> None:
         raise ValueError("HOST_JVM_DEPENDENCY_SHA256_MISMATCH:" + record["artifact"])
 
 
+def open_download(url: str):
+    for attempt in range(4):
+        try:
+            return urllib.request.urlopen(url, timeout=60)
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise
+            retry_after = (error.headers or {}).get("Retry-After", "")
+            delay = min(30, max(1, int(retry_after))) if retry_after.isdigit() else 2 ** attempt
+            error.close()
+            time.sleep(delay)
+
+
 def prepare(record: dict, home: Path, *, check_only: bool = False) -> bool:
     group, artifact, version = (record[key] for key in ("group", "artifact", "version"))
     directory = home / "caches/modules-2/files-2.1" / group / artifact / version
@@ -60,7 +75,7 @@ def prepare(record: dict, home: Path, *, check_only: bool = False) -> bool:
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as stream:
             temporary = Path(stream.name)
-            with urllib.request.urlopen(MAVEN_BASE + relative, timeout=60) as response:
+            with open_download(MAVEN_BASE + relative) as response:
                 size = 0
                 while chunk := response.read(1024 * 1024):
                     size += len(chunk)
