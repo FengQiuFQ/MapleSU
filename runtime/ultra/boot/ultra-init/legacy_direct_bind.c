@@ -16,6 +16,7 @@ static const char *const direct_targets_v2[] = {
     "__arm64_sys_execve",
     "__arm64_sys_setns",
     "__arm64_sys_unshare",
+    "__d_path",
     "__flush_icache_range",
     "__module_address",
     "__module_text_address",

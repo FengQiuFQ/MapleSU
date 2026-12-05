@@ -184,14 +184,8 @@ IMPORT_RETURN(int, path_mount, (const char *dev_name, MSU_PATH_MOUNT_PATH_QUALIF
 IMPORT_RETURN(int, path_umount, (struct path *path, int flags), (path, flags))
 IMPORT_RETURN(bool, our_mnt, (struct vfsmount *mnt), (mnt))
 IMPORT_VOID(fsnotify_get_mark, (struct fsnotify_mark *mark), (mark))
-#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
-typeof(&__d_path) msu_native___d_path;
-static noinline char *ref___d_path(const struct path *path, const struct path *root,
-    char *buffer, int length) { return msu_native___d_path(path, root, buffer, length); }
-#else
 IMPORT_RETURN(char *, __d_path, (const struct path *path, const struct path *root,
     char *buffer, int length), (path, root, buffer, length))
-#endif
 struct rw_semaphore *msu_native_namespace_sem;
 typeof(&init_nsproxy) msu_native_init_nsproxy;
 #endif
@@ -399,10 +393,16 @@ int msu_init_bridge_imports_init(void)
     IMPORT(path_umount);
     IMPORT(our_mnt);
     IMPORT(fsnotify_get_mark);
-    /* MODULE-only capability: missing imports disable its source, preserving SU. */
+    /* Legacy components bind this typed call with path_mount/path_umount.
+     * A kernel body need not have an address-taken .cfi_jt entry. */
+#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
+    IMPORT(__d_path);
+#else
+    /* Other CFI modes retain the optional capability check. */
     msu_native___d_path = NULL;
     if (!msu_init_bridge_resolve_cfi("__d_path", (void *)ref___d_path, &address))
         msu_native___d_path = (typeof(msu_native___d_path))address;
+#endif
     address = msu_init_bridge_lookup("namespace_sem");
     msu_native_namespace_sem = address && !(address % __alignof__(struct rw_semaphore)) ?
         (struct rw_semaphore *)address : NULL;
@@ -483,6 +483,9 @@ static const char msu_direct_calls[] __used __section(".msu_direct_calls") =
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
     "msu_direct_target___arm64_sys_setns\0__arm64_sys_setns\0"
     "msu_direct_target___arm64_sys_unshare\0__arm64_sys_unshare\0"
+#endif
+#if defined(MSU_SU_NONROOT_NATIVE)
+    "msu_direct_target___d_path\0__d_path\0"
 #endif
 #if defined(MSU_BOOT_SDK_NATIVE) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
     "msu_direct_target___flush_icache_range\0__flush_icache_range\0"

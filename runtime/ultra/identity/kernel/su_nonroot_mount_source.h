@@ -9,7 +9,8 @@ struct msu_su_nonroot_mount_source;
 
 /* Factory-only construction. boot_cred is the factory's real held native
  * credential, borrowed here; success takes its OWN reference. No init_cred,
- * new grant or per-app disk read. Initially publishes an empty idle snapshot.
+ * new grant or per-app disk read. Admission waits for a validated refresh.
+ * Each refreshed snapshot retains PID1's live credential and mount namespace.
  * Factory retains this owner through every external call and successful destroy. */
 int msu_su_nonroot_mount_source_create(const maplesu_host_instance *host,
     const struct cred *boot_cred, struct msu_su_nonroot_mount_source **output);

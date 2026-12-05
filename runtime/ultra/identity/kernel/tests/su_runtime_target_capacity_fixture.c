@@ -22,7 +22,9 @@ typedef uint32_t compat_uptr_t;
 #define MSU_SU_EXEC_FLAGS_REGISTER (2 + 2 * sizeof(struct user_arg_ptr) / sizeof(unsigned long))
 #define MSU_INIT_BRIDGE_HOST_IMPORTS 1
 #define MSU_INIT_BRIDGE_RUNTIME_FACTS 1
+#ifndef MSU_INIT_BRIDGE_CFI_LEGACY
 #define MSU_INIT_BRIDGE_CFI_LEGACY 0
+#endif
 #define MODULE 1
 #define noinline __attribute__((noinline))
 #ifndef __has_feature
@@ -49,6 +51,9 @@ static int msu_task_profile_trace_bind(unsigned long (*lookup)(const char *))
 { (void)lookup; return 0; }
 static int copy_from_kernel_nofault(void *to, const void *from, size_t bytes)
 { if (fail_read) return -EFAULT; memcpy(to, from, bytes); return 0; }
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+static bool msu_legacy_probe_matches(unsigned long canonical, unsigned long body);
+#endif
 #include "target.inc"
 
 struct symbol { const char *name; bool present; u32 code[7]; };
@@ -62,6 +67,18 @@ static struct symbol symbols[] = {
     {"__arm64_sys_reboot",true,{0}}, {"__arm64_sys_ni_syscall",true,{0}},
 };
 static unsigned long compat_table[440];
+static u32 canonical_entries[ARRAY_SIZE(symbols)][2];
+static const char *mismatched_body;
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+static bool msu_legacy_probe_matches(unsigned long canonical, unsigned long body)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(symbols); ++i)
+        if (canonical == (unsigned long)canonical_entries[i])
+            return body == (unsigned long)&symbols[i].code[1] &&
+                (!mismatched_body || strcmp(mismatched_body, symbols[i].name));
+    return false;
+}
+#endif
 static unsigned long lookup(const char *name)
 {
     if (!strcmp(name, "compat_sys_call_table")) return (unsigned long)compat_table;
@@ -75,6 +92,11 @@ static int resolve(const char *name, const void *reference, unsigned long *entry
     (void)reference;
     if (fail_cfi) return -EOPNOTSUPP;
     *entry = lookup(name);
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+    for (size_t i = 0; i < ARRAY_SIZE(symbols); ++i)
+        if (*entry && !strcmp(name, symbols[i].name))
+            *entry = (unsigned long)canonical_entries[i];
+#endif
     return *entry ? 0 : -ENOENT;
 }
 static int msu_su_runtime_profiles_produce(unsigned long (*native)(const char *),
@@ -97,9 +119,12 @@ static void reset(u32 optional, bool uid16, u32 compat)
     msu_su_runtime_profiles.ready = 0;
     layout_ready = task_context = 1;
     fail_read = fail_cfi = 0;
+    mismatched_body = NULL;
     for (u32 i = 0; i < ARRAY_SIZE(symbols); ++i) {
         symbols[i].present = true;
         for (u32 j = 0; j < 7; ++j) symbols[i].code[j] = 0x12340000 + i * 8 + j;
+        canonical_entries[i][0] = 0xd503245fU;
+        canonical_entries[i][1] = 0x14000000U;
     }
     symbols[3].present = optional & 1;
     symbols[4].present = optional & 2;
@@ -109,6 +134,9 @@ static void reset(u32 optional, bool uid16, u32 compat)
 #ifdef CONFIG_COMPAT
     for (u32 i = 0; i < ARRAY_SIZE(msu_su_compat_targets); ++i) {
         unsigned long entry = lookup(msu_su_compat_targets[i].name);
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+        if (entry) assert(!resolve(msu_su_compat_targets[i].name, NULL, &entry));
+#endif
         if (entry && (compat & (1u << i))) compat_table[msu_su_compat_targets[i].number] = entry;
     }
 #else
@@ -154,6 +182,14 @@ int main(void)
                     continue;
                 }
                 assert(msu_su_targets[expected - 1].kind == MSU_SU_KSU_REBOOT);
+                /* Every gate must name a body, including deduplicated compat
+                 * aliases, UID transitions and the reboot discovery hook. */
+                for (u32 k = 0; k < expected; ++k) {
+                    bool body_found = false;
+                    for (u32 n = 0; n < ARRAY_SIZE(symbols); ++n)
+                        body_found |= msu_su_targets[k].entry == (unsigned long)&symbols[n].code[1];
+                    assert(body_found);
+                }
                 assert(msu_su_runtime_target_bind(lookup, resolve) == -EALREADY);
                 if (expected > maximum) maximum = expected;
                 ++passed;
@@ -171,6 +207,17 @@ int main(void)
 #ifdef CONFIG_COMPAT
     reset(3, true, 255); compat_table[106] = lookup("__arm64_sys_stat64");
     assert(msu_su_runtime_target_bind(lookup, resolve) == -ESTALE); unpublished();
+#endif
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+    const char *bad_bodies[] = {"__arm64_sys_setresuid", "__arm64_sys_setresuid16", "__arm64_sys_reboot",
+#ifdef CONFIG_COMPAT
+        "__arm64_compat_sys_newstat",
+#endif
+    };
+    for (u32 i = 0; i < ARRAY_SIZE(bad_bodies); ++i) {
+        reset(3, true, 255); mismatched_body = bad_bodies[i];
+        assert(msu_su_runtime_target_bind(lookup, resolve) == -ESTALE); unpublished();
+    }
 #endif
     printf("capacity=%u positives=%u failures=%u maxHooks=%u wireBytes=%zu\n",
         MAPLESU_SU_RUNTIME_MAX_HOOKS, passed, failures, maximum, sizeof(maplesu_su_runtime_status_v3));

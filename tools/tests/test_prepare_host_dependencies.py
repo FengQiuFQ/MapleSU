@@ -54,6 +54,44 @@ class HostDependenciesTest(unittest.TestCase):
             self.assertFalse(PREPARE.prepare(self.record, self.directory, check_only=True))
             network.assert_not_called()
 
+    def test_rate_limit_retries_then_verifies_before_publication(self):
+        error = PREPARE.urllib.error.HTTPError("fixture", 429, "Too Many Requests", {"Retry-After": "2"}, None)
+        with mock.patch.object(PREPARE.urllib.request, "urlopen", side_effect=[error, io.BytesIO(self.data)]) as network:
+            with mock.patch.object(PREPARE.time, "sleep") as wait:
+                self.assertTrue(PREPARE.prepare(self.record, self.directory))
+        self.assertEqual(network.call_count, 2)
+        wait.assert_called_once_with(2)
+        self.assertEqual(self.target().read_bytes(), self.data)
+        self.assertEqual(list(self.directory.rglob("*.part")), [])
+
+    def test_retry_exhaustion_does_not_publish_partial_input(self):
+        errors = [PREPARE.urllib.error.HTTPError("fixture", 429, "Too Many Requests", {}, None) for _ in range(4)]
+        with mock.patch.object(PREPARE.urllib.request, "urlopen", side_effect=errors) as network:
+            with mock.patch.object(PREPARE.time, "sleep") as wait:
+                with self.assertRaises(PREPARE.urllib.error.HTTPError):
+                    PREPARE.prepare(self.record, self.directory)
+        self.assertEqual(network.call_count, 4)
+        self.assertEqual(wait.call_args_list, [mock.call(1), mock.call(2), mock.call(4)])
+        self.assertFalse(self.target().exists())
+        self.assertEqual(list(self.directory.rglob("*.part")), [])
+
+    def test_permanent_http_failure_is_not_retried(self):
+        error = PREPARE.urllib.error.HTTPError("fixture", 404, "Not Found", {}, None)
+        with mock.patch.object(PREPARE.urllib.request, "urlopen", side_effect=error) as network:
+            with mock.patch.object(PREPARE.time, "sleep") as wait:
+                with self.assertRaises(PREPARE.urllib.error.HTTPError):
+                    PREPARE.prepare(self.record, self.directory)
+        self.assertEqual(network.call_count, 1)
+        wait.assert_not_called()
+        self.assertFalse(self.target().exists())
+
+    def test_server_retry_delay_is_bounded(self):
+        error = PREPARE.urllib.error.HTTPError("fixture", 503, "Unavailable", {"Retry-After": "600"}, None)
+        with mock.patch.object(PREPARE.urllib.request, "urlopen", side_effect=[error, io.BytesIO(self.data)]):
+            with mock.patch.object(PREPARE.time, "sleep") as wait:
+                self.assertTrue(PREPARE.prepare(self.record, self.directory))
+        wait.assert_called_once_with(30)
+
     def test_tampered_cache_is_rejected(self):
         self.target().parent.mkdir(parents=True)
         self.target().write_bytes(b"X" * len(self.data))

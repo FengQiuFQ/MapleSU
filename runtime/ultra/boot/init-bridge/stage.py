@@ -1160,8 +1160,9 @@ def main():
         for obj in nonroot_objects:
             content["selected-core.mk"] += ("CFLAGS_" + obj +
                 " += -DMSU_INIT_BRIDGE_HOST_IMPORTS=1 -include $(src)/native_imports.h\n").encode()
-        content["selected-core.mk"] += (
-            "CFLAGS_host/su_nonroot_mount_source.o += -I$(src)/native-private\n").encode()
+        for unit in ("manager_dynamic_layout", "su_nonroot_mount_source"):
+            content["selected-core.mk"] += (
+                "CFLAGS_host/" + unit + ".o += -I$(src)/native-private\n").encode()
     if kmi_contract and kmi_contract.get("abiEvidence", {}).get("method") == "same-kmi-module-loader":
         selected_features = {name: int(bool(feature.get(name, 0))) for name in
                              ("MSU_MANAGEMENT_RESIDENT_TEXT_OWNER", "MSU_MANAGEMENT_CRED_UCOUNTS", "MSU_PATH_MOUNT_PATH_CONST",

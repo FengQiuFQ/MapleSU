@@ -106,7 +106,27 @@ SDK_RETURN(struct cred *, prepare_creds, msu_direct_target_prepare_creds, (void)
 SDK_RETURN(int, commit_creds, msu_direct_target_commit_creds, (struct cred *cred), (cred))
 SDK_RETURN(const struct cred *, get_task_cred, msu_direct_target_get_task_cred, (struct task_struct *task), (task))
 SDK_VOID(__put_cred, msu_direct_target___put_cred, (struct cred *cred), (cred))
-SDK_RETURN(long, execve, msu_direct_target___arm64_sys_execve, (const struct pt_regs *regs), (regs))
+/* The probe recognizes original calls by their return address. A normal
+ * forwarding call replaces that address and re-enters sdk_execve recursively.
+ * Keep the compiler-owned typed CFI entry, but preserve LR through this hop.
+ * musttail is required even when the kernel disables sibling-call optimization.
+ * Older ARM64 compilers use a frameless direct branch with the same prototype.
+ */
+extern long msu_direct_target___arm64_sys_execve(const struct pt_regs *regs);
+#if !__has_attribute(musttail) && defined(__aarch64__)
+static noinline __used __attribute__((naked)) long reference_execve(const struct pt_regs *regs)
+{
+    __asm__ volatile(".inst 0xd503245f\n\tb msu_direct_target___arm64_sys_execve");
+}
+#else
+static noinline __used long reference_execve(const struct pt_regs *regs)
+{
+#if __has_attribute(musttail)
+    __attribute__((musttail))
+#endif
+    return msu_direct_target___arm64_sys_execve(regs);
+}
+#endif
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
 /* These are the selected module's own resident registry, never kernel aliases. */
 static noinline int reference_maplesu_legacy_hook_provider_get(
@@ -322,20 +342,10 @@ unsigned long msu_init_bridge_checked_lookup(const char *name)
     if (reference)
         return msu_init_bridge_resolve_cfi(name, reference, &address) ? 0 : address;
 #endif
-#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
-    if (!strcmp(name, "kallsyms_lookup_name")) {
-#if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
-        /* This 5.15 target exports the real function but emits no .cfi_jt
-         * alias. The direct V2 import already bound its typed address. */
-        return msu_init_bridge_lookup(name);
-#else
-        return msu_init_bridge_resolve_cfi(name, (void *)msu_init_bridge_lookup,
-            &address) ? 0 : address;
-#endif
-    }
-#endif
     /* These are address-only inputs. No unchecked native indirect call is
-     * made through them here; environment ABI qualification stays separate. */
+     * made through them here; environment ABI qualification stays separate.
+     * Metadata needs the kernel symbol itself, including when a compiler did
+     * not emit a canonical CFI entry for that symbol. */
     if (!strcmp(name, "_text") || !strcmp(name, "_stext") || !strcmp(name, "_end") || !strcmp(name, "kallsyms_lookup_name") ||
         !strcmp(name, "do_execveat_common") || !strcmp(name, "filldir64") ||
         !strcmp(name, "slow_avc_audit") || !strcmp(name, "avc_denied"))

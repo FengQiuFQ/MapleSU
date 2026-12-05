@@ -16,6 +16,9 @@
 #include <fs/mount.h>
 #define MSU_DYNAMIC_HAS_MOUNT 1
 #endif
+#if defined(MSU_SU_NONROOT_NATIVE) && MSU_SU_NONROOT_NATIVE && !defined(MSU_DYNAMIC_HAS_MOUNT)
+#error "native non-root mounts require the private mount layout header"
+#endif
 #include "manager_dynamic_layout.h"
 #if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
 #include "manager_runtime_btf.h"

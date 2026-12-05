@@ -206,10 +206,14 @@ run_metamount() (
       [ -d "$parent" ] || exit 73
       owner=$(stat -c '%u' "$parent") || exit 73
       mode=$(stat -c '%a' "$parent") || exit 73
+      case "$mode" in ''|*[!0-7]*) exit 73 ;; esac
+      # Android mksh treats leading-zero arithmetic as decimal. POSIX printf
+      # parses the stat output as octal consistently with BusyBox ash.
+      mode=$(printf '%d' "0$mode") || exit 73
       group=$(stat -c '%g' "$parent") || exit 73
       case "$owner" in 0|1000) ;; *) exit 73 ;; esac
-      [ "$((0$mode & 2))" = 0 ] || exit 73
-      if [ "$((0$mode & 16))" != 0 ]; then
+      [ "$((mode & 2))" = 0 ] || exit 73
+      if [ "$((mode & 16))" != 0 ]; then
         case "$group" in 0|1000) ;; *) exit 73 ;; esac
       fi
     fi
@@ -221,7 +225,9 @@ run_metamount() (
     if [ -e "$file" ]; then
       [ -f "$file" ] && [ "$(stat -c '%u' "$file")" = 0 ] || exit 73
       mode=$(stat -c '%a' "$file") || exit 73
-      [ "$((0$mode & 18))" = 0 ] || exit 73
+      case "$mode" in ''|*[!0-7]*) exit 73 ;; esac
+      mode=$(printf '%d' "0$mode") || exit 73
+      [ "$((mode & 18))" = 0 ] || exit 73
     fi
   done
   if [ -s "$ledger" ]; then
