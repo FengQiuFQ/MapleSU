@@ -40,6 +40,8 @@ class LiteWebHiddenCountTest {
     @Test
     fun legacyObjectWithModulesFieldIsCounted() {
         assertEquals(2, LiteWebModuleList.count("{\"modules\":[{\"id\":\"a\"},{\"id\":\"b\"}]}").count)
+        assertEquals(1, LiteWebModuleList.count("{\"errors\":[\"e1\",\"e2\"],\"modules\":[{\"id\":\"a\"}]}").count)
+        assertEquals("MODULES_FIELD_MISSING", LiteWebModuleList.count("{\"errors\":[\"e1\"]}").error)
     }
 
     @Test

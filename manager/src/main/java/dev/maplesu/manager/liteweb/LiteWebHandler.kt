@@ -552,7 +552,7 @@ class LiteWebRequestHandler(
         val info = runCatching { modeBackend.mode() }.getOrDefault(LiteWebModeInfo())
         return LiteWebHttpResponse.json(
             200,
-            "{\"ok\":true,\"running\":${info.daemonRunning ?: !start}," +
+            "{\"ok\":true,\"running\":${info.daemonRunning ?: start}," +
                 "\"webuiPort\":${info.daemonPort ?: backend.configuredPort()}," +
                 "\"urlTokenPresent\":${runCatching { backend.tokenPresent() }.getOrDefault(false)}}",
         )
@@ -725,7 +725,7 @@ class LiteWebRequestHandler(
         }
 
     private fun validModuleId(id: String): Boolean =
-        id.isNotBlank() && id.length <= 128 && id.matches(Regex("^[A-Za-z0-9._-]+$"))
+        id.isNotBlank() && id != "." && id != ".." && id.length <= 128 && id.matches(Regex("^[A-Za-z0-9._-]+$"))
 
     private fun writeUnavailable(apiPath: String): String =
         "Ultra web admin v1 only supports module toggle/action; '$apiPath' write endpoint is not implemented"

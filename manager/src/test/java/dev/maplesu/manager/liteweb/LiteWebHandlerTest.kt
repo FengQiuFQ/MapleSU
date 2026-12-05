@@ -137,6 +137,8 @@ class LiteWebHandlerTest {
     @Test
     fun toggleRejectsUnsafeId() {
         assertEquals(400, post("/api/module/toggle", "{\"id\":\"../etc\",\"enabled\":true}").status)
+        assertEquals(400, post("/api/module/toggle", "{\"id\":\".\",\"enabled\":true}").status)
+        assertEquals(400, post("/api/module/toggle", "{\"id\":\"..\",\"enabled\":true}").status)
         assertEquals(400, post("/api/module/toggle", "{\"id\":\"\",\"enabled\":true}").status)
         assertEquals(400, post("/api/module/toggle", "{\"id\":\"${"x".repeat(129)}\",\"enabled\":true}").status)
     }

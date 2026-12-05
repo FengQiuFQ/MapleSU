@@ -12,7 +12,9 @@ internal class LiteWebModuleFiles(private val modulesRoot: File = File("/data/ad
     fun module(id: String): Module? {
         if (!LiteWebModWeb.validModuleId(id)) return null
         return runCatching {
-            val directory = File(modulesRoot, id).canonicalFile
+            val modulesCanonical = modulesRoot.canonicalFile
+            val directory = File(modulesCanonical, id).canonicalFile
+            if (!directory.path.startsWith(modulesCanonical.path + File.separator)) return null
             val prop = File(directory, "module.prop")
             if (!directory.isDirectory || !prop.isFile || prop.length() > 65536L ||
                 listOf("disable", "remove", "update").any { File(directory, it).exists() } ||
