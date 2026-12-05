@@ -110,9 +110,16 @@ int main(void) {
     final.i_mode=S_IFDIR|0755; final.i_uid=10001;
     assert(refresh_root(s)==-EPERM && final_refs==1);
     final.i_uid=0; init_task.nsproxy=&other;
-    assert(refresh_root(s)==-ENOENT && final_refs==1);
+    /* An in-flight snapshot keeps the old namespace alive across PID1 unshare. */
+    msu_dynamic_get_nsproxy(s->global);
+    assert(refresh_root(s)==0 && final_refs==1 && s->global==&other);
+    assert(global.refs==1 && other.refs==1);
+    msu_dynamic_put_nsproxy(&global);
+    assert(!global.refs);
+    init_task.nsproxy=NULL;
+    assert(refresh_root(s)==-ENOENT && final_refs==1 && other.refs==1);
     init_task.nsproxy=&global;
-    assert(refresh_root(s)==0 && final_refs==1);
+    assert(refresh_root(s)==0 && final_refs==1 && !other.refs && global.refs==1);
     path_put(&s->root); msu_dynamic_put_nsproxy(s->global);
     msu_dynamic_put_cred(s->boot_cred); free(s->snapshot); free(s->group); free(s);
     assert(!early_refs && !final_refs && !credential_refs && !global.refs && !init_task.refs);

@@ -44,6 +44,7 @@ struct source_record {
 struct source_snapshot {
     refcount_t refs;
     u64 generation;
+    struct nsproxy *global;
     maplesu_installation_state_v3 installation;
     u32 count;
     char *bytes;
@@ -84,6 +85,7 @@ static bool source_sleepable(void)
 static void snapshot_put(struct source_snapshot *snapshot)
 {
     if (snapshot && refcount_dec_and_test(&snapshot->refs)) {
+        if (snapshot->global) msu_dynamic_put_nsproxy(snapshot->global);
         kvfree(snapshot->bytes); kvfree(snapshot);
     }
 }
@@ -480,11 +482,13 @@ out:
     kvfree(bytes); kvfree(found); fput(file);
     return error;
 }
-/* The constructor may precede Android's switch_root. Resolve the real PID1
- * root again on each slow refresh; take never reads it or performs file I/O. */
+/* The constructor may precede Android's switch_root and mount namespace unshare.
+ * Resolve PID1's root and namespace together on each serialized slow refresh.
+ * Consumers retain their immutable snapshot's namespace, never this mutable pair. */
 static int refresh_root(struct msu_su_nonroot_mount_source *source)
 {
     struct task_struct *init;
+    struct nsproxy *global = NULL;
     struct path root = {0};
     int error = -ENOENT;
     rcu_read_lock(); init = find_task_by_pid_ns(1,&init_pid_ns);
@@ -492,13 +496,17 @@ static int refresh_root(struct msu_su_nonroot_mount_source *source)
     rcu_read_unlock();
     if (!init) return error;
     msu_dynamic_task_lock(init);
-    if (MSU_DYN_FIELD(init, task_struct, fs) && MSU_DYN_FIELD(init, task_struct, nsproxy) && MSU_DYN_FIELD(MSU_DYN_FIELD(init, task_struct, nsproxy), nsproxy, mnt_ns) == MSU_DYN_FIELD(source->global, nsproxy, mnt_ns)) {
+    if (MSU_DYN_FIELD(init, task_struct, fs) && MSU_DYN_FIELD(init, task_struct, nsproxy) && MSU_DYN_FIELD(MSU_DYN_FIELD(init, task_struct, nsproxy), nsproxy, mnt_ns)) {
+        global = MSU_DYN_FIELD(init, task_struct, nsproxy); msu_dynamic_get_nsproxy(global);
         msu_dynamic_get_fs_root(MSU_DYN_FIELD(init, task_struct, fs),&root); error = 0;
     }
     msu_dynamic_task_unlock(init); msu_dynamic_put_task_struct(init);
     if (error) return error;
-    if (!protected_inode(msu_dynamic_d_inode(root.dentry),true,false)) { path_put(&root); return -EPERM; }
+    if (!protected_inode(msu_dynamic_d_inode(root.dentry),true,false)) {
+        path_put(&root); msu_dynamic_put_nsproxy(global); return -EPERM;
+    }
     path_put(&source->root); source->root = root;
+    msu_dynamic_put_nsproxy(source->global); source->global = global;
     return 0;
 }
 static int capture(struct msu_su_nonroot_mount_source *source,struct source_snapshot *snapshot)
@@ -510,6 +518,7 @@ static int capture(struct msu_su_nonroot_mount_source *source,struct source_snap
     size_t a, b, length;
     int error = refresh_root(source);
     if (error) return error;
+    snapshot->global = source->global; msu_dynamic_get_nsproxy(snapshot->global);
     error = watch_directories(source);
     if (error == -ENOENT) return 0; /* nearest existing ancestor is watched */
     if (error) return error;
@@ -744,10 +753,10 @@ int msu_su_nonroot_mount_source_take(struct msu_su_nonroot_mount_source *source,
     msu_dynamic_task_unlock(parent); msu_dynamic_put_task_struct(parent);
     if (!view->child || !view->parent || !MSU_DYN_FIELD(view->child, nsproxy, mnt_ns) || !MSU_DYN_FIELD(view->parent, nsproxy, mnt_ns) ||
         MSU_DYN_FIELD(view->child, nsproxy, mnt_ns) == MSU_DYN_FIELD(view->parent, nsproxy, mnt_ns) ||
-        MSU_DYN_FIELD(view->child, nsproxy, mnt_ns) == MSU_DYN_FIELD(source->global, nsproxy, mnt_ns) ||
+        !snapshot->global || MSU_DYN_FIELD(view->child, nsproxy, mnt_ns) == MSU_DYN_FIELD(snapshot->global, nsproxy, mnt_ns) ||
         MSU_DYN_FIELD(view->child, nsproxy, mnt_ns) == MSU_DYN_FIELD(&init_nsproxy, nsproxy, mnt_ns)) { error = -EXDEV; goto fail; }
     view->mounts.mnt_ns = MSU_DYN_FIELD(view->child, nsproxy, mnt_ns);
-    view->mounts.zygote_ns = MSU_DYN_FIELD(view->parent, nsproxy, mnt_ns); view->mounts.global_ns = MSU_DYN_FIELD(source->global, nsproxy, mnt_ns);
+    view->mounts.zygote_ns = MSU_DYN_FIELD(view->parent, nsproxy, mnt_ns); view->mounts.global_ns = MSU_DYN_FIELD(snapshot->global, nsproxy, mnt_ns);
     error = msu_installation_read(&installation);
     if (!error && !installation_equal(&snapshot->installation,&installation))
         error = installation.flags & MAPLESU_INSTALLATION_PENDING ? -EINPROGRESS : -ESTALE;
