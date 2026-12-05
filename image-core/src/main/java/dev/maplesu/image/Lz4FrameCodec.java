@@ -179,6 +179,11 @@ final class Lz4FrameCodec {
         void copy(int distance, int length) throws IOException {
             if (distance <= 0 || distance > size) throw new IOException("INVALID_LZ4_FRAME_OFFSET");
             ensure(length);
+            if (distance >= length) {
+                System.arraycopy(data, size - distance, data, size, length);
+                size += length;
+                return;
+            }
             for (int index = 0; index < length; index++) {
                 data[size] = data[size - distance];
                 size++;

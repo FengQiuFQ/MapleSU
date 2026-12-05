@@ -1,5 +1,6 @@
 package dev.maplesu.image;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -665,6 +666,7 @@ public final class RamdiskInspector {
         }
         byte[] decoded;
         int encodedEnd = encoded.length;
+        GzipCheck gzipCheck = null;
         try {
             if ("RAW".equals(compression)) {
                 if (encoded.length > maxBytes) {
@@ -681,6 +683,12 @@ public final class RamdiskInspector {
                             : "XZ".equals(compression) ? XzCodec.decode(encoded, limit, consumed)
                             : ZstdCodec.decode(encoded, limit, consumed);
                     encodedEnd = consumed[0];
+                } else if ("GZIP".equals(compression)) {
+                    // Single-pass RFC 1952 decode + envelope check: java.util.zip.GZIPInputStream
+                    // silently ignores trailing bytes after the trailer, while CPIO permits only
+                    // all-zero padding.
+                    gzipCheck = decodeGzipWithEnvelope(encoded, limit);
+                    decoded = gzipCheck.decoded;
                 } else {
                     decoded = KernelCompression.decode(encoded, compression, limit);
                 }
@@ -692,14 +700,10 @@ public final class RamdiskInspector {
         Builder builder = new Builder(sourceKind, fileSize, headerVersion, compression,
                 ramdiskOffset, ramdiskSize);
         builder.sha256 = digest(encoded);
-        if ("GZIP".equals(compression)) {
-            // java.util.zip.GZIPInputStream ignores trailing bytes after the trailer; CPIO
-            // permits a page-padded component, so only all-zero padding is accepted.
-            GzipCheck check = checkGzipEnvelope(encoded,
-                    (int) Math.min(maxBytes, (long) KernelCompression.MAX_KERNEL_BYTES));
-            if (check.problem != null) builder.problem(check.problem.code, check.problem.detail,
-                    check.problem.offset);
-            if (check.trailing > 0) builder.trailingBytes = check.trailing;
+        if (gzipCheck != null) {
+            if (gzipCheck.problem != null) builder.problem(gzipCheck.problem.code, gzipCheck.problem.detail,
+                    gzipCheck.problem.offset);
+            if (gzipCheck.trailing > 0) builder.trailingBytes = gzipCheck.trailing;
         }
         if (Thread.currentThread().isInterrupted()) {
             builder.problem("CANCELLED", "", 0);
@@ -768,132 +772,112 @@ public final class RamdiskInspector {
     // ------------------------------------------------------------------ gzip envelope
 
     private static final class GzipCheck {
+        byte[] decoded;
         Problem problem;
         long trailing;
     }
 
     /**
-     * Walks one RFC 1952 member and requires that nothing but zero padding follows its
-     * trailer. A second member or arbitrary appended bytes are TRAILING_DATA. This is
+     * Decodes one RFC 1952 member in a single pass and requires that nothing but zero padding
+     * follows its trailer. A second member or arbitrary appended bytes are TRAILING_DATA. This is
      * needed because Java's GZIPInputStream silently ignores bytes after the trailer.
      */
-    private static GzipCheck checkGzipEnvelope(byte[] input, int limit) {
+    private static GzipCheck decodeGzipWithEnvelope(byte[] input, int limit) throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new IOException("CANCELLED");
         GzipCheck result = new GzipCheck();
         if (input.length < GZIP_HEADER_BYTES + GZIP_TRAILER_BYTES) {
-            result.problem = new Problem("TRUNCATED_GZIP", "", 0);
-            return result;
+            throw new IOException("INVALID_GZIP_STREAM");
         }
         if ((input[0] & 255) != 0x1f || (input[1] & 255) != 0x8b) {
-            result.problem = new Problem("INVALID_GZIP_HEADER", "", 0);
-            return result;
+            throw new IOException("INVALID_GZIP_STREAM");
         }
         if ((input[2] & 255) != 8) {
-            result.problem = new Problem("UNSUPPORTED_GZIP_METHOD", "", 0);
-            return result;
+            throw new IOException("INVALID_GZIP_STREAM");
         }
         int flags = input[3] & 255;
         if ((flags & 0xe0) != 0) {
             result.problem = new Problem("INVALID_GZIP_HEADER", "reservedFlagBits", 0);
-            return result;
         }
         int position = GZIP_HEADER_BYTES;
         if ((flags & 4) != 0) { // FEXTRA
-            if (input.length - position < 2) {
-                result.problem = new Problem("TRUNCATED_GZIP", "", position);
-                return result;
-            }
+            if (input.length - position < 2) throw new IOException("INVALID_GZIP_STREAM");
             int extra = (input[position] & 255) | ((input[position + 1] & 255) << 8);
             position += 2;
-            if (extra > input.length - position) {
-                result.problem = new Problem("TRUNCATED_GZIP", "", position);
-                return result;
-            }
+            if (extra > input.length - position) throw new IOException("INVALID_GZIP_STREAM");
             position += extra;
         }
         if ((flags & 8) != 0) { // FNAME
             int terminator = indexOfZero(input, position);
-            if (terminator < 0) {
-                result.problem = new Problem("TRUNCATED_GZIP", "", position);
-                return result;
-            }
+            if (terminator < 0) throw new IOException("INVALID_GZIP_STREAM");
             position = terminator + 1;
         }
         if ((flags & 16) != 0) { // FCOMMENT
             int terminator = indexOfZero(input, position);
-            if (terminator < 0) {
-                result.problem = new Problem("TRUNCATED_GZIP", "", position);
-                return result;
-            }
+            if (terminator < 0) throw new IOException("INVALID_GZIP_STREAM");
             position = terminator + 1;
         }
         if ((flags & 2) != 0) { // FHCRC
-            if (input.length - position < 2) {
-                result.problem = new Problem("TRUNCATED_GZIP", "", position);
-                return result;
-            }
+            if (input.length - position < 2) throw new IOException("INVALID_GZIP_STREAM");
             int stored = (input[position] & 255) | ((input[position + 1] & 255) << 8);
             CRC32 headerCrc = new CRC32();
             headerCrc.update(input, 0, position);
             if ((int) (headerCrc.getValue() & 0xffff) != stored) {
-                result.problem = new Problem("GZIP_HEADER_CRC_MISMATCH", "", position);
-                return result;
+                throw new IOException("INVALID_GZIP_STREAM");
             }
             position += 2;
         }
         Inflater inflater = new Inflater(true);
         try {
             inflater.setInput(input, position, input.length - position);
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, 64 * 1024));
             byte[] sink = new byte[64 * 1024];
             long total = 0;
             CRC32 crc = new CRC32();
             while (!inflater.finished()) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("CANCELLED");
                 int count;
                 try {
                     count = inflater.inflate(sink);
                 } catch (DataFormatException exception) {
-                    result.problem = new Problem("INVALID_GZIP_STREAM", "", position);
-                    return result;
+                    throw new IOException("INVALID_GZIP_STREAM", exception);
                 }
                 if (count == 0) {
-                    if (inflater.needsInput()) {
-                        result.problem = new Problem("TRUNCATED_GZIP", "", position);
-                    } else {
-                        result.problem = new Problem("INVALID_GZIP_STREAM", "", position);
-                    }
-                    return result;
+                    if (inflater.finished()) break;
+                    throw new IOException("INVALID_GZIP_STREAM");
                 }
+                if (count > limit - total) {
+                    throw new IOException("DECOMPRESSION_LIMIT");
+                }
+                out.write(sink, 0, count);
                 crc.update(sink, 0, count);
                 total += count;
-                if (total > limit) {
-                    result.problem = new Problem("DECOMPRESSION_LIMIT", "", position);
-                    return result;
-                }
             }
             long trailerStart = (long) input.length - inflater.getRemaining();
             if (trailerStart + GZIP_TRAILER_BYTES > input.length) {
-                result.problem = new Problem("TRUNCATED_GZIP_TRAILER", "", trailerStart);
-                return result;
+                throw new IOException("INVALID_GZIP_STREAM");
             }
             int trailer = (int) trailerStart;
             long expectedCrc = u32(input, trailer);
             long expectedSize = u32(input, trailer + 4);
-            if (crc.getValue() != expectedCrc) {
-                result.problem = new Problem("GZIP_CRC_MISMATCH", "", trailer);
-                return result;
+            if (crc.getValue() != expectedCrc || (total & 0xffffffffL) != expectedSize) {
+                throw new IOException("INVALID_GZIP_STREAM");
             }
-            if ((total & 0xffffffffL) != expectedSize) {
-                result.problem = new Problem("GZIP_SIZE_MISMATCH", "", trailer);
-                return result;
+            if (total == 0) {
+                throw new IOException("EMPTY_KERNEL");
             }
             int end = trailer + GZIP_TRAILER_BYTES;
             long nonZero = 0;
             for (int index = end; index < input.length; index++) {
+                if ((index & 65535) == 0 && Thread.currentThread().isInterrupted()) {
+                    throw new IOException("CANCELLED");
+                }
                 if (input[index] != 0) nonZero++;
             }
-            if (nonZero > 0) {
+            if (result.problem == null && nonZero > 0) {
                 result.problem = new Problem("TRAILING_DATA", "nonZeroBytes=" + nonZero, end);
                 result.trailing = nonZero;
             }
+            result.decoded = out.toByteArray();
             return result;
         } finally {
             inflater.end();
@@ -1022,7 +1006,7 @@ public final class RamdiskInspector {
             if (magic == 1 && (mode & 0170000L) == 0100000L) {
                 long sum = 0;
                 for (int index = 0; index < size; index++) sum += data[dataOffset + index] & 255;
-                if (sum != (check & 0xffffffffL)) builder.problem("CPIO_CHECK_MISMATCH", path, position);
+                if ((sum & 0xffffffffL) != (check & 0xffffffffL)) builder.problem("CPIO_CHECK_MISMATCH", path, position);
             }
             long next = align4((long) dataOffset + size);
             if (next > data.length) {

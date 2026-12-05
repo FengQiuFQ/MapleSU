@@ -530,6 +530,21 @@ public final class MultiPartitionTransactionTest {
             check(FileSwitchJournal.read(corrupt).corrupt, "X4 corrupt journal detected");
             checkFailure("SWITCH_RECOVERY_JOURNAL_CORRUPT", () ->
                     FileSwitchJournal.open(corrupt, "boot-1", () -> 0));
+
+            Path empty = dir.root.resolve("journal-empty.jsonl");
+            Files.write(empty, new byte[0]);
+            FileSwitchJournal.Replay emptyReplay = FileSwitchJournal.read(empty);
+            check(emptyReplay.exists && !emptyReplay.corrupt, "X4 empty journal readable");
+            check("".equals(emptyReplay.switchId) && "".equals(emptyReplay.planSha256),
+                    "X4 empty journal exposes non-null empty identifiers");
+
+            Path badUtf8 = dir.root.resolve("journal-bad-utf8.jsonl");
+            Files.write(badUtf8, new byte[]{(byte) 0xff, (byte) 0xfe, '\n'});
+            FileSwitchJournal.Replay badUtf8Replay = FileSwitchJournal.read(badUtf8);
+            check(badUtf8Replay.exists && badUtf8Replay.corrupt,
+                    "X4 malformed UTF-8 journal reported as corrupt without throwing");
+            checkFailure("SWITCH_RECOVERY_JOURNAL_CORRUPT", () ->
+                    FileSwitchJournal.open(badUtf8, "boot-1", () -> 0));
         } catch (IOException failure) {
             throw new AssertionError(failure);
         }

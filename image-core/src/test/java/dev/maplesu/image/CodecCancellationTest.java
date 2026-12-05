@@ -11,7 +11,7 @@ public final class CodecCancellationTest {
     static int check() throws Exception {
         List<String> failures = new ArrayList<>();
         int passed = 0;
-        for (String format : new String[]{"RAW_ARM64", "GZIP", "LZ4_LEGACY"}) {
+        for (String format : new String[]{"RAW_ARM64", "GZIP", "LZ4_LEGACY", "XZ"}) {
             byte[] raw = new byte[1024];
             byte[] encoded = KernelCompression.encode(raw, format);
             for (boolean encoding : new boolean[]{true, false}) {

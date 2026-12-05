@@ -126,10 +126,11 @@ final class XzCodec {
             }
             position += headerSize;
             if (uncompressedSize > sink.limit - sink.size) throw new IOException("DECOMPRESSION_LIMIT");
+            if (compressedSize >= 0 && compressedSize > input.length - position) throw new IOException("TRUNCATED_XZ");
             int before = sink.size;
             int[] consumed = {0};
             Lzma2.decode(input, position, input.length, sink,
-                    compressedSize >= 0 ? (int) Math.min(Integer.MAX_VALUE, compressedSize) : -1, consumed);
+                    compressedSize >= 0 ? (int) compressedSize : -1, consumed);
             if (compressedSize >= 0) {
                 if (consumed[0] != compressedSize) throw new IOException("INVALID_XZ_COMPRESSED_SIZE");
             } else {
@@ -305,10 +306,12 @@ final class XzCodec {
     private static final class Lzma2 {
         static void decode(byte[] input, int start, int end, Sink sink, int expected, int[] consumed)
                 throws IOException {
-            int position = start, limit = expected >= 0 ? start + expected : end;
-            if (limit > end) throw new IOException("TRUNCATED_XZ");
+            int position = start;
+            if (expected >= 0 && expected > end - start) throw new IOException("TRUNCATED_XZ");
+            int limit = expected >= 0 ? start + expected : end;
             Model model = null;
             while (true) {
+                cancelled();
                 if (position >= limit) throw new IOException("TRUNCATED_LZMA2");
                 int control = input[position++] & 255;
                 if (control == 0) break;
@@ -435,6 +438,7 @@ final class XzCodec {
                         }
                     }
                 }
+                if (length > target - sink.size) throw new IOException("INVALID_LZMA2_MATCH_LENGTH");
                 sink.copy(rep0 + 1, length);
             }
         }
@@ -570,6 +574,11 @@ final class XzCodec {
         void copy(int distance, int length) throws IOException {
             if (distance <= 0 || distance > size - dictionaryStart) throw new IOException("INVALID_LZMA2_DISTANCE");
             ensure(length);
+            if (distance >= length) {
+                System.arraycopy(data, size - distance, data, size, length);
+                size += length;
+                return;
+            }
             for (int index = 0; index < length; index++) {
                 data[size] = data[size - distance];
                 size++;

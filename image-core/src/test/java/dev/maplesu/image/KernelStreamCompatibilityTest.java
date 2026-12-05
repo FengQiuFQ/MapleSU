@@ -104,6 +104,35 @@ public final class KernelStreamCompatibilityTest {
         rejects(join(join(first, new byte[]{0}), input), "XZ", "INVALID_XZ_STREAM_PADDING");
         broken = input.clone(); broken[broken.length - 12] ^= 1;
         rejects(join(first, broken), "XZ", "INVALID_XZ_FOOTER_CHECKSUM");
+
+        // Block header declaring compressedSize = Integer.MAX_VALUE must report TRUNCATED_XZ
+        // rather than overflowing `start + expected` into a negative LZMA2 limit.
+        byte[] oversizedCompressed = new byte[12 + 16 + 4];
+        System.arraycopy(input, 0, oversizedCompressed, 0, 12);
+        oversizedCompressed[12] = 3; // 16-byte block header
+        oversizedCompressed[13] = 0x40; // 1 filter + compressed size present
+        oversizedCompressed[14] = (byte) 0xff;
+        oversizedCompressed[15] = (byte) 0xff;
+        oversizedCompressed[16] = (byte) 0xff;
+        oversizedCompressed[17] = (byte) 0xff;
+        oversizedCompressed[18] = 0x07; // VLI = Integer.MAX_VALUE
+        oversizedCompressed[19] = 0x21; // LZMA2 filter
+        oversizedCompressed[20] = 0x01; // properties size = 1
+        oversizedCompressed[21] = 0x00; // dictionary prop = 0
+        crc(oversizedCompressed, 12, 24);
+        rejects(oversizedCompressed, "XZ", "TRUNCATED_XZ");
+
+        // Shrinking an LZMA2 chunk's declared unpacked size so a decoded match crosses the chunk
+        // boundary must be rejected explicitly instead of overshooting into the sink.
+        byte[] overshoot = fixture("plain-blocks.xz");
+        int blockHeaderSize = ((overshoot[12] & 255) + 1) * 4;
+        int chunkAt = 12 + blockHeaderSize;
+        if ((overshoot[chunkAt] & 0x80) != 0) {
+            overshoot[chunkAt] = (byte) (overshoot[chunkAt] & 0xe0);
+            overshoot[chunkAt + 1] = 0;
+            overshoot[chunkAt + 2] = 3; // unpacked = 4 bytes, smaller than the chunk's first match
+            rejects(overshoot, "XZ", "INVALID_LZMA2_MATCH_LENGTH");
+        }
     }
 
     private static void checkedLz4() throws Exception {

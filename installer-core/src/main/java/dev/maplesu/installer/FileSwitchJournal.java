@@ -4,6 +4,8 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -173,7 +175,18 @@ public final class FileSwitchJournal implements SwitchJournalSink, Closeable {
     /** Reads and validates the chain; never throws for corrupt content, reports it instead. */
     public static Replay read(Path journal) throws IOException {
         if (journal == null || !Files.exists(journal)) return Replay.missing();
-        List<String> lines = Files.readAllLines(journal, StandardCharsets.UTF_8);
+        final List<String> lines;
+        try {
+            byte[] rawBytes = Files.readAllBytes(journal);
+            String decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(rawBytes))
+                    .toString();
+            lines = decoded.lines().toList();
+        } catch (CharacterCodingException invalidUtf8) {
+            return new Replay(true, true, "journal utf8", List.of(), 0, ZERO_HASH, "", "");
+        }
         List<SwitchEvent> events = new ArrayList<>();
         boolean corrupt = false;
         String detail = "";
@@ -216,7 +229,7 @@ public final class FileSwitchJournal implements SwitchJournalSink, Closeable {
             }
         }
         return new Replay(true, corrupt, detail, events, expectedSeq - 1, expectedPrev,
-                corrupt ? "" : switchId, corrupt ? "" : planSha256);
+                corrupt || switchId == null ? "" : switchId, corrupt || planSha256 == null ? "" : planSha256);
     }
 
     private static Map<String, String> parseObject(String line) {
@@ -307,8 +320,8 @@ public final class FileSwitchJournal implements SwitchJournalSink, Closeable {
             this.events = Collections.unmodifiableList(events);
             this.lastSeq = lastSeq;
             this.lastHash = lastHash;
-            this.switchId = switchId;
-            this.planSha256 = planSha256;
+            this.switchId = switchId == null ? "" : switchId;
+            this.planSha256 = planSha256 == null ? "" : planSha256;
         }
 
         static Replay missing() {
