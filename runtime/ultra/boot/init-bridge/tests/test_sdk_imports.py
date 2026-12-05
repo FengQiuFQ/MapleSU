@@ -66,6 +66,7 @@ MEMORY(set_memory_x)
 MEMORY(set_memory_nx)
 static unsigned int checked_calls, address_calls;
 static int resolver_error;
+static const char *missing_address_symbol;
 static const void *resolver_reject_reference, *resolver_last_reference;
 static int msu_init_bridge_resolve_cfi(const char *name, const void *reference,
     unsigned long *address)
@@ -82,6 +83,7 @@ static unsigned long msu_init_bridge_lookup(const char *name)
 {
     assert(name);
     ++address_calls;
+    if (missing_address_symbol && !strcmp(name, missing_address_symbol)) return 0;
     return 0x2000;
 }
 """
@@ -120,6 +122,16 @@ int main(void)
     assert(msu_init_bridge_checked_lookup("set_memory_ro") == 0x1000);
     assert(msu_init_bridge_checked_lookup("_text") == 0x2000);
     assert(address_calls == 1);
+    unsigned int before_metadata = checked_calls;
+    resolver_error = -ENOENT;
+    assert(msu_init_bridge_checked_lookup("kallsyms_lookup_name") == 0x2000);
+    missing_address_symbol = "_text";
+    assert(!msu_init_bridge_checked_lookup("_text"));
+    assert(msu_init_bridge_checked_lookup("_stext") == 0x2000);
+    missing_address_symbol = "kallsyms_lookup_name";
+    assert(!msu_init_bridge_checked_lookup("kallsyms_lookup_name"));
+    missing_address_symbol = NULL;
+    assert(checked_calls == before_metadata);
     _Static_assert(__builtin_types_compatible_p(typeof(&reference_vmalloc_segmented_range),
         void *(*)(unsigned long,unsigned long,unsigned int,unsigned int,unsigned int,unsigned int,
             unsigned long,unsigned long,gfp_t,pgprot_t,unsigned long,int,const void *)), "segmented native ABI");
@@ -141,6 +153,16 @@ LEGACY_DEFINITIONS = r"""
 #define MSU_INIT_BRIDGE_CFI_LEGACY 1
 #define MODULE 1
 #define MSU_MANAGEMENT_RESIDENT_TEXT_OWNER 1
+struct msu_runtime_btf_field {
+    unsigned int offset, bytes, owner_bytes, kind, type_id;
+};
+static int __attribute__((unused)) msu_runtime_facts_field(const char *structure,
+    const char *member, struct msu_runtime_btf_field *field)
+{
+    assert(!strcmp(structure, "filename") && !strcmp(member, "name"));
+    *field = (struct msu_runtime_btf_field){0, sizeof(void *), sizeof(struct filename), 2, 1};
+    return 0;
+}
 static unsigned int direct_calls;
 #define COPY(name) long msu_direct_target_##name(void *to, const void *from, size_t bytes) { (void)to; (void)from; (void)bytes; ++direct_calls; return 17; }
 COPY(copy_from_user_nofault)
@@ -198,8 +220,15 @@ int main(void)
     assert(!msu_init_bridge_observation_entry(NULL));
     assert(address_calls == 2 && !checked_calls);
     resolver_error = -ESTALE;
+    assert(msu_init_bridge_checked_lookup("kallsyms_lookup_name") == 0x2000);
+    assert(!checked_calls);
+    missing_address_symbol = "_text";
+    assert(!msu_init_bridge_checked_lookup("_text"));
+    assert(msu_init_bridge_checked_lookup("_stext") == 0x2000);
+    missing_address_symbol = "kallsyms_lookup_name";
     assert(!msu_init_bridge_checked_lookup("kallsyms_lookup_name"));
-    assert(checked_calls == 1);
+    missing_address_symbol = NULL;
+    assert(!checked_calls);
     assert(!msu_init_bridge_checked_lookup("___vmalloc_node_range"));
     resolver_error = 0;
     assert(msu_init_bridge_checked_lookup("___vmalloc_node_range") == 0x1000);
@@ -243,14 +272,15 @@ class SdkImportChecks(unittest.TestCase):
     def test_legacy_sdk_calls_module_typed_entries_and_separates_observation(self):
         original = (BRIDGE / "native_sdk_imports.c").read_bytes()
         source_text = INCLUDES.sub("", original.decode("utf-8"))
-        for execmem in (False, True):
-            with self.subTest(execmem=execmem), tempfile.TemporaryDirectory(prefix="bridge-sdk-direct-v2-") as directory:
+        for execmem, runtime_facts in ((e, r) for e in (False, True) for r in (False, True)):
+            with self.subTest(execmem=execmem, runtime_facts=runtime_facts), tempfile.TemporaryDirectory(prefix="bridge-sdk-direct-v2-") as directory:
                 output = Path(directory)
                 if execmem:
                     (output / "linux").mkdir()
                     (output / "linux/execmem.h").write_text("")
                 source = output / "fixture.c"
-                source.write_text(host_fixture(DEFINITIONS.replace("RANDOM_LENGTH", "int") + LEGACY_DEFINITIONS + source_text + LEGACY_CASES), encoding="utf-8")
+                facts = "#define MSU_INIT_BRIDGE_RUNTIME_FACTS " + str(int(runtime_facts)) + "\n"
+                source.write_text(host_fixture(DEFINITIONS.replace("RANDOM_LENGTH", "int") + LEGACY_DEFINITIONS + facts + source_text + LEGACY_CASES), encoding="utf-8")
                 binary = output / "fixture.exe"
                 subprocess.run([CC, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-UNDEBUG",
                                 "-Wno-missing-field-initializers", "-I", str(output), str(source), "-o", str(binary)], check=True, timeout=25)
