@@ -9,6 +9,10 @@ struct KernelNativeCodeAbi {
     std::string name;
     std::vector<std::array<uint8_t, 16>> entries;
 };
+struct KernelPolicyPayloadVariant {
+    std::span<const uint8_t> image;
+    std::vector<std::pair<std::string, std::string>> config;
+};
 struct KernelPolicyCompatibility {
     std::string kernel_series;
     std::vector<std::pair<std::string, std::string>> config;
@@ -16,6 +20,9 @@ struct KernelPolicyCompatibility {
     std::vector<KernelFunctionAbi> functions;
     std::vector<KernelNativeCodeAbi> native_code;
     std::vector<std::string> declaration_configs = {};
+    // Separately compiled images with the same consumed layout/import ABI.
+    // Each override is a complete profile, never combined with another one.
+    std::vector<KernelPolicyPayloadVariant> payload_variants = {};
 };
 struct KernelPolicyBundle {
     std::span<const uint8_t> image;

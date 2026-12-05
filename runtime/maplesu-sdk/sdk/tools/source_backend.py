@@ -80,7 +80,7 @@ def build_kernel_bundle(output: Path, *, source_618: Path | None,
         'build-ultra-policy-config-declarations.py', 'policy_config_declarations.py',
         'build-ultra-policy-config-equivalence.py', 'build-ultra-policy-compatibility.py',
         'build-ultra-policy-bundles.py', 'collect-ultra-policy-kbuild-inputs.py',
-        'policy_btf_abi.py', 'policy_payload_inspect.py')]
+        'policy_btf_abi.py', 'policy_payload_inspect.py', 'policy_config_profiles.py')]
     bundles = []
     for directory in directories:
         compatibility = declaration = None
@@ -101,7 +101,7 @@ def build_kernel_bundle(output: Path, *, source_618: Path | None,
             path.name.endswith(('.cmd', '.mod', '.c', '.S', '.h')) or path.name in (
                 'policy-view.so', 'compiled-layout.json', 'target-identity.json', 'System.map',
                 'target.config', 'vmlinux.btf', 'kernel-compatibility.json',
-                'config-declarations.json', 'config-equivalence.json'))]
+                'config-declarations.json', 'config-equivalence.json', 'config-variants.json'))]
         bundles.append({'directory': directory.as_posix(), 'compatibility': compatibility,
                         'declaration': declaration})
     dependency_receipt = output / 'kernel-build-inputs.json'
@@ -212,11 +212,17 @@ def bundle_inputs(bundle: Path) -> list[tuple[Path, str]]:
     inputs = [(bundle, 'generated_source'), (metadata, 'manifest')]
     generator = S.REPO_ROOT / 'scripts/build-ultra-policy-bundles.py'
     profiles = S.REPO_ROOT / 'runtime/ultra/policy/kernel_compatibility_profiles.json'
+    selector = S.REPO_ROOT / 'scripts/policy_config_profiles.py'
     if data.get('generatorSha256') != S.sha256_file(generator):
         raise ValueError('policy bundle generator changed; regenerate the bundle')
     if data.get('profilePolicySha256') != S.sha256_file(profiles):
         raise ValueError('policy bundle config profile policy changed; regenerate the bundle')
-    inputs += [(generator, 'build_script'), (profiles, 'build_rule')]
+    if data.get('profileSelectorSha256') != S.sha256_file(selector):
+        raise ValueError('policy bundle config profile selector changed; regenerate the bundle')
+    inputs += [(generator, 'build_script'), (profiles, 'build_rule'), (selector, 'build_script')]
+    if str(selector.parent) not in sys.path:
+        sys.path.insert(0, str(selector.parent))
+    from policy_config_profiles import required_profiles
 
     def checked(record, role):
         path = (S.REPO_ROOT / record['path']).resolve()
@@ -298,11 +304,12 @@ def bundle_inputs(bundle: Path) -> list[tuple[Path, str]]:
                     raise ValueError('policy bundle compatibility input changed: ' + str(path))
                 inputs.append((path, 'kernel_build_input'))
             policy = json.loads(profiles.read_text(encoding='utf-8'))
-            for profile in policy['profilesBySeries'].get(contract['kernelSeries'], []):
-                variant = {key: value for key, value in profile.items()
-                           if key in contract['config'] and contract['config'][key] != value}
-                if variant and variant not in contract['equivalentConfigs']:
-                    raise ValueError('policy bundle lacks compiler-verified config profile')
+            for variant, is_payload in required_profiles(policy, contract):
+                verified = ([p['config'] for p in contract.get('payloadVariants', [])] if is_payload
+                            else contract['equivalentConfigs'])
+                if variant not in verified:
+                    kind = 'payload variant' if is_payload else 'config profile'
+                    raise ValueError('policy bundle lacks compiler-verified ' + kind)
         for name, digest in row['sourceSha256'].items():
             path = directory / name
             if S.sha256_file(path) != digest:
