@@ -376,6 +376,15 @@ static int msu_su_bind_compat(unsigned long (*lookup)(const char *),
         error = resolve_cfi(source->name, msu_su_syscall_reference, &address);
         if (error) return error;
         if (address != entry) return -ESTALE;
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
+        /* The syscall table owns the canonical CFI entry; the gate owns the
+         * qualified body. Compare the table before normalizing for deduplication. */
+        {
+            unsigned long body = lookup(source->name);
+            if (!msu_legacy_probe_matches(address, body)) return -ESTALE;
+            address = body;
+        }
+#endif
         for (j = 0; j < *count; ++j) if (targets[j].entry == address) break;
         if (j < *count) {
             if (targets[j].kind != source->kind ||
@@ -513,6 +522,13 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
 #endif
         error = resolve_cfi(name, msu_su_syscall_reference, &address);
         if (error) goto out;
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
+        {
+            unsigned long body = lookup(name);
+            if (!msu_legacy_probe_matches(address, body)) { error = -ESTALE; goto out; }
+            address = body;
+        }
+#endif
         if (!address || (address & 3)) { error = -EFAULT; goto out; }
         targets[count].entry = address;
         targets[count].kind = i ? MSU_SU_SETRESUID16 : MSU_SU_SETRESUID;
@@ -528,6 +544,13 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
 #endif
     error = resolve_cfi("__arm64_sys_reboot", msu_su_syscall_reference, &address);
     if (error) goto out;
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
+    {
+        unsigned long body = lookup("__arm64_sys_reboot");
+        if (!msu_legacy_probe_matches(address, body)) { error = -ESTALE; goto out; }
+        address = body;
+    }
+#endif
     if (!address || (address & 3)) { error = -EFAULT; goto out; }
     targets[count].entry = address;
     targets[count].kind = MSU_SU_KSU_REBOOT;
