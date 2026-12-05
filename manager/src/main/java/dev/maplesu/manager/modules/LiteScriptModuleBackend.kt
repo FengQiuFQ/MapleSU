@@ -449,54 +449,60 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         // KSU Until: one shared budget for common/module post-fs-data and post-mount.
         earlyScriptDeadlineMillis = SystemClock.elapsedRealtime() + 35_000L
         val boot = bootId()
-        if (rootTrees.sdkOwnsBoot(File("/proc/sys/kernel/random/boot_id").readText().trim())) return emptyList()
+        val sdkOwnsBoot = rootTrees.sdkOwnsBoot(File("/proc/sys/kernel/random/boot_id").readText().trim())
         // Migration and root inventory are I/O, not in-memory scheduling operations.
         // Reserve each module while migrating, without monopolizing the state monitor.
         val currentEntries = synchronized(installLock) {
             val stored = refreshTrees()
-            collectRetiredZygisk(boot, stored)
+            if (!sdkOwnsBoot) collectRetiredZygisk(boot, stored)
             entries(stored).also { current ->
-                current.filter { it.report.type == ModuleType.KERNEL_SU }.forEach { entry ->
+                current.filter { !sdkOwnsBoot && it.report.type == ModuleType.KERNEL_SU }.forEach { entry ->
                     val reserved = synchronized(lock) { !migrationCleanupRunning && installing.add(identityKey(entry.report)) }
                     if (reserved) try { migrateEarlyRevision(entry.report) }
                     finally { synchronized(lock) { installing.remove(identityKey(entry.report)) } }
                 }
             }
         }
-        return queueBootTasks(currentEntries, boot)
+        return queueBootTasks(currentEntries, boot, sdkOwnsBoot)
     }
 
-    private fun queueBootTasks(currentEntries: List<ScriptEntry>, boot: String): List<BootTask> {
+    private fun queueBootTasks(currentEntries: List<ScriptEntry>, boot: String, sdkOwnsBoot: Boolean): List<BootTask> {
         return synchronized(lock) {
         if (migrationCleanupRunning) return@synchronized emptyList()
         val tasks = mutableListOf<BootTask>()
-        // T2: the public `<stage>.d` hooks run before that stage's module scripts. The
-        // directory check happens on the Root side (the Manager UID cannot stat
-        // /data/adb), so an absent directory is a no-op rather than a failure.
-        val commonFile = File(receipts, COMMON_RECEIPT)
-        val common = Properties().apply {
-            if (commonFile.isFile) commonFile.inputStream().use { load(it) }
-        }
-        val active = activeModules(currentEntries)
-        // No active policy files means no loader invocation, including on app startup.
-        if (active.any { regular(File(tree(it.report), "sepolicy.rule")) } &&
-            common.getProperty("stage.$POLICY_STAGE.bootId") != boot && scheduled.add("common:$POLICY_STAGE")) {
-            tasks.add(BootTask("", "", POLICY_STAGE, boot, common = true))
-        }
-        // Also reset our previous mounts when a disabled/removed module is present.
-        // The helper touches only its exact recorded mount IDs; an absent ledger is a no-op.
-        if (currentEntries.any { it.report.type == ModuleType.KERNEL_SU } &&
-            common.getProperty("stage.$MOUNT_STAGE.bootId") != boot && scheduled.add("common:$MOUNT_STAGE")) {
-            tasks.add(BootTask("", "", MOUNT_STAGE, boot, common = true))
-        }
-        bootScripts.forEach { stage ->
-            if (common.getProperty("stage.$stage.bootId") != boot && scheduled.add("common:$stage")) {
-                tasks.add(BootTask("", "", stage, boot, common = true))
+        if (!sdkOwnsBoot) {
+            // T2: the public `<stage>.d` hooks run before that stage's module scripts. The
+            // directory check happens on the Root side (the Manager UID cannot stat
+            // /data/adb), so an absent directory is a no-op rather than a failure.
+            val commonFile = File(receipts, COMMON_RECEIPT)
+            val common = Properties().apply {
+                if (commonFile.isFile) commonFile.inputStream().use { load(it) }
+            }
+            val active = activeModules(currentEntries)
+            // No active policy files means no loader invocation, including on app startup.
+            if (active.any { regular(File(tree(it.report), "sepolicy.rule")) } &&
+                common.getProperty("stage.$POLICY_STAGE.bootId") != boot && scheduled.add("common:$POLICY_STAGE")) {
+                tasks.add(BootTask("", "", POLICY_STAGE, boot, common = true))
+            }
+            // Also reset our previous mounts when a disabled/removed module is present.
+            // The helper touches only its exact recorded mount IDs; an absent ledger is a no-op.
+            if (currentEntries.any { it.report.type == ModuleType.KERNEL_SU } &&
+                common.getProperty("stage.$MOUNT_STAGE.bootId") != boot && scheduled.add("common:$MOUNT_STAGE")) {
+                tasks.add(BootTask("", "", MOUNT_STAGE, boot, common = true))
+            }
+            bootScripts.forEach { stage ->
+                if (common.getProperty("stage.$stage.bootId") != boot && scheduled.add("common:$stage")) {
+                    tasks.add(BootTask("", "", stage, boot, common = true))
+                }
             }
         }
         currentEntries.filter { it.report.type == ModuleType.KERNEL_SU }.forEach { entry ->
             val report = entry.report
             if (identityKey(report) in installing) return@forEach
+            // The SDK boot runner prunes only trees carrying its installation receipt.
+            // Finish explicit removals of foreign trees here, without replaying any
+            // common hooks, policy, mounts or retained module startup scripts.
+            if (sdkOwnsBoot && (!foreignDisk(report) || !snapshot(report).removed)) return@forEach
             // The standard remove marker is durable even if app-private receipts were lost.
             // Bind that explicit removal to the observed tree before scheduling uninstall.
             if (!receipt(report).exists() && snapshot(report).removed && canManage(entry)) {
@@ -532,7 +538,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                 tasks.add(BootTask(report.id, report.sha256, PROPS_STAGE, boot))
             }
         }
-        val metamodules = entries().filter { Feature.METAMODULE in it.report.features }.map { it.report.id }.toSet()
+        val metamodules = currentEntries.filter { Feature.METAMODULE in it.report.features }.map { it.report.id }.toSet()
         tasks.sortedWith(compareBy({ LiteModuleRuntimeState.bootStageOrder.indexOf(it.stage) },
             { if (it.common) 0 else if (it.id in metamodules) 1 else 2 }))
         }

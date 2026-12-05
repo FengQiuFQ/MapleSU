@@ -1,5 +1,6 @@
 package dev.maplesu.manager.modules
 
+import dev.maplesu.manager.ModuleArchiveInspector
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import org.junit.After
@@ -27,13 +28,21 @@ class ForeignDiskModuleTest {
         val root = temporary.newFolder()
         val tree = File(root, "foreign_fixture").apply { mkdir() }
         (files + "module.prop" + "action.sh").forEach { File(tree, it).writeText("") }
-        set("rootTrees", RootModuleTree(ModuleScriptRunner { ModuleScriptOutput(0,
+        val rootTrees = RootModuleTree(ModuleScriptRunner { ModuleScriptOutput(0,
             "D\tforeign_fixture\nI\tforeign_fixture\t$identity\nF\tforeign_fixture\tmodule.prop\n" +
                 "F\tforeign_fixture\taction.sh\n" + files.joinToString("") { "F\tforeign_fixture\t$it\n" } +
-                "M\tforeign_fixture\t$hex\nMAPLESU_SNAPSHOT_OK\n") }, root = root.absolutePath))
-        type.getDeclaredMethod("refreshTrees").apply { isAccessible = true }.invoke(backend)
-        val entry = (type.getDeclaredField("diskEntries").apply { isAccessible = true }.get(backend) as Map<*, *>).values.single()!!
-        val report = requireNotNull(entry.javaClass.getDeclaredField("report").apply { isAccessible = true }.get(entry))
+                "M\tforeign_fixture\t$hex\nMAPLESU_SNAPSHOT_OK\n") }, root = root.absolutePath)
+        set("rootTrees", rootTrees)
+        // Exercise the real inventory parser without Android latency logging.
+        val observed = rootTrees.snapshot(emptyList(), discover = true)
+        set("rootSnapshot", observed)
+        val snap = observed.getValue("foreign_fixture")
+        val report = ModuleArchiveInspector.installedKsu("foreign_fixture", snap.metadata,
+            snap.identity, snap.files, snap.directories, snap.zygisk)
+        val entryType = type.declaredClasses.single { it.simpleName == "ScriptEntry" }
+        val entry = entryType.declaredConstructors.single { it.parameterCount == 6 }
+            .apply { isAccessible = true }.newInstance(report, null, snap.enabled, true, null, null)
+        set("diskEntries", mapOf("foreign_fixture" to entry))
         return backend to report
     }
     private fun call(backend: LiteScriptModuleBackend, name: String, report: Any): Any? =
@@ -44,12 +53,12 @@ class ForeignDiskModuleTest {
         (scheduled.get(null) as MutableSet<*>).clear()
     }
 
-    private fun queue(backend: LiteScriptModuleBackend, boot: String): List<LiteScriptModuleBackend.BootTask> {
+    private fun queue(backend: LiteScriptModuleBackend, boot: String, sdkOwnsBoot: Boolean = false): List<LiteScriptModuleBackend.BootTask> {
         val entries = backend.javaClass.getDeclaredField("diskEntries").apply { isAccessible = true }
             .get(backend) as Map<*, *>
         @Suppress("UNCHECKED_CAST")
-        return backend.javaClass.getDeclaredMethod("queueBootTasks", List::class.java, String::class.java)
-            .apply { isAccessible = true }.invoke(backend, entries.values.toList(), boot) as List<LiteScriptModuleBackend.BootTask>
+        return backend.javaClass.getDeclaredMethod("queueBootTasks", List::class.java, String::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(backend, entries.values.toList(), boot, sdkOwnsBoot) as List<LiteScriptModuleBackend.BootTask>
     }
 
     private fun snapshot(backend: LiteScriptModuleBackend, change: (RootModuleTree.Snapshot) -> RootModuleTree.Snapshot) {
@@ -157,14 +166,60 @@ class ForeignDiskModuleTest {
 
     @Test fun foreignPolicyAndMountSelectionIncludesFreshEnabledTrees() {
         val (backend, report) = backend("1:300", setOf("sepolicy.rule", "service.sh"))
-        val active = backend.javaClass.getDeclaredMethod("activeModules").apply { isAccessible = true }
-        assertEquals(1, (active.invoke(backend) as List<*>).size)
+        val active = backend.javaClass.getDeclaredMethod("activeModules", List::class.java).apply { isAccessible = true }
+        val entries = backend.javaClass.getDeclaredField("diskEntries").apply { isAccessible = true }
+            .get(backend) as Map<*, *>
+        assertEquals(1, (active.invoke(backend, entries.values.toList()) as List<*>).size)
         assertFalse((call(backend, "receipt", report) as File).exists())
         assertTrue(queue(backend, firstBoot).any { it.common && it.stage == "policy" })
         snapshot(backend) { it.copy(files = it.files + "disable") }
-        assertTrue((active.invoke(backend) as List<*>).isEmpty())
+        assertTrue((active.invoke(backend, entries.values.toList()) as List<*>).isEmpty())
         assertTrue(queue(backend, nextBoot).none { !it.common })
         snapshot(backend) { it.copy(files = it.files - "disable" + "remove") }
-        assertTrue((active.invoke(backend) as List<*>).isEmpty())
+        assertTrue((active.invoke(backend, entries.values.toList()) as List<*>).isEmpty())
+    }
+
+    @Test fun sdkBootStillFinishesForeignRemovalOnceAfterReboot() {
+        val (backend, report) = backend("1:300", setOf("remove", "disable", "service.sh", "sepolicy.rule"))
+        LiteModuleRuntimeState(firstBoot, remove = true, removeRequestedBootId = firstBoot,
+            removalIdentity = "1:300").save(call(backend, "receipt", report) as File)
+        assertTrue(queue(backend, firstBoot, sdkOwnsBoot = true).isEmpty())
+        val tasks = queue(backend, nextBoot, sdkOwnsBoot = true)
+        assertEquals(listOf("uninstall"), tasks.map { it.stage })
+        assertFalse(tasks.single().common)
+        assertTrue(queue(backend, nextBoot, sdkOwnsBoot = true).isEmpty())
+        tasks.forEach(backend::abandonBootTask)
+        assertTrue(queue(backend, nextBoot, sdkOwnsBoot = true).isEmpty())
+    }
+
+    @Test fun sdkBootRecoversAnExplicitRemovalWhosePrivateReceiptWasLost() {
+        val (backend, report) = backend("1:300", setOf("remove"))
+        assertFalse((call(backend, "receipt", report) as File).exists())
+        val tasks = queue(backend, nextBoot, sdkOwnsBoot = true)
+        assertEquals(listOf("uninstall"), tasks.map { it.stage })
+        assertEquals("1:300", (call(backend, "state", report) as LiteModuleRuntimeState).removalIdentity)
+        tasks.forEach(backend::abandonBootTask)
+    }
+
+    @Test fun sdkBootDoesNotReplayStartupOrTakeOverOwnedRemoval() {
+        val (backend, report) = backend("1:300", setOf("service.sh", "post-fs-data.sh", "sepolicy.rule"))
+        assertTrue(queue(backend, nextBoot, sdkOwnsBoot = true).isEmpty())
+        assertFalse((call(backend, "receipt", report) as File).exists())
+        val key = call(backend, "moduleKey", report) as String
+        snapshot(backend) { it.copy(revision = key, files = it.files + "remove") }
+        LiteModuleRuntimeState(firstBoot, remove = true, removeRequestedBootId = firstBoot)
+            .save(call(backend, "receipt", report) as File)
+        assertTrue(queue(backend, nextBoot, sdkOwnsBoot = true).isEmpty())
+    }
+
+    @Test fun sdkBootPreservesCancelledAndReplacedForeignModules() {
+        val (backend, report) = backend("1:300", setOf("remove", "service.sh"))
+        LiteModuleRuntimeState(firstBoot, remove = true, removeRequestedBootId = firstBoot,
+            removalIdentity = "1:301").save(call(backend, "receipt", report) as File)
+        assertTrue(queue(backend, nextBoot, sdkOwnsBoot = true).isEmpty())
+        LiteModuleRuntimeState(firstBoot, remove = true, removeRequestedBootId = firstBoot,
+            removalIdentity = "1:300").save(call(backend, "receipt", report) as File)
+        snapshot(backend) { it.copy(files = it.files - "remove") }
+        assertTrue(queue(backend, nextBoot, sdkOwnsBoot = true).isEmpty())
     }
 }

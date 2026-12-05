@@ -530,6 +530,7 @@ L3_LOOKUP_WHITELIST = {
     "selinux_kernel_status_page", "simple_read_from_buffer", "selinux_status_update_setenforce",
     "copy_from_user_nofault", "copy_to_user_nofault", "sel_read_handle_status",
     "__inittext_begin", "__inittext_end", "_sinittext", "_einittext", # boot SDK init-text bounds
+    "_stext",                # boot SDK image-base fallback when _text is absent
 }
 # Strings that must not appear in the L3 artifact at all (L3-3): the data-path
 # and policy shape of the root module, plus every kernel-image write primitive.
