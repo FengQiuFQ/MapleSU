@@ -1595,7 +1595,9 @@ MSU_PH_NOCFI int msu_boot_sdk_init(uptr (*lookup)(const char *), int (*subject)(
     if (!flush_code) RESOLVE(flush_code, "__flush_icache_range");
     RESOLVE(prepare_cred, "prepare_creds"); RESOLVE(commit_cred, "commit_creds");
     RESOLVE(hold_cred, "get_task_cred"); RESOLVE(drop_cred, "__put_cred");
-    native_execve = lookup_name("__arm64_sys_execve"); kernel_base = lookup_name("_text");
+    native_execve = lookup_name("__arm64_sys_execve");
+    kernel_base = lookup_name("_text");
+    if (!kernel_base) kernel_base = lookup_name("_stext");
 #ifdef MSU_BOOT_SDK_NATIVE
     legacy_provider_get = maplesu_legacy_hook_provider_get;
     legacy_provider_put = maplesu_legacy_hook_provider_put;

@@ -112,9 +112,15 @@ static int __init msu_init_bridge_start(void)
     error = bridge_deployment_record(&deployment);
     if (error) goto clear;
     error = msu_init_bridge_lookup_init();
-    if (error) goto clear;
+    if (error) {
+        pr_err("MapleSU init bridge msu_init_bridge_lookup_init: %d\n", error);
+        goto clear;
+    }
     error = msu_init_bridge_imports_init();
-    if (error) goto clear;
+    if (error) {
+        pr_err("MapleSU init bridge msu_init_bridge_imports_init: %d\n", error);
+        goto clear;
+    }
 #if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
     /* Publish complete layouts before any consumer runs. Native modules use
      * their selected DDK ABI on kernels that do not supply BTF. */

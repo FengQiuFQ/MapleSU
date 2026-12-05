@@ -196,6 +196,9 @@ static int msu_su_runtime_prototype(const char *name, bool exec)
 {
     struct msu_runtime_btf_function function;
     int error;
+#if MSU_INIT_BRIDGE_CFI_KCFI
+    unsigned long address;
+#endif
 #ifdef MODULE
     if (!msu_runtime_btf_available()) {
         unsigned long native_address;
@@ -206,7 +209,6 @@ static int msu_su_runtime_prototype(const char *name, bool exec)
     }
 #endif
 #if MSU_INIT_BRIDGE_CFI_KCFI
-    unsigned long address;
     /* The real compiler type word can bind function types without BTF.
      * Aggregate member/size checks below remain independent ABI requirements. */
     error = msu_init_bridge_resolve_cfi(name, exec ? (const void *)msu_su_exec_reference :

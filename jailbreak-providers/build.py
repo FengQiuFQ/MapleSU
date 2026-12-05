@@ -147,7 +147,7 @@ def ir_specs(report):
     specs = []
     for record_path in sorted((ROOT / "ir-loader" / "specs").glob("*.ir.spec.json")):
         record = json.loads(record_path.read_text(encoding="utf-8"))
-        spec_path = Path(record["spec"])
+        spec_path = Path(record["spec"].replace("\\", "/"))
         if not spec_path.is_absolute():
             spec_path = (ROOT.parent / spec_path).resolve()
         if not spec_path.is_file():
@@ -521,7 +521,7 @@ if __name__ == "__main__":
     output.mkdir(parents=True, exist_ok=True)
     retained = verify()
     ndk = args.ndk_dir or args.sdk / "ndk" / args.ndk
-    cmake = args.sdk / "cmake/3.22.1/bin/cmake.exe"
+    cmake = args.sdk / "cmake/3.22.1/bin" / ("cmake.exe" if sys.platform == "win32" else "cmake")
     # Packaged adapters share the Manager minimum; upstream review stays separate.
     platform = "-DANDROID_PLATFORM=android-35" if args.review else "-DANDROID_PLATFORM=android-31"
 
@@ -592,7 +592,7 @@ if __name__ == "__main__":
 
     commands = [
         [str(cmake), "-S", str(ROOT), "-B", str(output / "build"), "-G", "Ninja",
-         f"-DCMAKE_MAKE_PROGRAM={cmake.with_name('ninja.exe')}",
+         f"-DCMAKE_MAKE_PROGRAM={cmake.with_name('ninja.exe' if sys.platform == 'win32' else 'ninja')}",
          f"-DCMAKE_TOOLCHAIN_FILE={ndk / 'build/cmake/android.toolchain.cmake'}",
          "-DANDROID_ABI=arm64-v8a", platform,
          f"-DMAPLESU_BUILD_UPSTREAM_REVIEW={'ON' if args.review else 'OFF'}",

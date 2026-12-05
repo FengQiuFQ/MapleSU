@@ -144,7 +144,6 @@ BUILD_TOOLS = [Path(__file__), ROOT / "scripts/claim_current_sources.py", ROOT /
                ROOT / "scripts/legacy_cfi_image.py", ROOT / "scripts/legacy_raw_owner_facts.py",
                ROOT / "scripts/legacy_raw_target.py", ROOT / "scripts/legacy_raw_elf.py",
                ROOT / "scripts/legacy_compiled_runtime.py",
-               ROOT / "runtime/ultra/boot/init-bridge/legacy_raw_cfi.py",
                ROOT / "runtime/ultra/boot/init-bridge/legacy_cfi_contract.py",
                ROOT / "scripts/legacy_image_selected_abi.py", ROOT / "scripts/legacy_image_namespace_abi.py",
                ROOT / "scripts/legacy_image_opaque_data.py"]

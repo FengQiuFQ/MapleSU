@@ -78,6 +78,7 @@ static int msu_legacy_jump_target(unsigned long entry, unsigned long *target)
     return 0;
 }
 
+#if !defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) || !MSU_INIT_BRIDGE_RUNTIME_FACTS
 static int msu_legacy_probe_entry(unsigned long probed, const char *name,
     unsigned long *entry)
 {
@@ -96,6 +97,7 @@ static int msu_legacy_probe_entry(unsigned long probed, const char *name,
         (word != 0xd503245fU && word != 0xd50324dfU))) return -ESTALE;
     return msu_legacy_exact_entry(*entry, name) ? 0 : -ESTALE;
 }
+#endif
 
 bool msu_legacy_probe_matches(unsigned long canonical, unsigned long probed)
 {
@@ -109,8 +111,36 @@ bool msu_legacy_probe_matches(unsigned long canonical, unsigned long probed)
         (word == 0xd503245fU || word == 0xd50324dfU);
 }
 
+#if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+/* Some 5.15 kernels have no kallsyms_lookup_name.cfi_jt. The early loader
+ * binds this exact typed direct call together with all other V2 imports.
+ * Callers enter our module-owned wrapper through normal compiler CFI. */
+extern unsigned long msu_direct_target_kallsyms_lookup_name(const char *name);
+static noinline unsigned long msu_legacy_lookup_direct(const char *name)
+{
+    return msu_direct_target_kallsyms_lookup_name(name);
+}
+_Static_assert(__builtin_types_compatible_p(typeof(&msu_legacy_lookup_direct),
+    typeof(&kallsyms_lookup_name)), "legacy lookup native prototype");
+#endif
+
 int msu_legacy_bootstrap_lookup(typeof(&kallsyms_lookup_name) *result)
 {
+#if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+    unsigned long entry;
+    int error;
+
+    if (!result) return -EINVAL;
+    *result = NULL;
+    error = msu_legacy_module_ready();
+    if (error) return error;
+    entry = msu_legacy_lookup_direct("kallsyms_lookup_name");
+    if (!msu_legacy_exact_entry(entry, "kallsyms_lookup_name") &&
+        !msu_legacy_exact_entry(entry, "kallsyms_lookup_name.cfi_jt")) return -ESTALE;
+    *result = msu_legacy_lookup_direct;
+    return 0;
+#else
+
     const char *name = "kallsyms_lookup_name";
     const char *canonical = "kallsyms_lookup_name.cfi_jt";
     struct kprobe probe = { .symbol_name = canonical };
@@ -138,6 +168,7 @@ int msu_legacy_bootstrap_lookup(typeof(&kallsyms_lookup_name) *result)
     if (body != target && body != entry) return -ESTALE;
     *result = lookup;
     return 0;
+#endif
 }
 
 int msu_legacy_resolve_entry(typeof(&kallsyms_lookup_name) lookup,

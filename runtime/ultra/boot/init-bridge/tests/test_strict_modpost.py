@@ -107,6 +107,30 @@ class StrictModpostChecks(unittest.TestCase):
         self.assertEqual(self.original_tool.read_bytes(), tool_before)
         self.assertFalse(receipt["wholeNativeBuild"])
 
+    def test_already_checked_source_is_preserved_and_privately_rebuilt(self):
+        source = self.source / "scripts/mod/modpost.c"
+        source.write_bytes(strict.restore_source(source.read_bytes()))
+        checked = (self.pin[1], self.pin[1], self.pin[2])
+        with patch.dict(strict.CHECKED_PINS, {"fixture-family": checked}), \
+                patch.object(strict.subprocess, "run", side_effect=self.fake_run):
+            prepared = self.prepare()
+        receipt = json.loads(prepared["receipt"].read_bytes())
+        self.assertTrue(receipt["alreadyChecked"])
+        self.assertEqual(receipt["restoredStatements"], [])
+        self.assertEqual((self.output / "PATCH.diff").read_bytes(), b"")
+        self.assertEqual((self.output / "source/scripts/mod/modpost.c").read_bytes(), source.read_bytes())
+
+    def test_checked_source_rejects_changed_tool_before_compiler(self):
+        source = self.source / "scripts/mod/modpost.c"
+        source.write_bytes(strict.restore_source(source.read_bytes()))
+        checked = (self.pin[1], self.pin[1], self.pin[2])
+        self.original_tool.write_bytes(b"unrecognized tool")
+        with patch.dict(strict.CHECKED_PINS, {"fixture-family": checked}), \
+                patch.object(strict.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "FIXED_IDENTITY"):
+                self.prepare()
+            run.assert_not_called()
+
     def test_actual_host_compiler_failure_code_is_preserved(self):
         def fail(argv, **kwargs):
             return self.fake_run(argv, **kwargs) if argv[-1] == "-print-prog-name=ld" else SimpleNamespace(returncode=7)

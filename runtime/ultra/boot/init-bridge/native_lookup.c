@@ -87,11 +87,19 @@ int msu_init_bridge_resolve_cfi(const char *name, const void *prototype,
 }
 
 #if !MSU_INIT_BRIDGE_CFI_LEGACY || !defined(MSU_LEGACY_RAW_OWNER)
+#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE) && defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+extern int msu_direct_target_kallsyms_lookup_size_offset(unsigned long address,
+    unsigned long *bytes, unsigned long *offset);
+#endif
 static noinline int native_size_prototype(unsigned long address,
     unsigned long *bytes, unsigned long *offset)
 {
+#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE) && defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+    return msu_direct_target_kallsyms_lookup_size_offset(address, bytes, offset);
+#else
     (void)address; (void)bytes; (void)offset;
     return 0;
+#endif
 }
 _Static_assert(__builtin_types_compatible_p(typeof(&native_size_prototype),
     typeof(&kallsyms_lookup_size_offset)), "target symbol size prototype");
@@ -114,8 +122,14 @@ int msu_init_bridge_lookup_size(const char *name, unsigned long *address,
     if (!msu_legacy_raw_lookup_size_offset(entry, &size, &offset) ||
         offset || !size || size > ~0UL - entry) return -EOPNOTSUPP;
 #else
+#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE) && defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+    /* No canonical jumptable is emitted for this helper on some 5.15 builds. */
+    function = (unsigned long)native_size_prototype;
+    error = 0;
+#else
     error = msu_init_bridge_resolve_cfi("kallsyms_lookup_size_offset",
         (void *)native_size_prototype, &function);
+#endif
     if (error) return error;
     size_of = (typeof(size_of))function;
     if (!size_of(entry, &size, &offset) || offset || !size || size > ~0UL - entry)

@@ -3,7 +3,7 @@
 #define MAPLESU_LEGACY_DIRECT_BIND_H
 #include <stddef.h>
 #include <stdint.h>
-#define MSU_DIRECT_LIMIT 79U
+#define MSU_DIRECT_LIMIT 88U
 
 typedef int (*msu_direct_resolver)(void *, const char *const *, uint64_t *, size_t);
 /* 0: ordinary module, 1: marked direct calls bound, negative errno: reject. */
