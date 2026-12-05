@@ -6,6 +6,21 @@ import org.junit.Test
 class RootServiceBootstrapTest {
     private val ready = RootServiceBootstrap.Result(0, "MAPLESU_ROOT_SERVICE_READY\n")
 
+    @Test fun missingBackendIsNotTreatedAsASuccessfulLaunch() {
+        val result = RootServiceBootstrap.Result(RootExecResult(RootBackend.NONE, 0, "", "unavailable"))
+        assertFalse(result.ok)
+        assertTrue(result.notStarted)
+        assertEquals(-1, result.code)
+    }
+
+    @Test fun aSelectedBackendFailureDoesNotProveTheCommandWasNeverStarted() {
+        val result = RootServiceBootstrap.Result(RootExecResult(RootBackend.ULTRA_ENV, 7, "partial", "failed"))
+        assertFalse(result.ok)
+        assertFalse(result.notStarted)
+        assertEquals(7, result.code)
+        assertEquals("partial", result.output)
+    }
+
     @Test fun explicitSuConnectsDirectlyWithoutAReadinessProbe() {
         var launched = 0
         var awaited = 0
