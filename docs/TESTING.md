@@ -31,6 +31,9 @@ python -m unittest discover -s tools/tests -p "test_check_architecture.py" -v
 ## 原生输入检查
 
 配置兼容性生成器会按 `kernel_compatibility_profiles.json` 重编译声明的配置组合。
+本次新增组合使用 `configProfiles.requiresConsumed` 匹配载荷实际消费的配置字段，
+不依赖设备名称、内核版本或 build ID。完整配置组匹配只选择编译证明要求；
+只有真实编译和后续验证通过后，对应载荷才会被打包。
 字节相同的组合进入 `equivalentConfigs`；LTO 等会改变机器码的组合进入独立的
 `payloadVariants`，要求所用结构布局和导入函数集合相同。运行时只选择完整配置匹配的
 载荷，并继续校验当前内核的 BTF、函数 ABI 和入口；配置组合不会互相拼接。

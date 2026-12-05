@@ -11,7 +11,9 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'runtime/maplesu-sdk/sdk/tools'))
+sys.path.insert(0, str(ROOT / 'scripts'))
 import source_backend as SB
+from policy_config_profiles import required_profiles
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--json', type=Path)
@@ -31,6 +33,28 @@ def rejects(name, action, message):
     else:
         raise AssertionError(name + ' accepted invalid input')
     passed(name)
+
+
+policy = json.loads((ROOT / 'runtime/ultra/policy/kernel_compatibility_profiles.json').read_text())
+consumed = {'CONFIG_LTO': 'n', 'CONFIG_LTO_CLANG': 'n',
+            'CONFIG_PAGE_BLOCK_ORDER': '11', 'CONFIG_TRIM_UNUSED_KSYMS': 'n'}
+requirements = required_profiles(policy, dict(config=consumed))
+assert len(requirements) == 7 and sum(is_payload for _, is_payload in requirements) == 4
+for identity in ('unlisted-family', 'another-family', ''):
+    assert required_profiles(policy, dict(config=consumed, kernelSeries=identity,
+        device=identity, release=identity, buildId=identity)) == requirements
+passed('consumed configuration selects the same proofs without kernel or device identity')
+for missing in consumed:
+    partial = {key: value for key, value in consumed.items() if key != missing}
+    assert not required_profiles(policy, dict(config=partial))
+passed('incomplete consumed configuration does not inherit an unrelated proof matrix')
+assert not required_profiles(policy, dict(config=dict(consumed, CONFIG_LTO='y', CONFIG_LTO_CLANG='y',
+    CONFIG_PAGE_BLOCK_ORDER='n', CONFIG_TRIM_UNUSED_KSYMS='y')))
+passed('a matching reference needs no redundant config proof')
+invalid_policy = copy.deepcopy(policy)
+invalid_policy['configProfiles'][0]['payloadVariants'].append({'CONFIG_UNDECLARED': 'y'})
+rejects('undeclared configuration override', lambda: required_profiles(invalid_policy, dict(config=consumed)),
+        'undeclared fields')
 
 
 assert SB.compiler_target([{'command': 'clang --target=aarch64-none-linux-android31 -c a.cpp'}] * 10) == 'aarch64-none-linux-android31'
@@ -106,6 +130,7 @@ with tempfile.TemporaryDirectory(prefix='run-', dir=work) as raw:
             write(output.with_suffix('.json'), dict(generatedSourceSha256=SB.S.sha256_file(output),
                 generatorSha256=SB.S.sha256_file(ROOT / 'scripts/build-ultra-policy-bundles.py'),
                 profilePolicySha256=SB.S.sha256_file(ROOT / 'runtime/ultra/policy/kernel_compatibility_profiles.json'),
+                profileSelectorSha256=SB.S.sha256_file(ROOT / 'scripts/policy_config_profiles.py'),
                 kernelSourceSha256=source_hashes, bundles=[dict(directory=str(Path(path)),
                     sourceSha256={name: SB.S.sha256_file(Path(path) / name) for name in (
                         'policy-view.so', 'compiled-layout.json', 'target-identity.json', 'System.map', 'target.config')})
@@ -150,6 +175,7 @@ with tempfile.TemporaryDirectory(prefix='run-', dir=work) as raw:
     for name, mutate, expected in (
             ('generator drift', lambda m: m.update(generatorSha256='0' * 64), 'generator changed'),
             ('profile policy drift', lambda m: m.update(profilePolicySha256='0' * 64), 'profile policy changed'),
+            ('profile selector drift', lambda m: m.update(profileSelectorSha256='0' * 64), 'profile selector changed'),
             ('missing actual Kbuild receipt', lambda m: m.pop('kernelBuildReceipt'), 'kernelBuildReceipt'),
             ('missing actual contract receipt', lambda m: m.pop('kernelContractReceipt'), 'kernelContractReceipt'),
             ('missing sixth family', lambda m: m['bundles'].pop(), 'family coverage differs'),

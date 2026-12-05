@@ -1,11 +1,6 @@
 {
   "schemaVersion": 1,
   "profilesBySeries": {
-    "6.1": [
-      { "CONFIG_PAGE_BLOCK_ORDER": "n" },
-      { "CONFIG_TRIM_UNUSED_KSYMS": "y" },
-      { "CONFIG_PAGE_BLOCK_ORDER": "n", "CONFIG_TRIM_UNUSED_KSYMS": "y" }
-    ],
     "6.6": [
       { "CONFIG_PAGE_BLOCK_ORDER": "n" }
     ],
@@ -18,15 +13,25 @@
       }
     ]
   },
-  "payloadVariantsBySeries": {
-    "6.1": [
-      { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y" },
-      { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y", "CONFIG_PAGE_BLOCK_ORDER": "n" },
-      { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y", "CONFIG_TRIM_UNUSED_KSYMS": "y" },
-      {
-        "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y",
-        "CONFIG_PAGE_BLOCK_ORDER": "n", "CONFIG_TRIM_UNUSED_KSYMS": "y"
-      }
-    ]
-  }
+  "configProfiles": [
+    {
+      "requiresConsumed": [
+        "CONFIG_LTO", "CONFIG_LTO_CLANG", "CONFIG_PAGE_BLOCK_ORDER", "CONFIG_TRIM_UNUSED_KSYMS"
+      ],
+      "equivalentConfigs": [
+        { "CONFIG_PAGE_BLOCK_ORDER": "n" },
+        { "CONFIG_TRIM_UNUSED_KSYMS": "y" },
+        { "CONFIG_PAGE_BLOCK_ORDER": "n", "CONFIG_TRIM_UNUSED_KSYMS": "y" }
+      ],
+      "payloadVariants": [
+        { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y" },
+        { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y", "CONFIG_PAGE_BLOCK_ORDER": "n" },
+        { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y", "CONFIG_TRIM_UNUSED_KSYMS": "y" },
+        {
+          "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y",
+          "CONFIG_PAGE_BLOCK_ORDER": "n", "CONFIG_TRIM_UNUSED_KSYMS": "y"
+        }
+      ]
+    }
+  ]
 }

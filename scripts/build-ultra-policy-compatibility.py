@@ -11,6 +11,7 @@ import tempfile
 
 from policy_btf_abi import Btf
 from policy_payload_inspect import inspect_payload
+from policy_config_profiles import required_profiles
 
 # These data objects are consumed through the compiled layout/config contract.
 # Functions without BTF are accepted only for the fixed ARM64 cache/string
@@ -24,15 +25,10 @@ PROFILE_POLICY = ROOT / "runtime/ultra/policy/kernel_compatibility_profiles.json
 
 def complete_profiles(directory, record):
     policy = json.loads(PROFILE_POLICY.read_text())
-    if policy["schemaVersion"] != 1:
-        raise ValueError("Unknown config profile policy")
-    declarations = [(profile, False) for profile in policy["profilesBySeries"].get(record["kernelSeries"], [])]
-    declarations += [(profile, True) for profile in policy.get("payloadVariantsBySeries", {}).get(record["kernelSeries"], [])]
-    for profile, payload_variant in declarations:
-        variant = {k: v for k, v in profile.items() if k in record["config"] and record["config"][k] != v}
+    for variant, payload_variant in required_profiles(policy, record):
         existing_configs = ([p['config'] for p in record.get('payloadVariants', [])] if payload_variant
                             else record['equivalentConfigs'])
-        if not variant or variant in existing_configs:
+        if variant in existing_configs:
             continue
         # A declared variant is a requirement to compile and compare, never an
         # instruction to bypass the runtime config/layout/ABI checks.

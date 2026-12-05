@@ -164,6 +164,7 @@ PINNED_SCRIPT_DIGESTS = (
     "scripts/build-ultra-policy-config-equivalence.py",
     "scripts/policy_backend_identity.py",
     "scripts/policy_config_declarations.py",
+    "scripts/policy_config_profiles.py",
     "scripts/rebind-ultra-policy-backend.py",
     "scripts/repair-ultra-boot-lifecycle.py",
     "scripts/repair-ultra-environment-state.py",

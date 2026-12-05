@@ -8,6 +8,7 @@ from elftools.elf.elffile import ELFFile
 from policy_backend_identity import describe_backend
 from ar_archive import parse_ar
 from zero_module_quiet_delivery import verify_zero_module_quiet_repair
+from policy_config_profiles import required_profiles
 
 SOURCES = [
     'runtime/CMakeLists.txt',
@@ -15,6 +16,7 @@ SOURCES = [
     'scripts/build-ultra-policy-compatibility.py',
     'scripts/build-ultra-policy-config-equivalence.py',
     'scripts/policy_config_declarations.py',
+    'scripts/policy_config_profiles.py',
     'scripts/build-ultra-policy-config-declarations.py',
     'scripts/rebind-ultra-policy-backend.py',
 ]
@@ -300,7 +302,8 @@ def verify_delivery(manifest, root):
     assert digest(bundle_path.with_suffix('.cpp')) == generated['generatedSourceSha256'], \
         'POLICY_BACKEND_BUNDLE_SOURCE_STALE'
     assert generated['generatorSha256'] == digest(root / 'scripts/build-ultra-policy-bundles.py') and \
-        generated['profilePolicySha256'] == digest(root / 'runtime/ultra/policy/kernel_compatibility_profiles.json'), \
+        generated['profilePolicySha256'] == digest(root / 'runtime/ultra/policy/kernel_compatibility_profiles.json') and \
+        generated.get('profileSelectorSha256') == digest(root / 'scripts/policy_config_profiles.py'), \
         'POLICY_BACKEND_BUNDLE_GENERATOR_STALE'
     bundles = delivery['bundles']
     assert {b['kernelSeries'] for b in bundles} == {'5.10', '5.15', '6.1', '6.6', '6.12', '6.18'}, \
@@ -315,9 +318,10 @@ def verify_delivery(manifest, root):
         assert contract_path.is_relative_to(root) and digest(contract_path) == contract_file['sha256'], \
             'POLICY_BACKEND_CONTRACT_STALE'
         contract = json.loads(contract_path.read_text())
-        for override in required['profilesBySeries'].get(bundle['kernelSeries'], []):
-            variant = {k:v for k,v in override.items() if k in contract['config'] and contract['config'][k] != v}
-            assert not variant or variant in contract['equivalentConfigs'], 'POLICY_BACKEND_CONFIG_PROOF_MISSING'
+        for variant, is_payload in required_profiles(required, contract):
+            verified = ([p['config'] for p in contract.get('payloadVariants', [])] if is_payload
+                        else contract['equivalentConfigs'])
+            assert variant in verified, 'POLICY_BACKEND_CONFIG_PROOF_MISSING'
         for name, expected in contract['inputSha256'].items():
             assert digest(contract_path.parent / name) == expected, 'POLICY_BACKEND_CONFIG_PROOF_STALE: ' + name
     archive = (root / manifest['archive']['path']).resolve()
