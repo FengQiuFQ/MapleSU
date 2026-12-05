@@ -53,7 +53,8 @@ bool compatible_hook_entry(const std::array<uint8_t, 16>& code, const std::array
            group == 5 || group == 13;
 }
 bool matches_config(const KernelPolicyCompatibility& contract, std::string_view text, std::string* mismatch = nullptr,
-                    bool bound_layout = false) {
+                    bool bound_layout = false,
+                    const std::vector<std::pair<std::string, std::string>>* variant = nullptr) {
     if (text.empty() || text.size() > 4 << 20 || contract.config.empty()) fail("CONFIG_UNVERIFIED");
     std::map<std::string, std::string> values;
     while (!text.empty()) {
@@ -101,6 +102,7 @@ bool matches_config(const KernelPolicyCompatibility& contract, std::string_view 
         return count == 0;
     };
     const std::vector<std::pair<std::string, std::string>> none;
+    if (variant) return !variant->empty() && matches(*variant);
     if (matches(none)) return true;
     for (const auto& profile : contract.equivalent_configs)
         if (!profile.empty() && matches(profile)) return true;
@@ -248,8 +250,19 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         // Declaration-only values never relax static payloads. The complete
         // live BTF/function contract is still bound below, before allocation.
         if (!matches_config(*bundle.compatibility, config, &mismatch,
-                            payload.exports.contains("maplesu_policy_layout")))
-            throw std::runtime_error("MODULE_POLICY_LOADER_CONFIG_MISMATCH:" + mismatch);
+                            payload.exports.contains("maplesu_policy_layout"))) {
+            bool selected = false;
+            for (const auto& variant : bundle.compatibility->payload_variants) {
+                // A variant was compiled against this exact profile. Do not
+                // inherit declaration exceptions or neutral profiles here.
+                if (!matches_config(*bundle.compatibility, config, nullptr, false, &variant.config)) continue;
+                payload = parse_policy_payload(variant.image, page_size);
+                io.progress("config-payload-selected");
+                selected = true;
+                break;
+            }
+            if (!selected) throw std::runtime_error("MODULE_POLICY_LOADER_CONFIG_MISMATCH:" + mismatch);
+        }
     }
     const auto functions = cross_image && bundle.compatibility ? bundle.compatibility->functions :
         std::vector<KernelFunctionAbi>{};

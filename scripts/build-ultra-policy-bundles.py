@@ -76,6 +76,11 @@ for i, directory in enumerate(args.directories):
             if variant and variant not in contract["equivalentConfigs"]:
                 raise ValueError("missing compiler-verified config profile; regenerate compatibility contract: " +
                                  str(directory) + ": " + json.dumps(profile, sort_keys=True))
+        payload_variants = contract.get('payloadVariants', [])
+        for profile in profile_policy.get('payloadVariantsBySeries', {}).get(contract['kernelSeries'], []):
+            variant = {k: v for k, v in profile.items() if k in contract['config'] and contract['config'][k] != v}
+            if variant and variant not in [p['config'] for p in payload_variants]:
+                raise ValueError('missing compiler-verified payload variant; regenerate compatibility contract: ' + str(directory))
         for name, digest in contract["inputSha256"].items():
             if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
                 raise ValueError("stale compatibility contract: " + name)
@@ -88,8 +93,25 @@ for i, directory in enumerate(args.directories):
                      for code in f["runtimeFirst16"])) for f in contract["nativeCode"]) + '}'
         profiles = '{' + ','.join(pairs(profile) for profile in contract["equivalentConfigs"]) + '}'
         declarations = '{' + ','.join(map(json.dumps, contract.get('declarationConfigs', []))) + '}'
-        lines.append('const KernelPolicyCompatibility compatibility_%d{%s,%s,%s,%s,%s,%s};' %
-                     (i, json.dumps(contract["kernelSeries"]), pairs(contract["config"]), profiles, funcs, native, declarations))
+        variant_images, variants = {}, []
+        for variant in payload_variants:
+            path = directory / variant['payload']
+            if inspect_payload(path, symbols)['imports'] != inspection['imports']:
+                raise ValueError('Config variant import ABI differs')
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if contract['inputSha256'].get(variant['payload']) != digest:
+                raise ValueError('Config variant payload is not bound to its compiler proof')
+            if digest not in variant_images:
+                name = f'variant_image_{i}_{len(variant_images)}'
+                variant_images[digest] = name
+                lines.append(f'const uint8_t {name}[] = {{')
+                lines += [','.join(str(b) for b in data[at:at + 32]) + ',' for at in range(0, len(data), 32)]
+                lines.append('};')
+            variants.append('{%s,%s}' % (variant_images[digest], pairs(variant['config'])))
+        lines.append('const KernelPolicyCompatibility compatibility_%d{%s,%s,%s,%s,%s,%s,{%s}};' %
+                     (i, json.dumps(contract["kernelSeries"]), pairs(contract["config"]), profiles, funcs, native, declarations,
+                      ','.join(variants)))
         contract_pointer = '&compatibility_%d' % i
     series = '.'.join(metadata['release'].split('.')[:2])
     bundles.append('{image_%d,%s,%d,%s,%s,{{%s}},layout_%d,%s,%d,%s,%s,%s}' %

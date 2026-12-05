@@ -26,9 +26,13 @@ def complete_profiles(directory, record):
     policy = json.loads(PROFILE_POLICY.read_text())
     if policy["schemaVersion"] != 1:
         raise ValueError("Unknown config profile policy")
-    for profile in policy["profilesBySeries"].get(record["kernelSeries"], []):
+    declarations = [(profile, False) for profile in policy["profilesBySeries"].get(record["kernelSeries"], [])]
+    declarations += [(profile, True) for profile in policy.get("payloadVariantsBySeries", {}).get(record["kernelSeries"], [])]
+    for profile, payload_variant in declarations:
         variant = {k: v for k, v in profile.items() if k in record["config"] and record["config"][k] != v}
-        if not variant or variant in record["equivalentConfigs"]:
+        existing_configs = ([p['config'] for p in record.get('payloadVariants', [])] if payload_variant
+                            else record['equivalentConfigs'])
+        if not variant or variant in existing_configs:
             continue
         # A declared variant is a requirement to compile and compare, never an
         # instruction to bypass the runtime config/layout/ABI checks.
@@ -39,9 +43,11 @@ def complete_profiles(directory, record):
                 not re.fullmatch(r"\d+|0x[0-9a-fA-F]+", v) else k + "=" + v
                 for k, v in (record["config"] | variant).items()) + "\n")
             subprocess.run([sys.executable, ROOT / "scripts/build-ultra-policy-config-equivalence.py",
-                "--reference", directory, "--target-config", target_config, "--output", work / "proof"], check=True)
+                "--reference", directory, "--target-config", target_config, "--output", work / "proof",
+                *(['--payload-variant'] if payload_variant else [])], check=True)
             proved = work / "proof" / directory.name
-            proof = json.loads((proved / "config-equivalence.json").read_text())
+            proof_name = 'config-variants.json' if payload_variant else 'config-equivalence.json'
+            proof = json.loads((proved / proof_name).read_text())
             new = next(p for p in proof["profiles"] if p["config"] == variant)
             for name in {new["payload"], new["header"], new["layout"], *new["sourceSha256"]}:
                 source, dest = proved / name, directory / name
@@ -49,7 +55,7 @@ def complete_profiles(directory, record):
                     raise ValueError("Config proof would replace existing input: " + name)
                 if not dest.exists():
                     shutil.copyfile(source, dest)
-            proof_path = directory / "config-equivalence.json"
+            proof_path = directory / proof_name
             existing = json.loads(proof_path.read_text()) if proof_path.exists() else dict(profiles=[])
             existing["profiles"].append(new)
             proof_path.write_text(json.dumps(existing, indent=2) + "\n")
@@ -105,19 +111,32 @@ def generate(directory, complete=True):
     if not dependencies or not functions:
         raise ValueError("Empty compile/ABI contract")
     reference = config(directory / "target.config")
-    equivalence = directory / "config-equivalence.json"
     profiles = []
+    payload_variants = []
     proof_inputs = []
-    if equivalence.exists():
+    for equivalence, is_variant in [(directory / 'config-equivalence.json', False),
+                                    (directory / 'config-variants.json', True)]:
+        if not equivalence.exists():
+            continue
         proof_inputs.append(equivalence)
         proof = json.loads(equivalence.read_text())
         for profile in proof["profiles"]:
             variant = directory / profile["payload"]
-            if variant.read_bytes() != (directory / "policy-view.so").read_bytes():
+            if is_variant and hashlib.sha256(variant.read_bytes()).hexdigest() != profile.get('payloadSha256'):
+                raise ValueError('Config variant payload changed')
+            if not is_variant and variant.read_bytes() != (directory / "policy-view.so").read_bytes():
                 raise ValueError("Config equivalence payload differs")
+            if is_variant and inspect_payload(variant, symbols)['imports'] != image['imports']:
+                raise ValueError('Config variant import ABI differs')
             override = profile["config"]
             if not override or not set(override) <= dependencies:
                 raise ValueError("Config equivalence fields")
+            if is_variant:
+                required_sources = {p.name for p in (ROOT / 'runtime/ultra/policy/kernel').iterdir()
+                                    if p.name == 'Makefile' or p.suffix in ('.c', '.h', '.S')}
+                required_sources.add('policy_layout_slots.h')
+                if not required_sources <= profile.get('sourceSha256', {}).keys():
+                    raise ValueError('Config variant requires compiled source inputs')
             header = directory / profile["header"]
             expected = "".join("#undef " + key + "\n" +
                 ("" if value == "n" else "#define " + key + " " + ("1" if value == "y" else value) + "\n")
@@ -125,6 +144,8 @@ def generate(directory, complete=True):
             if header.read_text() != expected:
                 raise ValueError("Config equivalence header differs")
             proof_inputs.extend([variant, header])
+            if is_variant and 'layout' not in profile:
+                raise ValueError('Config variant requires compiled layout')
             if "layout" in profile:
                 layout = directory / profile["layout"]
                 if json.loads(layout.read_text()) != json.loads((directory / "compiled-layout.json").read_text()):
@@ -133,7 +154,10 @@ def generate(directory, complete=True):
             for source, digest in profile["sourceSha256"].items():
                 if hashlib.sha256((directory / source).read_bytes()).hexdigest() != digest:
                     raise ValueError("Config equivalence input changed")
-            profiles.append(override)
+            if is_variant:
+                payload_variants.append(dict(config=override, payload=profile['payload']))
+            else:
+                profiles.append(override)
     files = ["policy-view.so", "vmlinux.btf", "target.config", "target-identity.json", "compiled-layout.json"]
     declarations = directory / 'config-declarations.json'
     declaration_config = []
@@ -156,7 +180,7 @@ def generate(directory, complete=True):
         proof_inputs.append(declarations)
     record = dict(schemaVersion=1, kernelSeries=".".join(metadata["release"].split(".")[:2]),
                   config={name: reference.get(name, "n") for name in sorted(dependencies)},
-                  equivalentConfigs=profiles, functions=functions, nativeCode=native,
+                  equivalentConfigs=profiles, payloadVariants=payload_variants, functions=functions, nativeCode=native,
                   declarationConfigs=declaration_config,
                   dataImports=sorted(required & DATA),
                   inputSha256={path.name: hashlib.sha256(path.read_bytes()).hexdigest()

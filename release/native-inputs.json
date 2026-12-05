@@ -18467,8 +18467,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/tools/source_backend.py",
-      "bytes": 30507,
-      "sha256": "097e391d4691e1e26d1dd7b05cb4cc48d039effbe928b108d70b1149a7b32e0c"
+      "bytes": 31001,
+      "sha256": "44da330bc0c1c5384ad65b702c468a9ba43b63ef073c68e1ca2bfed9b87e81c4"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/tools/source_provenance.py",
@@ -19252,8 +19252,8 @@
     },
     {
       "path": "runtime/ultra/policy/kernel_compatibility_profiles.json",
-      "bytes": 354,
-      "sha256": "38406fba0a5f6fb8e2d150e3e0d17f819bb195ac8d1ff513e8bd2f39e7c928f4"
+      "bytes": 955,
+      "sha256": "76727ad4cb5acaf26e2f56964ce7e0a4c479af86abb03fa76e6b182ab0e9a42f"
     },
     {
       "path": "runtime/ultra/policy/kernel_layout.cpp",
@@ -19277,13 +19277,13 @@
     },
     {
       "path": "runtime/ultra/policy/kernel_payload_loader.cpp",
-      "bytes": 26025,
-      "sha256": "d045c3b32dfdff127eabfcf879d57507107fe60479d2a80d3f23f0ca4bcf55e3"
+      "bytes": 26804,
+      "sha256": "264c0ca73cae2e2f6df4e4b4d7465696d8c4c710e146b7347cc2678362fe8b41"
     },
     {
       "path": "runtime/ultra/policy/kernel_payload_loader.h",
-      "bytes": 4420,
-      "sha256": "b77da8868ebddab503bf5b7118405ac405d48efbe54024e315c1cca1885a77d3"
+      "bytes": 4783,
+      "sha256": "c23ef44aaee5e911722c66a7e5c5903a77eae8bceb800cf234497bc065119d79"
     },
     {
       "path": "runtime/ultra/policy/kernel_payload_metadata.cpp",
@@ -19427,13 +19427,13 @@
     },
     {
       "path": "scripts/build-ultra-policy-bundles.py",
-      "bytes": 7995,
-      "sha256": "45af988bdc28d8e9970d71b56d9adc81a77c248d88e233ab251fa9156bcc15df"
+      "bytes": 9543,
+      "sha256": "900b055cec5b30b013ef1558a4754efe71d766d440cdb0751c22860389cc6c51"
     },
     {
       "path": "scripts/build-ultra-policy-compatibility.py",
-      "bytes": 10220,
-      "sha256": "9630d256fa576e4c7aef4c3d5183200ac8c5b1a33896d307996cfa3f9967f04d"
+      "bytes": 12010,
+      "sha256": "c34d35ac0a3a08818da4bce35c9a08d78714cfc743eb5dc515f2958c7de9bd63"
     },
     {
       "path": "scripts/build-ultra-policy-config-declarations.py",
@@ -19442,8 +19442,8 @@
     },
     {
       "path": "scripts/build-ultra-policy-config-equivalence.py",
-      "bytes": 7387,
-      "sha256": "9855da8d30f8173a1dea8ba84052a74524d6f3b6656ee8a5033d238146ee950a"
+      "bytes": 8604,
+      "sha256": "889c438a8ab6c17ad0712f7cf86a50bace8e62a1bb88df124ee77f9b5351e3d1"
     },
     {
       "path": "scripts/build-ultra-policy-entry.py",

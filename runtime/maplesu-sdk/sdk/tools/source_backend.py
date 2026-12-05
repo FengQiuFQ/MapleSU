@@ -101,7 +101,7 @@ def build_kernel_bundle(output: Path, *, source_618: Path | None,
             path.name.endswith(('.cmd', '.mod', '.c', '.S', '.h')) or path.name in (
                 'policy-view.so', 'compiled-layout.json', 'target-identity.json', 'System.map',
                 'target.config', 'vmlinux.btf', 'kernel-compatibility.json',
-                'config-declarations.json', 'config-equivalence.json'))]
+                'config-declarations.json', 'config-equivalence.json', 'config-variants.json'))]
         bundles.append({'directory': directory.as_posix(), 'compatibility': compatibility,
                         'declaration': declaration})
     dependency_receipt = output / 'kernel-build-inputs.json'
@@ -303,6 +303,11 @@ def bundle_inputs(bundle: Path) -> list[tuple[Path, str]]:
                            if key in contract['config'] and contract['config'][key] != value}
                 if variant and variant not in contract['equivalentConfigs']:
                     raise ValueError('policy bundle lacks compiler-verified config profile')
+            for profile in policy.get('payloadVariantsBySeries', {}).get(contract['kernelSeries'], []):
+                variant = {key: value for key, value in profile.items()
+                           if key in contract['config'] and contract['config'][key] != value}
+                if variant and variant not in [p['config'] for p in contract.get('payloadVariants', [])]:
+                    raise ValueError('policy bundle lacks compiler-verified payload variant')
         for name, digest in row['sourceSha256'].items():
             path = directory / name
             if S.sha256_file(path) != digest:
