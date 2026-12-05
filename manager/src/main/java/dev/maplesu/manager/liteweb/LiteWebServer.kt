@@ -1,5 +1,6 @@
 package dev.maplesu.manager.liteweb
 
+import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -190,7 +191,7 @@ class LiteWebServer(
         try {
             client.soTimeout = socketTimeoutMs
             client.tcpNoDelay = true
-            val parsed = LiteWebHttpParser.parse(client.getInputStream())
+            val parsed = LiteWebHttpParser.parse(BufferedInputStream(client.getInputStream(), 8192))
             val response = when (parsed) {
                 is LiteWebParseResult.Rejected -> parsed.response
                 is LiteWebParseResult.Parsed -> {

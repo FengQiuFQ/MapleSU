@@ -21,6 +21,13 @@ class LiteWebHiddenCountTest {
     // ------------------------------------------------------------------ moduleCount（顶层数组）
 
     @Test
+    fun escapedModulesKeyIsMatchedByDecodedJsonName() {
+        assertEquals(1, LiteWebModuleList.count("""{"\u006dodules":[{"id":"a"}]}""").count)
+        assertEquals(1, LiteWebModuleList.count("""{"errors":["e1"],"mod\u0075les":[{"id":"a"}]}""").count)
+        assertEquals("MODULES_FIELD_MISSING", LiteWebModuleList.count("""{"nested":{"modules":[{"id":"a"}]}}""").error)
+    }
+
+    @Test
     fun emptyModuleArrayCountsZeroWithoutError() {
         val parsed = LiteWebModuleList.count("[]")
         assertEquals(0, parsed.count)
@@ -40,6 +47,8 @@ class LiteWebHiddenCountTest {
     @Test
     fun legacyObjectWithModulesFieldIsCounted() {
         assertEquals(2, LiteWebModuleList.count("{\"modules\":[{\"id\":\"a\"},{\"id\":\"b\"}]}").count)
+        assertEquals(1, LiteWebModuleList.count("{\"errors\":[\"e1\",\"e2\"],\"modules\":[{\"id\":\"a\"}]}").count)
+        assertEquals("MODULES_FIELD_MISSING", LiteWebModuleList.count("{\"errors\":[\"e1\"]}").error)
     }
 
     @Test

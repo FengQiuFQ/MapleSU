@@ -93,6 +93,22 @@ class LiteWebServerTest {
         assertEquals(400, rejectedStatus(raw("GET /x HTTP/1.1\r\nBrokenHeader\r\n\r\n")))
     }
 
+    @Test
+    fun rejectsInvalidOrDuplicateContentLengthAndHost() {
+        val badLength = "POST /${fixtures.PREFIX}/$token/api/module/toggle HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\nContent-Length: abc\r\n\r\n"
+        assertEquals(400, rejectedStatus(raw(badLength)))
+        val commaLength = "POST /${fixtures.PREFIX}/$token/api/module/toggle HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\nContent-Length: 10, 20\r\n\r\n"
+        assertEquals(400, rejectedStatus(raw(commaLength)))
+        val dupLength = "POST /${fixtures.PREFIX}/$token/api/module/toggle HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\nContent-Length: 2\r\ncontent-length: 2\r\n\r\n{}"
+        assertEquals(400, rejectedStatus(raw(dupLength)))
+        val dupHost = "GET /${fixtures.PREFIX}/$token/api/ping HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\nhost: localhost\r\n\r\n"
+        assertEquals(400, rejectedStatus(raw(dupHost)))
+    }
+
     // ------------------------------------------------------------------ server
 
     private fun failingFactory(failPorts: Set<Int>): LiteWebSocketFactory = LiteWebSocketFactory {

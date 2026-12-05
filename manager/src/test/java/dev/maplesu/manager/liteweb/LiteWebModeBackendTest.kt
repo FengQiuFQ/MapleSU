@@ -127,6 +127,22 @@ class LiteWebModeBackendTest {
     }
 
     @Test
+    fun daemonStartStopFallbackMatchesRequestedDirectionWhenRunningUnknown() {
+        backend.modeBackendValue = FakeModeBackend(
+            modeInfo = LiteWebModeInfo(
+                mode = "LITE", rootBackend = "lite", bootHook = LiteWebBootHooks.ULTRA_MODULE,
+                daemonRunning = null, daemonPort = LiteWebPortPolicy.DEFAULT_PORT,
+            ),
+        )
+        val started = post("/api/daemon/start")
+        assertEquals(200, started.status)
+        assertTrue(started.text(), started.text().contains("\"running\":true"))
+        val stopped = post("/api/daemon/stop")
+        assertEquals(200, stopped.status)
+        assertTrue(stopped.text(), stopped.text().contains("\"running\":false"))
+    }
+
+    @Test
     fun daemonFailureAndUnavailableAreExplicit() {
         backend.modeBackendValue = FakeModeBackend(
             startStep = LiteWebRestoreStep("startDaemon", false, "BOOT_HOOK_MISSING"),

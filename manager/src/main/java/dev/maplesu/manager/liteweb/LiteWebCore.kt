@@ -236,7 +236,8 @@ object LiteWebPaths {
         if (raw.isEmpty()) return null
         if (raw.any { it == '\u0000' || it.code < 0x20 }) return null
         val decoded = try {
-            URLDecoder.decode(raw, StandardCharsets.UTF_8.name())
+            // URLDecoder follows form-urlencoded rules and turns '+' into ' '; preserve literal '+' in paths.
+            URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8.name())
         } catch (_: IllegalArgumentException) {
             return null
         }
@@ -447,25 +448,55 @@ object LiteWebModuleList {
 
     private fun objectArrayField(text: String, field: String): String? {
         var depth = 0
+        var arrayDepth = 0
         var index = 0
         var inString = false
         var escaped = false
+        var stringStart = -1
+        var expectingKey = false
+        var lastTopLevelKey: String? = null
         while (index < text.length) {
             val character = text[index]
             if (inString) {
                 when {
                     escaped -> escaped = false
                     character == '\\' -> escaped = true
-                    character == '"' -> inString = false
+                    character == '"' -> {
+                        inString = false
+                        if (depth == 1 && arrayDepth == 0 && expectingKey && stringStart >= 0) {
+                            lastTopLevelKey = LiteWebJson.parseFlatObject(
+                                "{\"key\":" + text.substring(stringStart - 1, index + 1) + "}",
+                            )?.get("key")
+                        }
+                        stringStart = -1
+                    }
                 }
             } else {
                 when (character) {
-                    '"' -> inString = true
-                    '{' -> depth++
+                    '"' -> {
+                        inString = true
+                        stringStart = index + 1
+                    }
+                    '{' -> {
+                        depth++
+                        if (depth == 1) {
+                            expectingKey = true
+                            lastTopLevelKey = null
+                        }
+                    }
                     '}' -> depth--
-                    ':' -> if (depth == 1) {
-                        val rest = text.substring(index + 1).trimStart()
-                        if (rest.startsWith("[")) return rest
+                    '[' -> arrayDepth++
+                    ']' -> arrayDepth--
+                    ',' -> if (depth == 1 && arrayDepth == 0) {
+                        expectingKey = true
+                        lastTopLevelKey = null
+                    }
+                    ':' -> if (depth == 1 && arrayDepth == 0) {
+                        expectingKey = false
+                        if (lastTopLevelKey == field) {
+                            val rest = text.substring(index + 1).trimStart()
+                            if (rest.startsWith("[")) return rest
+                        }
                     }
                 }
             }
@@ -712,6 +743,8 @@ object LiteWebHttpParser {
             )
         }
         val headers = LinkedHashMap<String, String>()
+        var hostSeen = false
+        var contentLengthText: String? = null
         for (line in head.drop(1)) {
             val colon = line.indexOf(':')
             if (colon <= 0) {
@@ -721,6 +754,21 @@ object LiteWebHttpParser {
             }
             val name = line.substring(0, colon).trim()
             val value = line.substring(colon + 1).trim()
+            if (name.equals("Content-Length", ignoreCase = true)) {
+                if (contentLengthText != null) {
+                    return LiteWebParseResult.Rejected(
+                        LiteWebHttpResponse.error(400, "REQUEST_INVALID", "duplicate content length"),
+                    )
+                }
+                contentLengthText = value
+            } else if (name.equals("Host", ignoreCase = true)) {
+                if (hostSeen) {
+                    return LiteWebParseResult.Rejected(
+                        LiteWebHttpResponse.error(400, "REQUEST_INVALID", "duplicate host"),
+                    )
+                }
+                hostSeen = true
+            }
             headers[name] = value
         }
         if (headers.entries.any { it.key.equals("Transfer-Encoding", ignoreCase = true) }) {
@@ -728,11 +776,16 @@ object LiteWebHttpParser {
                 LiteWebHttpResponse.error(400, "TRANSFER_ENCODING_UNSUPPORTED", "Content-Length only"),
             )
         }
-        val lengthText = headers.entries.firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }?.value
-        val length = lengthText?.toLongOrNull() ?: 0L
-        if (length < 0) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "REQUEST_INVALID", "content length"),
+        val length = if (contentLengthText == null) {
+            0L
+        } else {
+            if (contentLengthText.isEmpty() || !contentLengthText.all { it in '0'..'9' }) {
+                return LiteWebParseResult.Rejected(
+                    LiteWebHttpResponse.error(400, "REQUEST_INVALID", "content length"),
+                )
+            }
+            contentLengthText.toLongOrNull() ?: return LiteWebParseResult.Rejected(
+                LiteWebHttpResponse.error(413, "BODY_TOO_LARGE", "limit=$maxBodyBytes"),
             )
         }
         if (length > maxBodyBytes) {

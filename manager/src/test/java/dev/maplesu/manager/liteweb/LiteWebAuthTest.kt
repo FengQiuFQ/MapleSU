@@ -192,6 +192,12 @@ class LiteWebAuthTest {
     }
 
     @Test
+    fun literalPlusInPathIsPreserved() {
+        assertEquals("/modweb/m1/a+b.js", LiteWebPaths.decode("/modweb/m1/a+b.js"))
+        assertEquals("/modweb/m1/a+b.js", LiteWebPaths.decode("/modweb/m1/a%2Bb.js"))
+    }
+
+    @Test
     fun urlsContainTokenOnlyForLoopback() {
         val url = LiteWebUrls.url(18427, token)
         assertEquals("http://127.0.0.1:18427/x7k9f/$token/", url)
