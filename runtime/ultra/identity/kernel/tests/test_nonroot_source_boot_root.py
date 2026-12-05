@@ -86,7 +86,7 @@ static void msu_dynamic_put_nsproxy(struct nsproxy *ns) { --ns->refs; }
 static void *fsnotify_alloc_group(void *ops,int flags) { assert(ops==&source_ops && !flags); return malloc(1); }
 '''
 fixture += section('static bool protected_inode(', '/* Each component')
-fixture += section('static int refresh_root(', 'static int capture(')
+fixture += section('static int refresh_root(', 'static int capture')
 fixture += section('int msu_su_nonroot_mount_source_create(', 'void msu_su_nonroot_mount_source_put(')
 fixture += r'''
 int main(void) {

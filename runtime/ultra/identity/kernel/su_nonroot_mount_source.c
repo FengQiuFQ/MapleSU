@@ -13,6 +13,7 @@
 #include <linux/nsproxy.h>
 #include <linux/pid_namespace.h>
 #include <linux/preempt.h>
+#include <linux/printk.h>
 #include <linux/refcount.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -509,6 +510,13 @@ static int refresh_root(struct msu_su_nonroot_mount_source *source)
     msu_dynamic_put_nsproxy(source->global); source->global = global;
     return 0;
 }
+static int capture_error(const char *stage, int error)
+{
+    static atomic_t logs = ATOMIC_INIT(0);
+    if (error && atomic_add_unless(&logs,1,8))
+        pr_warn("MapleSU non-root mount source stage=%s rc=%d\n",stage,error);
+    return error;
+}
 static int capture(struct msu_su_nonroot_mount_source *source,struct source_snapshot *snapshot)
 {
     struct file *boot = NULL, *ledger = NULL, *actual = NULL, *check;
@@ -516,39 +524,45 @@ static int capture(struct msu_su_nonroot_mount_source *source,struct source_snap
     struct kstat before, final;
     char stored[39], running[39];
     size_t a, b, length;
+    const char *stage = "ledger-watch";
     int error = refresh_root(source);
-    if (error) return error;
+    if (error) return capture_error("root",error);
     snapshot->global = source->global; msu_dynamic_get_nsproxy(snapshot->global);
     error = watch_directories(source);
     if (error == -ENOENT) return 0; /* nearest existing ancestor is watched */
-    if (error) return error;
+    if (error) return capture_error("directories",error);
     ledger = open_protected(source,SOURCE_DIRECTORY "/ledger",false,true);
     if (IS_ERR(ledger)) {
         error = PTR_ERR(ledger); ledger = NULL;
         if (error == -ENOENT) { drop_watch(source,6); return 0; }
-        return error;
+        return capture_error("ledger-open",error);
     }
     error = watch_file(source,ledger,6);
     if (error) goto out;
     snapshot->bytes = kvmalloc(MSU_SU_NONROOT_MOUNT_MAX_BYTES+1U,GFP_KERNEL);
     if (!snapshot->bytes) { error = -ENOMEM; goto out; }
+    stage = "ledger-read";
     error = vfs_getattr(&MSU_DYN_FIELD(ledger, file, f_path),&before,STATX_BASIC_STATS,AT_STATX_SYNC_AS_STAT);
     if (!error) error = read_document(ledger,snapshot->bytes,MSU_SU_NONROOT_MOUNT_MAX_BYTES+1U,&length);
     if (!error) error = parse_ledger(snapshot,length);
     if (!error && atomic_read(&MSU_DYN_FIELD(msu_dynamic_file_inode(ledger), inode, i_writecount)) > 0) error = -EAGAIN;
     if (error || !snapshot->count) goto out; /* no boot/installation prerequisite for empty table */
+    stage = "boot-open";
     boot = open_protected(source,SOURCE_DIRECTORY "/boot",false,true);
     if (IS_ERR(boot)) { error = PTR_ERR(boot); boot = NULL; goto out; }
     error = watch_file(source,boot,5);
     if (error) goto out;
+    stage = "boot-id-open";
     actual = open_protected(source,"/proc/sys/kernel/random/boot_id",false,true);
     if (IS_ERR(actual)) { error = PTR_ERR(actual); actual = NULL; goto out; }
+    stage = "boot-read";
     error = read_document(boot,stored,sizeof(stored)-1,&a);
     if (!error) error = read_document(actual,running,sizeof(running)-1,&b);
     if (error) goto out;
     if (a != 37 || b != a || stored[36] != '\n' || memcmp(stored,running,a)) {
         error = -ESTALE; goto out;
     }
+    stage = "installation";
     error = msu_installation_read(&snapshot->installation);
     if (error) goto out;
     if (!snapshot->installation.record.active || snapshot->installation.flags ||
@@ -557,13 +571,15 @@ static int capture(struct msu_su_nonroot_mount_source *source,struct source_snap
         error = snapshot->installation.flags & MAPLESU_INSTALLATION_PENDING ? -EINPROGRESS : -ESTALE;
         goto out;
     }
+    stage = "mountinfo";
     error = check_mountinfo(source,snapshot);
-    if (!error) error = capture_targets(source,snapshot);
-    if (!error) error = check_mountinfo(source,snapshot);
+    if (!error) { stage = "targets"; error = capture_targets(source,snapshot); }
+    if (!error) { stage = "mountinfo-recheck"; error = check_mountinfo(source,snapshot); }
     if (!error) error = msu_installation_read(&after);
     if (!error && !installation_equal(&snapshot->installation,&after))
         error = after.flags & MAPLESU_INSTALLATION_PENDING ? -EINPROGRESS : -ESTALE;
     if (error) goto out;
+    stage = "ledger-recheck";
     check = open_protected(source,SOURCE_DIRECTORY "/ledger",false,true);
     if (IS_ERR(check)) { error = PTR_ERR(check); goto out; }
     error = vfs_getattr(&MSU_DYN_FIELD(check, file, f_path),&final,STATX_BASIC_STATS,AT_STATX_SYNC_AS_STAT);
@@ -575,7 +591,7 @@ out:
     if (actual) fput(actual);
     if (boot) fput(boot);
     if (ledger) fput(ledger);
-    return error;
+    return capture_error(stage,error);
 }
 int msu_su_nonroot_mount_source_refresh(struct msu_su_nonroot_mount_source *source)
 {
