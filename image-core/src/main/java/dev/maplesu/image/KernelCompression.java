@@ -278,6 +278,15 @@ public final class KernelCompression {
             if (match > limit - count) throw new IOException("DECOMPRESSION_LIMIT");
             if (output == null) {
                 count += match;
+            } else if (distance >= match) {
+                int remaining = match;
+                while (remaining > 0) {
+                    cancelled();
+                    int chunk = Math.min(remaining, 65536);
+                    System.arraycopy(output, outputOffset + count - distance, output, outputOffset + count, chunk);
+                    count += chunk;
+                    remaining -= chunk;
+                }
             } else {
                 for (int i = 0; i < match; i++) {
                     if ((i & 65535) == 0) cancelled();

@@ -16,7 +16,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.Path
+import java.nio.file.Paths
 
 /**
  * 快照生成。
@@ -241,7 +241,7 @@ class FileSnapshotWriter(
             }
             SnapshotScope.TYPE_SYMLINK -> {
                 target.parentFile?.mkdirs()
-                Files.createSymbolicLink(target.toPath(), Path.of(entry.linkTarget ?: ""))
+                Files.createSymbolicLink(target.toPath(), Paths.get(entry.linkTarget ?: ""))
             }
             else -> Unit
         }

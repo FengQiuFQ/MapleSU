@@ -3,6 +3,7 @@ package dev.maplesu.ghostlock.extract
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.tukaani.xz.XZInputStream
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -155,7 +156,18 @@ object OtaPayloadExtractor {
                                             "is outside the supported bound")
                                 }
                                 val decompressed = XZInputStream(ByteArrayInputStream(compressed))
-                                    .use { stream -> stream.readNBytes(uncompressedSize.toInt()) }
+                                    .use { stream ->
+                                        val output = ByteArrayOutputStream()
+                                        val buffer = ByteArray(8192)
+                                        var remaining = uncompressedSize.toInt()
+                                        while (remaining > 0) {
+                                            val count = stream.read(buffer, 0, minOf(buffer.size, remaining))
+                                            if (count < 0) break
+                                            output.write(buffer, 0, count)
+                                            remaining -= count
+                                        }
+                                        output.toByteArray()
+                                    }
                                 writeExtents(handle, decompressed, op.destExtents, blockSize)
                                 downloaded += op.dataLength
                                 reportProgress()

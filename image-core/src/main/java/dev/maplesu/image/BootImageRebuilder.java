@@ -955,13 +955,20 @@ public final class BootImageRebuilder {
                 || !hash.equals(hash(channel, 0, before.size()))) throw error("SOURCE_CHANGED");
     }
 
-    static byte[] read(FileChannel channel, long offset, int size) throws IOException {
-        ByteBuffer bytes = ByteBuffer.allocate(size);
-        while (bytes.hasRemaining()) {
+    private static final int IO_BUFFER_BYTES = 64 * 1024;
+    private static final byte[] ZERO_BUFFER = new byte[IO_BUFFER_BYTES];
+
+    private static void readFully(FileChannel channel, long offset, ByteBuffer target) throws IOException {
+        while (target.hasRemaining()) {
             cancelled();
-            int count = channel.read(bytes, offset + bytes.position());
+            int count = channel.read(target, offset + target.position());
             if (count < 0) throw error("SOURCE_CHANGED");
         }
+    }
+
+    static byte[] read(FileChannel channel, long offset, int size) throws IOException {
+        ByteBuffer bytes = ByteBuffer.allocate(size);
+        readFully(channel, offset, bytes);
         return bytes.array();
     }
 
@@ -969,10 +976,18 @@ public final class BootImageRebuilder {
         final MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException exception) { throw new IllegalStateException(exception); }
+        int bufferSize = (int) Math.min(IO_BUFFER_BYTES, Math.max(1L, length));
+        byte[] bytes = new byte[bufferSize];
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
         long position = start;
-        while (position < start + length) {
-            byte[] bytes = read(input, position, (int) Math.min(64 * 1024, start + length - position));
-            digest.update(bytes); position += bytes.length;
+        long end = start + length;
+        while (position < end) {
+            int chunk = (int) Math.min(bufferSize, end - position);
+            buffer.clear();
+            buffer.limit(chunk);
+            readFully(input, position, buffer);
+            digest.update(bytes, 0, chunk);
+            position += chunk;
         }
         StringBuilder hex = new StringBuilder(64);
         for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
@@ -980,9 +995,17 @@ public final class BootImageRebuilder {
     }
 
     static void copy(FileChannel input, long start, long length, FileChannel output) throws IOException {
+        if (length <= 0) return;
+        int bufferSize = (int) Math.min(IO_BUFFER_BYTES, length);
+        ByteBuffer buffer = ByteBuffer.allocate(bufferSize);
         for (long position = 0; position < length;) {
-            byte[] bytes = read(input, start + position, (int) Math.min(64 * 1024, length - position));
-            write(output, ByteBuffer.wrap(bytes)); position += bytes.length;
+            int chunk = (int) Math.min(bufferSize, length - position);
+            buffer.clear();
+            buffer.limit(chunk);
+            readFully(input, start + position, buffer);
+            buffer.flip();
+            write(output, buffer);
+            position += chunk;
         }
     }
 
@@ -1009,17 +1032,26 @@ public final class BootImageRebuilder {
 
     static void zeros(FileChannel output, long length) throws IOException {
         while (length > 0) {
-            int size = (int) Math.min(64 * 1024, length);
-            write(output, ByteBuffer.allocate(size)); length -= size;
+            int size = (int) Math.min(IO_BUFFER_BYTES, length);
+            write(output, ByteBuffer.wrap(ZERO_BUFFER, 0, size));
+            length -= size;
         }
     }
 
     private static boolean isZero(FileChannel input, long start, long end) throws IOException {
         if (end < start) throw error("COMPONENT_OUT_OF_BOUNDS");
+        long remaining = end - start;
+        if (remaining == 0) return true;
+        int bufferSize = (int) Math.min(IO_BUFFER_BYTES, remaining);
+        byte[] bytes = new byte[bufferSize];
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
         for (long position = start; position < end;) {
-            byte[] bytes = read(input, position, (int) Math.min(64 * 1024, end - position));
-            for (byte value : bytes) if (value != 0) return false;
-            position += bytes.length;
+            int chunk = (int) Math.min(bufferSize, end - position);
+            buffer.clear();
+            buffer.limit(chunk);
+            readFully(input, position, buffer);
+            for (int index = 0; index < chunk; index++) if (bytes[index] != 0) return false;
+            position += chunk;
         }
         return true;
     }

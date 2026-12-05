@@ -154,7 +154,9 @@ public final class LeaseProtocol {
 
     static long readProcStarttime(int pid) {
         try {
-            String stat = java.nio.file.Files.readString(java.nio.file.Path.of("/proc/" + pid + "/stat"));
+            String stat = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(
+                    java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/proc/" + pid + "/stat"))))
+                    .toString();
             int close = stat.lastIndexOf(')');
             if (close < 0) return -1;
             String[] rest = stat.substring(close + 1).trim().split("\\s+");

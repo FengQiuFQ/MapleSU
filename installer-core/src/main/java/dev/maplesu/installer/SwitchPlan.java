@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -183,8 +184,8 @@ public final class SwitchPlan {
             } catch (NumberFormatException invalid) {
                 throw new SwitchFailure("SWITCH_PLAN_INVALID", prefix + "size");
             }
-            steps.add(new SwitchStep(partition, role, size, Path.of(required(flat, prefix + "image")),
-                    required(flat, prefix + "imageSha256"), Path.of(required(flat, prefix + "preImage")),
+            steps.add(new SwitchStep(partition, role, size, Paths.get(required(flat, prefix + "image")),
+                    required(flat, prefix + "imageSha256"), Paths.get(required(flat, prefix + "preImage")),
                     required(flat, prefix + "preSha256"), required(flat, prefix + "tailSha256")));
         }
         String expectedSha = required(flat, "planSha256");

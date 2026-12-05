@@ -395,6 +395,15 @@ public final class RamdiskInspectorTest {
         RamdiskInspector.Report report = RamdiskInspector.inspect(garbage);
         check(report.malformed && "TRAILING_DATA".equals(report.errorCode), "gzip trailing garbage rejected");
         check(report.entries.size() == 6, "gzip trailing garbage still reports entries");
+
+        // Exact 64 KiB multiple payload exercises the Inflater EOB boundary where inflate() may
+        // return 0 right as finished() transitions to true.
+        byte[] base = stockRamdisk();
+        int pad = 64 * 1024 - (base.length % (64 * 1024));
+        byte[] exact64k = concat(base, new byte[pad]);
+        RamdiskInspector.Report exactReport = RamdiskInspector.inspect(KernelCompression.encode(exact64k, "GZIP"));
+        check(!exactReport.malformed && exactReport.decompressedSize == exact64k.length,
+                "exact 64 KiB multiple gzip ramdisk decodes cleanly");
     }
 
     private static void lz4Defects() {
@@ -620,6 +629,14 @@ public final class RamdiskInspectorTest {
         System.arraycopy("00000000".getBytes(StandardCharsets.US_ASCII), 0, bad, 6 + 12 * 8, 8);
         RamdiskInspector.Report corrupted = RamdiskInspector.inspect(bad);
         check("CPIO_CHECK_MISMATCH".equals(corrupted.errorCode), "070702 checksum mismatch detected");
+
+        // 070702 checksum is unsigned 32-bit modulo 2^32; a file whose byte sum exceeds 0xFFFFFFFF
+        // must still pass verification (16,843,010 * 255 = 0x1000000FE -> low 32 bits 0x000000FE).
+        byte[] wrappedPayload = new byte[16_843_010];
+        Arrays.fill(wrappedPayload, (byte) 0xff);
+        byte[] wrappedArchive = cpio(Arrays.asList(file("large.bin", S_IFREG | 0644, wrappedPayload)), true, true);
+        RamdiskInspector.Report wrappedReport = RamdiskInspector.inspect(wrappedArchive);
+        check(!wrappedReport.malformed, "070702 archive with 32-bit wrapped checksum accepted: " + wrappedReport.errorCode);
     }
 
     private static void containerDefects() throws Exception {

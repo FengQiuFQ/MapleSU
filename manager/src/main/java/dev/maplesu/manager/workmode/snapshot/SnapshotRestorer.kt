@@ -143,7 +143,7 @@ class FileSnapshotRestorer(
                     local.parentFile?.let { if (!it.exists()) it.mkdirs() }
                     runCatching {
                         if (local.exists()) local.delete()
-                        Files.createSymbolicLink(local.toPath(), java.nio.file.Path.of(entry.linkTarget ?: ""))
+                        Files.createSymbolicLink(local.toPath(), java.nio.file.Paths.get(entry.linkTarget ?: ""))
                         restored++
                     }
                 }

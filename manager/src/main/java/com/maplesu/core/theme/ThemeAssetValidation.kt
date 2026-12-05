@@ -7,7 +7,16 @@ import java.io.File
 internal object ThemeAssetValidation {
     /** Keep the original encoding: an OTF/GIF/WebM must not be exported with a fake extension. */
     fun extension(file: File, fallback: String): String {
-        val bytes = file.inputStream().use { it.readNBytes(32) }
+        val bytes = file.inputStream().use { input ->
+            val header = ByteArray(32)
+            var size = 0
+            while (size < header.size) {
+                val count = input.read(header, size, header.size - size)
+                if (count < 0) break
+                size += count
+            }
+            header.copyOf(size)
+        }
         fun text(start: Int, count: Int) = if (bytes.size >= start+count) String(bytes,start,count,Charsets.ISO_8859_1) else ""
         return when {
             bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() -> "jpg"
