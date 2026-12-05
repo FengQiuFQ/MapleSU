@@ -1195,22 +1195,33 @@ static MSU_PH_NOCFI int configure(const struct msu_boot_sdk_layout *layout)
         (layout->allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_NOPROF ? "___vmalloc_node_range_noprof" : "___vmalloc_node_range") :
         (layout->allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_NOPROF ? "__vmalloc_node_range_noprof" : "__vmalloc_node_range"));
     if (!allocator || !sampler || !range || !observe_range) return -95;
-#ifdef MSU_BOOT_SDK_NATIVE
-    /* The final ARM64 mapping can omit the boot header before _stext. Only
-     * the live image bounds are needed; neither boundary is a callable. */
+    /* The final ARM64 mapping can omit the boot header before _stext, so a
+     * reader of "_text" can observe a mapped page that is not the ARM64 image
+     * header. The live image bounds are the measured contract for every
+     * carrier: _end - _text equals the header's image_size, and neither
+     * boundary is a callable. Only a kernel that does not publish _end (no
+     * KALLSYMS_ALL) falls back to the header read, which keeps its original
+     * stages, errno and header/size validation. */
     sdk_config_stage = MSU_BS_CONFIG_IMAGE_HEADER;
     {
         uptr image_end = lookup_name("_end");
-        if (image_end <= kernel_base || image_end - kernel_base > (1UL << 32)) return -95;
-        image_bytes = image_end - kernel_base;
-    }
+        if (image_end) {
+            if (image_end <= kernel_base || image_end - kernel_base > (1UL << 32)) return -95;
+            image_bytes = image_end - kernel_base;
+        } else {
+#ifdef MSU_BOOT_SDK_NATIVE
+            /* The native bridge is built for kernels that publish _end. */
+            return -95;
 #else
-    sdk_config_stage = MSU_BS_CONFIG_IMAGE_READ;
-    if (read_kernel(header, (const void *)kernel_base, sizeof header)) return -14;
-    sdk_config_stage = MSU_BS_CONFIG_IMAGE_HEADER;
-    image_bytes = msu_sdk_le(header + 16, 8);
-    if (msu_sdk_le(header + 56, 4) != 0x644d5241u || !image_bytes || image_bytes > (1UL << 32)) return -95;
+            sdk_config_stage = MSU_BS_CONFIG_IMAGE_READ;
+            if (read_kernel(header, (const void *)kernel_base, sizeof header)) return -14;
+            sdk_config_stage = MSU_BS_CONFIG_IMAGE_HEADER;
+            image_bytes = msu_sdk_le(header + 16, 8);
+            if (msu_sdk_le(header + 56, 4) != 0x644d5241u ||
+                !image_bytes || image_bytes > (1UL << 32)) return -95;
 #endif
+        }
+    }
     sdk_config_stage = MSU_BS_CONFIG_KALLSYMS;
     if (msu_sdk_metadata_offset(kernel_base, lookup_name("kallsyms_lookup_name"), &kallsyms)) return -95;
     /* ARM64 kernel pointers can carry a top-byte allocation tag. Classify by
