@@ -511,7 +511,7 @@ uint64_t starttime_of(const char* path) {
     // The command name may contain spaces and parentheses: skip past the last ')'.
     const char* close = strrchr(buffer, ')');
     if (!close) return 0;
-    int field = 2;  // the field right after ')' is state (3); starttime is 22
+    int field = 3;  // the field right after ')' is state (3); starttime is 22
     const char* cursor = close + 1;
     while (*cursor && field < 22) {
         while (*cursor == ' ') ++cursor;
@@ -522,6 +522,7 @@ uint64_t starttime_of(const char* path) {
 }
 
 int reap_once(void) {
+    if (g_self_starttime == 0) return -1;
     DIR* directory = opendir("/proc");
     if (!directory) return -1;
     int killed = 0;
@@ -545,16 +546,25 @@ int reap_once(void) {
         snprintf(status_path, sizeof(status_path), "/proc/%ld/status", pid);
         std::string status;
         if (!text_file(status_path, status, 4096)) continue;
-        const size_t uid = status.find("Uid:");
-        if (uid == std::string::npos || status.compare(uid + 4, 5, "\t0\t") != 0) continue;
+        const size_t uid_line = status.find("\nUid:");
+        const size_t uid_value = uid_line != std::string::npos
+            ? uid_line + 5
+            : (status.rfind("Uid:", 0) == 0 ? 4 : std::string::npos);
+        if (uid_value == std::string::npos || status.compare(uid_value, 5, "\t0\t0\t") != 0) continue;
         // Identity, not a name prefix: only processes younger than this attempt.
         if (g_self_starttime != 0) {
             snprintf(status_path, sizeof(status_path), "/proc/%ld/stat", pid);
             const uint64_t started = starttime_of(status_path);
-            if (started != 0 && started < g_self_starttime) continue;
+            if (started == 0 || started < g_self_starttime) continue;
         }
-        kill(static_cast<pid_t>(pid), SIGKILL);
-        ++killed;
+        // A name and timestamp do not make another lease ours. Only this
+        // consumer's actual children may be reaped after a failed handover.
+        siginfo_t child{};
+        int waited;
+        do { waited = waitid(P_PID, static_cast<id_t>(pid), &child, WEXITED | WNOHANG | WNOWAIT); }
+        while (waited < 0 && errno == EINTR);
+        if (waited != 0) continue;
+        if (kill(static_cast<pid_t>(pid), SIGKILL) == 0) ++killed;
     }
     closedir(directory);
     return killed;
@@ -708,6 +718,8 @@ std::int64_t now_millis() {
 }
 
 int supervise(int control, const std::array<int, 3>& descriptors) {
+    // Detached launch descendants remain owned here until the lease handover.
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) return fail("subreaper setup failed");
     /*
      * Set the exec context while the transient still permits it: the shell must
      * enter a context a su-style helper already has on this platform, not the
@@ -886,15 +898,7 @@ int supervise(int control, const std::array<int, 3>& descriptors) {
     if (!handed_over) {
         kill(-child, SIGKILL);
         kill(child, SIGKILL);
-        /*
-         * The reaper targets "<package>:root:*" processes started after this
-         * consumer - which is exactly the executor the launcher has just started
-         * for the App to bind. Measured: it killed the executor seconds after the
-         * shell reported "maplesu-launch-submitted" ("executor:Killed"). It now
-         * runs only when the launcher never announced readiness, i.e. when no
-         * executor can legitimately exist for this attempt.
-         */
-        if (!g_session.announced) reap_detached_executor();
+
     }
     if (handed_over) {
         // The launcher shell is gone by design; do not block the consumer on it.
@@ -904,6 +908,9 @@ int supervise(int control, const std::array<int, 3>& descriptors) {
         }
     } else {
         while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return fail("wait failed");
+        // Wait for the launcher to exit so its detached descendants are first
+        // adopted by this subreaper; readiness announced to the App stays owned there.
+        if (!g_session.announced) reap_detached_executor();
     }
     /*
      * Without a handover the launcher must not leave a root process behind, so

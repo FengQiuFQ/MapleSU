@@ -2,6 +2,7 @@
 #include <climits>
 #include <csignal>
 #include <cstdlib>
+#include <dirent.h>
 #include <cstdio>
 #include <grp.h>
 #include <poll.h>
@@ -31,14 +32,21 @@ constexpr int COMMIT_TIMEOUT_MS = 30000;
 constexpr int NOT_COMMITTED = 125;
 constexpr size_t MAX_CHILDREN_SNAPSHOT = 1024 * 1024;
 
-bool read_children(std::vector<pid_t>& children) {
+enum class ChildrenRead { Ok, Retry, Unavailable };
+
+ChildrenRead read_children(std::vector<pid_t>& children) {
     char path[96];
     const long tid = syscall(SYS_gettid);
-    if (tid <= 0) return false;
+    if (tid <= 0) return ChildrenRead::Unavailable;
     const int length = snprintf(path, sizeof(path), "/proc/self/task/%ld/children", tid);
-    if (length <= 0 || static_cast<size_t>(length) >= sizeof(path)) return false;
+    if (length <= 0 || static_cast<size_t>(length) >= sizeof(path)) return ChildrenRead::Unavailable;
     const int descriptor = open(path, O_RDONLY | O_CLOEXEC);
-    if (descriptor < 0) return false;
+    if (descriptor < 0) {
+        if (errno == ENOENT || errno == EACCES || errno == EPERM || errno == ENOTDIR) {
+            return ChildrenRead::Unavailable;
+        }
+        return ChildrenRead::Retry;
+    }
     std::string contents;
     char block[4096];
     for (;;) {
@@ -46,7 +54,7 @@ bool read_children(std::vector<pid_t>& children) {
         if (count < 0 && errno == EINTR) continue;
         if (count < 0 || contents.size() + static_cast<size_t>(count) > MAX_CHILDREN_SNAPSHOT) {
             close(descriptor);
-            return false;
+            return ChildrenRead::Retry;
         }
         if (count == 0) break;
         contents.append(block, static_cast<size_t>(count));
@@ -61,34 +69,67 @@ bool read_children(std::vector<pid_t>& children) {
         errno = 0;
         const long value = strtol(cursor, &next, 10);
         if (errno || next == cursor || value <= 1 || value > INT_MAX ||
-            (next < end && *next != ' ')) return false;
+            (next < end && *next != ' ')) return ChildrenRead::Retry;
         children.push_back(static_cast<pid_t>(value));
         cursor = next;
     }
-    return true;
+    return ChildrenRead::Ok;
 }
 
-void kill_and_reap_descendants() {
+ChildrenRead read_owned_children(std::vector<pid_t>& children) {
+    DIR* directory = opendir("/proc");
+    if (directory == nullptr) return ChildrenRead::Retry;
+    ChildrenRead result = ChildrenRead::Ok;
     for (;;) {
-        std::vector<pid_t> children;
-        if (!read_children(children)) {
-            poll(nullptr, 0, 10);
-            continue;
+        errno = 0;
+        const dirent* entry = readdir(directory);
+        if (entry == nullptr) {
+            if (errno != 0) result = ChildrenRead::Retry;
+            break;
         }
-        for (pid_t child : children) {
-            if (kill(child, SIGKILL) != 0 && errno != ESRCH) continue;
-        }
-        bool pending = false;
+        char* end = nullptr;
+        errno = 0;
+        const long pid = strtol(entry->d_name, &end, 10);
+        if (errno != 0 || end == entry->d_name || *end != '\0' || pid <= 1 || pid > INT_MAX) continue;
+        siginfo_t information{};
+        int waited;
+        do { waited = waitid(P_PID, static_cast<id_t>(pid), &information, WEXITED | WNOHANG | WNOWAIT); }
+        while (waited < 0 && errno == EINTR);
+        // waitid proves ownership without signalling an unrelated process.
+        if (waited == 0) children.push_back(static_cast<pid_t>(pid));
+        else if (errno != ECHILD && errno != ESRCH) { result = ChildrenRead::Retry; break; }
+    }
+    closedir(directory);
+    return result;
+}
+
+bool kill_and_reap_descendants() {
+    int failed_reads = 0;
+    for (;;) {
         for (;;) {
             int status = 0;
             const pid_t child = waitpid(-1, &status, WNOHANG);
             if (child > 0) continue;
             if (child < 0 && errno == EINTR) continue;
-            if (child < 0 && errno == ECHILD) return;
-            pending = true;
+            if (child < 0) return errno == ECHILD;
             break;
         }
-        if (pending || !children.empty()) poll(nullptr, 0, 10);
+        std::vector<pid_t> children;
+        ChildrenRead state = read_children(children);
+        if (state != ChildrenRead::Ok) {
+            children.clear();
+            state = read_owned_children(children);
+        }
+        if (state != ChildrenRead::Ok || children.empty()) {
+            if (++failed_reads >= 50) return false;
+            poll(nullptr, 0, 10);
+            continue;
+        }
+        failed_reads = 0;
+        for (pid_t child : children) {
+            if (kill(child, SIGKILL) != 0 && errno != ESRCH) return false;
+        }
+        poll(nullptr, 0, 10);
     }
 }
 
@@ -234,16 +275,16 @@ int su_session(int control, bool gated) {
             terminate_group(child, -1, SIGKILL);
             kill(child, SIGKILL);
             while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
-            kill_and_reap_descendants();
+            const bool reaped = kill_and_reap_descendants();
             close(control);
-            return 137;
+            return reaped ? 137 : 71;
         }
     }
     if (!write_all(control, &STARTED, 1) || (master >= 0 && !send_fds(control, 'P', &master, 1))) cancelled = true;
     close(STDIN_FILENO); close(STDOUT_FILENO); close(STDERR_FILENO);
     int status = 0;
     while (true) {
-        if (cancelled) { terminate_group(child, master, SIGKILL); kill(child, SIGKILL); }
+        if (cancelled) { terminate_group(child, master, SIGKILL); kill(child, SIGKILL); break; }
         siginfo_t information{};
         if (waitid(P_PID, static_cast<id_t>(child), &information, WEXITED | WNOHANG | WNOWAIT) != 0) {
             if (errno == EINTR) continue;
@@ -268,10 +309,12 @@ int su_session(int control, bool gated) {
         } else cancelled = true;
     }
     terminate_group(child, master, SIGKILL);
+    kill(child, SIGKILL);
     while (waitpid(child, &status, 0) < 0) { if (errno != EINTR) { status = -1; break; } }
-    kill_and_reap_descendants();
+    const bool reaped = kill_and_reap_descendants();
     if (master >= 0) close(master);
     close(control);
+    if (!reaped) return 71;
     if (cancelled) return 137;
     if (status == -1) return 71;
     return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 71;

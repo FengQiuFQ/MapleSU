@@ -385,11 +385,14 @@ std::string own_library_directory() {
         snprintf(stat_path, sizeof(stat_path), "/proc/%d/stat", static_cast<int>(ancestor));
         FILE* stat_file = fopen(stat_path, "r");
         if (stat_file == nullptr) break;
-        int pid = 0, parent = 0;
-        char comm[64] = {0};
-        const int parsed = fscanf(stat_file, "%d %63s %*c %d", &pid, comm, &parent);
+        char stat_line[512] = {0};
+        const bool has_line = fgets(stat_line, sizeof(stat_line), stat_file) != nullptr;
         fclose(stat_file);
-        if (parsed != 3 || parent <= 1) break;
+        if (!has_line) break;
+        const char* rparen = strrchr(stat_line, ')');
+        if (rparen == nullptr) break;
+        int parent = 0;
+        if (sscanf(rparen + 1, " %*c %d", &parent) != 1 || parent <= 1) break;
         ancestor = static_cast<pid_t>(parent);
     }
     if (name.empty()) return "";
@@ -506,7 +509,7 @@ int run_interactive(const std::string& executable, std::vector<char*>& arguments
         const int ready = poll(wait, raw ? 2 : 1, 200);
         if (ready < 0 && errno != EINTR) break;
         if (ready > 0) {
-            if (wait[0].revents & (POLLIN | POLLHUP)) {
+            if (wait[0].revents & (POLLIN | POLLHUP | POLLERR)) {
                 const ssize_t count = read(master, buffer, sizeof(buffer));
                 if (count > 0) {
                     ssize_t written = 0;
@@ -519,7 +522,7 @@ int run_interactive(const std::string& executable, std::vector<char*>& arguments
                     running = false;
                 }
             }
-            if (raw && (wait[1].revents & POLLIN)) {
+            if (raw && (wait[1].revents & (POLLIN | POLLHUP | POLLERR))) {
                 const ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
                 if (count > 0) {
                     ssize_t written = 0;
@@ -528,7 +531,7 @@ int run_interactive(const std::string& executable, std::vector<char*>& arguments
                         if (step <= 0) break;
                         written += step;
                     }
-                } else if (count <= 0) {
+                } else if (count == 0 || (errno != EAGAIN && errno != EINTR)) {
                     running = false;
                 }
             }
@@ -554,7 +557,7 @@ int run_interactive(const std::string& executable, std::vector<char*>& arguments
     }
     close(master);
     int status = 0;
-    waitpid(child, &status, 0);
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return 1;
@@ -752,6 +755,7 @@ int main(int argc, char** argv) {
                 _exit(errno == ENOENT ? 127 : 126);
             }
             if (supervisor < 0) return fail("supervisor creation failed", 71);
+            g_supervised_child = supervisor;
             for (int forwarded : {SIGTERM, SIGINT, SIGHUP, SIGQUIT}) {
                 struct sigaction action {};
                 action.sa_handler = forward_to_child;
@@ -759,7 +763,6 @@ int main(int argc, char** argv) {
                 sigemptyset(&action.sa_mask);
                 sigaction(forwarded, &action, nullptr);
             }
-            g_supervised_child = supervisor;
             int status = 0;
             while (waitpid(supervisor, &status, 0) < 0 && errno == EINTR) {
             }
