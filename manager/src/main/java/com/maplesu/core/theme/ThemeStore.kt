@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import okhttp3.Response
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,6 +20,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 data class StoreTheme(
@@ -54,9 +56,11 @@ data class StoreTheme(
     }
 }
 
-class ThemeStore internal constructor(context: Context, private val client: OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(60,TimeUnit.SECONDS)
-    .followSslRedirects(false).build()) {
+class ThemeStore internal constructor(
+    context: Context,
+    private val client: OkHttpClient,
+) {
+    constructor(context: Context) : this(context, defaultClient(context))
     private val context = context.applicationContext
     private val root = File(context.filesDir, "themes/store").apply { mkdirs() }
     // A custom authentication header must never follow a redirect to a different origin.
@@ -194,7 +198,7 @@ class ThemeStore internal constructor(context: Context, private val client: OkHt
             val match = range?.let { Regex("bytes (\\d+)-(\\d+)/(\\d+|\\*)").matchEntire(it) }
             val append = response.code == 206 && offset > 0
             if (response.code == 206) {
-                if (match == null || match.groupValues[1].toLong() != offset) {
+                if (match == null || match.groupValues[1].toLongOrNull() != offset) {
                     partial.delete(); state.delete(); error("Invalid Content-Range; retry from start")
                 }
                 val previous = resume?.optString("etag").orEmpty()
@@ -238,7 +242,7 @@ class ThemeStore internal constructor(context: Context, private val client: OkHt
         val prepared = try { repo.prepare(android.net.Uri.fromFile(partial), theme.metadata()) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { partial.delete(); state.delete(); throw e }
-        repo.discard(prepared)
+        withContext(NonCancellable) { repo.discard(prepared) }
         currentCoroutineContext().ensureActive()
         val target = packageFile(theme)
         if (target.exists()) check(target.delete()) { "Unable to replace cached package" }
@@ -266,18 +270,45 @@ class ThemeStore internal constructor(context: Context, private val client: OkHt
             response(Request.Builder().url(url).build()) {
                 check(it.isSuccessful)
                 val bytes = readSmall(it.body.byteStream(), 16 * 1024 * 1024)
-                val part = File(cache, "${file.name}.part"); part.writeBytes(bytes); check(part.renameTo(file))
+                val part = File(cache, "${file.name}.${UUID.randomUUID()}.part")
+                try {
+                    part.writeBytes(bytes)
+                    if (!part.renameTo(file) && !file.isFile) {
+                        error("Unable to publish preview cache")
+                    }
+                } finally {
+                    if (part.exists()) part.delete()
+                }
             }
-            // Bound disposable previews without ever collecting installed theme resources.
-            var size = cache.listFiles()?.sumOf { it.length() } ?: 0L
-            cache.listFiles()?.sortedBy { it.lastModified() }?.filter { it != file }?.forEach {
-                if (size > 96L * 1024 * 1024) { val length = it.length(); if (it.delete()) size -= length }
+            // Bound disposable previews without ever collecting installed theme resources
+            // or deleting other in-flight temporary .part files.
+            val cached = cache.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }.orEmpty()
+            var size = cached.sumOf { it.length() }
+            if (size > 96L * 1024 * 1024) {
+                cached.sortedBy { it.lastModified() }.filter { it != file }.forEach {
+                    if (size > 96L * 1024 * 1024) {
+                        val length = it.length()
+                        if (it.delete()) size -= length
+                    }
+                }
             }
             file
         } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
 
     companion object {
+        private fun defaultClient(context: Context): OkHttpClient {
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(60, TimeUnit.SECONDS)
+                .followSslRedirects(false)
+            (context.applicationContext as? com.maplesu.core.KernelSUApplication)?.okhttpClient?.let { shared ->
+                builder.connectionPool(shared.connectionPool).dispatcher(shared.dispatcher)
+            }
+            return builder.build()
+        }
+
         /** A browser has no access to private store credentials; keep protected downloads in-app. */
         internal fun browserDownload(theme: StoreTheme, mode: String): String? = theme.download.takeIf {
             mode == "compat" && it.toHttpUrlOrNull()?.let(SukisuThemeAccess::baseFor) == null

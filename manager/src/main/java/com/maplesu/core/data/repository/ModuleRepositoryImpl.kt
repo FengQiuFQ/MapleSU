@@ -1,6 +1,12 @@
 package com.maplesu.core.data.repository
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import com.maplesu.core.data.model.Module
@@ -22,7 +28,9 @@ import dev.maplesu.manager.runtime.readResult
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.WorkMode
 import okhttp3.Request
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
@@ -58,9 +66,50 @@ class ModuleRepositoryImpl(
 
     companion object {
         private const val TAG = "ModuleRepository"
+        internal const val MAX_REMOTE_TEXT_BYTES = 1024 * 1024
         private val listReads = dev.maplesu.manager.runtime.BoundedPageRead<Result<List<Module>>>(15_000L)
 
         fun invalidateModuleList() = listReads.invalidate()
+
+        internal suspend fun readBoundedHttpText(
+            url: String,
+            maxBytes: Int = MAX_REMOTE_TEXT_BYTES,
+        ): String = coroutineScope {
+            val call = ksuApp.okhttpClient.newCall(Request.Builder().url(url).build())
+            val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    call.cancel()
+                }
+            }
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) return@use ""
+                    val contentLength = response.body.contentLength()
+                    if (contentLength > maxBytes) error("Response exceeds $maxBytes bytes")
+                    response.body.byteStream().use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > maxBytes) error("Response exceeds $maxBytes bytes")
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray().toResponseBody(response.body.contentType()).string()
+                    }
+                }
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw error
+            } finally {
+                cancellation.cancel()
+            }
+        }
     }
 
     private class ListReadScope(
@@ -168,11 +217,7 @@ class ModuleRepositoryImpl(
             }
 
             val url = module.updateJson
-            val result = ksuApp.okhttpClient.newCall(
-                Request.Builder().url(url).build()
-            ).execute().use { response ->
-                if (response.isSuccessful) response.body.string() else ""
-            }
+            val result = readBoundedHttpText(url)
 
             if (result.isEmpty()) {
                 return@runCatching ModuleUpdateInfo.Empty

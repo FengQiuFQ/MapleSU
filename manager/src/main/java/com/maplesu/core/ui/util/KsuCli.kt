@@ -1734,7 +1734,10 @@ suspend fun probeRemoteBootPartitions(url: String): ProbeResult = withContext(Di
 }
 
 private fun newDownloadClient(): OkHttpClient {
+    val shared = ksuApp.okhttpClient
     return OkHttpClient.Builder()
+        .connectionPool(shared.connectionPool)
+        .dispatcher(shared.dispatcher)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)

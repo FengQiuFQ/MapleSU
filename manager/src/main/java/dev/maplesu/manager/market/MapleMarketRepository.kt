@@ -41,9 +41,11 @@ class MapleMarketRepository internal constructor(
         File(context.applicationContext.cacheDir, "maplesu-market"),
         sourceReader(context.applicationContext),
         sourceWriter(context.applicationContext),
+        sharedHttpClient(context),
     )
 
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private val byteReads = BoundedPageRead<ByteArray>()
     @Volatile private var verifiedCatalog: Pair<String, List<MarketModule>>? = null
 
     fun source(): MarketSource = readSource()
@@ -160,7 +162,7 @@ class MapleMarketRepository internal constructor(
     }
 
     private suspend fun bytes(url: String, limit: Int, code: MarketErrorCode): ByteArray =
-        BoundedPageRead<ByteArray>().read(Triple(url, limit, code)) {
+        byteReads.read(Triple(url, limit, code)) {
             request(url, deadlineNanos = PageReadDeadline.limitNanos(1_500L)) { response, checkActive ->
                 if (response.body.contentLength() > limit) throw MarketException(code, "市场资源超出大小限制")
                 response.body.byteStream().use { input ->
@@ -303,6 +305,16 @@ class MapleMarketRepository internal constructor(
 
     companion object {
         fun officialSource(): MarketSource = MarketSource(MarketCatalogCodec.OFFICIAL_URL, MarketCatalogCodec.OFFICIAL_KEY, true)
+
+        private fun sharedHttpClient(context: Context): OkHttpClient {
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+            (context.applicationContext as? com.maplesu.core.KernelSUApplication)?.okhttpClient?.let { shared ->
+                builder.connectionPool(shared.connectionPool).dispatcher(shared.dispatcher)
+            }
+            return builder.build()
+        }
 
         private fun sourceReader(context: Context): () -> MarketSource {
             val prefs = context.getSharedPreferences("maplesu-market", Context.MODE_PRIVATE)
