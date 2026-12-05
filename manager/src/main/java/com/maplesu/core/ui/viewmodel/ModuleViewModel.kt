@@ -66,7 +66,6 @@ import dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe
 import dev.maplesu.manager.workmode.ModeActivation
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.WorkMode
-import okhttp3.Request
 import java.text.Collator
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
@@ -837,11 +836,13 @@ class ModuleViewModel(
                 }
                 return@withContext
             }
-            changelog = runCatching {
-                ksuApp.okhttpClient.newCall(
-                    Request.Builder().url(changelogUrl).build()
-                ).execute().use { it.body.string() }
-            }.getOrDefault("")
+            changelog = try {
+                ModuleRepositoryImpl.readBoundedHttpText(changelogUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ""
+            }
         }
 
         val registry = verification as? UpdateVerification.Registry
