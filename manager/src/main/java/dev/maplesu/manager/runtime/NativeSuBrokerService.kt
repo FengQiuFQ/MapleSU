@@ -54,13 +54,14 @@ class NativeSuBrokerService : Service() {
         }
 
         internal fun publish(context: Context) {
-            dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(context)
+            val app = context.applicationContext
+            dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(app)
             val done = CompletableFuture<Unit>()
             main.post {
                 try {
                     val published = NativeSuDirectoryProvider.endpoint
                         ?: throw IllegalStateException("SU_DIRECTORY_NOT_PUBLISHED")
-                    val binding = bindDiscovery(context)
+                    val binding = bindDiscovery(app)
                     if (root != published) {
                         clearRoot()
                         root = published
@@ -80,8 +81,9 @@ class NativeSuBrokerService : Service() {
 
         /** Main-thread only. Root death never removes this public binding. */
         private fun bindDiscovery(context: Context): CompletableFuture<Unit> {
+            val app = context.applicationContext
             publication?.takeIf { !it.isCompletedExceptionally && !it.isCancelled }?.let { return it }
-            connection?.let { context.unbindService(it) }
+            connection?.let { runCatching { app.unbindService(it) } }
             connection = null
             val done = CompletableFuture<Unit>()
             publication = done
@@ -102,10 +104,10 @@ class NativeSuBrokerService : Service() {
                     done.completeExceptionally(IllegalStateException("SU_PUBLICATION_DIED"))
                     publication = null
                     clearRoot()
-                    initialize(context)
+                    initialize(app)
                 }
             }
-            if (!context.bindService(Intent(PEEK_ACTION).setClass(context, NativeSuBrokerService::class.java),
+            if (!app.bindService(Intent(PEEK_ACTION).setClass(app, NativeSuBrokerService::class.java),
                     binding, Context.BIND_AUTO_CREATE)) {
                 done.completeExceptionally(IllegalStateException("SU_PUBLICATION_REJECTED"))
             } else connection = binding
