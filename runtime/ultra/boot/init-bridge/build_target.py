@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -292,7 +293,7 @@ def main():
         rule = direct.rule_expression(rule_path)
         rule_family = direct.RULE_HASHES[identity(rule_path)["sha256"]]
         modpost_source = kernel_source / "scripts/mod/modpost.c"
-        if identity(modpost_source)["sha256"] != direct.MODPOST_SOURCE_HASHES[rule_family]:
+        if identity(modpost_source)["sha256"] not in direct.MODPOST_SOURCE_HASHES[rule_family]:
             raise ValueError("ULTRA_BRIDGE_DIRECT_MODPOST_SOURCE_IDENTITY")
         config = (kdir / ".config").read_text(encoding="utf-8")
         if not re.search(r"^CONFIG_MODVERSIONS=y$", config, re.M):
@@ -357,7 +358,10 @@ def main():
         command.extend(["MODPOST=" + str(args.modpost.resolve()), "KBUILD_MODPOST_WARN="])
     command.extend(targets)
     with (evidence / "stdout.log").open("wb") as stdout, (evidence / "stderr.log").open("wb") as stderr:
-        result = subprocess.run(command, stdout=stdout, stderr=stderr, check=False)
+        # Older Android 5.x Makefiles treat LLVM as a boolean and still call
+        # clang/ld.lld by basename. Bind those invocations to the recorded tools.
+        environment = dict(os.environ, PATH=str(tool) + os.pathsep + os.environ.get("PATH", ""))
+        result = subprocess.run(command, env=environment, stdout=stdout, stderr=stderr, check=False)
     after = [identity(Path(row["path"])) for row in before]
     tools_after = [identity(Path(row["path"])) for row in tools]
     receipt = {"command": command, "exitCode": result.returncode, "sources": before,

@@ -386,7 +386,7 @@ class DirectStrictModpostChecks(unittest.TestCase):
             direct = SimpleNamespace(__file__=str(root / "direct.py"),
                 dependency=lambda *args: [root / "dependency"], rule_expression=lambda path: "fixture-rule-expression",
                 RULE_HASHES={builder.identity(kernel / "scripts/Makefile.modpost")["sha256"]: family},
-                MODPOST_SOURCE_HASHES={family: builder.identity(kernel / "scripts/mod/modpost.c")["sha256"]},
+                MODPOST_SOURCE_HASHES={family: (builder.identity(kernel / "scripts/mod/modpost.c")["sha256"],)},
                 staged_sources=lambda path: [], make_command=lambda *args: "fixture-direct-command",
                 checked=lambda row: Path(row["path"]), load_parser=lambda path: None,
                 final_module=lambda *args: {"explicitElfValidationFixture": True})
@@ -410,6 +410,7 @@ class DirectStrictModpostChecks(unittest.TestCase):
 
             def run(command, **kwargs):
                 self.assertIn("MODPOST=fixture-direct-command", command)
+                self.assertEqual(kwargs["env"]["PATH"].split(builder.os.pathsep)[0], str(llvm))
                 request = json.loads((evidence / "DIRECT-MODPOST-REQUEST.json").read_bytes())
                 self.assertEqual(request["modpost"], builder.identity(generated["tool"]))
                 self.assertEqual(request["strictModpost"], builder.identity(generated["receipt"]))

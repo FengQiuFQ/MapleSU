@@ -17,8 +17,11 @@ RULE_HASHES = {
     "039ace952de66c17560d11c30b2be64951110033b50621e6ff80e6890b29babf": "android12-5.10",
     "4b241ef128f77162ec817a6cb8e6bee3a9ea0991408f41a005d2b6b19c60b03d": "android13-5.15",
 }
-MODPOST_SOURCE_HASHES = {"android12-5.10": "90ee67806aedb9eb8816bef3605489377431b3aa459165aa417dbad3cc2048c7",
-                         "android13-5.15": "1d6bc058e71b8a8ce1ed8aec68c739d1447aab89cfdbf1f5f64c1eb64e644fae"}
+MODPOST_SOURCE_HASHES = {
+    "android12-5.10": ("90ee67806aedb9eb8816bef3605489377431b3aa459165aa417dbad3cc2048c7",),
+    "android13-5.15": ("1d6bc058e71b8a8ce1ed8aec68c739d1447aab89cfdbf1f5f64c1eb64e644fae",
+                       "c72189e5e6da087009353de3fd11a046d5882f7aab2fd8b578b838dc8312b8a1"),
+}
 BASE_FLAGS = "$(if $(CONFIG_MODVERSIONS),-m) $(if $(CONFIG_MODULE_SRCVERSION_ALL),-a) $(if $(CONFIG_SECTION_MISMATCH_WARN_ONLY),,-E) $(if $(KBUILD_MODPOST_WARN),-w) -o $@"
 MODULE_FLAGS = "$(addprefix -i ,$(wildcard $(input-symdump))) $(if $(KBUILD_NSDEPS),-d $(MODULES_NSDEPS)) $(if $(CONFIG_MODULE_ALLOW_MISSING_NAMESPACE_IMPORTS)$(KBUILD_NSDEPS),-N)"
 
@@ -230,7 +233,7 @@ def execute(request, arguments, stdin):
         checked(reference)
     family = request["ruleFamily"]
     if (RULE_HASHES.get(identity(checked(request["rules"]))["sha256"]) != family or
-            identity(checked(request["modpostSource"]))["sha256"] != MODPOST_SOURCE_HASHES.get(family)):
+            identity(checked(request["modpostSource"]))["sha256"] not in MODPOST_SOURCE_HASHES.get(family, ())):
         raise ValueError("ULTRA_BRIDGE_DIRECT_MODPOST_RULE_IDENTITY")
     dependency(Path(request["dependencyRoot"]), checked(request["dependencyManifest"]), request["dependencyManifest"]["sha256"])
     parser = load_parser(checked(request["parser"]))

@@ -323,9 +323,16 @@ unsigned long msu_init_bridge_checked_lookup(const char *name)
         return msu_init_bridge_resolve_cfi(name, reference, &address) ? 0 : address;
 #endif
 #if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
-    if (!strcmp(name, "kallsyms_lookup_name"))
+    if (!strcmp(name, "kallsyms_lookup_name")) {
+#if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+        /* This 5.15 target exports the real function but emits no .cfi_jt
+         * alias. The direct V2 import already bound its typed address. */
+        return msu_init_bridge_lookup(name);
+#else
         return msu_init_bridge_resolve_cfi(name, (void *)msu_init_bridge_lookup,
             &address) ? 0 : address;
+#endif
+    }
 #endif
     /* These are address-only inputs. No unchecked native indirect call is
      * made through them here; environment ABI qualification stays separate. */

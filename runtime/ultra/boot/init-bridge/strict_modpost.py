@@ -18,6 +18,14 @@ PINS = {
         "451cffc36b952eb25d1da070d41c3028d8c4aa0d82363ef8994e44b46dd042e1",
         "92feb3b61f37a456c05e6550d4c9490e9e2d0ac6286936459072b8dc8c6f6cdc"),
 }
+# This stock 5.15 DDK already enables both checks. Keep its tool/source pair
+# exact and rebuild privately, just as for the older two-line derivation.
+CHECKED_PINS = {
+    "android13-5.15": (
+        "c72189e5e6da087009353de3fd11a046d5882f7aab2fd8b578b838dc8312b8a1",
+        "c72189e5e6da087009353de3fd11a046d5882f7aab2fd8b578b838dc8312b8a1",
+        "51f95cbba42c7787f516ff22fbe36ae56c6b907c2e8dd820bc124be2dbcb42bf"),
+}
 HOST_FLAGS = ["-Wp,-MMD,scripts/mod/.modpost.o.d", "-Wall", "-Wmissing-prototypes",
               "-Wstrict-prototypes", "-O2", "-fomit-frame-pointer", "-std=gnu89", "-I", "./scripts/mod"]
 
@@ -45,12 +53,17 @@ def recorded_command(path, target):
 
 def prepare(kernel_source, kernel_build, original_tool, compiler, family, output):
     """Return tool, exact build inputs/tools and immutable derivation receipt."""
-    pin = PINS.get(family)
     source = kernel_source / "scripts/mod/modpost.c"
-    if (pin is None or identity(source)["sha256"] != pin[0] or
-            identity(original_tool)["sha256"] != pin[2]):
+    source_hash, tool_hash = identity(source)["sha256"], identity(original_tool)["sha256"]
+    pin = next((candidate for candidate in (PINS.get(family), CHECKED_PINS.get(family))
+                if candidate and source_hash == candidate[0] and tool_hash == candidate[2]), None)
+    if pin is None:
         raise ValueError("ULTRA_BRIDGE_STRICT_MODPOST_FIXED_IDENTITY")
-    restored = restore_source(source.read_bytes())
+    already_checked = pin[0] == pin[1]
+    restored = source.read_bytes() if already_checked else restore_source(source.read_bytes())
+    if already_checked and any(restored.splitlines().count(b"\t\t" + statement) != 1
+                               for statement in (b"check_exports(mod);", b"s->module = exp->module;")):
+        raise ValueError("ULTRA_BRIDGE_STRICT_MODPOST_SOURCE_SHAPE")
     if hashlib.sha256(restored).hexdigest() != pin[1]:
         raise ValueError("ULTRA_BRIDGE_STRICT_MODPOST_DERIVED_IDENTITY")
     compile_rule = kernel_build / "scripts/mod/.modpost.o.cmd"
@@ -121,7 +134,8 @@ def prepare(kernel_source, kernel_build, original_tool, compiler, family, output
     receipt = output / "DERIVATION.json"
     receipt.write_text(json.dumps(dict(schema="maplesu-fixed-strict-modpost/1", family=family,
         originalSource=identity(source), derivedSource=identity(derived_source), originalTool=identity(original_tool),
-        restoredStatements=["check_exports(mod);", "s->module = exp->module;"],
+        alreadyChecked=already_checked,
+        restoredStatements=[] if already_checked else ["check_exports(mod);", "s->module = exp->module;"],
         sources=before, tools=tools, commands=commands, generated=[identity(path) for path in generated],
         inputsUnchanged=unchanged, wholeNativeBuild=False, targetQualified=False), indent=2) + "\n")
     if not unchanged:

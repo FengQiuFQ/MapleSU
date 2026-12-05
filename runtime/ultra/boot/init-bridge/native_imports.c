@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <linux/errno.h>
+#include <linux/namei.h>
+#include <linux/stat.h>
 #include "native_imports.h"
 #include "native_lookup.h"
 #include "native_cfi.h"
@@ -41,6 +43,50 @@ IMPORT_RETURN(ssize_t, __vfs_getxattr, (struct dentry *dentry, struct inode *ino
     const char *name, void *value, size_t bytes), (dentry, inode, name, value, bytes))
 #endif
 IMPORT_VOID(abort_creds, (struct cred *cred), (cred))
+#if MSU_INIT_BRIDGE_CFI_KCFI && defined(MODULE)
+#define MSU_TYPED_VFS_IMPORTS 1
+/* Vendor GKI kernels may trim these exports. Keep module-local forwarding
+ * bound to the native implementation through the existing typed CFI resolver. */
+IMPORT_RETURN(int, kern_path, (const char *name, unsigned int flags, struct path *path), (name, flags, path))
+IMPORT_VOID(path_get, (const struct path *path), (path))
+IMPORT_VOID(path_put, (const struct path *path), (path))
+IMPORT_RETURN(struct file *, dentry_open, (const struct path *path, int flags, const struct cred *cred), (path, flags, cred))
+IMPORT_RETURN(int, vfs_getattr, (const struct path *path, struct kstat *stat, u32 mask, unsigned int flags), (path, stat, mask, flags))
+IMPORT_VOID(fsnotify_destroy_mark, (struct fsnotify_mark *mark, struct fsnotify_group *group), (mark, group))
+IMPORT_VOID(fsnotify_put_mark, (struct fsnotify_mark *mark), (mark))
+IMPORT_RETURN(struct fsnotify_group *, fsnotify_alloc_group, (const struct fsnotify_ops *ops, int flags), (ops, flags))
+IMPORT_VOID(fsnotify_put_group, (struct fsnotify_group *group), (group))
+IMPORT_VOID(fsnotify_init_mark, (struct fsnotify_mark *mark, struct fsnotify_group *group), (mark, group))
+IMPORT_RETURN(int, fsnotify_add_mark, (struct fsnotify_mark *mark, fsnotify_connp_t *connector, unsigned int type, int allow_dups, __kernel_fsid_t *fsid), (mark, connector, type, allow_dups, fsid))
+IMPORT_RETURN(struct cred *, prepare_creds, (void), ())
+IMPORT_RETURN(bool, cancel_work, (struct work_struct *work), (work))
+int kern_path(const char *name, unsigned int flags, struct path *path)
+{ return msu_native_kern_path(name, flags, path); }
+void path_get(const struct path *path)
+{ msu_native_path_get(path); }
+void path_put(const struct path *path)
+{ msu_native_path_put(path); }
+struct file * dentry_open(const struct path *path, int flags, const struct cred *cred)
+{ return msu_native_dentry_open(path, flags, cred); }
+int vfs_getattr(const struct path *path, struct kstat *stat, u32 mask, unsigned int flags)
+{ return msu_native_vfs_getattr(path, stat, mask, flags); }
+void fsnotify_destroy_mark(struct fsnotify_mark *mark, struct fsnotify_group *group)
+{ msu_native_fsnotify_destroy_mark(mark, group); }
+void fsnotify_put_mark(struct fsnotify_mark *mark)
+{ msu_native_fsnotify_put_mark(mark); }
+struct fsnotify_group * fsnotify_alloc_group(const struct fsnotify_ops *ops, int flags)
+{ return msu_native_fsnotify_alloc_group(ops, flags); }
+void fsnotify_put_group(struct fsnotify_group *group)
+{ msu_native_fsnotify_put_group(group); }
+void fsnotify_init_mark(struct fsnotify_mark *mark, struct fsnotify_group *group)
+{ msu_native_fsnotify_init_mark(mark, group); }
+int fsnotify_add_mark(struct fsnotify_mark *mark, fsnotify_connp_t *connector, unsigned int type, int allow_dups, __kernel_fsid_t *fsid)
+{ return msu_native_fsnotify_add_mark(mark, connector, type, allow_dups, fsid); }
+struct cred * prepare_creds(void)
+{ return msu_native_prepare_creds(); }
+bool cancel_work(struct work_struct *work)
+{ return msu_native_cancel_work(work); }
+#endif
 IMPORT_RETURN(int, commit_creds, (struct cred *cred), (cred))
 #ifdef MSU_BOOT_SDK_NATIVE
 IMPORT_VOID(force_sig, (int signal), (signal))
@@ -276,6 +322,21 @@ int msu_init_bridge_imports_init(void)
     IMPORT(__module_text_address);
     IMPORT(__vfs_getxattr);
     IMPORT(abort_creds);
+#ifdef MSU_TYPED_VFS_IMPORTS
+    IMPORT(kern_path);
+    IMPORT(path_get);
+    IMPORT(path_put);
+    IMPORT(dentry_open);
+    IMPORT(vfs_getattr);
+    IMPORT(fsnotify_destroy_mark);
+    IMPORT(fsnotify_put_mark);
+    IMPORT(fsnotify_alloc_group);
+    IMPORT(fsnotify_put_group);
+    IMPORT(fsnotify_init_mark);
+    IMPORT(fsnotify_add_mark);
+    IMPORT(prepare_creds);
+    IMPORT(cancel_work);
+#endif
     IMPORT(commit_creds);
 #ifdef MSU_BOOT_SDK_NATIVE
     IMPORT(force_sig);
@@ -491,6 +552,10 @@ static const char msu_direct_calls[] __used __section(".msu_direct_calls") =
     "msu_direct_target_groups_sort\0groups_sort\0"
     "msu_direct_target_is_subdir\0is_subdir\0"
     "msu_direct_target_iterate_dir\0iterate_dir\0"
+#if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+    "msu_direct_target_kallsyms_lookup_name\0kallsyms_lookup_name\0"
+    "msu_direct_target_kallsyms_lookup_size_offset\0kallsyms_lookup_size_offset\0"
+#endif
     "msu_direct_target_kernel_read\0kernel_read\0"
 #if !__has_include(<linux/execmem.h>)
     "msu_direct_target_module_alloc\0module_alloc\0"
