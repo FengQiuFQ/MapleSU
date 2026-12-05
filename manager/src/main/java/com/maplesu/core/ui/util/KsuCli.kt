@@ -965,6 +965,13 @@ fun installBoot(
             variantId == dev.maplesu.manager.ultrakernel.UltraKernelSpecGenerator().recipeId)
     }
     var kernelCredentialToPreserve: dev.maplesu.manager.ultrakernel.UltraKernelCredential? = null
+    // MapleSU: the offline "choose file and patch" path never passed the device credential, so the
+    // produced kernel had no root key and every later SDK request failed with ERR_MODULE_ROOT_KEY.
+    if (requestedTarget == InstallTargetMode.ULTRA && kernelCredentialToPreserve == null) {
+        kernelCredentialToPreserve = dev.maplesu.manager.modules.UltraRootKeyStore.read(ksuApp)
+            ?.let { dev.maplesu.manager.ultrakernel.UltraKernelCredential.of(it) }
+    }
+
     // Run before any native PRE, original-image recovery, or boot candidate generation.
     val environmentResult = UltraDirectInstallPolicy.dispatch<FlashResult?>(
         directRequest,
