@@ -40,6 +40,14 @@ jobs:
       - name: Verify non-root mount source across switch_root
         if: runner.os == 'Linux'
         run: python runtime/ultra/identity/kernel/tests/test_nonroot_source_boot_root.py
+      - name: Verify module permission parsing
+        run: python scripts/tests/test-module-permission-bits.py
+      - name: Verify module permissions with Android's shell arithmetic
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mksh
+          python scripts/tests/test-module-permission-bits.py --shell /bin/mksh
       - name: Install native test dependencies
         run: python -m pip install -r requirements-native.txt
       - name: Prepare pinned host JVM dependencies
