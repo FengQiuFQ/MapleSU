@@ -35,6 +35,12 @@ def main():
         "workmode/detect/probes/KsuProbeMappingTest.kt", "workmode/detect/probes/ForeignKsuProbeTest.kt",
         "workmode/detect/ForeignKsuDetectionTest.kt", "workmode/detect/KsuProbeTraceTest.kt",
         "runtime/RootServiceBootstrapTest.kt", "installer/InstallerServiceLaunchPolicyTest.kt"]]
+    # Compile the actual dependency-free result types. A hand-maintained stub
+    # lost backend identity and stopped testing the production result adapter.
+    router = base / "runtime/RootExecutionRouter.kt"
+    router_text = router.read_text(encoding="utf-8")
+    result_types = router_text[router_text.index("enum class RootBackend {"):
+                               router_text.index("data class RootCapability(")]
     fixtures = {
         "NativeBoundary.kt": """package dev.maplesu.manager.ksu
 object KsuBackends {
@@ -48,8 +54,7 @@ object NativeBoundary {
         "AndroidBoundary.kt": "package android.content\nclass ApplicationInfo { val nativeLibraryDir = \"\" }; open class Context { val applicationInfo = ApplicationInfo() }\n",
         "LogBoundary.kt": "package android.util\nobject Log { fun i(tag: String, message: String) = 0 }\n",
         "StoredInputsBoundary.kt": "package dev.maplesu.manager.compat\nobject StoredInputs { fun control(raw: String) = raw }\n",
-        "RuntimeBoundary.kt": """package dev.maplesu.manager.runtime
-data class RootExecResult(val ok: Boolean, val code: Int, val output: String, val detail: String)
+        "RuntimeBoundary.kt": "package dev.maplesu.manager.runtime\n" + result_types + """
 object PageReadDeadline { fun limitNanos(timeoutMillis: Long) = System.nanoTime() + timeoutMillis * 1_000_000L }
 """,
     }
@@ -58,7 +63,7 @@ object PageReadDeadline { fun limitNanos(timeoutMillis: Long) = System.nanoTime(
         path = out / name
         path.write_bytes(source.encode("utf-8"))
         boundaries.append(path)
-    digests = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
+    digests = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in [*sources, router]}
     deps = [cached_jar(*item) for item in [
         ("org.jetbrains.kotlin", "kotlin-stdlib", "2.4.20"), ("org.jetbrains", "annotations", "13.0"),
         ("org.jetbrains.kotlinx", "kotlinx-coroutines-core-jvm", "1.11.0"),

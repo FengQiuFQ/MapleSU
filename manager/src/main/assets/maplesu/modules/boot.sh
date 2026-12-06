@@ -668,7 +668,8 @@ protected_recovery_path() {
   [ ! -L "$path" ] && [ "$(stat -c '%u:%g' "$path")" = 0:0 ] || return 1
   permissions=$(stat -c '%a' "$path") || return 1
   case "$permissions" in ''|*[!0-7]*) return 1 ;; esac
-  [ $((0$permissions & 022)) = 0 ]
+  permissions=$(printf '%d' "0$permissions") || return 1
+  [ $((permissions & 18)) = 0 ]
 }
 resume_hidden_recovery() {
   local recovery=$working/recovery pending= mode= mode_count=0 line= code=0

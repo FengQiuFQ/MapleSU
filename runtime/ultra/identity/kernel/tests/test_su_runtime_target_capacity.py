@@ -54,11 +54,12 @@ class TargetCapacityTest(unittest.TestCase):
             directory = Path(directory)
             (directory / 'target.inc').write_text(include)
             (directory / 'fixture.c').write_text(fixture)
-            for compat, cases, maximum in ((False, 8, 8), (True, 2048, 13)):
-                with self.subTest(compat=compat):
+            for compat, cases, maximum, legacy in ((c, n, m, l) for c, n, m in ((False, 8, 8), (True, 2048, 13)) for l in (False, True)):
+                with self.subTest(compat=compat, legacy=legacy):
                     executable = directory / ('compat' if compat else 'native')
                     command = [str(compiler), '-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror',
                                '-DCONFIG_ARM64=1', '-DCONFIG_ARCH_HAS_SYSCALL_WRAPPER=1',
+                               '-DMSU_INIT_BRIDGE_CFI_LEGACY=' + str(int(legacy)),
                                '-I' + str(directory), '-I' + str(ROOT / 'runtime/ultra/authorization')]
                     if os.name != 'nt':
                         command += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
