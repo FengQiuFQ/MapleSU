@@ -12,5 +12,26 @@
         "CONFIG_ARCH_HAS_UACCESS_FLUSHCACHE": "n"
       }
     ]
-  }
+  },
+  "configProfiles": [
+    {
+      "requiresConsumed": [
+        "CONFIG_LTO", "CONFIG_LTO_CLANG", "CONFIG_PAGE_BLOCK_ORDER", "CONFIG_TRIM_UNUSED_KSYMS"
+      ],
+      "equivalentConfigs": [
+        { "CONFIG_PAGE_BLOCK_ORDER": "n" },
+        { "CONFIG_TRIM_UNUSED_KSYMS": "y" },
+        { "CONFIG_PAGE_BLOCK_ORDER": "n", "CONFIG_TRIM_UNUSED_KSYMS": "y" }
+      ],
+      "payloadVariants": [
+        { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y" },
+        { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y", "CONFIG_PAGE_BLOCK_ORDER": "n" },
+        { "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y", "CONFIG_TRIM_UNUSED_KSYMS": "y" },
+        {
+          "CONFIG_LTO": "y", "CONFIG_LTO_CLANG": "y",
+          "CONFIG_PAGE_BLOCK_ORDER": "n", "CONFIG_TRIM_UNUSED_KSYMS": "y"
+        }
+      ]
+    }
+  ]
 }

@@ -1,4 +1,4 @@
-"""Prove a captured config variant before adding it to a payload's compatibility contract."""
+"""Compile a config profile as byte-equivalent code or a separately guarded payload."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--reference', type=Path, required=True)
     parser.add_argument('--target-config', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--payload-variant', action='store_true',
+                        help='Retain different code under its exact config; still require identical consumed layout/imports')
     args = parser.parse_args()
     reference, output = args.reference.resolve(), args.output.resolve()
     if output.exists() or output.is_relative_to(reference) or reference.is_relative_to(output):
@@ -43,9 +45,10 @@ def main():
     target = output / kernel
     shutil.copytree(reference, target)
     profile_id = hashlib.sha256(json.dumps(override, sort_keys=True).encode()).hexdigest()[:12]
-    header_name = 'config-equivalent-' + profile_id + '.h'
-    payload_name = 'equivalent-policy-view-' + profile_id + '.so'
-    layout_name = 'equivalent-layout-' + profile_id + '.json'
+    kind = 'variant' if args.payload_variant else 'equivalent'
+    header_name = 'config-' + kind + '-' + profile_id + '.h'
+    payload_name = kind + '-policy-view-' + profile_id + '.so'
+    layout_name = kind + '-layout-' + profile_id + '.json'
     source_inputs = [*reference.glob('*.c'), *reference.glob('*.h'), *reference.glob('*.S'), reference / 'Makefile']
     before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in source_inputs}
     header = ''.join('#undef ' + k + '\n' + ('' if v == 'n' else '#define ' + k + ' ' +
@@ -68,13 +71,16 @@ make -C /opt/ddk/kdir/KERNEL M="$dir" LLVM=1 ARCH=arm64 -j2 maplesu_policy_layou
 llvm-objcopy --decompress-debug-sections "$dir/abi_anchors.o" "$dir/abi-layout.o"
 mkdir -p "$dir/equivalence-reference-commands"
 cp "$dir"/.*.o.cmd "$dir/equivalence-reference-commands/"
-make -C /opt/ddk/kdir/KERNEL M="$dir" LLVM=1 ARCH=arm64 MAPLESU_POLICY_PIC=1 KCFLAGS="-include $dir/config-equivalent.h" -j2 maplesu_policy_view.o
+make -C /opt/ddk/kdir/KERNEL M="$dir" LLVM=1 ARCH=arm64 MAPLESU_POLICY_PIC=1 KCFLAGS="-include $dir/config-equivalent.h" KAFLAGS="-include $dir/config-equivalent.h" -j2 maplesu_policy_view.o
 link_payload equivalent-policy-view.so
 cmp "$dir/policy-view.so" "$dir/equivalent-policy-view.so"
 make -C /opt/ddk/kdir/KERNEL M="$dir" LLVM=1 ARCH=arm64 KCFLAGS="-include $dir/config-equivalent.h" -j2 maplesu_policy_layout.o
 llvm-objcopy --decompress-debug-sections "$dir/abi_anchors.o" "$dir/abi-layout.o"
 cp "$dir/equivalence-reference-commands/".*.o.cmd "$dir/"
-'''.replace('KERNEL', kernel).replace('config-equivalent.h', header_name).replace('equivalent-policy-view.so', payload_name)
+'''
+    if args.payload_variant:
+        script = script.replace('cmp "$dir/policy-view.so" "$dir/equivalent-policy-view.so"\n', '')
+    script = script.replace('KERNEL', kernel).replace('config-equivalent.h', header_name).replace('equivalent-policy-view.so', payload_name)
     command = ['docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--cap-drop', 'ALL',
         '--security-opt', 'no-new-privileges', '--mount', f'type=bind,source={ROOT},target=/source,readonly',
         '--mount', f'type=bind,source={output},target=/output',
@@ -91,22 +97,33 @@ cp "$dir/equivalence-reference-commands/".*.o.cmd "$dir/"
         '--output', target / layout_name], check=True)
     if json.loads((reference / 'compiled-layout.json').read_text()) != json.loads((target / layout_name).read_text()):
         raise RuntimeError('compiled consumed layout differs')
-    if (reference / 'policy-view.so').read_bytes() != (target / payload_name).read_bytes():
+    identical = (reference / 'policy-view.so').read_bytes() == (target / payload_name).read_bytes()
+    if not identical and not args.payload_variant:
         raise RuntimeError('compiled payload differs')
+    if args.payload_variant:
+        from policy_payload_inspect import inspect_payload
+        symbols = {line.split()[-1] for line in (reference / 'System.map').read_text().splitlines() if line.split()}
+        original = inspect_payload(reference / 'policy-view.so', symbols)
+        variant = inspect_payload(target / payload_name, symbols)
+        if variant['imports'] != original['imports']:
+            raise RuntimeError('compiled payload import ABI differs')
     assert before == {p.name: hashlib.sha256((target / p.name).read_bytes()).hexdigest() for p in source_inputs}
-    proof_path = target / 'config-equivalence.json'
+    proof_path = target / ('config-variants.json' if args.payload_variant else 'config-equivalence.json')
     proof = json.loads(proof_path.read_text()) if proof_path.exists() else dict(profiles=[])
     inputs = [*target.glob('*.c'), *target.glob('*.h'), *target.glob('*.S'), target / 'Makefile']
     proof['profiles'].append(dict(config=override, payload=payload_name, header=header_name,
-        layout=layout_name, sourceSha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}))
+        layout=layout_name, sourceSha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs},
+        **(dict(payloadSha256=hashlib.sha256((target / payload_name).read_bytes()).hexdigest())
+           if args.payload_variant else {})))
     proof_path.write_text(json.dumps(proof, indent=2) + '\n')
     # The outer generator completes every required profile. This isolated proof
     # validates only its own result; completing other profiles here recursively
     # copies/rebuilds the same reference and can exhaust disk space.
     subprocess.run([sys.executable, ROOT / 'scripts/build-ultra-policy-compatibility.py',
                     target, '--no-complete-profiles'], check=True)
-    record.update(passed=True, referenceReproduced=True, identicalPayload=True, identicalConsumedLayout=True,
-                  payloadSha256=hashlib.sha256((target / 'policy-view.so').read_bytes()).hexdigest(),
+    record.update(passed=True, referenceReproduced=True, identicalPayload=identical, identicalConsumedLayout=True,
+                  payloadVariant=args.payload_variant,
+                  payloadSha256=hashlib.sha256((target / payload_name).read_bytes()).hexdigest(),
                   referenceBuildIdPreserved=json.loads((target / 'target-identity.json').read_text())['buildId'] == metadata['buildId'])
     (output / 'verification.json').write_text(json.dumps(record, indent=2) + '\n')
     print(json.dumps(record))

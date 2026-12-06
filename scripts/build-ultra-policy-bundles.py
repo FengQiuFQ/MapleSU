@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from policy_payload_inspect import inspect_payload
+from policy_config_profiles import required_profiles
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("directories", nargs="+", type=Path)
@@ -71,11 +72,13 @@ for i, directory in enumerate(args.directories):
         contract = json.loads(compatibility.read_text())
         if contract["schemaVersion"] != 1:
             raise ValueError("unknown compatibility contract")
-        for profile in profile_policy["profilesBySeries"].get(contract["kernelSeries"], []):
-            variant = {k: v for k, v in profile.items() if k in contract["config"] and contract["config"][k] != v}
-            if variant and variant not in contract["equivalentConfigs"]:
-                raise ValueError("missing compiler-verified config profile; regenerate compatibility contract: " +
-                                 str(directory) + ": " + json.dumps(profile, sort_keys=True))
+        payload_variants = contract.get('payloadVariants', [])
+        for variant, is_payload in required_profiles(profile_policy, contract):
+            verified = [p['config'] for p in payload_variants] if is_payload else contract['equivalentConfigs']
+            if variant not in verified:
+                kind = 'payload variant' if is_payload else 'config profile'
+                raise ValueError('missing compiler-verified ' + kind + '; regenerate compatibility contract: ' +
+                                 str(directory) + ': ' + json.dumps(variant, sort_keys=True))
         for name, digest in contract["inputSha256"].items():
             if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
                 raise ValueError("stale compatibility contract: " + name)
@@ -88,8 +91,25 @@ for i, directory in enumerate(args.directories):
                      for code in f["runtimeFirst16"])) for f in contract["nativeCode"]) + '}'
         profiles = '{' + ','.join(pairs(profile) for profile in contract["equivalentConfigs"]) + '}'
         declarations = '{' + ','.join(map(json.dumps, contract.get('declarationConfigs', []))) + '}'
-        lines.append('const KernelPolicyCompatibility compatibility_%d{%s,%s,%s,%s,%s,%s};' %
-                     (i, json.dumps(contract["kernelSeries"]), pairs(contract["config"]), profiles, funcs, native, declarations))
+        variant_images, variants = {}, []
+        for variant in payload_variants:
+            path = directory / variant['payload']
+            if inspect_payload(path, symbols)['imports'] != inspection['imports']:
+                raise ValueError('Config variant import ABI differs')
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if contract['inputSha256'].get(variant['payload']) != digest:
+                raise ValueError('Config variant payload is not bound to its compiler proof')
+            if digest not in variant_images:
+                name = f'variant_image_{i}_{len(variant_images)}'
+                variant_images[digest] = name
+                lines.append(f'const uint8_t {name}[] = {{')
+                lines += [','.join(str(b) for b in data[at:at + 32]) + ',' for at in range(0, len(data), 32)]
+                lines.append('};')
+            variants.append('{%s,%s}' % (variant_images[digest], pairs(variant['config'])))
+        lines.append('const KernelPolicyCompatibility compatibility_%d{%s,%s,%s,%s,%s,%s,{%s}};' %
+                     (i, json.dumps(contract["kernelSeries"]), pairs(contract["config"]), profiles, funcs, native, declarations,
+                      ','.join(variants)))
         contract_pointer = '&compatibility_%d' % i
     series = '.'.join(metadata['release'].split('.')[:2])
     bundles.append('{image_%d,%s,%d,%s,%s,{{%s}},layout_%d,%s,%d,%s,%s,%s}' %
@@ -110,6 +130,7 @@ source_root = Path(__file__).resolve().parents[1]
 receipt = dict(controlAbi=2, kernelSourceSha256={p.relative_to(source_root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in kernel_sources}, generatedAt=datetime.now(timezone.utc).isoformat(), scope=__doc__, bundles=records,
                profilePolicySha256=hashlib.sha256((Path(__file__).resolve().parents[1] /
                    "runtime/ultra/policy/kernel_compatibility_profiles.json").read_bytes()).hexdigest(),
+               profileSelectorSha256=hashlib.sha256(Path(__file__).with_name('policy_config_profiles.py').read_bytes()).hexdigest(),
                generatedSourceSha256=hashlib.sha256(args.output.read_bytes()).hexdigest(),
                generatorSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                productionSdkChanged=False, deviceAccess=False)

@@ -53,7 +53,8 @@ bool compatible_hook_entry(const std::array<uint8_t, 16>& code, const std::array
            group == 5 || group == 13;
 }
 bool matches_config(const KernelPolicyCompatibility& contract, std::string_view text, std::string* mismatch = nullptr,
-                    bool bound_layout = false) {
+                    bool bound_layout = false,
+                    const std::vector<std::pair<std::string, std::string>>* variant = nullptr) {
     if (text.empty() || text.size() > 4 << 20 || contract.config.empty()) fail("CONFIG_UNVERIFIED");
     std::map<std::string, std::string> values;
     while (!text.empty()) {
@@ -101,6 +102,7 @@ bool matches_config(const KernelPolicyCompatibility& contract, std::string_view 
         return count == 0;
     };
     const std::vector<std::pair<std::string, std::string>> none;
+    if (variant) return !variant->empty() && matches(*variant);
     if (matches(none)) return true;
     for (const auto& profile : contract.equivalent_configs)
         if (!profile.empty() && matches(profile)) return true;
@@ -229,7 +231,7 @@ bool bind_policy_payload_layout(PolicyPayload& payload, const std::vector<Layout
 static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_view build_id,
                                 uint32_t page_size, const std::vector<uint8_t>& btf, PolicyKernelIo& io,
                                 bool preflight_only, std::string_view release, std::string_view config, bool allow_unverified) {
-    io.select_bundle(bundle);
+    auto selected_bundle = bundle;
     // Consent records the user's request; it cannot establish a kernel ABI.
     (void)allow_unverified;
     if (page_size != bundle.page_size)
@@ -248,8 +250,20 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         // Declaration-only values never relax static payloads. The complete
         // live BTF/function contract is still bound below, before allocation.
         if (!matches_config(*bundle.compatibility, config, &mismatch,
-                            payload.exports.contains("maplesu_policy_layout")))
-            throw std::runtime_error("MODULE_POLICY_LOADER_CONFIG_MISMATCH:" + mismatch);
+                            payload.exports.contains("maplesu_policy_layout"))) {
+            bool selected = false;
+            for (const auto& variant : bundle.compatibility->payload_variants) {
+                // A variant was compiled against this exact profile. Do not
+                // inherit declaration exceptions or neutral profiles here.
+                if (!matches_config(*bundle.compatibility, config, nullptr, false, &variant.config)) continue;
+                payload = parse_policy_payload(variant.image, page_size);
+                selected_bundle.image = variant.image;
+                io.progress("config-payload-selected");
+                selected = true;
+                break;
+            }
+            if (!selected) throw std::runtime_error("MODULE_POLICY_LOADER_CONFIG_MISMATCH:" + mismatch);
+        }
     }
     const auto functions = cross_image && bundle.compatibility ? bundle.compatibility->functions :
         std::vector<KernelFunctionAbi>{};
@@ -261,6 +275,8 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         if (!bundle.layout) fail("LAYOUT_MISSING");
         verify_kernel_layout(btf, bundle.layout(), functions);
     }
+    // Transport metadata must describe the same image that passed selection.
+    io.select_bundle(selected_bundle);
     const auto scs_sites = bundle.dynamic_scs ? policy_scs_patch_sites(payload) : std::vector<uint32_t>{};
     std::map<std::string, uint64_t> resolved;
     auto lookup = [&](const char* n) {

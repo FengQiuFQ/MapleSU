@@ -15,6 +15,8 @@ constexpr uint64_t kernel_base = 0xffff800040000000ULL;
 const char* hook_names[] = {"sel_write_context", "sel_write_access", "selinux_setprocattr", "sel_open_handle_status",
     "sel_read_handle_status", "sel_mmap_handle_status", "sk_filter_trim_cap", "commit_creds", "__skb_try_recv_datagram"};
 struct Io final : PolicyKernelIo {
+    std::span<const uint8_t> selected_image;
+    void select_bundle(const KernelPolicyBundle& bundle) override { selected_image = bundle.image; }
     std::map<std::string, uint64_t> symbols;
     std::vector<std::string> events;
     std::vector<uint8_t> memory;
