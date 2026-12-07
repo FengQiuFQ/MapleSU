@@ -139,6 +139,11 @@ class LiteImplantRecorderTest {
                     deliverSha256: String, createdDirs: List<String>, now: Long,
                 ) = ImplantPreparation(ok = true)
 
+                override fun recordConfirmedDelivery(
+                    packageName: String, uid: Int, deliverPath: String,
+                    deliverSha256: String, createdDirs: List<String>, now: Long,
+                ) = ImplantPreparation(ok = true)
+
                 override fun afterDelivery(preparation: ImplantPreparation) = Unit
                 override fun beforeWiring(
                     packageName: String, uid: Int, targetLibraryPath: String, deliverPath: String,

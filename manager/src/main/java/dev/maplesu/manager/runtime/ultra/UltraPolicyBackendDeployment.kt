@@ -24,10 +24,15 @@ internal object UltraPolicyBackendDeployment {
         // Keep the scoped SDK identity used by installation preparation. The full
         // asset script exceeds su's 4096-byte -c contract even when id -u succeeds.
         // Select this transport before publication; never replay uncertain writes.
-        val toolsFailure = prepareTools(toolsScript, client::runRootCommand, client::decodeText) { receipt ->
+        val toolsFailure = prepareTools(toolsScript, client::runRootCommand,
+            client::decodeText) { receipt ->
             UltraEnvironmentUpgrade.recordPreparationReceipt(context, preparationDiagnostic(receipt, client::decodeText))
         }
         if (toolsFailure != null) return toolsFailure
+        // A fresh boot has no running environment, so there are no existing module
+        // scripts to gate; the environment publishes its own backend while installing.
+        // Only an already-provisioned SDK needs the pre-submit copy here.
+        if (!UltraEnvironmentProbe.isRunning()) return null
         val expected = BuildConfig.ULTRA_POLICY_BACKEND_SHA256
         val size = BuildConfig.ULTRA_POLICY_BACKEND_BYTES
         if (expected.isEmpty() && size == 0L) return null

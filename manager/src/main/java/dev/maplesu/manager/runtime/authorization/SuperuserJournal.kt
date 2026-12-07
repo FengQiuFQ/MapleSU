@@ -181,6 +181,15 @@ object SuperuserJournalStore {
         explicitNulls = false
     }
 
+    /**
+     * Host-JVM regression seam only. `AuthorizationDurability` needs real
+     * `android.system.Os`; the JVM unit-test android.jar is a stub, so tests of the
+     * transaction ordering inject a plain atomic move. `null` in production, where
+     * [write] always takes the durability barrier.
+     */
+    @Volatile
+    internal var jvmTestPublication: ((java.nio.file.Path, java.nio.file.Path) -> Unit)? = null
+
     @JvmStatic
     @Throws(IOException::class)
     fun read(file: File): SuperuserJournal? {
@@ -289,7 +298,13 @@ object SuperuserJournalStore {
                 output.fd.sync()
             }
             keepPrevious(file, directory)
-            AuthorizationDurability.atomicReplace(staging.toPath(), file.toPath())
+            // Host JVM unit tests cannot execute `android.system.Os` (the mockable
+            // android.jar only carries stubs), so a transaction regression injects the
+            // plain move here. Production never assigns the seam and always takes the
+            // durability barrier below; this does not weaken the device path.
+            val hostPublication = jvmTestPublication
+            if (hostPublication != null) hostPublication(staging.toPath(), file.toPath())
+            else AuthorizationDurability.atomicReplace(staging.toPath(), file.toPath())
         } finally {
             if (staging.exists()) staging.delete()
         }

@@ -19,6 +19,7 @@ import dev.maplesu.manager.workmode.ui.workModeNameRes
  * 首页工作模式入口 · Material 皮肤（与 [HomeWorkModeSwitchEntryMiuix] 成对）。
  *
  * 判据同一份 [HomeWorkModeSwitchState]，点击打开选择框；不可用时禁用并在行下说明原因。
+ * 临时越狱运行中时右侧显示「越狱模式」（用户要求：当前工作模式必须如实标识越狱）。
  */
 @Composable
 fun HomeWorkModeSwitchEntryMaterial(
@@ -28,11 +29,16 @@ fun HomeWorkModeSwitchEntryMaterial(
 ) {
     val current = state.current
     if (!state.visible || current == null) return
+    val value = if (state.showsJailbreakLabel) {
+        stringResource(R.string.jailbreak_mode)
+    } else {
+        stringResource(workModeNameRes(current))
+    }
     Column(modifier = modifier) {
         Box {
             WorkModeTargetRow(
                 title = stringResource(R.string.work_mode),
-                value = stringResource(workModeNameRes(current)),
+                value = value,
                 enabled = state.enabled,
                 onClick = onClick,
                 modifier = Modifier.fillMaxWidth(),

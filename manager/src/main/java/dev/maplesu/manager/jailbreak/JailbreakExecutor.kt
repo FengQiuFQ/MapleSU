@@ -28,9 +28,13 @@ internal object JailbreakExecutor {
      */
     private const val PROVIDER_TIMEOUT_SECONDS = 45L
     private const val STAGE_EXIT_SECONDS = 60L
-    /** Hook route: rule 4 of the evidence merge re-reads for up to 2 s (8 x 250 ms). */
-    private const val HOOK_EVIDENCE_REREADS = 8
-    private const val HOOK_EVIDENCE_REREAD_MILLIS = 250L
+    /*
+     * Rule 4 of the evidence merge: a PENDING unload is re-read, bounded. The budget
+     * is carrier-specific on purpose (see HookEvidenceWait): GhostLock/MapleSu_93260
+     * have the helper's complete evidence before their synchronous handover receipt,
+     * while DirtyFrag's kernel-dispatched helper can need the provider's own
+     * parent-wait + child-retry bounds before its last evidence byte exists.
+     */
     /** Root backends this executor knows by name (D-6). */
     /* Step-4: the wire names live in JailbreakRequest, so the executor, the provider and
      * the controller cannot drift apart on the one string that selects the branch. */
@@ -775,26 +779,26 @@ internal object JailbreakExecutor {
         val evidenceDirectory = DirtyfragAttempt.hookEvidence(context)
         /*
          * Rule 4 (design §5.4): PENDING means the unload child has not settled. Re-read
-         * for up to 2 s before calling it DEGRADED; the helper writes its child record
-         * inside the 1.5 s bound, so a later read usually resolves it.
-         *
-         * Step-4 R6: the read is `inspect`, not `read`, because "the file is there and I
-         * am not allowed to read it" is a different fact from "there is no file". The old
-         * `read()` let the `FileNotFoundException` escape into `escalate()`'s IOException
-         * handler, which reported a permissions problem as a path-shaped failure (R3).
+         * for the carrier's bounded budget before calling it refused; the helper's
+         * child record normally resolves it, and a settled record is always terminal
+         * (never re-read). Step-4 R6: the read is `inspect`, not `read`, because "the
+         * file is there and I am not allowed to read it" is a different fact from
+         * "there is no file"; the old `read()` let the `FileNotFoundException` escape
+         * into `escalate()`'s IOException handler, which reported a permissions
+         * problem as a path-shaped failure (R3).
          */
-        var reading = evidenceDirectory?.let { HookEvidence.inspect(it) }
+        val first = evidenceDirectory?.let { HookEvidence.inspect(it) }
             ?: HookEvidence.Reading(null, null)
-        if (reading.merged == null || reading.merged.unloadState == HookEvidence.UNLOAD_PENDING) {
-            repeat(HOOK_EVIDENCE_REREADS) {
-                if (reading.merged != null &&
-                    reading.merged.unloadState != HookEvidence.UNLOAD_PENDING) {
-                    return@repeat
-                }
-                runCatching { Thread.sleep(HOOK_EVIDENCE_REREAD_MILLIS) }
-                reading = evidenceDirectory?.let { HookEvidence.inspect(it) } ?: reading
-            }
-        }
+        var reading = HookEvidenceWait.settle(
+            first, HookEvidenceWait.budgetMillis(request.method),
+            read = {
+                evidenceDirectory?.let { HookEvidence.inspect(it) }
+                    ?: HookEvidence.Reading(null, null)
+            },
+            // An interrupt must not turn "the evidence was late" into a different
+            // exception-shaped failure; the caller's cancellation is checked elsewhere.
+            sleepMillis = { runCatching { Thread.sleep(it) } },
+        )
         val merged = reading.merged
         if (merged == null) {
             // No evidence is not success. An unreadable record is named as such instead of

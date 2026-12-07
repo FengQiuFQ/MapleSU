@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maplesu.core.R
+import com.maplesu.core.ui.JailbreakRuntimeFact
 import com.maplesu.core.ui.component.OperationErrors
 import com.maplesu.core.ui.component.dialog.rememberConfirmDialog
 import com.maplesu.core.ui.component.material.SegmentedListItem
@@ -70,6 +71,7 @@ import dev.maplesu.manager.runtime.ultra.UltraSdkSession
 import dev.maplesu.manager.runtime.ultra.UltraEnvironmentVersion
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.WorkMode
+import dev.maplesu.manager.workmode.ui.settingsUninstallRowState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -391,13 +393,37 @@ class UltraEnvironmentPanel internal constructor(
         private set
     var version by mutableStateOf(seed?.version)
         private set
-    val showVersion: Boolean get() = !version.isNullOrBlank() || hookEnvironment
+    val showVersion: Boolean get() = !version.isNullOrBlank() || hookEnvironment || showsJailbreakMode
     var observedAtWallClockMs by mutableStateOf(seed?.observedAt ?: initialSnapshot.observedAtWallClockMs)
         private set
     var busy by mutableStateOf(false)
         private set
     var hookEnvironment by mutableStateOf(seed?.hookEnvironment ?: false)
         private set
+
+    /** 临时越狱运行事实；与首页大卡/设置工作模式行共用 [JailbreakRuntimeFact]。 */
+    var jailbreakRuntime by mutableStateOf(seed?.jailbreakRuntime ?: JailbreakRuntimeFact.lastObserved())
+        private set
+
+    /**
+     * **本次读取**是否真实观测到环境版本（`Facts.versionObservedNow`）。
+     *
+     * 与 [version] 区分：[version] 可能是上轮保留的缓存（环境刚重启/SDK 暂不可答时旧值不闪回）。
+     * 缓存版本不能证明"当前环境确实可用"，因此临时越狱下 Unknown/NoKey + 本次未观测到版本时
+     * 仍显示「越狱模式」；真实现读到的版本才让真实版本摘要优先。
+     */
+    var versionObservedNow by mutableStateOf(seed?.versionObservedNow ?: false)
+        private set
+
+    /**
+     * 临时越狱运行中、但 SDK 工作环境**没有被真实观测到**（Unknown/NoKey 且本次未读到版本）时，
+     * 状态胶囊与摘要显示「越狱模式」而不是「状态未知」。
+     *
+     * 真实 Running/NotInstalled/Fault 收据与本次真实观测到的版本保持原显示
+     * —— 不伪装成功、不隐藏故障。
+     */
+    val showsJailbreakMode: Boolean
+        get() = jailbreakEnvironmentDisplay(state, jailbreakRuntime, versionObservedNow)
 
     fun loadInitialState() {
         if (diagnosticsOnly || busy) return
@@ -527,9 +553,12 @@ class UltraEnvironmentPanel internal constructor(
     private suspend fun readFactsOnce(): Facts = runInterruptible(Dispatchers.IO) {
         val current = captureObservation()
         val observation = UltraEnvironmentProbe.currentSnapshot(context)
+        // 临时越狱运行事实与首页/设置工作模式行共用唯一判据；只读，不做 SDK 健康门。
+        val jailbreakRuntime = JailbreakRuntimeFact.active()
         if (ModeRuntime.active == WorkMode.LITE && UltraSdkCredentials.hookWithoutSdk(context)) {
             return@runInterruptible Facts(state = observation.state, version = null,
-                observedAt = System.currentTimeMillis(), hookEnvironment = true, current = current)
+                observedAt = System.currentTimeMillis(), hookEnvironment = true,
+                jailbreakRuntime = true, current = current)
         }
         val client = UltraSdkCredentials.client(context, current)
         val receipt = client.installedEnvironmentVersion()
@@ -547,6 +576,8 @@ class UltraEnvironmentPanel internal constructor(
             state = readState ?: observation.state,
             version = readVersion,
             observedAt = System.currentTimeMillis(),
+            jailbreakRuntime = jailbreakRuntime,
+            versionObservedNow = readVersion != null,
             kernelRootVerified = observation.kernelRootVerified,
             repairEvidence = environmentRepairEvidence(observation),
             detail = if (readVersion != null) null else receipt.raw,
@@ -577,6 +608,8 @@ class UltraEnvironmentPanel internal constructor(
         version = merged.version
         observedAtWallClockMs = merged.observedAt
         hookEnvironment = merged.hookEnvironment
+        jailbreakRuntime = merged.jailbreakRuntime
+        versionObservedNow = merged.versionObservedNow
         if (facts.versionReadCompleted && facts.version == null && !facts.hookEnvironment && !facts.detail.isNullOrBlank()) {
             OperationErrors.report("设置 · SDK版本", UltraSdkLogging.redact(facts.detail))
         }
@@ -608,6 +641,9 @@ class UltraEnvironmentPanel internal constructor(
         val version: String?,
         val observedAt: Long,
         val hookEnvironment: Boolean = false,
+        val jailbreakRuntime: Boolean = false,
+        /** 本次读取是否真实观测到版本（区别于 [version] 可能是缓存）。 */
+        val versionObservedNow: Boolean = false,
         val kernelRootVerified: Boolean = false,
         val repairEvidence: Boolean = false,
         val detail: String? = null,
@@ -680,12 +716,60 @@ internal fun rememberUltraComponentDiagnosticsPanel(observation: UltraEnvironmen
 internal fun environmentVersionForDisplay(previous: String?, observed: String?, readCompleted: Boolean): String? =
     observed ?: previous.takeUnless { readCompleted }
 
-private fun envStateLabelRes(panel: UltraEnvironmentPanel): Int = when (panel.state) {
-    UltraEnvironmentProbe.State.Running -> R.string.ui_d_env_state_running
-    UltraEnvironmentProbe.State.NotInstalled -> R.string.ui_d_env_state_not_installed
-    UltraEnvironmentProbe.State.Fault -> R.string.ui_d_env_state_fault
-    UltraEnvironmentProbe.State.NoKey, UltraEnvironmentProbe.State.Unknown -> R.string.ui_d_env_state_unknown
-}
+/** 工作环境状态胶囊的语义（纯枚举，便于主机单测；皮肤只做 resource 映射）。 */
+internal enum class EnvironmentStateLabel { RUNNING, NOT_INSTALLED, FAULT, UNKNOWN, JAILBREAK }
+
+/**
+ * 未被真实观测到的环境状态：Unknown/NoKey 只是"没读到/连不上"，不是真实收据。
+ * 临时越狱运行中遇到这两种状态时显示「越狱模式」，而不是「状态未知」。
+ */
+internal val UNOBSERVED_ENVIRONMENT_STATES: Set<UltraEnvironmentProbe.State> = setOf(
+    UltraEnvironmentProbe.State.Unknown,
+    UltraEnvironmentProbe.State.NoKey,
+)
+
+/**
+ * 是否用「越狱模式」替代未知状态（纯函数，主机可测）。
+ *
+ * 只有同时满足才替换：临时越狱运行 [jailbreakRuntime]、状态未被真实观测到、
+ * 本次读取也没有真实观测到版本 [versionObserved]（缓存版本不算"确实可用"）。
+ * 真实 Running/NotInstalled/Fault 与本次真实观测到的版本保持原显示。
+ */
+internal fun jailbreakEnvironmentDisplay(
+    state: UltraEnvironmentProbe.State,
+    jailbreakRuntime: Boolean,
+    versionObserved: Boolean,
+): Boolean = jailbreakRuntime && !versionObserved && state in UNOBSERVED_ENVIRONMENT_STATES
+
+/** 状态胶囊的唯一裁决（与 [jailbreakEnvironmentDisplay] 同源）。 */
+internal fun environmentStateLabel(
+    state: UltraEnvironmentProbe.State,
+    jailbreakRuntime: Boolean,
+    versionObserved: Boolean,
+): EnvironmentStateLabel =
+    if (jailbreakEnvironmentDisplay(state, jailbreakRuntime, versionObserved)) {
+        EnvironmentStateLabel.JAILBREAK
+    } else when (state) {
+        UltraEnvironmentProbe.State.Running -> EnvironmentStateLabel.RUNNING
+        UltraEnvironmentProbe.State.NotInstalled -> EnvironmentStateLabel.NOT_INSTALLED
+        UltraEnvironmentProbe.State.Fault -> EnvironmentStateLabel.FAULT
+        UltraEnvironmentProbe.State.NoKey, UltraEnvironmentProbe.State.Unknown -> EnvironmentStateLabel.UNKNOWN
+    }
+
+/** 摘要行是否显示「越狱模式」：既有 hook 环境行为 + 临时越狱的未知态显示。 */
+internal fun environmentSummaryIsJailbreak(
+    hookEnvironment: Boolean,
+    showsJailbreakMode: Boolean,
+): Boolean = hookEnvironment || showsJailbreakMode
+
+private fun envStateLabelRes(panel: UltraEnvironmentPanel): Int =
+    when (environmentStateLabel(panel.state, panel.jailbreakRuntime, panel.versionObservedNow)) {
+        EnvironmentStateLabel.JAILBREAK -> R.string.jailbreak_mode
+        EnvironmentStateLabel.RUNNING -> R.string.ui_d_env_state_running
+        EnvironmentStateLabel.NOT_INSTALLED -> R.string.ui_d_env_state_not_installed
+        EnvironmentStateLabel.FAULT -> R.string.ui_d_env_state_fault
+        EnvironmentStateLabel.UNKNOWN -> R.string.ui_d_env_state_unknown
+    }
 
 @Composable
 private fun envTagColorsMiuix(panel: UltraEnvironmentPanel): Pair<Color, Color> = when (panel.state) {
@@ -703,8 +787,11 @@ private fun envTagColorsMaterial(panel: UltraEnvironmentPanel): Pair<Color, Colo
 
 @Composable
 private fun envSummary(panel: UltraEnvironmentPanel): String =
-    if (panel.hookEnvironment) stringResource(R.string.jailbreak_mode)
-    else ultraEnvironmentLabel(panel.version)
+    if (environmentSummaryIsJailbreak(panel.hookEnvironment, panel.showsJailbreakMode)) {
+        stringResource(R.string.jailbreak_mode)
+    } else {
+        ultraEnvironmentLabel(panel.version)
+    }
 
 @Composable
 private fun rememberUltraUninstallChoices(panel: UltraEnvironmentPanel): List<UninstallChoice> {
@@ -776,8 +863,11 @@ fun UltraEnvironmentSectionMiuix(panel: UltraEnvironmentPanel, showInstalledKern
 fun UltraUninstallRowMiuix(panel: UltraEnvironmentPanel) {
     var show by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.uninstall)
+    // 临时越狱：卸载行保留但置灰不可点，摘要显示真实原因（不隐藏、不伪造移除能力）。
+    val uninstallRow = settingsUninstallRowState(visible = true, jailbreakActive = panel.jailbreakRuntime)
     ArrowPreference(
         title = title,
+        summary = if (!uninstallRow.enabled) stringResource(R.string.uninstall_jailbreak_blocked) else null,
         startAction = {
             MiuixIcon(
                 Icons.Rounded.Delete,
@@ -786,11 +876,11 @@ fun UltraUninstallRowMiuix(panel: UltraEnvironmentPanel) {
                 tint = colorScheme.onBackground,
             )
         },
-        enabled = !panel.busy,
-        onClick = { show = true },
+        enabled = !panel.busy && uninstallRow.enabled,
+        onClick = { if (uninstallRow.enabled) show = true },
     )
     UninstallChooser(
-        show = show,
+        show = show && uninstallRow.enabled,
         title = title,
         choices = rememberUltraUninstallChoices(panel),
         onDismissRequest = { show = false },
@@ -826,10 +916,13 @@ fun UltraEnvironmentRowMaterial(panel: UltraEnvironmentPanel) {
             onClick = confirmRepair,
             enabled = !panel.busy,
             headlineContent = { MaterialText(stringResource(if (repair) R.string.ui_d_env_repair_title else R.string.ui_d_env_restore_title)) },
-            supportingContent = { MaterialText(stringResource(if (repair) R.string.ui_d_env_repair_summary else R.string.ui_d_env_restore_summary)) },
+            supportingContent = {
+                MaterialText(stringResource(if (repair) R.string.ui_d_env_repair_summary else R.string.ui_d_env_restore_summary))
+            },
             leadingContent = { MaterialIcon(Icons.Rounded.Security, contentDescription = null) },
             trailingContent = {
-                MaterialTextButton(onClick = confirmRepair, enabled = !panel.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                MaterialTextButton(onClick = confirmRepair, enabled = !panel.busy,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
                     MaterialText(stringResource(if (repair) R.string.ui_d_env_repair_action else R.string.ui_d_env_restore_action))
                 }
             },
@@ -869,15 +962,20 @@ private val UltraEnvironmentPanel.canShowRepair: Boolean
 fun UltraUninstallRowMaterial(panel: UltraEnvironmentPanel) {
     var show by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.uninstall)
+    // 临时越狱：卸载行保留但置灰不可点，摘要显示真实原因（不隐藏、不伪造移除能力）。
+    val uninstallRow = settingsUninstallRowState(visible = true, jailbreakActive = panel.jailbreakRuntime)
     SegmentedListItem(
-        onClick = { show = true },
-        enabled = !panel.busy,
+        onClick = { if (uninstallRow.enabled) show = true },
+        enabled = !panel.busy && uninstallRow.enabled,
         headlineContent = { MaterialText(title) },
+        supportingContent = if (!uninstallRow.enabled) {
+            { MaterialText(stringResource(R.string.uninstall_jailbreak_blocked)) }
+        } else null,
         leadingContent = { MaterialIcon(Icons.Rounded.Delete, contentDescription = title) },
         trailingContent = { MaterialIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
     )
     UninstallChooser(
-        show = show,
+        show = show && uninstallRow.enabled,
         title = title,
         choices = rememberUltraUninstallChoices(panel),
         onDismissRequest = { show = false },

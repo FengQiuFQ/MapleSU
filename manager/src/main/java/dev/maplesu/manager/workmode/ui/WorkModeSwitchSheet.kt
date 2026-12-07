@@ -58,25 +58,36 @@ data class WorkModeSheetUi(
  * 切换工作模式的选择框。首页、设置等入口的唯一落点，由调用方持有开关。
  *
  * ViewModel 只读取已有本地状态；用户确认后立即打开进度页，再由进度页执行。
+ *
+ * @param jailbreakActive 本次开机处于临时越狱运行态：切换被真实阻断（S0-08
+ *   `SWITCH_JAILBREAK_ACTIVE`），选择框照常打开并显示真实原因，但不得开始切换或伪造可切换。
  */
 @Composable
-fun WorkModeSwitchSheet(show: Boolean, onDismiss: () -> Unit) {
+fun WorkModeSwitchSheet(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    jailbreakActive: Boolean = false,
+) {
     var activated by remember { mutableStateOf(show) }
     if (show && !activated) activated = true
-    if (activated) WorkModeSwitchSheetHost(show, onDismiss)
+    if (activated) WorkModeSwitchSheetHost(show, onDismiss, jailbreakActive)
 }
 
 @Composable
-private fun WorkModeSwitchSheetHost(show: Boolean, onDismiss: () -> Unit) {
+private fun WorkModeSwitchSheetHost(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    jailbreakActive: Boolean,
+) {
     val navigator = LocalNavigator.current
     val viewModel = viewModel<WorkModeViewModel>()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf(state.current) }
 
-    LaunchedEffect(show) {
+    LaunchedEffect(show, jailbreakActive) {
         if (show) {
             selected = state.current
-            viewModel.onSheetOpened()
+            viewModel.onSheetOpened(jailbreakActive)
         }
     }
     // 预检回来后才知道当前模式时，补上默认选中。
@@ -196,6 +207,12 @@ private fun sheetHint(
         isError = false,
         actionText = stringResource(R.string.work_mode_open_progress),
         onAction = { onOpenProgress(notice.switchId) },
+    )
+
+    // 临时越狱：真实的切换阻断（S0-08 JAILBREAK_ACTIVE）。保留入口，只说明真实原因。
+    WorkModeSheetNotice.JailbreakActive -> WorkModeSheetHint(
+        text = stringResource(R.string.work_mode_jailbreak_blocked),
+        isError = false,
     )
 }
 

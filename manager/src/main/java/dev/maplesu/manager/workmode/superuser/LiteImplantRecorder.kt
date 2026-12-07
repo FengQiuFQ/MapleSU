@@ -32,6 +32,24 @@ interface LiteImplantRecorder {
         now: Long,
     ): ImplantPreparation
 
+    /**
+     * 投递已经拿到真实 `DELIVERED:` 回执后调用：登记一条**已激活**的
+     * `originalAbsent` 意图（撤回 = 删除我们写下的文件）。
+     *
+     * <p>固定 KernelSU 基线的标准 SU 投递没有备份/登记步骤；本登记仅为模式切换可
+     * 删除我们新增的文件，属于**信息性**记录，不阻塞投递、不执行任何 root 脚本。
+     * 投递脚本自身拒绝覆盖任何非 symlink 的既有实体，因此“原本不存在”或“原本是
+     * symlink（我们上一次投递）”是唯一会被替换的前态。
+     */
+    fun recordConfirmedDelivery(
+        packageName: String,
+        uid: Int,
+        deliverPath: String,
+        deliverSha256: String,
+        createdDirs: List<String>,
+        now: Long,
+    ): ImplantPreparation
+
     fun afterDelivery(preparation: ImplantPreparation)
 
     fun beforeWiring(
@@ -72,6 +90,23 @@ class RegistryLiteImplantRecorder(
     ): ImplantPreparation = prepare(
         workflow.prepareDelivery(packageName, uid, deliverPath, deliverSha256, createdDirs, now),
     )
+
+    override fun recordConfirmedDelivery(
+        packageName: String,
+        uid: Int,
+        deliverPath: String,
+        deliverSha256: String,
+        createdDirs: List<String>,
+        now: Long,
+    ): ImplantPreparation {
+        if (LiteImplantQuiesceGate.isBlocked()) {
+            return ImplantPreparation.failed(LiteImplantCodes.QUIESCING, "writes quiesced for mode switch")
+        }
+        val intent = workflow.registerAbsentDelivery(
+            packageName, uid, deliverPath, deliverSha256, createdDirs, now,
+        ).copy(active = true)
+        return record(intent)
+    }
 
     override fun afterDelivery(preparation: ImplantPreparation) = confirm(preparation)
 
@@ -165,7 +200,7 @@ fun installLiteImplantRecorder(
     sharedDirectory: File,
     context: Context,
     registry: LiteImplantRegistry? = null,
-    runner: RootScriptRunner = DirectRootScriptRunner(context),
+    runner: RootScriptRunner = W19RootScriptRunner(context),
 ): LiteImplantRecorder {
     val actualRegistry = registry ?: FileLiteImplantRegistry(
         directory = sharedDirectory,

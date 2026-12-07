@@ -98,7 +98,11 @@ fun SettingPager(
         onSetUseSoftReboot = viewModel::setUseSoftReboot,
         onOpenAbout = { navigator.push(Route.About) },
         onOpenWorkMode = {
-            if (!uiState.hiddenMasked && uiState.workModeEntry.showSettingsRow) showWorkModeSheet = true
+            // 临时越狱下该行已置灰（不可点）；守卫保证任何调用路径都不会从设置页发起切换。
+            if (!uiState.hiddenMasked && !uiState.isLateLoadMode &&
+                uiState.workModeEntry.showSettingsRow) {
+                showWorkModeSheet = true
+            }
         },
         onSetStealthEnabled = viewModel::setStealthEnabled,
         onOpenNormalHidden = viewModel::openNormalHidden,
@@ -130,7 +134,11 @@ fun SettingPager(
                 },
             ) { ThemeText(stringResource(R.string.ultra_module_policy_risk_message)) }
         }
-        WorkModeSwitchSheet(show = showWorkModeSheet && !uiState.hiddenMasked, onDismiss = { showWorkModeSheet = false })
+        WorkModeSwitchSheet(
+            show = showWorkModeSheet && !uiState.hiddenMasked,
+            onDismiss = { showWorkModeSheet = false },
+            jailbreakActive = uiState.isLateLoadMode,
+        )
         NormalHiddenDialog(
             ui = uiState.normalHidden,
             onDismiss = viewModel::dismissNormalHidden,

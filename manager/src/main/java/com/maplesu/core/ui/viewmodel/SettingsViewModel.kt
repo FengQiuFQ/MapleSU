@@ -158,6 +158,14 @@ class SettingsViewModel(
         return runCatching { currentWorkModeHiddenMask() }.getOrDefault(true)
     }
 
+    /**
+     * 本次开机是否由临时越狱（Hook root channel / 越狱 daemon）提供 root。
+     *
+     * 判据统一在 [com.maplesu.core.ui.JailbreakRuntimeFact]（首页/设置工作模式行/设置工作环境
+     * 面板共用），只用于 UI 显示与入口禁用，不授予能力、不阻塞任何真实调用。
+     */
+    private fun readJailbreakRuntime(): Boolean = com.maplesu.core.ui.JailbreakRuntimeFact.active()
+
     private fun canOfferInstalledKernelUpdate(): Boolean = runCatching {
         com.maplesu.core.ui.screen.settings.installedUltraUpgradeVisible(
             mode = dev.maplesu.manager.workmode.ModeRuntime.active,
@@ -199,6 +207,8 @@ class SettingsViewModel(
                 ultraComponentDiagnostic = diagnostic,
                 workModeEntry = entry,
                 liteHiddenCard = hiddenCard,
+                // 临时越狱运行态：设置页「切换工作模式」行保留但禁用（真实原因见页面文案）。
+                isLateLoadMode = readJailbreakRuntime(),
                 showWebUiSelfCheck = policy.shows(SettingsSection.WEBUI_SELF_CHECK) && !masked &&
                     !hiddenCard.hidden && !current.bFeatures.stealth.enabled,
             )
@@ -407,6 +417,9 @@ class SettingsViewModel(
             val diagnostic = currentUltraComponentDiagnosticSnapshot(ksuApp)
             val workModeEntry = runCatching { currentWorkModeEntryPolicy() }
                 .getOrDefault(WorkModeEntryPolicy.NONE)
+            // 临时越狱运行态（真实运行事实）：LITE 下也必须有值，设置页据此把
+            // 「切换工作模式」行保留但置灰并显示真实原因（用户要求 2026-12-05）。
+            val lateLoadRuntime = readJailbreakRuntime()
             val appearance = readAppearance(prev.appearance)
             if (hiddenRevision != com.maplesu.core.ui.security.HiddenFactsSignal.revision.value ||
                 !currentReadScope()) return@launch
@@ -482,7 +495,7 @@ class SettingsViewModel(
                         false
                     },
                     isLkmMode = isLkmMode,
-                    isLateLoadMode = ksuExtras?.lateLoad ?: prev.isLateLoadMode,
+                    isLateLoadMode = lateLoadRuntime,
                 )
             }
             SettingsSnapshotCache.store(_uiState.value)

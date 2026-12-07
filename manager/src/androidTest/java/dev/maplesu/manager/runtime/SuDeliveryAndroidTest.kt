@@ -97,7 +97,7 @@ class SuDeliveryAndroidTest {
             SuDelivery.withdraw(context, consumer)
             val refused = SuDelivery.deliver(context, consumer)
             assertFalse("an unauthorised application must be refused: ${refused.detail}", refused.ok)
-            assertEquals("AUTH_NOT_GRANTED", refused.detail)
+            assertEquals("SU_DELIVER_FAILED stage=grant-not-present", refused.detail)
             assertFalse("a refused delivery must not create the image", File(path!!).exists())
 
             // (2) Grant, deliver and execute in the consumer UID; Manager remains alive here.
@@ -108,12 +108,21 @@ class SuDeliveryAndroidTest {
             val image = File(path)
             assertTrue("delivered image missing", image.isFile)
             // Metadata is supplementary. It does not stand in for execution below.
+            // Delivery publishes a symlink to this installation's client image; the
+            // kernel redirect (and the fixture below) exec that resolved image, so the
+            // assertions are about the target: root-owned, executable, apk_data_file.
             val stat = runRoot("stat -c '%u %a' '$path' 2>&1")
             val label = runRoot("ls -Z '$path' 2>&1")
-            android.util.Log.i("MapleSU", "MAPLESU_EVIDENCE delivery stat=[${stat.trim()}] label=[${label.trim()}]")
+            val link = runRoot("readlink '$path' 2>&1").trim()
+            android.util.Log.i("MapleSU", "MAPLESU_EVIDENCE delivery stat=[${stat.trim()}] " +
+                "label=[${label.trim()}] link=[$link]")
             val fields = stat.trim().split(Regex("\\s+"))
-            assertEquals("delivered image owner must be the target uid", uid.toString(), fields.getOrNull(0))
-            assertEquals("delivered image must be owner-only", "700", fields.getOrNull(1))
+            assertEquals("delivered image owner must be the manager image's owner",
+                "0", fields.getOrNull(0))
+            assertEquals("the delivered client must be executable", "755", fields.getOrNull(1))
+            assertEquals("the delivered entry must resolve to this installation's client",
+                File(context.applicationInfo.nativeLibraryDir, "libmaplesu_su.so").absolutePath,
+                link)
             assertTrue("unexpected label: $label", label.contains("apk_data_file"))
             val grantedReceipt = probe("granted", path, uid, foreignUid,
                 expectedConsumerSigner, expectedForeignSigner)

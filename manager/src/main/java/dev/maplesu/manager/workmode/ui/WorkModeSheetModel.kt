@@ -36,6 +36,9 @@ sealed interface WorkModeSheetNotice {
 
     /** 设备上有尚未结束的切换：给进度入口。 */
     data class Pending(val switchId: String) : WorkModeSheetNotice
+
+    /** 临时越狱运行中：切换被真实预检阻断（S0-08 JAILBREAK_ACTIVE），只说明原因。 */
+    data object JailbreakActive : WorkModeSheetNotice
 }
 
 @Immutable
@@ -69,6 +72,8 @@ fun workModeSheetNotice(selected: WorkMode?, state: WorkModeUiState): WorkModeSh
         state.phase == WorkModePhase.RUNNING || state.phase == WorkModePhase.ANALYZING -> null
         state.pendingSwitchId != null -> WorkModeSheetNotice.Pending(state.pendingSwitchId)
         selected != null && selected == state.current -> null
+        // 临时越狱下选择另一模式：保留入口与选择，但把真实阻断原因说清楚（不在 UI 层伪造可切换）。
+        state.jailbreakActive && selected != null -> WorkModeSheetNotice.JailbreakActive
         else -> null
     }
 }

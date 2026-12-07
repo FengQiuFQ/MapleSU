@@ -119,7 +119,7 @@ internal object UltraIdleEnvironmentRecovery {
             override fun functionalityVerified(): Boolean {
                 if (UltraIdentityRecovery.uid(client) != 0 || !allowed()) return false
                 if (!UltraSelfWhitelist.onEnvironmentInstalled(context, client).succeeded ||
-                    !allowed() || UltraSuChannel().rootUid() != 0 || !allowed()) return false
+                    !allowed() || !UltraManagerRoot.isManagerRoot(context) || !allowed()) return false
                 val modules = client.moduleList()
                 val policy = client.modulePolicySettings()
                 val effective = policy.data?.opt("effective")

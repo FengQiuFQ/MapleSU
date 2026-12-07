@@ -9,7 +9,7 @@ Why each test exists
   * every L3 gate is shown to fail on a mutation: a flipped KCFI prefix (L3-1), a
     fourth undefined symbol (L3-2), a `/data/` literal (L3-3), a callback that
     moved to .init.text (L3-4), a BRK in module text (L3-5), a cleanup path that
-    no longer unregisters (L3-6), a build whose -D facts or ABI v2 constant
+    no longer unregisters (L3-6), a build whose -D facts or ABI v3 constant
     disagree with the image (L3-7), a printk that would carry the token (L3-8), a
     registration name that is not `__arm64_sys_prctl` (L3-9), an ARM branch
     without the enforcing gate (L3-10), and a callback that writes the probed
@@ -42,7 +42,14 @@ ROOT_LOADER = ROOT / "jailbreak-providers" / "root-loader"
 BUILDER_PATH = ROOT_LOADER / "build_root_module.py"
 CONTRACTS = sorted((ROOT_LOADER / "contracts").glob("6.6.89-*.json"))
 CONTRACT = CONTRACTS[0] if CONTRACTS else ROOT_LOADER / "contracts" / "missing.json"
+# The historical analysis fixture, or (on a clean checkout) the image the
+# contract itself names. The builder always uses the contract image; this
+# fallback only keeps the test runnable where .analysis/ is not present.
 IMAGE = ROOT / ".analysis" / "ace6-20261025" / "boot" / "kernel"
+if not IMAGE.is_file() and CONTRACT.is_file():
+    _CONTRACT_IMAGE = json.loads(CONTRACT.read_text(encoding="utf-8")).get("imagePath")
+    if _CONTRACT_IMAGE:
+        IMAGE = ROOT / _CONTRACT_IMAGE
 PYTHON = sys.executable
 
 # The .ko this round must keep producing for maplesu_root (clang 19.0.1 from
@@ -80,8 +87,11 @@ class L3BuildTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="maplesu-l3-test-"))
         cls.out_dir = cls.tmp / "l3"
+        # The suite judges the hide path explicitly: the shipping default is now
+        # "none" until the device bisect validates the mechanism.
         cls.result = _run(["--module", "maplesu_l3", "--contract",
-                           str(CONTRACT), "--out-dir", str(cls.out_dir)])
+                           str(CONTRACT), "--out-dir", str(cls.out_dir),
+                           "--l3-identity-hide", "hide"])
         cls.record = None
         record_path = cls.out_dir / "build.json"
         if record_path.is_file():
@@ -140,8 +150,53 @@ class L3BuildTest(unittest.TestCase):
         gates = {gate["id"]: gate["ok"] for gate in self.record["gates"]}
         self.assertEqual({"G1", "G2", "G3", "G4", "G5", "G6", "G7",
                           "L3-1", "L3-2", "L3-3", "L3-4", "L3-5", "L3-6",
-                          "L3-7", "L3-8", "L3-9", "L3-10", "L3-11", "L3-12"}, set(gates))
+                          "L3-7", "L3-8", "L3-9", "L3-10", "L3-11", "L3-12",
+                          "L3-13"}, set(gates))
         self.assertTrue(all(gates.values()), gates)
+
+    def test_shipping_default_keeps_the_hide_off_until_validated(self):
+        """A panic in the first combined build must not ship the hide again
+        silently: the builder default is `none` (opt-in `hide` by flag only)."""
+        # Read the source, not the imported module global: a VerifyContext
+        # built for a hide artifact re-reads the mode from that artifact's -D
+        # flags (by design), which mutates the global for later verifications
+        # in the same process.
+        text = BUILDER_PATH.read_text(encoding="utf-8")
+        self.assertIn('IDENTITY_HIDE_MODE = "none"', text)
+        self.assertRegex(text, r'MAPLESU_L3_IDENTITY_HIDE_MODE",\s*"none"')
+
+    def test_identity_hide_gate_rejects_a_missing_call(self):
+        """L3-13: the removal must be the last privileged step of init_module.
+
+        A source that defines the helper but never calls it would ship a build
+        that claims the hide and leaks the module; the gate has to be red.
+        """
+        source = BUILDER.L3_SOURCE.read_text(encoding="utf-8")
+        self.assertIn("maplesu_identity_hide()", source)
+        mutated = source.replace("maplesu_identity_hide()", "/* removed */", 1)
+        self.assertIn("L3-13", self._red(self.module, source=mutated))
+
+    def test_identity_hide_gate_rejects_a_reordered_kobject_name_clear(self):
+        """L3-13: the kobject name is cleared before the uevent-emitting teardown.
+
+        Clearing it after kobject_del would let the module kobject's KOBJ_REMOVE
+        and the load path's KOBJ_ADD uevents reach netlink with the module name;
+        the ordering is a source-level statement the gate can judge.
+        """
+        source = BUILDER.L3_SOURCE.read_text(encoding="utf-8")
+        body_start = source.index("static MAPLESU_NOCFI __attribute__((noinline)) "
+                                   "u32 maplesu_identity_hide(void)")
+        body_end = source.index("#endif /* MAPLESU_L3_IDENTITY_HIDE */", body_start)
+        body = source[body_start:body_end]
+        clear_at = body.index("MAPLESU_L3_KOBJ_NAME_OFF")
+        statement_start = body.rindex("__atomic_store_n(", 0, clear_at)
+        statement_end = body.index("__ATOMIC_RELEASE);", clear_at) + len("__ATOMIC_RELEASE);")
+        statement = body[statement_start:statement_end]
+        moved = body[:statement_start] + body[statement_end:]
+        moved = moved.replace("maplesu_kobject_del((void *)kobj);",
+                              "maplesu_kobject_del((void *)kobj);\n\t" + statement, 1)
+        mutated = source[:body_start] + moved + source[body_end:]
+        self.assertIn("L3-13", self._red(self.module, source=mutated))
 
     def test_root_subject_gate_rejects_missing_marker_uid_and_cleanup(self):
         source = BUILDER.L3_SOURCE.read_text(encoding="utf-8")
@@ -165,7 +220,8 @@ class L3BuildTest(unittest.TestCase):
     def test_02_build_is_deterministic(self):
         second = self.tmp / "l3-second"
         result = _run(["--module", "maplesu_l3", "--contract", str(CONTRACT),
-                       "--out-dir", str(second), "--quiet"])
+                       "--out-dir", str(second), "--quiet",
+                       "--l3-identity-hide", "hide"])
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(_sha256(self.module), _sha256(second / "maplesu_l3.ko"))
 
@@ -190,20 +246,38 @@ class L3BuildTest(unittest.TestCase):
         self.assertEqual(["module"],
                          self.record["gateResult"]["contractView"]["changedFields"])
         self.assertEqual("kprobe", self.record["abi"]["entry"])
-        # ABI v2, restated against the published record: option 4 is
-        # PR_SET_DUMPABLE, the ops are its two accepted arg2 values, the magic is
-        # the token halves, and the syscall's return value is not rewritten.
-        self.assertEqual("maplesu-l3-abi/2", self.record["abi"]["schema"])
-        self.assertEqual(2, self.record["abi"]["version"])
+        # ABI v4, restated against the published record: the v2/v3 numbers are
+        # unchanged, op 5 is the additive APP_SU grant and op 6 the escaped-exec
+        # caller-identity claim, each with its own two public tag words and no
+        # token; the syscall's return value is never rewritten.
+        self.assertEqual("maplesu-l3-abi/4", self.record["abi"]["schema"])
+        self.assertEqual(4, self.record["abi"]["version"])
+        self.assertEqual(["maplesu-l3-abi/3", "maplesu-l3-abi/2"],
+                         self.record["abi"]["compatibleWith"],
+                         "the v3/v2 request shapes stay valid on a v4 module")
         self.assertEqual("0x00000004", self.record["abi"]["option"])
         self.assertEqual("PR_SET_DUMPABLE", self.record["abi"]["optionName"])
         self.assertEqual(0, self.record["abi"]["opArm"])
         self.assertEqual(1, self.record["abi"]["opSu"])
+        self.assertEqual(5, self.record["abi"]["opAppSu"])
+        self.assertEqual("0x53555041", self.record["abi"]["appSuTagLo"])
+        self.assertEqual("0x4d535533", self.record["abi"]["appSuTagHi"])
+        self.assertEqual(6, self.record["abi"]["opOrigin"])
+        self.assertEqual("0x4f524947", self.record["abi"]["originTagLo"])
+        self.assertEqual("0x2d33554d", self.record["abi"]["originTagHi"])
+        authority = self.record["abi"]["appSuAuthority"]
+        self.assertEqual("msu_su_compat_uid_authorized", authority["accessor"])
+        self.assertEqual("l3-boot-sdk", authority["objectGroup"])
+        self.assertEqual("boot-scoped Manager publication", authority["allowlistedUids"])
+        self.assertEqual("none", authority["token"],
+                         "the endpoint-independent path carries no token")
         self.assertEqual(64, self.record["abi"]["pool"])
         self.assertEqual("(arg3 | arg4) != 0", self.record["abi"]["magic"])
         self.assertIn("unchanged", self.record["abi"]["returnValue"])
         self.assertEqual("armed owner=%u pool=%u",
                          self.record["abi"]["evidenceGateFormat"])
+        self.assertEqual("sucompat granted uid=%u pool=%u",
+                         self.record["abi"]["evidenceAppSuFormat"])
         safety = self.record["abi"]["frameSafety"]
         self.assertEqual("const", safety["framePointers"])
         self.assertEqual(0, safety["stores"])
@@ -317,16 +391,31 @@ class L3BuildTest(unittest.TestCase):
                                  "#define MAPLESU_L3_POOL\t\t63u", 1)
         self.assertNotEqual(source, mutated)
         self.assertIn("L3-7", self._red(self.module, source=mutated))
-        # ABI v2's own numbers: the option (PR_SET_DUMPABLE = 4) and the two ops
-        # are the constants this build was compiled with.
+        # ABI v4's own numbers: the option (PR_SET_DUMPABLE = 4), the two native
+        # ops, the additive APP_SU grant and the escaped-exec caller-identity claim
+        # with their public tag words are the constants this build was compiled with.
         self.assertIn("#define MAPLESU_L3_OPTION\t4u", source)
         for needle, replacement in (
+                ("#define MAPLESU_L3_ABI_VERSION\t4u",
+                 "#define MAPLESU_L3_ABI_VERSION\t3u"),
                 ("#define MAPLESU_L3_OPTION\t4u",
                  "#define MAPLESU_L3_OPTION\t5u"),
                 ("#define MAPLESU_L3_OP_ARM\t0u",
                  "#define MAPLESU_L3_OP_ARM\t3u"),
                 ("#define MAPLESU_L3_OP_SU\t1u",
-                 "#define MAPLESU_L3_OP_SU\t2u")):
+                 "#define MAPLESU_L3_OP_SU\t2u"),
+                ("#define MAPLESU_L3_OP_APP_SU\t5u",
+                 "#define MAPLESU_L3_OP_APP_SU\t6u"),
+                ("#define MAPLESU_L3_APP_SU_TAG_LO\t0x53555041u",
+                 "#define MAPLESU_L3_APP_SU_TAG_LO\t0x53555042u"),
+                ("#define MAPLESU_L3_APP_SU_TAG_HI\t0x4d535533u",
+                 "#define MAPLESU_L3_APP_SU_TAG_HI\t0x4d535534u"),
+                ("#define MAPLESU_L3_OP_ORIGIN\t6u",
+                 "#define MAPLESU_L3_OP_ORIGIN\t7u"),
+                ("#define MAPLESU_L3_ORIGIN_TAG_LO\t0x4f524947u",
+                 "#define MAPLESU_L3_ORIGIN_TAG_LO\t0x4f524948u"),
+                ("#define MAPLESU_L3_ORIGIN_TAG_HI\t0x2d33554du",
+                 "#define MAPLESU_L3_ORIGIN_TAG_HI\t0x2d33554eu")):
             mutated = source.replace(needle, replacement, 1)
             self.assertNotEqual(source, mutated, needle)
             self.assertIn("L3-7", self._red(self.module, source=mutated), needle)

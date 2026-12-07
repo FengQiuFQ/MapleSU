@@ -96,6 +96,11 @@ def l3_facts(b, contract, image, symbols, cfi, layouts=None):
             "rootSubject": b.derive_l3_subject_facts(image, symbols),
             "selinux": {**contract["selinuxState"], "writtenByModule": False},
             "statusView": b.derive_l3_status_view(image, symbols, contract),
+            # Visible-surface removal: same derivation the modern path uses. Legacy
+            # CFI families keep the identity-hide proof identical (the image order
+            # and struct module offsets are read the same way; 5.10 has no BTF blob so
+            # its contract carries the measured offsets).
+            "identityHide": b.derive_l3_identity_hide(image, symbols, contract),
             "policyBridge": b.derive_l3_policy_bridge(image, symbols, probe["size"])}
 
 
@@ -179,8 +184,7 @@ def cfi_checks(b, context, ld, directory):
     pairs = [("init_module", "initCheckSite"), ("cleanup_module", "exitCheckSite")]
     if context.is_l3:
         pairs += [("maplesu_l3_pre", "preHandler"), ("maplesu_avc_pre", "preHandler")]
-        if elf.symbol("maplesu_status_read_pre"):
-            pairs.append(("maplesu_status_read_pre", "preHandler"))
+        # The status view installs no kprobe and has no callback to check.
         for name in ("maplesu_policy_control_pre", "msu_policy_pre", "msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre"):
             if elf.symbol(name):
                 pairs.append((name, "preHandler"))
@@ -303,6 +307,7 @@ def run(args, b):
         report = {"module": args.module, "modulePath": b.rel(published),
                   "sha256": b.sha256_file(published), "bytes": published.stat().st_size,
                   "kernelRelease": contract["kernelRelease"], "header": str(header),
+                  "diagnostics": b.diag_record(),
                   "contract": {"path": b.rel(contract_path), "sha256": b.sha256_file(contract_path)},
                   "image": {"path": b.rel(image_path), "sha256": b.sha256_file(image_path)},
                   "commands": commands, "verificationCommands": check_commands,

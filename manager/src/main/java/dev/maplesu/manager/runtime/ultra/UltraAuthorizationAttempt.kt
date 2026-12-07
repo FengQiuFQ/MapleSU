@@ -36,6 +36,17 @@ internal class UltraAuthorizationAttempt private constructor(
 
     val pendingApply: Boolean get() = decisionCommitted && (!succeeded || !decisionVerified)
 
+    /**
+     * The SDK's durable `su_auth` storage does not exist yet (`KModErr::ERR_MODULE_STORAGE_NOT_FOUND`,
+     * -19964): the Ultra environment has never been installed on this boot, so there is no
+     * `su_auth` blob to update. This is *deferred*, not a write failure, and never success:
+     * the retry obligation stays (the boot reconcile runs the same mirror again). The Manager
+     * authority already holds the decision, and on the hook route that authority is what
+     * [dev.maplesu.manager.runtime.HookSuEndpoint] enforces.
+     */
+    val storageUnavailable: Boolean get() = receipt?.environmentStorageAbsent == true ||
+        error == SDK_ERR_MODULE_STORAGE_NOT_FOUND
+
     val commitUnknown: Boolean get() = receipt != null && !decisionCommitted &&
         receipt.authorizationResult.let { it == null || !it.operationResultAvailable || it.commitState == 0L }
 
@@ -73,6 +84,7 @@ internal class UltraAuthorizationAttempt private constructor(
             append(" business=${error?.let(::suAuthLogCode) ?: "OK"}")
             append(" decisionCommitted=$decisionCommitted decisionVerified=$decisionVerified")
             append(" pendingApply=$pendingApply commitUnknown=$commitUnknown readbackMatches=$readbackMatches")
+            if (storageUnavailable) append(" storageUnavailable=true")
             preparation?.let { append(' ').append(it.diagnosticSummary) }
         }
 
@@ -83,6 +95,33 @@ internal class UltraAuthorizationAttempt private constructor(
         fun local(error: String? = null): UltraAuthorizationAttempt = UltraAuthorizationAttempt(error, null)
     }
 }
+
+/** `KModErr::ERR_MODULE_STORAGE_NOT_FOUND` as the SDK receipt's own error name. */
+internal const val SDK_ERR_MODULE_STORAGE_NOT_FOUND = "ERR_MODULE_STORAGE_NOT_FOUND"
+
+/**
+ * The environment's durable storage/file/directory is absent because the environment
+ * has not been installed on this boot. Only explicit storage-not-found or
+ * environment-unprepared receipts establish absence. A generic file/directory
+ * open failure can also mean permission, I/O or other errors, and stays a failure.
+ * The original receipt is preserved.
+ */
+internal const val ERR_MAPLESU_ENV_NOT_INSTALL_CODE = -19916
+internal const val SDK_ERR_MAPLESU_ENV_UNPREPARED = "ERR_MAPLESU_ENV_UNPREPARED"
+
+internal val NativeReceipt.environmentStorageAbsent: Boolean
+    get() = sdkErrorCode == ERR_MODULE_STORAGE_NOT_FOUND ||
+        sdkErrorCode == ERR_MAPLESU_ENV_NOT_INSTALL_CODE ||
+        sdkError == SDK_ERR_MODULE_STORAGE_NOT_FOUND ||
+        sdkError == SDK_ERR_MAPLESU_ENV_UNPREPARED
+
+/**
+ * The SDK's durable storage was never created: the environment has not been installed on
+ * this boot. Equivalent to `maplesu::su_auth`'s missing uid-profile blob; reads map it to
+ * "nothing recorded" (see [UltraSelfWhitelist.clientPort]) and writes must defer.
+ */
+internal val NativeReceipt.storageUnavailable: Boolean
+    get() = environmentStorageAbsent
 
 private val SU_AUTH_LOG_CODE = Regex("[A-Za-z0-9_():-]{1,128}")
 

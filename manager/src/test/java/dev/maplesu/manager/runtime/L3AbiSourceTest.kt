@@ -37,6 +37,7 @@ class L3AbiSourceTest {
         File(managerDir, "src/main/jniLibs/arm64-v8a/lib" + NativeSu.LIBRARY + ".so")
     private val repoRoot = managerDir.parentFile
     private val buildScript = File(repoRoot, "tools/build_su_client.sh")
+    private val builderScript = File(repoRoot, "tools/build_su_jni_shim.py")
 
     /** Every Kotlin/Java file the App compiles, including the provider source dir. */
     private fun appSources(): List<File> {
@@ -155,13 +156,21 @@ class L3AbiSourceTest {
         val symbols = String(bytes, Charsets.ISO_8859_1)
         assertTrue("the library must export " + JNI_ENTRY,
             symbols.contains(JNI_ENTRY))
+        // The stale archive file that caused the packaged-shim incident had the
+        // one-shot entry but no NativeSuControl.apply export; the committed
+        // source-built reference must keep both mandatory entries, and the build
+        // gate (tools/check_su_jni_shim.py) enforces them on the packaged bytes.
+        assertTrue("the library must export " + CONTROL_ENTRY,
+            symbols.contains(CONTROL_ENTRY))
     }
 
     @Test
     fun `the build script produces exactly the library the app loads`() {
-        val script = text(buildScript)
-        val outLine = script.lines().firstOrNull { it.trimStart().startsWith("out=") }
-            ?: error("build_su_client.sh has no out= default")
+        // The compile lives in the shared Python builder so the Gradle task and a
+        // manual rebuild produce the same bytes; the shell script is the CLI entry.
+        val script = text(builderScript)
+        val outLine = script.lines().firstOrNull { it.trimStart().startsWith("DEFAULT_OUTPUT") }
+            ?: error("build_su_jni_shim.py has no DEFAULT_OUTPUT")
         assertTrue("the default output must be lib" + NativeSu.LIBRARY + ".so",
             outLine.contains("lib" + NativeSu.LIBRARY + ".so"))
         // The runtime's own su executable owns libmaplesu_su.so; the shim must not
@@ -172,6 +181,9 @@ class L3AbiSourceTest {
             script.contains("aarch64-linux-android"))
         assertTrue("it must compile the JNI source",
             script.contains("manager/src/main/cpp/maplesu_su.c"))
+        val wrapper = text(buildScript)
+        assertTrue("build_su_client.sh must delegate to the shared builder",
+            wrapper.contains("tools/build_su_jni_shim.py"))
     }
 
     @Test
@@ -215,9 +227,9 @@ class L3AbiSourceTest {
 
     @Test
     fun `the build script states the 16 KB page alignment`() {
-        assertTrue("build_su_client.sh must pass -Wl,-z,max-page-size=16384 so the " +
+        assertTrue("build_su_jni_shim.py must pass -Wl,-z,max-page-size=16384 so the " +
             "alignment is a statement, not a toolchain default",
-            text(buildScript).contains("-Wl,-z,max-page-size=16384"))
+            text(builderScript).contains("-Wl,-z,max-page-size=16384"))
     }
 
     private fun readU16(bytes: ByteArray, at: Int): Int =
@@ -239,6 +251,8 @@ class L3AbiSourceTest {
 
     private companion object {
         const val JNI_ENTRY = "Java_dev_maplesu_manager_runtime_NativeSu_run"
+        /** The resident-control entry the stale archived shim was missing. */
+        const val CONTROL_ENTRY = "Java_dev_maplesu_manager_runtime_NativeSuControl_apply"
         /** The retired v1 option (0x4D535503), lower-case hex and decimal. */
         const val V1_MAGIC_HEX = "4d535503"
         const val V1_MAGIC_DECIMAL = "1297306883"

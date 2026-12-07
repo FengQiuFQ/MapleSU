@@ -30,11 +30,12 @@ dependencies = [stdlib, coroutines, jar('org.jetbrains', 'annotations', '23.0.0'
     jar('junit', 'junit', '4.13.2'), jar('org.hamcrest', 'hamcrest-core', '1.3')]
 production = ROOT / 'manager/src/main/java/dev/maplesu/manager/runtime'
 sources = [production / (name + '.kt') for name in ['MapleSuCommandExecutor', 'MapleSuSupervisedProcess',
-    'MapleSuRuntime', 'DirectRoot', 'RuntimeDeployment', 'HookSuCompatibility']]
+    'MapleSuRuntime', 'DirectRoot', 'RuntimeDeployment', 'HookSuCompatibility',
+    'HookSuCompatCodec', 'NativeSuControl']]
 sources += [ROOT / 'manager/src/main/java/dev/maplesu/manager/workmode/WorkMode.kt']
 sources += sorted(HERE.glob('*.kt'))
 sources += [ROOT / 'manager/src/test/java/dev/maplesu/manager/runtime' / (name + '.kt') for name in
-    ['RuntimeDeploymentRequestsTest', 'HookSuCompatibilityTest']]
+    ['RuntimeDeploymentRequestsTest', 'HookSuCompatibilityTest', 'HookSuCompatCodecTest']]
 
 def record(path):
     return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
@@ -65,7 +66,8 @@ run('junit', [shutil.which('java'), '-Dmaplesu.transport.fixture=' + str(native)
     str(out / 'classes') + os.pathsep + classpath, 'org.junit.runner.JUnitCore',
     'dev.maplesu.manager.runtime.UltraTransportBoundaryTest',
     'dev.maplesu.manager.runtime.RuntimeDeploymentRequestsTest',
-    'dev.maplesu.manager.runtime.HookSuCompatibilityTest'])
+    'dev.maplesu.manager.runtime.HookSuCompatibilityTest',
+    'dev.maplesu.manager.runtime.HookSuCompatCodecTest'])
 result['inputsStable'] = inputs == [record(path) for path in sources + [HERE / 'runtime_probe.go', Path(__file__)]]
 result['passed'] = result['inputsStable'] and all(x['exitCode'] == 0 for x in result['executions'])
 (out / 'RESULT.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

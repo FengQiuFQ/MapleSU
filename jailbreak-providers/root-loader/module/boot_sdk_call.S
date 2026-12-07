@@ -137,4 +137,40 @@ msu_sdk_original_return:
     autiasp
     ret
 .size msu_sdk_call_original, .-msu_sdk_call_original
+/* CFI-free call veneers for Lead-wired procattr writer helpers. The kernel
+ * functions (filp_open/kernel_write/fput) are called with their real prototypes;
+ * the veneer performs the indirect branch without emitting a KCFI compare site,
+ * the same discipline the existing call_original/lookup veneers use. */
+.global msu_sdk_call3, msu_sdk_call4
+.type msu_sdk_call3, %function
+msu_sdk_call3:
+    .inst 0xd503245f
+    paciasp
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x16, x0
+    mov x0, x1
+    mov x1, x2
+    mov x2, x3
+    blr x16
+    ldp x29, x30, [sp], #16
+    autiasp
+    ret
+.size msu_sdk_call3, .-msu_sdk_call3
+.type msu_sdk_call4, %function
+msu_sdk_call4:
+    .inst 0xd503245f
+    paciasp
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x16, x0
+    mov x0, x1
+    mov x1, x2
+    mov x2, x3
+    mov x3, x4
+    blr x16
+    ldp x29, x30, [sp], #16
+    autiasp
+    ret
+.size msu_sdk_call4, .-msu_sdk_call4
 .section .note.GNU-stack,"",%progbits

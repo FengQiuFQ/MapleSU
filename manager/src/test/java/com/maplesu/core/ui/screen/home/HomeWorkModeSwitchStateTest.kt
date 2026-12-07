@@ -28,6 +28,30 @@ class HomeWorkModeSwitchStateTest {
             assertFalse(state.enabled)
             assertEquals(mode, state.current)
             assertEquals(HomeWorkModeSwitchBlock.JAILBREAK_ACTIVE, state.blocked)
+            assertTrue("越狱运行事实必须进入状态，供入口显示「越狱模式」", state.jailbreak)
+        }
+    }
+
+    @Test fun jailbreakLiteShowsTheJailbreakLabel() {
+        val lite = homeWorkModeSwitchState(HomeWorkModeSwitchFacts(
+            active = WorkMode.LITE, installed = HomeInstallSignal.INSTALLED, jailbreak = true))
+        assertTrue("LITE + 越狱 → 入口显示「越狱模式」而不是内部模式名", lite.showsJailbreakLabel)
+        // 非越狱状态不得显示越狱字样（不能让普通安装冒充越狱）。
+        val plain = homeWorkModeSwitchState(HomeWorkModeSwitchFacts(
+            active = WorkMode.LITE, installed = HomeInstallSignal.INSTALLED))
+        assertFalse(plain.jailbreak)
+        assertFalse(plain.showsJailbreakLabel)
+        // 隐藏/未判定时入口都没画，更不能带越狱信息。
+        for (state in listOf(
+            homeWorkModeSwitchState(HomeWorkModeSwitchFacts(active = WorkMode.LITE,
+                installed = HomeInstallSignal.INSTALLED, liteHidden = HomeHiddenSignal.ON, jailbreak = true)),
+            homeWorkModeSwitchState(HomeWorkModeSwitchFacts(active = null,
+                installed = HomeInstallSignal.UNKNOWN, jailbreak = true)),
+            homeWorkModeSwitchState(HomeWorkModeSwitchFacts(active = WorkMode.LITE,
+                installed = HomeInstallSignal.NOT_INSTALLED, jailbreak = true)),
+        )) {
+            assertFalse(state.visible)
+            assertFalse(state.showsJailbreakLabel)
         }
     }
 

@@ -66,13 +66,27 @@ object UltraSelfWhitelist {
         val detail: String? = null,
         /** Independent current UID read; the original write receipt stays in [receipt]. */
         val readReceipt: NativeReceipt? = null,
+        /**
+         * The selected Manager authority decision is committed, but the SDK uid-profile
+         * mirror could not run because its durable storage is absent (-19964/-19934/
+         * -19930/-19916). On the Hook route the Manager authority is what enforces the
+         * decision, so the grant is effective there while the mirror stays pending and
+         * is retried by the existing reconcile once the environment provides storage.
+         * This is never a success claim for the mirror itself.
+         */
+        val mirrorPending: Boolean = false,
+        /** The deferred mirror is effective because the Hook route owns SU decisions. */
+        val hookRouteApplied: Boolean = false,
     ) {
-        val succeeded: Boolean get() = inList && listVerified && failure == null
+        /** Effective for the route that enforces it; SDK list delivery stays honest. */
+        val succeeded: Boolean get() = failure == null &&
+            (listVerified || (hookRouteApplied && mirrorPending))
 
         /** 单行可日志摘要（包名之外不含任何敏感信息）。 */
         val summary: String
             get() = "inList=$inList added=$added already=$alreadyPresent " +
                 "attempted=$attempted verified=$listVerified" +
+                (if (mirrorPending) " mirrorPending=true hookRouteApplied=$hookRouteApplied" else "") +
                 (failure?.let { " failure=${suAuthLogCode(it)}" } ?: "") +
                 (receipt?.let { " ${it.authorizationDiagnosticSummary()}" } ?: "") +
                 (readReceipt?.takeUnless { it === receipt }?.let {
@@ -201,9 +215,13 @@ object UltraSelfWhitelist {
                                  authority: dev.maplesu.manager.runtime.authorization.SuperuserControl.Result,
                                  port: SuAuthPort): Result {
         if (!scope.current()) return Result(false, false, false, false, false, "SU_AUTH_SCOPE_CHANGED")
+        val hookRoute = runCatching {
+            dev.maplesu.manager.runtime.HookRootExecutor.production(context.applicationContext).available()
+        }.getOrDefault(false)
         if (!authority.succeeded) return Result(false, false, false, true, false,
             authority.code ?: "SU_AUTH_APPLY_PENDING", detail = authority.detail)
         val uid = context.applicationInfo.uid
+        val packageName = context.packageName
         val profiles = port.uidProfiles()
         val readReceipt = port.uidProfileReadReceipt()
         if (!scope.current()) return Result(false, false, false, false, false, "SU_AUTH_SCOPE_CHANGED")
@@ -212,11 +230,39 @@ object UltraSelfWhitelist {
         val present = profiles.any { it.uid == uid && it.allow }
         // Always synchronize this already-committed decision: list membership alone
         // does not establish the current installation's standard-su delivery.
-        val attempt = UltraAuthorization.setUidGranted(context, uid, context.packageName, true, scope,
+        val attempt = UltraAuthorization.setUidGranted(context, uid, packageName, true, scope,
             durableDecisionCommitted = true)
+        // The Manager authority decision is committed (authority.succeeded already
+        // includes the applied watermark). If its SDK uid-profile mirror cannot run
+        // because the environment's durable storage is absent, the Hook route still
+        // enforces the decision it just committed; keep the real receipt and report
+        // the mirror honestly pending/retried instead of a hard unverified state.
+        deferredHookRouteResult(authority.succeeded, attempt, hookRoute, present,
+            attempt.readReceipt ?: readReceipt)?.let { return it }
         return Result(attempt.decisionVerified && attempt.succeeded, added = !present && attempt.succeeded,
             alreadyPresent = present, attempted = true, listVerified = attempt.decisionVerified,
             failure = attempt.error, receipt = attempt.receipt, readReceipt = attempt.readReceipt)
+    }
+
+    /**
+     * Pure hook-route deferral decision (host-tested): the Manager authority decision is
+     * committed, the SDK mirror is storage-absent, and the Hook route is the enforcing
+     * route. The grant is effective there; the mirror keeps its receipt and pending
+     * obligation. Any other combination returns null and keeps the normal verdict.
+     */
+    internal fun deferredHookRouteResult(
+        authoritySucceeded: Boolean,
+        attempt: UltraAuthorizationAttempt?,
+        hookRoute: Boolean,
+        present: Boolean,
+        readReceipt: NativeReceipt?,
+    ): Result? {
+        val storageAbsent = attempt?.receipt?.environmentStorageAbsent == true || attempt?.storageUnavailable == true
+        if (!authoritySucceeded || !hookRoute || !storageAbsent) return null
+        return Result(inList = present, added = false, alreadyPresent = present, attempted = true,
+            listVerified = false, failure = null, receipt = attempt?.receipt, readReceipt = readReceipt,
+            mirrorPending = true, hookRouteApplied = true,
+            detail = "hookRouteApplied=true mirrorPending=DEFERRED")
     }
 
     /** Reconfirm the sole authority before synchronizing standard-su delivery. */
@@ -253,11 +299,13 @@ object UltraSelfWhitelist {
                 profileReadError = null
                 return snapshot.profiles
             }
-            // ERR_MODULE_STORAGE_NOT_FOUND (-19964) means the Ultra storage has no uid-profile
-            // blob yet, which is the state of a freshly installed environment. Upstream treats it
-            // as "nothing recorded" (runtime/ultra/authorization/su_allowlist_writer.cpp:57), so an
-            // empty list is reported instead of failing the whole allowlist refresh.
-            if (snapshot.receipt.sdkErrorCode == ERR_MODULE_STORAGE_NOT_FOUND) {
+            // ERR_MODULE_STORAGE_NOT_FOUND (-19964) / OPEN_FILE (-19934) /
+            // OPEN_DIR (-19930) / ERR_MAPLESU_ENV_UNPREPARED (-19916) mean the Ultra
+            // durable storage does not exist yet, which is the state of an environment
+            // that is not installed. Upstream treats a missing uid-profile blob as
+            // "nothing recorded" (runtime/ultra/authorization/su_allowlist_writer.cpp:57),
+            // so an empty list is reported instead of failing the whole allowlist refresh.
+            if (snapshot.receipt.environmentStorageAbsent) {
                 profileReadError = null
                 return emptyList()
             }

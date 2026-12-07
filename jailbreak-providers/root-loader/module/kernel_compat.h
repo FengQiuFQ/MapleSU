@@ -364,4 +364,76 @@ _Static_assert(__builtin_offsetof(struct maplesu_kernel_param, arg) == 0x20,
  * reason (the row's `arg` must name a link-visible symbol); maplesu_l2.c
  * carries the one `extern` declaration. */
 
+/* ======================================================================== */
+/* L3 visible-surface removal: hide the resident module from unprivileged   */
+/* /proc/modules, /proc/kallsyms and /sys/module on the boot that loaded it */
+/* ======================================================================== */
+/*
+ * The module has to stay resident for the boot, so there is no unload path
+ * that could remove its kernel-visible identity later. The identity is removed
+ * once, from init_module (normal process context, may sleep), with two kernel
+ * data-structure operations and no kernel-text hook:
+ *
+ *   1. `list_del_rcu` of `THIS_MODULE->list` under `module_mutex`. Every
+ *      unprivileged reader of /proc/modules (/proc/kallsyms walks the same
+ *      list) takes that mutex, so the unlink cannot race a walker; the RCU
+ *      deletion keeps readers that already hold the entry safe (the module
+ *      memory is never freed before reboot, and `entry->next` is left valid).
+ *   2. `kobject_del(THIS_MODULE->mkobj.kobj)`, which is exactly the sysfs
+ *      teardown an unload performs: `/sys/module/<name>` and its children
+ *      disappear.
+ *
+ * Why this is not the withdrawn text-hook design: nothing here changes a
+ * kernel instruction, replaces a function pointer, or takes a lock from a
+ * kprobe handler. The one ordering fact the mechanism depends on -- that the
+ * image calls `init_module` *before* it takes `module_mutex` in
+ * `do_init_module` -- is derived from the image itself by the builder
+ * (`derive_l3_identity_hide`), not assumed.
+ *
+ * Root visibility is deliberately kept: the module's own printk lines remain
+ * in the ring buffer, the authenticated prctl control channel is unchanged,
+ * and the function set is untouched. What disappears is only the *ordinary
+ * reader* surface the audit named.
+ *
+ * The kobject name is cleared first. The load path emits a KOBJ_ADD uevent for
+ * `&mod->mkobj.kobj` after init_module returns, and kobject_del emits
+ * KOBJ_REMOVE itself; with `kobj->name == NULL`, `kobject_get_path()` returns
+ * no path and both uevents end in -ENOENT before any netlink message is
+ * built. The kobject is embedded in the module and the module never unloads,
+ * so the pointer that is dropped here was never going to be freed.
+ *
+ * Every offset below is injected by the builder from this image's own
+ * contract/BTF; the defaults only keep a from-source build of the primary
+ * family coherent. `MAPLESU_L3_MODULE_LIST_OFF` is +0x8 on every examined
+ * family (enum module_state + alignment), and `MAPLESU_L3_MKOBJ_KOBJ_OFF` is
+ * 0 because `struct module_kobject.kobj` is its first member.
+ */
+#ifndef MAPLESU_L3_IDENTITY_HIDE
+/* Off by default: the builder turns it on (and injects the per-image struct
+ * module offsets) only after `derive_l3_identity_hide` has proven this image
+ * carries the four symbols and calls init_module before taking module_mutex.
+ * A from-source build with the default must not write a guessed offset. */
+#define MAPLESU_L3_IDENTITY_HIDE 0
+#endif
+#ifndef MAPLESU_L3_MODULE_LIST_OFF
+#define MAPLESU_L3_MODULE_LIST_OFF 0x8
+#endif
+#ifndef MAPLESU_L3_MODULE_MKOBJ_OFF
+#define MAPLESU_L3_MODULE_MKOBJ_OFF 0x50
+#endif
+#ifndef MAPLESU_L3_MKOBJ_KOBJ_OFF
+#define MAPLESU_L3_MKOBJ_KOBJ_OFF 0x0
+#endif
+#ifndef MAPLESU_L3_KOBJ_NAME_OFF
+#define MAPLESU_L3_KOBJ_NAME_OFF 0x0
+#endif
+
+struct maplesu_list_head {
+	void *next;               /* +0x00 */
+	void *prev;               /* +0x08 */
+};
+
+_Static_assert(sizeof(struct maplesu_list_head) == 0x10,
+	       "struct list_head must be 0x10");
+
 #endif /* MAPLESU_KERNEL_COMPAT_H */

@@ -913,3 +913,100 @@ Java_dev_maplesu_manager_runtime_NativeSu_killStreaming(JNIEnv *env, jobject thi
     }
     return result == 0 ? 0 : -1;
 }
+
+/* ========================================================================== */
+/* Resident control channel: standard-SU allowlist publication (ABI v2).       */
+/*                                                                             */
+/* The kernel's exec hooks keep a bounded (uid, delivered client path) list in  */
+/* memory. Replacing it is a root-subject operation, so this entry forks a     */
+/* child that first takes the L3 root credential through the existing ABI v2   */
+/* gate - the same sequence `su` itself uses - and only then issues the        */
+/* resident control call:                                                      */
+/*                                                                             */
+/*   prctl(PR_SET_DUMPABLE, 4, TAG_LO, TAG_HI, &request)                       */
+/*                                                                             */
+/* The kernel's control probe recognises that argument shape (option 4 is the   */
+/* same convention as the credential gate) and copies the request from the      */
+/* child's own user memory. A process that is not a root subject of this boot's */
+/* module is refused by the kernel; a user-space caller cannot publish or       */
+/* clear the list on its own.                                                  */
+/*                                                                             */
+/* The request bytes are copied into a fixed stack buffer before fork(); the    */
+/* child performs no allocation and no stdio. Return value: 0 when the kernel   */
+/* applied the request, a negative errno the kernel or this shim reported, or   */
+/* MSU_CONTROL_LOCAL_FAILURE for a transport-level failure.                    */
+/* ========================================================================== */
+
+/* These four values are the userspace half of boot_sdk_abi.h (MSU_BOOT_SDK_OP,
+ * MSU_BOOT_SDK_TAG_LO, MSU_BOOT_SDK_TAG_HI) and the gate's PR_SET_DUMPABLE.
+ * The host test compares this file's numbers with that header, so the two
+ * spellings cannot drift. */
+#define MSU_CONTROL_OPTION PR_SET_DUMPABLE
+#define MSU_CONTROL_OP 4u
+#define MSU_CONTROL_TAG_LO 0x53444b31u
+#define MSU_CONTROL_TAG_HI 0x4d535532u
+
+/* ABI v2: request 88 bytes + su-compat record 16 + 8 entries * (8 + 256) bytes =
+ * 2216 bytes. The buffer bounds the whole record; the kernel validates the
+ * record version and every entry itself. */
+#define MSU_CONTROL_REQUEST_MAX 4096u
+#define MSU_CONTROL_TIMEOUT_MS 5000
+#define MSU_CONTROL_LOCAL_FAILURE (-1)
+
+JNIEXPORT jint JNICALL
+Java_dev_maplesu_manager_runtime_NativeSuControl_apply(JNIEnv *env, jobject thiz,
+                                                       jlong token_lo, jlong token_hi,
+                                                       jbyteArray request) {
+    unsigned char buffer[MSU_CONTROL_REQUEST_MAX];
+    jsize length;
+    pid_t child;
+    int status = 0;
+    int64_t deadline;
+    (void)thiz;
+
+    if (request == NULL) return -22; /* EINVAL: no request is not a request */
+    length = (*env)->GetArrayLength(env, request);
+    if (length < 88 || length > (jsize)MSU_CONTROL_REQUEST_MAX) return -22;
+    (*env)->GetByteArrayRegion(env, request, 0, length, (jbyte *)buffer);
+    if ((*env)->ExceptionCheck(env)) return -14; /* EFAULT */
+
+    child = fork();
+    if (child < 0) return MSU_CONTROL_LOCAL_FAILURE;
+    if (child == 0) {
+        int gate;
+        int applied;
+        (void)prctl(PR_SET_PDEATHSIG, SIGKILL, 0UL, 0UL, 0UL);
+        /* 1. Take this boot's L3 root credential in the child only. */
+        gate = prctl(MSU_CONTROL_OPTION, (unsigned long)MSU_OP_SU,
+                     (unsigned long)token_lo, (unsigned long)token_hi, 0UL);
+        if (gate != 0 || getuid() != 0 || geteuid() != 0) _exit(200);
+        /* 2. Ask the resident control channel to apply the request. */
+        applied = prctl(MSU_CONTROL_OPTION, (unsigned long)MSU_CONTROL_OP,
+                        (unsigned long)MSU_CONTROL_TAG_LO,
+                        (unsigned long)MSU_CONTROL_TAG_HI, (unsigned long)buffer);
+        if (applied == 0) _exit(0);
+        _exit(applied < 0 && applied > -120 ? (int)-applied : 201);
+    }
+
+    deadline = msu_now_ms() + MSU_CONTROL_TIMEOUT_MS;
+    for (;;) {
+        pid_t waited = waitpid(child, &status, WNOHANG);
+        if (waited == child) break;
+        if (waited < 0 && errno == EINTR) continue;
+        if (waited < 0) return MSU_CONTROL_LOCAL_FAILURE;
+        if (msu_now_ms() >= deadline) {
+            (void)kill(child, SIGKILL);
+            (void)waitpid(child, &status, 0);
+            return -ETIMEDOUT;
+        }
+        (void)poll(NULL, 0, 10);
+    }
+    if (!WIFEXITED(status)) return MSU_CONTROL_LOCAL_FAILURE;
+    {
+        int exit_code = WEXITSTATUS(status);
+        if (exit_code == 0) return 0;
+        if (exit_code == 200) return -EPERM; /* the L3 gate refused this child */
+        if (exit_code > 0 && exit_code <= 120) return -exit_code;
+        return MSU_CONTROL_LOCAL_FAILURE;
+    }
+}

@@ -54,6 +54,11 @@ data class WorkModeUiState(
     val target: WorkMode? = null,
     /** 隐身伪装：任何模式信息都不得出现（主文档:431）。 */
     val masked: Boolean = false,
+    /**
+     * 本次开机由临时越狱（Hook root channel）提供 root：切换被真实预检阻断
+     * （S0-08 `SWITCH_JAILBREAK_ACTIVE`）。UI 只展示真实原因，不开始切换、不伪造状态。
+     */
+    val jailbreakActive: Boolean = false,
     /** 切换事务后端是否已接入；当前恒 false（W08 未落地），页面按只读态渲染。 */
     val switchSupported: Boolean = false,
     val blockers: List<GateItem> = emptyList(),
@@ -89,6 +94,7 @@ data class WorkModeUiState(
     val switchable: Boolean
         get() = phase == WorkModePhase.READY &&
             !masked &&
+            !jailbreakActive &&
             switchTarget != null &&
             blockers.isEmpty()
 
@@ -102,7 +108,8 @@ data class WorkModeUiState(
 
     /** 本地接受显式目标并打开进度页；后端执行结果不作为导航前置条件。 */
     val canStartSwitch: Boolean
-        get() = !masked && phase in setOf(WorkModePhase.ANALYZING, WorkModePhase.READY, WorkModePhase.FAILED)
+        get() = !masked && !jailbreakActive &&
+            phase in setOf(WorkModePhase.ANALYZING, WorkModePhase.READY, WorkModePhase.FAILED)
 
     /** 待自动跳转的进度页 switchId；null = 没有或已经跳过。 */
     val progressToOpen: String?
@@ -124,6 +131,7 @@ sealed interface WorkModeEvent {
         val current: WorkMode?,
         val masked: Boolean,
         val switchSupported: Boolean,
+        val jailbreakActive: Boolean = false,
     ) : WorkModeEvent
 
     data class Preflight(val blockers: List<GateItem>, val warnings: List<GateItem>) : WorkModeEvent
@@ -168,6 +176,7 @@ fun WorkModeUiState.reduce(event: WorkModeEvent): WorkModeUiState = when (event)
                 capabilities = event.capabilities,
                 current = event.current,
                 masked = event.masked,
+                jailbreakActive = event.jailbreakActive,
                 switchSupported = event.switchSupported,
                 phase = WorkModePhase.READY,
                 target = null,

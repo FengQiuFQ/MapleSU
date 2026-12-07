@@ -305,6 +305,19 @@ object UltraEnvironmentUpgrade {
         reason == "SDK:POLICY_BACKEND_PREPARATION_FAILED" ||
             reason.startsWith("SDK:POLICY_BACKEND_PREPARATION_FAILED:")
 
+    /**
+     * A transport failure while running the module-tools preparation script happens
+     * *before* any installation submit: the script never reached the Root channel on
+     * the transport that was selected at that moment (e.g. a pre-jailbreak startup
+     * pass issued it through the native SDK and got `ERR_MODULE_NO_BOOT`). Once the
+     * temporary-jailbreak Hook root channel is armed, a later pass retries the
+     * preparation through the Hook transport in the same boot — it is not a
+     * committed/dirty submission and must not poison the whole boot. Every other
+     * preparation failure keeps the existing "wait for an explicit action" rule.
+     */
+    internal fun isRetryableTransportPreparationFailure(reason: String): Boolean =
+        isPreparationFailure(reason) && reason.contains("MODULE_TOOLS_TRANSPORT:")
+
     internal fun fullInstallContinuation(carrierBoot: Any?, environmentBoot: Any?, boot: String,
                                          stage: Any? = null): String {
         val carrier = (carrierBoot as? String)?.takeIf(String::isNotBlank)
@@ -349,7 +362,7 @@ object UltraEnvironmentUpgrade {
             return Result.FAILED
         val modules = client.moduleList()
         if (!modules.succeeded || modules.array("modules") == null || !current()) return Result.FAILED
-        if (UltraSuChannel().rootUid() != 0 || !current()) return Result.FAILED
+        if (!UltraManagerRoot.isManagerRoot(context) || !current()) return Result.FAILED
         if (!UltraInstalledIdentityProbe.persist(context, observation.identity) || !current()) return Result.FAILED
         publishUpgradedVersion(context, transactionCurrent = ::lifecycleCurrent)
         if (!current()) return Result.FAILED

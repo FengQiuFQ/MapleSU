@@ -207,6 +207,14 @@ private:
     RequestManagementReply saved_reply_;
 };
 KModErr maplesu_request_owner_close();
+// Legacy Key mode only: close the management session that
+// maplesu_request_credential_channel() opened through key_management_session().
+// The same authenticated SESSION_CLOSE exchange is used, but the mode split
+// stays explicit: Owner mode must use maplesu_request_owner_close() and legacy
+// mode must never route its session through the Owner entry. Without a legacy
+// session this is an idempotent no-op; in any other mode it is rejected before
+// dispatching anything.
+KModErr maplesu_request_key_management_close();
 // Select the single credential transaction before any mutation. New Key
 // producers advertise it through their authenticated capability query; only a
 // complete old producer response permits the centralized legacy adapter.

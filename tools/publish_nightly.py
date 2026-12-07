@@ -8,11 +8,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
+# The packaging gate is the single implementation of "is this shim the source build?".
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_su_jni_shim as shim_gate  # noqa: E402
+
 REPOSITORY = 'FengQiuFQ/MapleSU'
 VERSION_CODE_BASE = 100000
+SU_SHIM_SOURCE = Path('manager/src/main/cpp/maplesu_su.c')
+PACKAGED_SU_SHIM = 'lib/arm64-v8a/libmaplesu_l3_su.so'
 
 
 def run(*argv):
@@ -173,11 +180,15 @@ def verify_remote(github, tag, files):
     return release
 
 
-def verify_packaged_inputs(apk, inputs, lock_path=Path('.github/release-inputs.json'), strip_tool=None):
+def verify_packaged_inputs(apk, inputs, lock_path=Path('.github/release-inputs.json'),
+                           su_shim_reference=None):
     lock = json.loads(Path(lock_path).read_text(encoding='utf-8-sig'))
     raw = Path(inputs).read_bytes()
     if len(raw) != lock['bytes'] or hashlib.sha256(raw).hexdigest() != lock['sha256']:
         raise ValueError('Selected input archive does not match the release lock')
+    if su_shim_reference is None:
+        raise ValueError('The source-built L3 SU shim reference is required '
+                         '(manager/build/generated/suShimJni/arm64-v8a/libmaplesu_l3_su.so)')
     with zipfile.ZipFile(inputs) as selected, zipfile.ZipFile(apk) as actual:
         if len(selected.namelist()) != len(set(selected.namelist())) or selected.testzip() is not None:
             raise ValueError('Input archive is malformed')
@@ -205,31 +216,57 @@ def verify_packaged_inputs(apk, inputs, lock_path=Path('.github/release-inputs.j
         if sdk['sdkBuildId'].encode() not in bridge or not any(
                 sdk['sdkBuildId'].encode() in actual.read(name) for name in actual.namelist() if name.endswith('.dex')):
             raise ValueError('Packaged SDK build identity mismatch')
+        # Retained Normal companions still come from the pinned archive. The L3 SU
+        # JNI shim does not: it is compiled from manager/src/main/cpp/maplesu_su.c by
+        # the Manager build, and the archive member is deliberately ignored (a pinned
+        # archive may carry a stale shim - the 2026-12 UnsatisfiedLinkError incident).
         retained = [name for name in selected.namelist() if name.startswith('normal/') and name.endswith('.so')
-                    and not name.endswith(('/libmaplesu_ksu.so', '/libadbroot.so'))]
-        transforms = []
+                    and not name.endswith(('/libmaplesu_ksu.so', '/libadbroot.so',
+                                           '/libmaplesu_l3_su.so'))]
         for name in retained:
-            expected = selected.read(name)
-            if name == 'normal/arm64-v8a/libmaplesu_l3_su.so':
-                if strip_tool is None:
-                    raise ValueError('The selected NDK strip tool is required for the L3 packaging transform')
-                with tempfile.TemporaryDirectory() as directory:
-                    original = Path(directory, 'original.so')
-                    stripped = Path(directory, 'stripped.so')
-                    original.write_bytes(expected)
-                    run(strip_tool, '--strip-unneeded', '-o', stripped, original)
-                    expected = stripped.read_bytes()
-                transforms.append(dict(path=name, transform='llvm-strip --strip-unneeded',
-                    inputSha256=hashlib.sha256(selected.read(name)).hexdigest(),
-                    packagedSha256=hashlib.sha256(expected).hexdigest()))
-            if actual.read('lib/' + name.removeprefix('normal/')) != expected:
+            if actual.read('lib/' + name.removeprefix('normal/')) != selected.read(name):
                 raise ValueError('Retained Normal input mismatch: ' + name)
+        su_shim = verify_packaged_su_shim(actual, su_shim_reference)
         return dict(inputArchiveSha256=lock['sha256'], inputMembers=len(selected.namelist()),
                     exactComponentAssets=len(assets), retainedNormalLibraries=len(retained),
                     sdkBuildId=sdk['sdkBuildId'], helperAndSuEmbedded=True,
                     backendSha256=backend['sha256'], componentAppVersion=sdk['appVersion'],
-                    componentVersionCode=sdk['versionCode'], normalPackagingTransforms=transforms,
-                    deviceAccepted=False)
+                    componentVersionCode=sdk['versionCode'], normalPackagingTransforms=[],
+                    suShim=su_shim, deviceAccepted=False)
+
+
+def verify_packaged_su_shim(apk, reference_path):
+    """Bind the packaged L3 SU shim to the source-built shim from the same build.
+
+    A pinned input archive used to be authoritative for this file; it shipped an
+    old build without the NativeSuControl.apply JNI export and the Manager failed
+    on device with HOOK_SU_COMPAT_NATIVE_FAILED:UnsatisfiedLinkError. The packaged
+    shim must now export every symbol the C source declares and carry the same
+    .text as the shim the build compiled from that source (AGP strips only
+    .symtab/debug sections, so .text/.dynsym are strip-invariant).
+    """
+    reference_path = Path(reference_path)
+    if not reference_path.is_file():
+        raise ValueError('Source-built L3 SU shim reference is missing: ' + str(reference_path))
+    try:
+        packaged = apk.read(PACKAGED_SU_SHIM)
+    except KeyError as error:
+        raise ValueError('APK packages no L3 SU shim: ' + PACKAGED_SU_SHIM) from error
+    reference = reference_path.read_bytes()
+    checks = []
+    try:
+        description = shim_gate.verify_shim(
+            packaged, 'APK!' + PACKAGED_SU_SHIM,
+            shim_gate.source_exports(SU_SHIM_SOURCE), reference, str(reference_path), checks)
+    except shim_gate.ShimError as error:
+        raise ValueError('Packaged L3 SU shim is not the source-built shim: ' + str(error)) from error
+    return dict(packaged=dict(entry=PACKAGED_SU_SHIM, size=len(packaged),
+                              sha256=hashlib.sha256(packaged).hexdigest(),
+                              textSha256=description['textSha256']),
+                reference=dict(path=str(reference_path), size=len(reference),
+                               sha256=hashlib.sha256(reference).hexdigest(),
+                               textSha256=description['textSha256']),
+                exports=description['exports'], checks=checks)
 
 
 def publish(github, version, apk, directory):
@@ -296,6 +333,9 @@ def main():
     parser.add_argument('--build-tools', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--inputs', type=Path)
+    parser.add_argument('--su-shim', type=Path,
+                        help='source-built L3 SU JNI shim from the same Gradle build as --apk '
+                             '(manager/build/generated/suShimJni/arm64-v8a/libmaplesu_l3_su.so)')
     args = parser.parse_args()
     if args.mode == 'prepare':
         if args.github_env is None:
@@ -303,12 +343,12 @@ def main():
         value = prepare(args.identity, args.github_env)
         require_newer(GitHub().current(), value)
     else:
-        if any(value is None for value in (args.apk, args.build_tools, args.output, args.inputs)):
-            parser.error('publish requires --apk, --build-tools, --inputs and --output')
+        if any(value is None for value in (args.apk, args.build_tools, args.output, args.inputs,
+                                           args.su_shim)):
+            parser.error('publish requires --apk, --build-tools, --inputs, --su-shim and --output')
         value = json.loads(args.identity.read_text(encoding='utf-8'))
         verify_apk(args.apk, value, args.build_tools)
-        strip_tool = args.build_tools.parent.parent / 'ndk/26.1.10909125/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe'
-        closure = verify_packaged_inputs(args.apk, args.inputs, strip_tool=strip_tool)
+        closure = verify_packaged_inputs(args.apk, args.inputs, su_shim_reference=args.su_shim)
         args.output.mkdir(parents=True, exist_ok=False)
         write_json(args.output / 'PACKAGED-INPUTS.json', closure)
         publish(GitHub(), value, args.apk, args.output)

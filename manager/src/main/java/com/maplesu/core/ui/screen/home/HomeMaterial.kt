@@ -136,7 +136,7 @@ fun HomePagerMaterial(
                     state.liteInstalled || state.isManager && state.ksuVersion != null,
                     state.showLiteChecking,
                 ),
-                lateLoad = state.isLateLoadMode,
+                lateLoad = state.isLateLoadMode || state.jailbreakRuntimeActive,
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
@@ -361,7 +361,8 @@ internal fun MaterialStatusCard(
             }
         } else ""
 
-        val keepProtectedText = state.showSafeModeBanner || state.isSafeMode || state.isLateLoadMode
+        val keepProtectedText = state.showSafeModeBanner || state.isSafeMode || state.isLateLoadMode ||
+            state.jailbreakRuntimeActive
         val statusTrailing: (@Composable () -> Unit)? = if (ksuActive && workingMode.isNotEmpty() && !themeArt.hideMode) {
             {
                 StatusTag(
@@ -370,7 +371,8 @@ internal fun MaterialStatusCard(
                     backgroundColor = MaterialTheme.colorScheme.primary
                 )
             }
-        } else if (notInstalled && !state.showEnvironmentUnknown && !state.isLateLoadMode) {
+        } else if (notInstalled && !state.showEnvironmentUnknown && !state.isLateLoadMode &&
+            !state.jailbreakRuntimeActive) {
             {
                 Button(
                     onClick = actions.onJailbreakClick,
@@ -403,12 +405,10 @@ internal fun MaterialStatusCard(
                     //    原始说明,正是一个**没有 root 的用户**点进来会看到的东西,
                     //    所以隐身时必须弹它(而不是弹一句"什么都不漏"的自造提示)。
                     //    唯一保留的隐身差异:右边的「越狱」按钮不画(见上面的 statusTrailing)。
-                    onClick = {
-                        when {
-                            state.isSafeMode && state.showInstalledStatus -> actions.onManageModules()
-                            else -> actions.onInstallClick()
-                        }
-                    },
+                    //
+                    // 2026-12-05 用户实测：临时越狱下大卡必须点得进当前工作模式；
+                    // 路由由 [homeStatusCardAction] 唯一裁决（越狱 → 工作模式选择框）。
+                    onClick = { actions.dispatchStatusCard(state) },
                 ),
             color = if (themeArt.file != null && ksuActive) Color.Transparent else containerColor,
             contentColor = contentColor,

@@ -77,7 +77,7 @@ class UltraAuthorizationNativeDiagnosticTest {
 
     @Test fun everyMissingOptionalDiagnosticFieldOnlyDropsTheDiagnostic() {
         val expected = facts(receipt())
-        for (field in diagnostic().keySet()) {
+        for (field in diagnostic().keys().asSequence().toList()) {
             val diagnostic = diagnostic().apply { remove(field) }
             val value = receipt(diagnostic)
             assertEquals(field, expected, facts(value))

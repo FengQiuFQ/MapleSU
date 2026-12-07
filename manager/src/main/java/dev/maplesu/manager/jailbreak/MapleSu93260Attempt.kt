@@ -160,7 +160,12 @@ internal object MapleSu93260Attempt {
                                 DirtyfragAttempt.markKernelWindow(context, boot)
                             }
                         }
-                        if (!flow.run(payload)) throw IOException("MAPLESU_93260_SOURCE_FAILED:reboot required")
+                        // runWithCleanup: the retained engine's own
+                        // /data/local/tmp staging (louise/probe/kall/chan/...) is
+                        // removed on every exit, including the failure paths that
+                        // never reach the root batch. The batch tail does the same
+                        // as root after handover (see finish() below).
+                        if (!flow.runWithCleanup(payload)) throw IOException("MAPLESU_93260_SOURCE_FAILED:reboot required")
                     }
                 }
             }
@@ -173,6 +178,14 @@ internal object MapleSu93260Attempt {
         } finally {
             // The binding is per-attempt state; a later attempt resolves its own.
             KernelMap.reset()
+            if (!dispatched) {
+                // Nothing reached the root batch (push/launch refused): clean this
+                // attempt's /data/local/tmp staging here. The root batch cleans it
+                // itself in every dispatched case.
+                runCatching { runBlocking {
+                    raw.exec(Device.cleanupScript(rootContext = false), 20_000)
+                } }
+            }
             if (!dispatched && consumed.isFile && consumed.readText().trim() == boot) {
                 // Never destroy or reap credential anchors. A full reboot releases them.
                 Thread({ runCatching { runBlocking { raw.exec(
@@ -299,6 +312,13 @@ internal object MapleSu93260Attempt {
         } finally {
             batchFile.delete()
             wrapperFile.delete()
+            // Backstop for a plant run whose batch never reached its trap
+            // (push/start failure): remove the same exact-name staging from the
+            // Shizuku shell context. Failures here change nothing about the
+            // attempt's real receipts.
+            runCatching { runBlocking {
+                shell.exec(Device.cleanupScript(rootContext = false), 20_000)
+            } }
         }
     }
 
@@ -442,6 +462,11 @@ internal object MapleSu93260Attempt {
                     exec 7>&-
                 fi
                 kill -STOP "${'$'}DISPATCHER"
+                # Remove this attempt's /data/local/tmp staging, last: the source
+                # receipt is written and the shared handover is complete, so no
+                # staged file is read again. Exact names only (plus size-guarded
+                # generic names), never /data/local/tmp itself.
+                ${Device.cleanupScript(rootContext = true)}
             }
             trap finish EXIT
             trap 'exit 130' HUP INT TERM

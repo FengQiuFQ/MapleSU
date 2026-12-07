@@ -709,6 +709,10 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         runCatching { dev.maplesu.manager.soter.SoterLane.start(this) }
             .onFailure { Log.w(TAG, "SOTER lane unavailable (ignored)", it) }
 
+        // DEBUG-only r30 jailbreak diagnostic channel (file-activated, armed-gate only).
+        runCatching { dev.maplesu.manager.runtime.R30DiagnosticRootChannel.start(this) }
+            .onFailure { Log.w(TAG, "r30 diagnostic root channel unavailable (ignored)", it) }
+
         // ══════════════════════════════════════════════════════════════════
         // 🔴 v2.15：**Application 启动路径不发任何 root shell / ksud 调用**。
         //

@@ -44,6 +44,11 @@ class LiteWriterQuiescenceTest {
             return ImplantPreparation(ok = true)
         }
 
+        override fun recordConfirmedDelivery(
+            packageName: String, uid: Int, deliverPath: String,
+            deliverSha256: String, createdDirs: List<String>, now: Long,
+        ) = ImplantPreparation(ok = true)
+
         override fun afterDelivery(preparation: ImplantPreparation) = Unit
         override fun beforeWiring(
             packageName: String, uid: Int, targetLibraryPath: String, deliverPath: String,
@@ -74,11 +79,15 @@ class LiteWriterQuiescenceTest {
         val recorder = GateGuardedLiteImplantRecorder(delegate)
         assertTrue(recorder.beforeDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L).ok)
         assertEquals(1, delegate.beforeDelivery)
+        assertTrue(recorder.recordConfirmedDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L).ok)
 
         LiteImplantQuiesceGate.tryEnter()
         val rejected = recorder.beforeDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L)
         assertFalse(rejected.ok)
         assertEquals(LiteImplantCodes.QUIESCING, rejected.code)
+        val rejectedAbsent = recorder.recordConfirmedDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L)
+        assertFalse(rejectedAbsent.ok)
+        assertEquals(LiteImplantCodes.QUIESCING, rejectedAbsent.code)
         assertEquals(1, delegate.beforeDelivery)
 
         LiteImplantQuiesceGate.leave()

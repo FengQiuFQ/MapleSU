@@ -123,7 +123,18 @@ data class HomeWorkModeSwitchState(
     /** 当前激活模式；[visible] 时必非空（用于「当前：Ultra / 当前：Normal」小字）。 */
     val current: WorkMode?,
     val blocked: HomeWorkModeSwitchBlock,
+    /**
+     * 本次开机通过临时越狱（Hook root channel）运行。
+     *
+     * 这是**真实运行事实**（`Natives.isLateLoadMode` 或 `TrustedRuntime.origin == JAILBREAK`），
+     * 不是"健康推断"：入口文案要显示「越狱模式」，切换也只能按真实回执说明不可用
+     * （[HomeWorkModeSwitchBlock.JAILBREAK_ACTIVE]），不得静默隐藏入口。
+     */
+    val jailbreak: Boolean = false,
 ) {
+    /** 入口右侧应显示「越狱模式」而不是内部模式名（仅当当前确实以 LITE 越狱运行）。 */
+    val showsJailbreakLabel: Boolean get() = visible && jailbreak && current == WorkMode.LITE
+
     companion object {
         /** 首帧/未判定：不画。 */
         val HIDDEN = HomeWorkModeSwitchState(
@@ -170,6 +181,7 @@ fun homeWorkModeSwitchState(facts: HomeWorkModeSwitchFacts): HomeWorkModeSwitchS
         enabled = false,
         current = facts.active,
         blocked = HomeWorkModeSwitchBlock.JAILBREAK_ACTIVE,
+        jailbreak = true,
     )
 
     facts.switchPending -> HomeWorkModeSwitchState(

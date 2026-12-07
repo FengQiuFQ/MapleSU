@@ -15,6 +15,9 @@ class WorkModeViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(WorkModeUiState())
     val uiState: StateFlow<WorkModeUiState> = _uiState.asStateFlow()
 
+    /** 本次开机是否临时越狱运行；由入口在打开选择框时注入（真实运行事实）。 */
+    private var jailbreakActive = false
+
     init {
         refresh()
     }
@@ -29,6 +32,7 @@ class WorkModeViewModel : ViewModel() {
                 current = current,
                 masked = runCatching { currentWorkModeHiddenMask() }.getOrDefault(true),
                 switchSupported = true,
+                jailbreakActive = jailbreakActive,
             ),
         ).reduce(WorkModeEvent.PendingSwitch(
             pendingId.takeIf { WorkModeSwitchSession.pending },
@@ -38,7 +42,10 @@ class WorkModeViewModel : ViewModel() {
         } else state
     }
 
-    fun onSheetOpened() = refresh()
+    fun onSheetOpened(jailbreakActive: Boolean = this.jailbreakActive) {
+        this.jailbreakActive = jailbreakActive
+        refresh()
+    }
 
     /** 同步接受用户选中的目标，不等待服务连接、预检或刷写。 */
     fun onConfirmSwitch(target: WorkMode) {

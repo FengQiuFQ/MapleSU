@@ -43,7 +43,7 @@ internal object UltraSdkSession {
                         result.output + "\n" + result.detail)
                 }
                 override fun bind(receipt: UltraBootSdkGateway.Receipt) =
-                    allowed() && bind(context, bootId, receipt.kernelBase, isCurrent)
+                    allowed() && bind(context, bootId, receipt.kernelBase, receipt.key, isCurrent)
             })
         return if (isCurrent()) result else result.copy(bound = false, reason = "SDK_IDENTITY_SCOPE_CHANGED")
     }
@@ -78,21 +78,43 @@ internal object UltraSdkSession {
         }
     }
 
-    fun bind(context: Context, bootId: String, expectedKernelBase: String): Boolean =
-        bind(context, bootId, expectedKernelBase) { true }
+    fun bind(context: Context, bootId: String, expectedKernelBase: String, gatewayKey: String? = null): Boolean =
+        bind(context, bootId, expectedKernelBase, gatewayKey) { true }
 
     @Synchronized
     private fun bind(context: Context, bootId: String, @Suppress("UNUSED_PARAMETER") expectedKernelBase: String,
-                     isCurrent: () -> Boolean): Boolean {
+                     gatewayKey: String?, isCurrent: () -> Boolean): Boolean {
         check(Looper.myLooper() != Looper.getMainLooper()) { "BOOT_SDK_BACKGROUND_THREAD_REQUIRED" }
         val candidate = UltraBootSdkSession.create(bootId) ?: return false
         fun allowed() = isCurrent() && candidate.current(UltraEnvironmentAutoSetup.currentBootId()) &&
             !Thread.currentThread().isInterrupted && UltraEnvironmentAutoSetup.blockedReason(context, bootSession = true) == null
         if (!allowed()) return false
         val previous = current(context)
-        if (previous != null) return previous.bootId == bootId
-        return context.ultraPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (previous != null) {
+            // A gateway from an earlier pass in this boot may still carry the credential.
+            if (previous.bootId == bootId) adoptBootCredential(context, gatewayKey, ::allowed)
+            return previous.bootId == bootId
+        }
+        val committed = context.ultraPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(RECORD, candidate.encode()).commit() && allowed()
+        if (committed) adoptBootCredential(context, gatewayKey, ::allowed)
+        return committed
+    }
+
+    /**
+     * A temporary-jailbreak boot has no boot-installed SDK host, so the kernel answers the
+     * Owner protocol with ERR_MODULE_NO_BOOT. The READY gateway receipt carries the boot
+     * SDK's own credential on the protected root pipe; the existing legacy transport uses
+     * exactly that credential. A provisioned owner keeps the Owner protocol unchanged.
+     */
+    private fun adoptBootCredential(context: Context, gatewayKey: String?, isCurrent: () -> Boolean) {
+        if (gatewayKey == null) return
+        if (UltraEnvironmentProbe.currentSnapshot(context).managerOwnerIdentity != null) return
+        if (UltraLegacyCredential.read(context) != null) return
+        val credential = UltraLegacyCredential.fromKernelClaim(gatewayKey) ?: return
+        if (credential.storeVerified(context, isCurrent)) {
+            UltraSdkLogging.logSafely(Log.INFO, "boot credential adopted for the legacy transport")
+        }
     }
 
     /** Read-only probes do not call this. It belongs to an explicit bootstrap operation. */
@@ -116,6 +138,17 @@ internal object UltraSdkSession {
         fun allowed() = isCurrent() && usable(context, session)
         if (!allowed()) return UltraBootSdkInstall.Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
         val client = client(context, session).scoped(isCurrent)
+        // The protected boot-gateway credential selects this attempt's Hook
+        // transport. SDK health and cached Running/Owner do not grant admission.
+        val hook = HookRootExecutor.production(context)
+        val preparationClient = if (UltraLegacyCredential.read(context) != null) {
+            UltraRuntimeClient(RootScriptRunner { script ->
+                val executed = hook.run(script)
+                SuExecResult(executed.code, executed.output,
+                    timedOut = executed.code == 124,
+                    failure = executed.detail.takeIf { !executed.ok && it.isNotEmpty() })
+            }).scoped(isCurrent)
+        } else client
         var preparationReason: String? = null
         val preferences = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
         val original = preferences.all[RECORD] as? String
@@ -133,7 +166,7 @@ internal object UltraSdkSession {
                 .takeIf { it.succeeded }?.string("state")
             override fun prepare(): Boolean {
                 if (!allowed()) return false
-                val failure = UltraPolicyBackendDeployment.prepare(context, client)
+                val failure = UltraPolicyBackendDeployment.prepare(context, preparationClient)
                 preparationReason = failure?.takeIf {
                     Regex("(?:MODULE_(?:POLICY_)?TOOLS|POLICY_BACKEND)_[A-Z_]+" +
                         "(?::(?:ERR_|MAPLESU_)[A-Z0-9_]{1,64}|:-?[0-9]{1,10}(?::[a-z-]{1,32})?)?")
@@ -157,10 +190,32 @@ internal object UltraSdkSession {
                 return result.succeeded
             }
             override fun managerSuVerified(): Boolean {
-                val su = UltraSuChannel()
+                // Temporary-jailbreak/Hook route: the live Hook root channel is the
+                // enforcing transport (no standard su binary / su-redirect kernel
+                // module exists yet). Probe `id -u` through it with a short bounded
+                // budget; keep the standard su probe for KSU/native/installed-SU
+                // routes. A real uid==0 observation is still required either way.
+                val appContext = context.applicationContext
+                val hook = runCatching {
+                    HookRootExecutor.production(appContext, UltraManagerRoot.HOOK_PROBE_TIMEOUT_MS)
+                }.getOrNull()
+                val hookArmed = hook != null &&
+                    runCatching { hook.available() }.getOrDefault(false)
+                val su = if (hookArmed) null else UltraSuChannel()
+                fun managerRootProbe(): Boolean {
+                    if (!allowed()) return false
+                    val root = if (hookArmed) {
+                        val executor = requireNotNull(hook)
+                        UltraManagerRoot.verified(true,
+                            UltraManagerRoot.hookUid { script -> executor.run(script) }, null)
+                    } else {
+                        UltraManagerRoot.verified(false, null, su?.rootUid())
+                    }
+                    return root && allowed()
+                }
                 return UltraSelfWhitelist.verifyExec(
                     current = ::allowed,
-                    probe = { allowed() && su.rootUid() == 0 && allowed() },
+                    probe = ::managerRootProbe,
                     refresh = { UltraSelfWhitelist.ensureCurrentAuthority(context, client, ::allowed)
                         .also { result -> receipts.addAll(listOfNotNull(result.receipt,
                             result.readReceipt?.takeUnless { it === result.receipt })) }.succeeded },
@@ -217,7 +272,7 @@ internal object UltraSdkSession {
         if (UltraEnvironmentAutoSetup.blockedReason(context, bootSession = true) != null) return null
         val boot = UltraEnvironmentAutoSetup.currentBootId() ?: return null
         val receipt = gateway(context, boot) ?: return null
-        return if (receipt.ready && bind(context, boot, receipt.kernelBase)) "BOOT_SDK_RESTORED" else null
+        return if (receipt.ready && bind(context, boot, receipt.kernelBase, receipt.key)) "BOOT_SDK_RESTORED" else null
     }
 
     fun prepareRecovery(context: Context): Boolean =
@@ -239,7 +294,17 @@ internal object UltraSdkCredentials {
         }
     }
 
-    fun client(@Suppress("UNUSED_PARAMETER") context: Context): UltraRuntimeClient = UltraRuntimeClient()
+    /**
+     * A boot without a provisioned owner has no Owner-protocol host; the boot SDK gateway
+     * issues its own credential instead (adopted in [UltraSdkSession.bind]). Use the
+     * legacy transport for that credential and keep Owner v3 for a provisioned SDK.
+     */
+    fun client(context: Context): UltraRuntimeClient {
+        val owner = UltraEnvironmentProbe.currentSnapshot(context).managerOwnerIdentity
+        val legacy = if (owner == null) UltraLegacyCredential.read(context) else null
+        val transport = if (legacy == null) UltraRuntimeClient() else UltraRuntimeClient().withLegacyCredential(legacy)
+        return transport.scoped(captureOwnerMarker(context))
+    }
     fun client(context: Context, current: () -> Boolean): UltraRuntimeClient = client(context).scoped(current)
     fun hookWithoutSdk(context: Context): Boolean =
         HookRootExecutor.production(context).available() && UltraSdkSession.current(context) == null

@@ -88,7 +88,8 @@ internal fun homeInstalledStatusTitle(state: HomeUiState): String {
         dev.maplesu.manager.workmode.WorkMode.KSU -> stringResource(R.string.work_mode_ksu)
         null -> STATUS_CARD_TEXT
     }
-    return if (state.isLateLoadMode && state.environmentMode != null) {
+    // 临时越狱运行中（含 SDK 会话已就绪、isLateLoadMode 为 false 的形态）也要如实标注「越狱模式」。
+    return if ((state.isLateLoadMode || state.jailbreakRuntimeActive) && state.environmentMode != null) {
         "$mode [${stringResource(R.string.jailbreak_mode)}]"
     } else mode
 }
@@ -183,7 +184,8 @@ private fun ThemeThreeStatus(state: HomeUiState, actions: HomeActions, modifier:
     val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 2
     val targetWidth = with(androidx.compose.ui.platform.LocalDensity.current) { width.dp.roundToPx() }
     val decoration = com.maplesu.core.ui.util.rememberStatusDecoration(targetWidth).takeIf { art.photo == null }
-    val protectedText = state.showSafeModeBanner || state.isSafeMode || state.isLateLoadMode
+    val protectedText = state.showSafeModeBanner || state.isSafeMode || state.isLateLoadMode ||
+        state.jailbreakRuntimeActive
     val title = homeInstalledStatusTitle(state)
     val mode = when (state.lkmMode) { true -> "LKM"; false -> "GKI"; null -> "" }
     val content: @Composable () -> Unit = {
@@ -222,20 +224,18 @@ private fun ThemeThreeStatus(state: HomeUiState, actions: HomeActions, modifier:
             }
         }
     }
-    val click = {
-        if (state.isSafeMode) actions.onManageModules()
-        else if (!state.isLateLoadMode) actions.onInstallClick()
-    }
+    // 临时越狱下大卡就是「当前工作模式」入口：可点开工作模式选择框（不再是 no-op）。
+    val click = { actions.dispatchStatusCard(state) }
     when (LocalUiMode.current) {
         UiMode.Miuix -> top.yukonga.miuix.kmp.basic.Card(
-            modifier=modifier, onClick=click, showIndication=!state.isLateLoadMode,
+            modifier=modifier, onClick=click, showIndication=true,
             colors=top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
                 color=if (art.photo != null || decoration != null) Color.Transparent
                     else if (state.showEnvironmentReady) homeStatusContainerColor()
                     else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface),
         ) { content() }
         UiMode.Material -> androidx.compose.material3.Surface(
-            modifier=modifier.clickable(enabled=!state.isLateLoadMode,onClick=click),
+            modifier=modifier.clickable(enabled=true,onClick=click),
             shape=androidx.compose.material3.MaterialTheme.shapes.large,
             color=if (art.photo != null || decoration != null) Color.Transparent
                 else if (state.showEnvironmentReady) homeStatusContainerColor()

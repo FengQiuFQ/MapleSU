@@ -147,18 +147,27 @@ fun SettingPagerMaterial(
 
                 // 工作模式与隐藏：同组。入口是否可见只看 policy / WorkModeEntryPolicy。
                 val activeMode = modePolicy.mode
+                val workModeRow = dev.maplesu.manager.workmode.ui.workModeSettingsRowState(
+                    showSettingsRow = uiState.workModeEntry.showSettingsRow,
+                    showsWorkModeSection = modePolicy.shows(SettingsSection.WORK_MODE),
+                    jailbreakActive = uiState.isLateLoadMode,
+                )
                 SegmentedColumn(
                     modifier = GroupPadding,
                     content = buildList {
-                        if (uiState.workModeEntry.showSettingsRow && modePolicy.shows(SettingsSection.WORK_MODE)) {
+                        if (workModeRow.visible) {
                             add {
                                 ArrowRowMaterial(
                                     title = stringResource(R.string.work_mode),
-                                    summary = activeMode?.let { mode ->
+                                    summary = if (!workModeRow.enabled) {
+                                        // 临时越狱：行保留但置灰，摘要就是真实阻断原因。
+                                        stringResource(R.string.work_mode_jailbreak_blocked)
+                                    } else activeMode?.let { mode ->
                                         stringResource(R.string.work_mode_entry_summary, stringResource(workModeNameRes(mode)))
                                     } ?: stringResource(R.string.work_mode_settings_row_summary),
                                     icon = Icons.Filled.SwapHoriz,
                                     onClick = actions.onOpenWorkMode,
+                                    enabled = workModeRow.enabled,
                                 )
                             }
                         }
@@ -382,19 +391,26 @@ fun SettingPagerMaterial(
                 )
 
                 // 卸载 + 日志 + 关于：与 KSU 一样放在最后。
-                val showNormalUninstall = modePolicy.shows(SettingsSection.KSU_UNINSTALL) &&
-                    uiState.managerValid && !uiState.hiddenMasked
+                // 临时越狱：卸载行保留但置灰不可点（真实原因显示在摘要），不隐藏、不伪造移除。
+                val normalUninstallRow = dev.maplesu.manager.workmode.ui.settingsUninstallRowState(
+                    visible = modePolicy.shows(SettingsSection.KSU_UNINSTALL) &&
+                        uiState.managerValid && !uiState.hiddenMasked,
+                    jailbreakActive = uiState.isLateLoadMode,
+                )
                 SegmentedColumn(
                     modifier = GroupPadding,
                     content = buildList {
                         ultraPanel?.let { panel -> add { UltraUninstallRowMaterial(panel) } }
-                        if (showNormalUninstall) {
+                        if (normalUninstallRow.visible) {
                             add {
                                 ArrowRowMaterial(
                                     title = stringResource(R.string.uninstall),
-                                    summary = null,
+                                    summary = if (!normalUninstallRow.enabled) {
+                                        stringResource(R.string.uninstall_jailbreak_blocked)
+                                    } else null,
                                     icon = Icons.Filled.Delete,
-                                    onClick = { showUninstall = true },
+                                    onClick = { if (normalUninstallRow.enabled) showUninstall = true },
+                                    enabled = normalUninstallRow.enabled,
                                 )
                             }
                         }
@@ -419,8 +435,11 @@ fun SettingPagerMaterial(
                     },
                 )
 
-                if (showNormalUninstall) {
-                    UninstallDialog(show = showUninstall, onDismissRequest = { showUninstall = false })
+                if (normalUninstallRow.visible) {
+                    UninstallDialog(
+                        show = showUninstall && normalUninstallRow.enabled,
+                        onDismissRequest = { showUninstall = false },
+                    )
                 }
                 if (showBottomSheet) {
                     SendLogBottomSheet(
@@ -435,9 +454,16 @@ fun SettingPagerMaterial(
 }
 
 @Composable
-private fun ArrowRowMaterial(title: String, summary: String?, icon: ImageVector, onClick: () -> Unit) {
+private fun ArrowRowMaterial(
+    title: String,
+    summary: String?,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
     SegmentedListItem(
         onClick = onClick,
+        enabled = enabled,
         headlineContent = { Text(title) },
         supportingContent = summary?.let { { Text(it) } },
         leadingContent = { Icon(icon, title) },

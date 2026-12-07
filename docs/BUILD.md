@@ -68,6 +68,19 @@ python tools/restore_release_inputs.py --archive ".build/download/$native_asset"
 
 The restore command verifies the archive's locked size and SHA-256 before writing. Gradle selects `.build/manager-inputs/sdk` for the Ultra archive, headers, helper, paired policy backend and build identity, and `.build/manager-inputs/normal` for the Normal JNI inputs. The same archive restores the paired `ultra-init-bridge` and `ultra-manager-claim` assets. Manager UI, application logic and client SDK changes use these selected inputs without rebuilding the native SDK. Repeat the restore when `.github/release-inputs.json` changes.
 
+The Normal payload's L3 NativeSu JNI shim (`normal/arm64-v8a/libmaplesu_l3_su.so`) is **not** consumed. It is compiled from `manager/src/main/cpp/maplesu_su.c` on every `assembleDebug`/`assembleRelease` by the Gradle task `buildVerifiedSuShimJni` (builder `tools/build_su_jni_shim.py`), and `tools/restore_release_inputs.py` drops the archive member because a pinned archive can carry a stale build (the 2026-12 packaged-shim incident: a stale shim without the `NativeSuControl.apply` export reached the device and failed with `HOOK_SU_COMPAT_NATIVE_FAILED:UnsatisfiedLinkError`). The Gradle task `verify<Variant>PackagedSuShim` reads the shim back out of the final APK and fails the build unless it exports every symbol the C source declares and its `.text` matches the source-built reference; a hand-staged copy under `.build/manager-inputs/normal` is therefore never packaged.
+
+Rebuild the checked-in source-built reference and verify it by hand with:
+
+```shell
+tools/build_su_client.sh
+python tools/check_su_jni_shim.py \
+  --shim manager/src/main/jniLibs/arm64-v8a/libmaplesu_l3_su.so \
+  --reference manager/src/main/jniLibs/arm64-v8a/libmaplesu_l3_su.so
+```
+
+The Gradle gate reports the digests it enforced in `manager/build/reports/su-shim/` (`build.json`, `generated.json`, `<variant>-packaged.json`).
+
 The [native input inventory](../release/native-inputs.json) records the other retained inputs. Updating the native SDK or its paired policy backend follows the separate [native maintenance procedure](NATIVE_DEPENDENCIES.md#update-the-policy-backend).
 
 The Android application SDK builds from `client/`. For integration into another app, build its AAR as described [below](#build-the-application-sdk-and-example), or use the AAR uploaded by the [Build Manager workflow](ACTIONS.md#run-a-build).

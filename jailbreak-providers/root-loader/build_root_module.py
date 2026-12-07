@@ -61,6 +61,7 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import re
 import shutil
@@ -371,14 +372,14 @@ GATES_L2 = GATES + [
 ]
 
 # --------------------------------------------------------------------------- #
-# L3 (maplesu_l3.ko). ABI v2: the magic prctl gate, entered through a kprobe.
+# L3 (maplesu_l3.ko). ABI v3: the magic prctl gate, entered through a kprobe.
 #
 # The artifact is separate from both earlier modules and so is its gate
 # namespace: `--module maplesu_l3` runs G1-G7 (G5 with an L3 body; the resident-
 # root patch plan it encodes does not exist here) plus L3-1..L3-11. Nothing about
 # maplesu_root.ko changes, and its bytes stay identical.
 #
-# ABI v2 (this round; it replaces v1's private option 0x4D535503). The gate now
+# ABI v2 (2026-10-31; it replaces v1's private option 0x4D535503). The gate now
 # rides on the kernel's own `PR_SET_DUMPABLE` (option 4), which carries no
 # payload, so a real call has arg3 == arg4 == 0 and can never be mistaken for the
 # gate. What makes a call the gate's is the pair:
@@ -392,6 +393,17 @@ GATES_L2 = GATES + [
 # kernel's own `maplesu_l3: armed owner=<uid> pool=<n>` line (ARM) and the
 # caller's `getuid() == 0` (SU), and the callback writes no byte of the probed
 # frame (L3-11).
+#
+# ABI v3 (2026-12-05) is additive: op 5 = APP_SU, `prctl(4, 5, tag_lo, tag_hi, 0)`
+# with the two public tag words and no token. Its authority is the boot-scoped
+# standard-SU allowlist the Manager publishes through the resident control
+# channel: the callback reads the caller's real uid and asks the boot-SDK
+# accessor whether that uid is published, then takes one root cred exactly like
+# op 1. That is the path an authorised application's delivered `su` client uses
+# when the Manager's `:root_directory` endpoint is dead or the whole app was
+# force-stopped. A v2 artifact answers op 5 with the deny-by-default branch (no
+# grant, no state change), so old/new mixes fail closed in both directions; the
+# v2 ops keep their numbers and semantics.
 #
 # The mechanism changed on 2026-10-31 and that is what most of this block is
 # about. The first L3 design replaced `sys_call_table[__NR_prctl]`; the slot is
@@ -425,15 +437,27 @@ L3_MODULE = "maplesu_l3"
 L3_SOURCE = MODULE_DIR / "maplesu_l3.c"
 L3_GLUE_TEMPLATE = MODULE_DIR / "l3_glue.S.in"
 L3_MODINFO_DESCRIPTION = "MapleSU L3 kernel credential gate"
-# ABI v2, stated once here so the gates and the tests read the same numbers. The
-# option is PR_SET_DUMPABLE, so its two accepted arg2 values (0/1) are the ops.
+# ABI v4, stated once here so the gates and the tests read the same numbers. The
+# option is PR_SET_DUMPABLE, so its two accepted arg2 values (0/1) are the ops; v3
+# adds op 5 (APP_SU) with its own two public tag words and no token; v4 adds op 6
+# (ORIGIN), the one-shot claim of the caller uid recorded by the KernelSU-style
+# pre-exec escape (same option, its own tag words, no token). Each extension is
+# additive: older modules answer the new op with their deny-by-default branch and
+# older clients never issue it, so either side being older fails closed.
 L3_ABI = {
-    "schema": "maplesu-l3-abi/2",
-    "version": 2,
+    "schema": "maplesu-l3-abi/4",
+    "version": 4,
+    "compatibleWith": ["maplesu-l3-abi/3", "maplesu-l3-abi/2"],
     "option": 4,
     "optionName": "PR_SET_DUMPABLE",
     "opArm": 0,
     "opSu": 1,
+    "opAppSu": 5,
+    "appSuTagLo": 0x53555041,
+    "appSuTagHi": 0x4D535533,
+    "opOrigin": 6,
+    "originTagLo": 0x4F524947,
+    "originTagHi": 0x2D33554D,
     "pool": 64,
     "ownerRange": [10000, 100000],
     "errno": {"EPERM": 1, "EIO": 5, "ENOMEM": 12, "ENOSYS": 38},
@@ -443,14 +467,23 @@ L3_ABI = {
     "magicMacro": "MAPLESU_L3_MAGIC",
     "tokenMacro": "MAPLESU_L3_TOKEN",
     # The kernel never rewrites the syscall's return value: PR_SET_DUMPABLE for
-    # arg2 in {0, 1} returns 0 natively and the callback always returns 0.
+    # arg2 in {0, 1} returns 0 natively and the callback always returns 0. Op 5's
+    # arg2 is not a native value, so its syscall answers -EINVAL either way; the
+    # success criterion is the credential handover, exactly like op 1.
     "returnValue": "unchanged (native PR_SET_DUMPABLE returns 0)",
     # The ARM line the helper copies out of the ring buffer. The token is NOT
     # part of it: `suToken` is a userspace JSON field written by the helper from
     # the token it generated, not a kernel format (L3-8 asserts its absence).
     "evidenceGateFormat": "armed owner=%u pool=%u",
+    # The op-5 grant line: uid and pool count, never a token (there is none).
+    "evidenceAppSuFormat": "sucompat granted uid=%u pool=%u",
     "evidenceTokenJsonField": "suToken",
 }
+# The source-level symbol the callback calls for the op-5 authority. It is defined
+# in the L3 boot-SDK translation unit (the allowlist owner); a module built without
+# that object group has a local stub that answers "no", and the ABI gate records
+# which shape this artifact is.
+L3_APP_SU_ACCESSOR = "msu_su_compat_uid_authorized"
 # Imports: exactly the three this module's design names -- `_printk` plus the
 # `register_kprobe`/`unregister_kprobe` kprobe pair. No tolerance: a compiler
 # helper would be a new dependency nobody reviewed, and `put_cred` (the failure
@@ -527,10 +560,27 @@ L3_LOOKUP_WHITELIST = {
     "groups_alloc", "groups_free", "set_groups", # private credential marker
     "__arm64_sys_prctl",      # the kprobe's target, registered by name
     "vm_map_ram", "vm_unmap_ram", "mutex_lock", "mutex_unlock", "try_module_get",
-    "selinux_kernel_status_page", "simple_read_from_buffer", "selinux_status_update_setenforce",
+    "selinux_kernel_status_page", "simple_read_from_buffer",
     "copy_from_user_nofault", "copy_to_user_nofault", "sel_read_handle_status",
     "__inittext_begin", "__inittext_end", "_sinittext", "_einittext", # boot SDK init-text bounds
     "_stext",                # boot SDK image-base fallback when _text is absent
+    "filp_open", "vfs_write", "filp_close", # Lead-wired CRED_PROCATTR writer
+    "do_exit", # provider session-owner exit retirement (boot-SDK pre-handler probe)
+    # KSU-aligned standard-SU pre-exec escape (MSU_SU_ESCAPE): the failed-exec path
+    # must not return to userspace with the escaped credential. `make_task_dead` is
+    # the image's "this task cannot continue" primitive; `do_exit` above is its
+    # fallback spelling on images that do not resolve the newer name.
+    "make_task_dead",
+    # Per-application module-mount hiding (MSU_MODULE_UMOUNT): the setresuid
+    # probe target, the initial mount namespace comparison, the kernel's path
+    # walk/umount helpers and the private root credential the worker borrows.
+    "__arm64_sys_setresuid", "kern_path", "path_put", "path_umount",
+    "override_creds", "revert_creds", "init_nsproxy",
+    # Visible-surface removal (init_module only, ABI v3 r30): the module-list
+    # mutex and the sysfs teardown an unload performs. No kernel-text hook,
+    # no new import; `derive_l3_identity_hide` decides whether a family
+    # carries them before the -D turns the path on.
+    "module_mutex", "kobject_del",
 }
 # Strings that must not appear in the L3 artifact at all (L3-3): the data-path
 # and policy shape of the root module, plus every kernel-image write primitive.
@@ -538,7 +588,11 @@ L3_LOOKUP_WHITELIST = {
 # enforcing byte and never writes it, and reading it requires the name.
 L3_FORBIDDEN_STRINGS = (b"/data/", b"/system/bin", b"call_usermodehelper",
                         b"security_setenforce", b"sys_call_table",
-                        b"set_memory_rw", b"set_memory_ro", b"text_poke")
+                        b"set_memory_rw", b"set_memory_ro", b"text_poke",
+                        # The status view must never regress to a kernel-text hook:
+                        # no artifact may carry these targets or callback names.
+                        b"selinux_status_update_setenforce",
+                        b"maplesu_status_read_pre", b"maplesu_status_update_pre")
 # The same statement at the source level, on comment-stripped C: a design that
 # cannot write the kernel image must not even name the primitives that would.
 L3_FORBIDDEN_SOURCE = ("sys_call_table", "set_memory_rw", "set_memory_ro",
@@ -554,12 +608,13 @@ GATES_L3 = GATES + [
     ("L3-4", "handler is permanent text"),
     ("L3-5", "zero traps, zero check sites"),
     ("L3-6", "cleanup unregisters the kprobe"),
-    ("L3-7", "ABI v2 constants and image facts"),
+    ("L3-7", "ABI v3 constants and image facts"),
     ("L3-8", "no token in printk"),
     ("L3-9", "registered symbol name"),
     ("L3-10", "ARM enforcing gate"),
     ("L3-11", "prctl callback writes no frame, changes no return"),
     ("L3-12", "root-subject SELinux data path"),
+    ("L3-13", "resident-module identity removal"),
 ]
 
 
@@ -1747,6 +1802,14 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
                      l3_facts["rootSubject"]["defines"].items()]
         injected += ["-D%s=%d" % (key, value) for key, value in
                      l3_facts.get("statusView", {}).items()]
+        # Visible-surface removal: the builder only emits the -D list this
+        # image's derivation returned (mode "none" emits the off switch only).
+        injected += ["-D%s=%d" % (key, value) for key, value in
+                     l3_facts.get("identityHide", {}).get("defines", {}).items()]
+        # Diagnostic switches travel in the L3 translation unit's -D list, so they
+        # are visible to every L3 object (the init marker in maplesu_l3.c, the
+        # compat guard in maplesu_boot_sdk.c) and are recorded in the receipt.
+        injected += diag_cflags()
         if l3_facts.get("policyBridge"):
             injected += ["-DMAPLESU_L3_POLICY_BRIDGE=1"]
         if l3_facts.get("bootSdk"):
@@ -1771,6 +1834,11 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
         cflags += legacy_cfi.CLANG_FLAGS
     if contract.get("printkSymbol") == "printk":
         cflags += ["-D_printk=printk"]
+    if module == L3_MODULE and l3_facts.get("bootSdk"):
+        cflags = cflags + [
+            "-DMAPLESU_L3_LEGACY_PROVIDER=1",
+            "-I" + str(HERE.parent.parent / "runtime" / "ultra" / "authorization"),
+        ]
 
     log("build%s" % ("" if module == "maplesu_root" else " (%s)" % module))
     objects = []
@@ -1793,10 +1861,35 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
     if module == L3_MODULE and l3_facts.get("bootSdk"):
         (out_dir / "boot_sdk_layout.h").write_text(boot_sdk_build.header(l3_facts["bootSdk"]), encoding="utf-8")
         boot_sdk_build.stage_protocol(out_dir)
-        for name in ("maplesu_boot_sdk.c", "boot_sdk_call.S"):
+        for name in ("maplesu_boot_sdk.c", "boot_sdk_call.S",
+                     "maplesu_legacy_provider_l3.c"):
             path = MODULE_DIR / name
             obj = out_dir / (path.stem + ".o")
             flags = cflags + ["-I" + str(out_dir)] if path.suffix == ".c" else ASM_FLAGS
+            if path.suffix == ".c":
+                flags = flags + ["-DMAPLESU_L3_LEGACY_PROVIDER=1"]
+                if path.name == "maplesu_boot_sdk.c":
+                    # Kernel-side standard-su compatibility (KSU-style): the
+                    # execve hook may redirect an allowlisted UID's su exec to
+                    # its delivered client image. Off in every other module and
+                    # compiled out entirely by the diagnostic switch.
+                    if not diag_enabled("no-su-compat"):
+                        flags = flags + ["-DMSU_SU_COMPAT=1"]
+                    # Per-application module-mount hiding (KSU/FinaSU-style
+                    # setresuid umount). Boot-SDK carriers only; compiled out of
+                    # the native init-bridge environment, which has its own
+                    # su_nonroot_* implementation. It also needs the measured
+                    # static layout (task->nsproxy, nsproxy->mnt_ns/count); a
+                    # family built with the runtime CONFIGURE layout (6.18
+                    # today) keeps the feature unavailable instead of guessing
+                    # BTF offsets, and the Manager reports the honest -EINVAL
+                    # answer. MODULE_UMOUNT_MODE is the kernel-stability bisect
+                    # switch; the default is "none" this round.
+                    if MODULE_UMOUNT_MODE != "none" and \
+                            l3_facts["bootSdk"]["defines"].get("MSU_BS_STATIC_BOOTSTRAP") == 1:
+                        flags = flags + ["-DMSU_MODULE_UMOUNT=1"]
+                        if MODULE_UMOUNT_MODE == "hook":
+                            flags = flags + ["-DMSU_MODULE_UMOUNT_WORK=0"]
             runner([clang, *flags, path, "-o", obj])
             objects.append(obj)
 
@@ -2565,23 +2658,306 @@ def derive_l3_facts(image: bytes, symbols: SymbolTable, contract: dict) -> dict:
         "credSource": cred,
         "rootSubject": derive_l3_subject_facts(image, symbols),
         "statusView": derive_l3_status_view(image, symbols, contract),
+        "identityHide": derive_l3_identity_hide(image, symbols, contract),
         "policyBridge": bridge,
         "bootSdk": derive_l3_boot_sdk(image, symbols, contract["kprobe"]["size"], bridge),
     }
 
 
+# One-shot, process-context status-page normalization. There is no kernel text
+# hook in any mode: the page is written only from L3's existing authenticated
+# control dispatch. `none` builds every other L3 feature and compiles the status
+# path out entirely (diagnostic build for a kernel-stability bisect).
+STATUS_VIEW_MODE = "oneshot"
+STATUS_VIEW_MODES = ("none", "oneshot")
+
+# --------------------------------------------------------------------------- #
+# Kernel-stability bisection switches. These are diagnostic builds, not a
+# shipping ABI: they exist so a panic boot can be isolated without reverting
+# source, and every receipt that uses one says exactly what was compiled out.
+#
+#   no-app-su     compile the ABI v3 op-5 (APP_SU) grant out of the prctl gate.
+#                 An op-5 call then falls into the deny-by-default switch case,
+#                 which is exactly a pre-v3 artifact's behaviour.
+#   no-su-compat  compile the whole MSU_SU_COMPAT block (and the execve hook's
+#                 allowlist redirect) out of the boot-SDK translation unit: the
+#                 pre-6d7184c exec path with no standard-SU compatibility.
+#   su-trace      keep the compatibility block but add its diagnostic decision
+#                 log (one `maplesu_l3: sucompat ...` line per su-shaped exec and
+#                 per accepted control request; enabled/uid/entry/name/redirect
+#                 only - never a path, a filename or a token). Shipping builds
+#                 compile every call out, so the artifact carries no trace
+#                 strings; this switch exists to capture dmesg when a redirect
+#                 does not fire on a device.
+#
+# `MAPLESU_L3_DIAG` (comma list) is the Gradle/CI spelling; the CLI flags are the
+# explicit spelling. Both may be combined.
+DIAG_SWITCHES = ("no-app-su", "no-su-compat", "su-trace")
+L3_DIAG = set()
+
+
+def diag_enabled(name):
+    return name in L3_DIAG
+
+
+def diag_env():
+    return {token.strip() for token in
+            os.environ.get("MAPLESU_L3_DIAG", "").split(",") if token.strip()}
+
+
+def diag_cflags():
+    """The -D flags a diagnostic L3 build carries (empty for shipping builds)."""
+    flags = []
+    if diag_enabled("no-app-su"):
+        flags.append("-DMAPLESU_DIAG_NO_APP_SU=1")
+    if diag_enabled("no-su-compat"):
+        flags.append("-DMAPLESU_DIAG_NO_SU_COMPAT=1")
+    if diag_enabled("su-trace"):
+        flags.append("-DMSU_DIAG_SU_TRACE=1")
+    return flags
+
+
+def module_umount_compiled(commands):
+    """Which module-mount variant the boot-SDK object was compiled with."""
+    parts = []
+    for command in (commands or []):
+        argv = command.get("argv") if isinstance(command, dict) else command
+        parts.extend(str(part) for part in (argv or []))
+    text = " ".join(parts)
+    if "-DMSU_MODULE_UMOUNT=1" not in text:
+        return "none"
+    if "-DMSU_MODULE_UMOUNT_WORK=0" in text:
+        return "hook"
+    return "on"
+
+
+def diag_record():
+    """The receipt block that says whether this artifact is a shipping build."""
+    return {"appSuCompiled": not diag_enabled("no-app-su"),
+            "suCompatCompiled": not diag_enabled("no-su-compat"),
+            "suTrace": diag_enabled("su-trace"),
+            "switches": sorted(L3_DIAG),
+            "shipping": not L3_DIAG}
+
+
 def derive_l3_status_view(image: bytes, symbols: SymbolTable, contract: dict) -> dict:
-    # Layout and the state/no-state function ABI are resolved from the running
-    # kernel before the first status-page call, not pinned to a release string.
-    required = ("vm_map_ram", "vm_unmap_ram", "mutex_lock", "mutex_unlock", "try_module_get",
-        "selinux_kernel_status_page", "simple_read_from_buffer", "copy_from_user_nofault",
-        "copy_to_user_nofault", "sel_read_handle_status")
+    # The accessor, its mutex and the page copy are the only kernel objects the
+    # one-shot path uses. The accessor's own prologue proves the call ABI and the
+    # status-mutex offset at module init; no second function has to agree and no
+    # code is probed, patched or redirected.
+    if STATUS_VIEW_MODE == "none":
+        return {"MAPLESU_L3_STATUS_VIEW": 0}
+    required = ("vm_map_ram", "vm_unmap_ram", "mutex_lock", "mutex_unlock",
+        "selinux_kernel_status_page", "copy_from_user_nofault", "copy_to_user_nofault")
     if any(symbols.address(name) is None for name in required):
-        return {}
-    entry = read_uint32(image, symbols.address("sel_read_handle_status"))
-    if entry not in (0xd503245f, 0xd503233f, 0xd503201f) and entry & 0xffc00000 not in (0xf9400000, 0xb9400000):
-        raise GateFailure("status read redirection needs an entry/PAC ABI audit: 0x%08x" % entry)
-    return {"MAPLESU_L3_STATUS_HIDE": 1}
+        return {"MAPLESU_L3_STATUS_VIEW": 0}
+    return {"MAPLESU_L3_STATUS_VIEW": 1}
+
+# --------------------------------------------------------------------------- #
+# Visible-surface removal (ordinary-UID reader surface).
+#
+# A resident module has exactly one identity that ordinary readers can find:
+# its entry in the kernel's `modules` list (/proc/modules shows it, /proc/kallsyms
+# walks the same list) and its `mkobj` sysfs directory (/sys/module/<name>).
+# Both are removed once, last, from init_module in normal syscall process
+# context. The two ordering facts this needs are derived from this image, never
+# assumed:
+#
+#   * `do_init_module` calls `mod->init` before it takes `module_mutex` (so
+#     init_module may take it without deadlocking); and
+#   * `struct module.list` / `.mkobj` offsets are the image's own BTF values
+#     (contract `thisModule.members`; 5.10 has no BTF blob, so its contract
+#     carries the measured pair instead).
+#
+# `none` is the diagnostic build for the panic bisect: it compiles the whole
+# path out and must carry none of the four symbol names.
+# --------------------------------------------------------------------------- #
+# SHIPPING DEFAULT: off. The identity-removal mechanism is opt-in until a
+# device boot with it enabled has been validated: the first combined build
+# (APK d1dc1623) panicked after reboot+93260, and although the 6.12 image
+# audit found no structural hazard in the mechanism (see the delivery
+# IDENTITY-HIDE-TIMING-AUDIT.md), a real panic is not attributable without a
+# bisect. Build it explicitly with --l3-identity-hide hide for a candidate.
+IDENTITY_HIDE_MODE = "none"
+IDENTITY_HIDE_MODES = ("hide", "none")
+# Per-application module-mount hiding (task-26). Default OFF this round: the
+# setresuid hook is the only new work on every application credential
+# transition, so a kernel-stability bisect must be able to ship the same tree
+# with it compiled out. `on` = full feature; `hook` = register the setresuid
+# probe and redirect but perform no mount work (isolates the redirect mechanism
+# from the cred/path_umount worker); `none` = compiled out entirely (honest
+# -EINVAL, capability bit 0).
+MODULE_UMOUNT_MODE = os.environ.get("MAPLESU_L3_MODULE_UMOUNT_MODE", "none")
+MODULE_UMOUNT_MODES = ("none", "hook", "on")
+L3_IDENTITY_SYMBOLS = ("module_mutex", "mutex_lock", "mutex_unlock", "kobject_del")
+
+
+def decode_bl(word: int) -> int | None:
+    """BL <imm26>: return the signed byte offset, or None for another opcode."""
+    if (word >> 26) != 0x25:
+        return None
+    imm = word & 0x03FFFFFF
+    if imm & 0x02000000:
+        imm -= 0x04000000
+    return imm * 4
+
+
+def decode_adrp(word: int) -> tuple[int, int] | None:
+    """ADRP Xd, label: return (rd, page-aligned-delta) or None."""
+    if (word & 0x9F000000) != 0x90000000:
+        return None
+    rd = word & 0x1F
+    immediate = (((word >> 5) & 0x7FFFF) << 2) | ((word >> 29) & 0x3)
+    if immediate & 0x100000:
+        immediate -= 0x200000
+    return rd, immediate << 12
+
+
+def decode_add_imm(word: int) -> tuple[int, int, int] | None:
+    """ADD Xd, Xn, #imm{12}: return (rd, rn, imm) or None."""
+    if (word & 0xFF800000) != 0x91000000:
+        return None
+    return (word & 0x1F, (word >> 5) & 0x1F,
+            ((word >> 10) & 0xFFF) << (12 if (word >> 22) & 1 else 0))
+
+
+def derive_init_before_module_mutex(image: bytes, symbols: SymbolTable) -> dict:
+    """Prove from the image that `do_init_module` runs init before module_mutex.
+
+    Both facts are instruction indices inside the image's own `do_init_module`:
+    the first BL to `do_one_initcall`, and the first BL to `mutex_lock` whose x0
+    was built from `module_mutex` by an ADRP/ADD pair. The gate refuses a build
+    whose image orders them the other way, which is the one shape in which
+    taking the mutex from init_module would deadlock.
+    """
+    start = symbols.address("do_init_module")
+    one = symbols.address("do_one_initcall")
+    lock = symbols.address("mutex_lock")
+    mutex = symbols.address("module_mutex")
+    for name, value in (("do_init_module", start), ("do_one_initcall", one),
+                        ("mutex_lock", lock), ("module_mutex", mutex)):
+        if value is None:
+            raise GateFailure("image symbol table has no %s; the identity-hide "
+                              "ordering cannot be derived" % name)
+    end = symbols.next_address(start, limit=0x4000)
+    init_index = None
+    lock_index = None
+    pages: dict[int, int] = {}
+    mutex_registers: set[int] = set()
+    for index in range((end - start) // 4):
+        address = start + index * 4
+        word = read_uint32(image, address)
+        adrp = decode_adrp(word)
+        if adrp is not None:
+            pages[adrp[0]] = (address & ~0xFFF) + adrp[1]
+            continue
+        add = decode_add_imm(word)
+        if add is not None and add[1] in pages and pages[add[1]] + add[2] == mutex:
+            mutex_registers.add(add[0])
+            continue
+        target = decode_bl(word)
+        if target is None:
+            continue
+        target_address = address + target
+        if target_address == one and init_index is None:
+            init_index = index
+        if (target_address == lock and lock_index is None and
+                0 in mutex_registers):
+            lock_index = index
+            break
+    if init_index is None or lock_index is None:
+        raise GateFailure("do_init_module does not call do_one_initcall and then "
+                          "mutex_lock(&module_mutex); the identity-hide ordering "
+                          "cannot be derived")
+    return {"doInitModule": "0x%x" % start,
+            "initCallIndex": init_index,
+            "initCallAddress": "0x%x" % (start + init_index * 4),
+            "moduleMutexLockIndex": lock_index,
+            "moduleMutexLockAddress": "0x%x" % (start + lock_index * 4),
+            "initBeforeMutex": init_index < lock_index,
+            "moduleMutex": "0x%x" % mutex}
+
+
+def derive_l3_identity_hide(image: bytes, symbols: SymbolTable, contract: dict) -> dict:
+    """The per-image constants and proof for the visible-surface removal.
+
+    `defines` is what the builder injects as -D; every number is either the
+    image's own BTF member offset or (for the one family without a BTF blob) the
+    measured pair the contract carries. When `mode` is `none`, only the off
+    switch is emitted and the four symbol names must not reach the artifact.
+    """
+    layout = contract["thisModule"]
+    members = {member["name"]: member for member in layout.get("members") or []}
+    list_offset = members.get("list", {}).get("byteOffset")
+    mkobj_offset = members.get("mkobj", {}).get("byteOffset")
+    if list_offset is None or mkobj_offset is None:
+        raise GateFailure("contract thisModule carries no list/mkobj members; "
+                          "the identity-hide layout has no image source")
+    if list_offset % 8 or not 0 < list_offset < layout["nameOffset"]:
+        raise GateFailure("contract thisModule.list offset 0x%x is not a coherent "
+                          "list_head placement" % list_offset)
+    if mkobj_offset <= layout["nameOffset"] or mkobj_offset % 8 or \
+            mkobj_offset + 0x80 > layout["size"]:
+        raise GateFailure("contract thisModule.mkobj offset 0x%x is not a coherent "
+                          "module_kobject placement" % mkobj_offset)
+    btf_block = contract.get("btf") or {}
+    if btf_block.get("magicOffset") is not None:
+        btf = Btf(image, btf_block["magicOffset"])
+        module_struct = btf.struct("module")
+        for name, expected in (("list", list_offset), ("mkobj", mkobj_offset)):
+            measured = btf.member(module_struct, name)["byte"]
+            if measured != expected:
+                raise GateFailure("contract thisModule.%s=0x%x but this image's BTF "
+                                  "says 0x%x" % (name, expected, measured))
+        mk = btf.struct("module_kobject")
+        kobj_offset = btf.member(mk, "kobj")["byte"]
+        kobj = btf.struct("kobject")
+        name_offset = btf.member(kobj, "name")["byte"]
+    else:
+        identity = contract.get("identity") or {}
+        kobj_offset = identity.get("moduleKobjectKobjOffset")
+        name_offset = identity.get("kobjectNameOffset")
+        if identity.get("moduleListOffset") != list_offset or \
+                identity.get("moduleMkobjOffset") != mkobj_offset or \
+                kobj_offset is None or name_offset is None:
+            raise GateFailure("this contract has no image BTF blob, so its "
+                              "`identity` block must carry the measured struct "
+                              "module offsets (list/mkobj/kobj/name)")
+    missing = [name for name in L3_IDENTITY_SYMBOLS
+               if symbols.address(name) is None]
+    defines = {"MAPLESU_L3_MODULE_LIST_OFF": list_offset,
+               "MAPLESU_L3_MODULE_MKOBJ_OFF": mkobj_offset,
+               "MAPLESU_L3_MKOBJ_KOBJ_OFF": kobj_offset,
+               "MAPLESU_L3_KOBJ_NAME_OFF": name_offset}
+    if IDENTITY_HIDE_MODE == "none":
+        return {"mode": "none",
+                "defines": {"MAPLESU_L3_IDENTITY_HIDE": 0},
+                "reason": "diagnostic switch --no-identity-hide",
+                "symbols": {}, "layout": {}}
+    if missing:
+        # A build that claims the hide must not silently leak. The symbol gate is
+        # the only way to know the mechanism exists on this image.
+        raise GateFailure("identity hide requested but this image lacks %s"
+                          % missing)
+    order = derive_init_before_module_mutex(image, symbols)
+    if not order["initBeforeMutex"]:
+        raise GateFailure("this image takes module_mutex before init_module; "
+                          "taking it from init_module would deadlock")
+    defines["MAPLESU_L3_IDENTITY_HIDE"] = 1
+    return {"mode": "hide", "defines": defines,
+            "symbols": {name: "0x%x" % symbols.address(name)
+                        for name in L3_IDENTITY_SYMBOLS},
+            "layout": {"moduleListOffset": list_offset,
+                       "moduleMkobjOffset": mkobj_offset,
+                       "moduleKobjectKobjOffset": kobj_offset,
+                       "kobjectNameOffset": name_offset},
+            "moduleLayoutSource": ("image BTF (thisModule.members cross-check)"
+                                   if btf_block.get("magicOffset") is not None
+                                   else "contract identity block (measured from "
+                                        "the image's inlined mod_sysfs_init)"),
+            "order": order}
+
+
 
 
 # The reference TU. Two functions with the kernel's own prototype spelling,
@@ -2716,6 +3092,17 @@ class VerifyContext:
         self.image_path = Path(image_path)
         self.log = log
         self.cflags = list(cflags) if cflags else None
+        # Visible-surface removal is a build fact carried in the -D set: a
+        # verification of an existing artifact must judge the mode that artifact
+        # was actually built with, not the current CLI default (shipping default
+        # is `none`, so a hide artifact would otherwise be judged against the
+        # wrong mode). Re-read it from the recorded flags before deriving facts.
+        global IDENTITY_HIDE_MODE
+        for flag in self.cflags or []:
+            if isinstance(flag, str) and flag.startswith("-DMAPLESU_L3_IDENTITY_HIDE="):
+                IDENTITY_HIDE_MODE = ("hide" if int(flag.split("=", 1)[1], 0)
+                                      else "none")
+                break
         # Which artifact this run is a statement about. It selects the gate set
         # (G1-G7 for the root module, G1-G14 for L2, G1-G7 + L3-* for L3) and it
         # is where the module-generic gates read their identity (name, source,
@@ -5180,13 +5567,30 @@ def gate_patch_plan_l3(ctx: VerifyContext, gate: Gate) -> None:
             {"step": 6, "action": "SU: commit one pre-allocated root cred to the "
                                   "calling task",
              "via": "commit_creds(pool)", "absoluteAddress": None},
-            {"step": 7, "action": "unregister the kprobe (the complete undo)",
+            {"step": 7, "action": "APP_SU (ABI v3): an application UID named by the "
+                                  "boot-scoped standard-SU allowlist takes one root "
+                                  "cred through the same handover when the Manager "
+                                  "endpoint is gone",
+             "via": L3_APP_SU_ACCESSOR + "(uid) then commit_creds(pool)",
+             "authority": "Manager publication into the L3 boot-SDK list",
+             "token": None, "absoluteAddress": None},
+            {"step": 8, "action": "unregister the kprobe (the complete undo)",
              "via": "unregister_kprobe", "restore": "cleanup_module",
              "absoluteAddress": None},
+            {"step": 9, "action": "remove the resident module from the ordinary "
+                                  "reader surface: list_del_rcu of this_module.list "
+                                  "under module_mutex and kobject_del of "
+                                  "this_module.mkobj.kobj, last in init_module, "
+                                  "with the kobject name cleared first so no module "
+                                  "uevent is emitted",
+             "via": "module_mutex, mutex_lock/mutex_unlock, kobject_del",
+             "mode": IDENTITY_HIDE_MODE,
+             "kernelTextHook": False, "absoluteAddress": None},
         ],
     }
-    gate.require(len(plan["steps"]) == 7,
-                 "the symbolic plan has the seven design steps",
+    gate.require(len(plan["steps"]) == 9,
+                 "the symbolic plan has the nine design steps (eight ABI + "
+                 "visible-surface removal)",
                  "%d steps" % len(plan["steps"]))
     gate.require(plan["writesKernelImage"] is False,
                  "the plan writes no kernel-image byte",
@@ -5472,7 +5876,8 @@ def gate_l3_handler_text(ctx: VerifyContext, gate: Gate) -> None:
                              name + " carries the measured native KCFI prefix")
     sdk = (ctx.l3_facts or {}).get("bootSdk")
     if sdk:
-        callbacks = ["msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_control", "sdk_execve",
+        callbacks = ["msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre",
+                     "msu_boot_sdk_control", "sdk_execve",
                      "msu_sdk_call_template", "msu_sdk_call_original"]
         if sdk.get("environmentAbi"):
             callbacks += ["sdk_lookup", "sdk_module_free", "msu_boot_sdk_avc_redirect",
@@ -5483,7 +5888,7 @@ def gate_l3_handler_text(ctx: VerifyContext, gate: Gate) -> None:
             if callback is None or callback["shndx"] == 0:
                 continue
             gate.require(elf.symbol_section(callback)["name"] == ".text", name + " is resident")
-            if name in ("msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre"):
+            if name in ("msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre"):
                 at = elf.symbol_file_offset(callback)
                 gate.require(read_uint32(elf.raw, at - 4) == int(ctx.l3_facts["callbackDispatch"]["preHandler"]["typeId"], 16),
                              name + " carries the measured native KCFI prefix")
@@ -5606,14 +6011,22 @@ def gate_l3_cleanup_restore(ctx: VerifyContext, gate: Gate) -> None:
 
 
 def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
-    """L3-7: the ABI v2 the controller fixed, and the image facts it is built on.
+    """L3-7: the ABI the controller fixed, and the image facts it is built on.
 
-    Two independent statements per number: the source carries the ABI v2 constant,
+    Two independent statements per number: the source carries the ABI constant,
     and the -D the compiler saw equals what the image (or the reference TU) says.
     A build that silently fell back to a default, or a source edit that changed the
     option, an op code or an owner bound, fails here. The v1 option (0x4D535503)
     is required to be *gone*: this round replaced it, and a module that still
     carries it would be a module that answers an ABI the controller retired.
+
+    ABI v3 adds op 5 (APP_SU) and its two public tag words, and nothing else: the
+    v2 ops keep their numbers, the magic stays `(arg3 | arg4) != 0`, and the gate
+    also asserts the op-5 authority really is the boot-SDK allowlist accessor
+    (present as resident module text on a boot-SDK artifact, and a local
+    deny-stub on a module built without the boot SDK). That is what makes "the
+    same mechanism on every boot-SDK carrier, fail-closed elsewhere" a build
+    fact rather than a comment.
     """
     elf = ctx.elf
     source = ctx.source
@@ -5622,16 +6035,23 @@ def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
     if facts is None:
         return
     option = L3_ABI["option"]
-    gate.require(option == 4 and L3_ABI["opArm"] == 0 and L3_ABI["opSu"] == 1,
-                 "the ABI is v2: option 4 is PR_SET_DUMPABLE and its two accepted "
-                 "arg2 values (0 = ARM, 1 = SU) are the ops",
-                 "builder table says option %r, opArm %r, opSu %r"
-                 % (option, L3_ABI["opArm"], L3_ABI["opSu"]))
+    gate.require(option == 4 and L3_ABI["opArm"] == 0 and L3_ABI["opSu"] == 1
+                 and L3_ABI["opAppSu"] == 5 and L3_ABI["opOrigin"] == 6,
+                 "the ABI is v4: option 4 is PR_SET_DUMPABLE, ops 0/1 are its two "
+                 "native arg2 values, op 5 is the additive APP_SU grant and op 6 "
+                 "the escaped-exec caller-identity claim",
+                 "builder table says option %r, opArm %r, opSu %r, opAppSu %r, "
+                 "opOrigin %r"
+                 % (option, L3_ABI["opArm"], L3_ABI["opSu"], L3_ABI["opAppSu"],
+                    L3_ABI["opOrigin"]))
     gate.require(L3_ABI["pool"] == 64,
                  "the pool is the ABI's N = 64 creds per load",
                  "builder table says %r" % (L3_ABI["pool"],))
-    for name, value in (("OPTION", option), ("OP_ARM", L3_ABI["opArm"]),
+    for name, value in (("ABI_VERSION", L3_ABI["version"]),
+                        ("OPTION", option), ("OP_ARM", L3_ABI["opArm"]),
                         ("OP_SU", L3_ABI["opSu"]),
+                        ("OP_APP_SU", L3_ABI["opAppSu"]),
+                        ("OP_ORIGIN", L3_ABI["opOrigin"]),
                         ("POOL", L3_ABI["pool"]),
                         ("OWNER_MIN", L3_ABI["ownerRange"][0]),
                         ("OWNER_MAX", L3_ABI["ownerRange"][1])):
@@ -5639,6 +6059,56 @@ def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
                                source) is not None,
                      "MAPLESU_L3_%s is %d" % (name, value),
                      "the ABI value is stated in the source, not only in this gate")
+    for name, value in (("APP_SU_TAG_LO", L3_ABI["appSuTagLo"]),
+                        ("APP_SU_TAG_HI", L3_ABI["appSuTagHi"]),
+                        ("ORIGIN_TAG_LO", L3_ABI["originTagLo"]),
+                        ("ORIGIN_TAG_HI", L3_ABI["originTagHi"])):
+        gate.require(re.search(r"#define\s+MAPLESU_L3_%s\s+0x%08xu" % (name, value),
+                               source, re.IGNORECASE) is not None,
+                     "MAPLESU_L3_%s is 0x%08x" % (name, value),
+                     "the op tags are ABI constants, not magic numbers in the "
+                     "callback body")
+    gate.require(L3_ABI["appSuTagLo"] != L3_ABI["appSuTagHi"],
+                 "the two op-5 tag words differ",
+                 "identical halves would make the tag check vacuous")
+    # Diagnostic builds: the receipt must say what was compiled out, and the
+    # source must carry the guard the switch relies on. A shipping build must
+    # not carry any diagnostic define at all.
+    diagnostics = diag_record()
+    if diag_enabled("no-app-su"):
+        gate.require("-DMAPLESU_DIAG_NO_APP_SU=1" in ctx.cflags,
+                     "the diagnostic build carries -DMAPLESU_DIAG_NO_APP_SU=1",
+                     "flags: %s" % ctx.cflags)
+        gate.require("#ifndef MAPLESU_DIAG_NO_APP_SU" in strip_c_comments(source),
+                     "the source guards the op-5 branch with the diagnostic define",
+                     "a switch whose guard is missing would not compile the feature out")
+    else:
+        gate.require(not any(flag.startswith("-DMAPLESU_DIAG_NO_APP_SU")
+                             for flag in ctx.cflags),
+                     "a shipping build carries no op-5 diagnostic define",
+                     "flags: %s" % ctx.cflags)
+    if diag_enabled("no-su-compat"):
+        gate.require("-DMAPLESU_DIAG_NO_SU_COMPAT=1" in ctx.cflags,
+                     "the diagnostic build carries -DMAPLESU_DIAG_NO_SU_COMPAT=1",
+                     "flags: %s" % ctx.cflags)
+    else:
+        gate.require(not any(flag.startswith("-DMAPLESU_DIAG_NO_SU_COMPAT")
+                             for flag in ctx.cflags),
+                     "a shipping build carries no su-compat diagnostic define",
+                     "flags: %s" % ctx.cflags)
+    if diag_enabled("su-trace"):
+        gate.require("-DMSU_DIAG_SU_TRACE=1" in ctx.cflags,
+                     "the su-trace build carries -DMSU_DIAG_SU_TRACE=1",
+                     "flags: %s" % ctx.cflags)
+        gate.require(diag_record()["suTrace"] and diag_enabled("su-trace"),
+                     "the receipt says the su decision trace is compiled in")
+    else:
+        gate.require(not any(flag.startswith("-DMSU_DIAG_SU_TRACE")
+                             for flag in ctx.cflags),
+                     "a shipping build carries no su-trace diagnostic define",
+                     "flags: %s" % ctx.cflags)
+        gate.require(not diag_record()["suTrace"],
+                     "the receipt says the su decision trace is not compiled in")
     gate.require(re.search(r"0x4D535503", source, re.IGNORECASE) is None,
                  "the retired v1 option 0x4D535503 is gone from the source",
                  "ABI v2 replaced it with option 4, and a source that still names "
@@ -5652,9 +6122,67 @@ def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
                  "the source prints the ABI's ARM evidence line %r"
                  % L3_ABI["evidenceGateFormat"],
                  "the helper copies exactly this line out of the ring buffer")
+    gate.require(L3_ABI["evidenceAppSuFormat"] in source,
+                 "the source prints the ABI's op-5 evidence line %r"
+                 % L3_ABI["evidenceAppSuFormat"],
+                 "an endpoint-independent grant leaves the same kind of bounded "
+                 "kernel evidence line, with no token in it")
     gate.require("MAPLESU_L3_KPROBE_SIZE" in source,
                  "the probe object's size is a named constant, not a literal",
                  "the builder injects the contract's sizeof(struct kprobe)")
+    # The op-5 authority: exactly one call site, the boot-SDK extern, and the
+    # local deny stub for a module built without the boot SDK.
+    call_sites = re.findall(r"if\s*\(\s*!\s*%s\s*\(\s*uid\s*\)\s*\)"
+                            % re.escape(L3_APP_SU_ACCESSOR),
+                            strip_c_comments(source))
+    gate.require(len(call_sites) == 1,
+                 "the callback calls %s exactly once on the caller's uid"
+                 % L3_APP_SU_ACCESSOR,
+                 "%d call site(s): a second one would be a second authority"
+                 % len(call_sites))
+    gate.require(re.search(r"#ifdef MAPLESU_L3_BOOT_SDK\s*\n\s*extern int %s\s*"
+                           r"\(\s*unsigned int uid\s*\)\s*;"
+                           % re.escape(L3_APP_SU_ACCESSOR),
+                           strip_c_comments(source)) is not None,
+                 "the boot-SDK branch declares %s as an extern"
+                 % L3_APP_SU_ACCESSOR,
+                 "the allowlist owner is the L3 boot-SDK translation unit")
+    gate.require(re.search(r"#else\s*\n\s*static int %s\s*\(\s*unsigned int uid\s*\)"
+                           % re.escape(L3_APP_SU_ACCESSOR),
+                           strip_c_comments(source)) is not None,
+                 "the no-boot-SDK branch defines the local deny stub",
+                 "the callback still dispatches op 5; the stub is what makes that "
+                 "a refusal instead of an undefined symbol")
+    # The dispatch shape: op 5 AND both tag halves, in the callback. A single
+    # reordered/`||`'d comparison would be a different (weaker) ABI match.
+    handler = " ".join(function_body(source, "maplesu_l3_pre").split())
+    for needle, label in (
+            ("op == MAPLESU_L3_OP_APP_SU &&", "the op-5 dispatch tests the op"),
+            ("(u32)argp->regs[2] == MAPLESU_L3_APP_SU_TAG_LO &&",
+             "the first tag half is part of the same AND"),
+            ("(u32)argp->regs[3] == MAPLESU_L3_APP_SU_TAG_HI",
+             "the second tag half is tested")):
+        gate.require(needle in handler, label,
+                     "the op-5 branch's match condition is source-asserted so a "
+                     "weaker match cannot ship")
+    gate.require(handler.index("(u32)argp->regs[2] == MAPLESU_L3_APP_SU_TAG_LO &&")
+                 < handler.index("(u32)argp->regs[3] == MAPLESU_L3_APP_SU_TAG_HI"),
+                 "the two tag halves are tested in order under one AND",
+                 "both halves must hold for the op-5 authority to be consulted")
+    if facts.get("bootSdk"):
+        symbol = elf.symbol(L3_APP_SU_ACCESSOR)
+        gate.require(symbol is not None and symbol["shndx"] != 0,
+                     "%s is defined in the boot-SDK module" % L3_APP_SU_ACCESSOR,
+                     "the op-5 branch would otherwise deny every request")
+        if symbol is not None and symbol["shndx"] != 0:
+            section = elf.symbol_section(symbol)
+            gate.require(section is not None and section["name"] == ".text",
+                         "%s is resident .text" % L3_APP_SU_ACCESSOR,
+                         "a kprobe callback must not call into .init.text")
+        gate.require(any(flag.startswith("-DMAPLESU_L3_BOOT_SDK")
+                         for flag in ctx.cflags),
+                     "the op-5 authority is compiled with the boot SDK",
+                     "flags: %s" % ctx.cflags)
 
     injected = l3_injected_flags(ctx.cflags)
     gate.require(injected.get("credSource") == facts["credSource"]["source"],
@@ -5699,9 +6227,26 @@ def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
                  "the same declaration maplesu_root uses")
     gate.extras["abi"] = {"schema": L3_ABI["schema"],
                           "version": L3_ABI["version"],
+                          "compatibleWith": L3_ABI["compatibleWith"],
                           "option": "0x%08x" % option,
                           "optionName": L3_ABI["optionName"],
                           "opArm": L3_ABI["opArm"], "opSu": L3_ABI["opSu"],
+                          "opAppSu": L3_ABI["opAppSu"],
+                          "appSuTagLo": "0x%08x" % L3_ABI["appSuTagLo"],
+                          "appSuTagHi": "0x%08x" % L3_ABI["appSuTagHi"],
+                          "opOrigin": L3_ABI["opOrigin"],
+                          "originTagLo": "0x%08x" % L3_ABI["originTagLo"],
+                          "originTagHi": "0x%08x" % L3_ABI["originTagHi"],
+                          "appSuAuthority": {
+                              "accessor": L3_APP_SU_ACCESSOR,
+                              "objectGroup": ("diagnostic-stub"
+                                              if diag_enabled("no-su-compat")
+                                              else "l3-boot-sdk"
+                                              if facts.get("bootSdk")
+                                              else "local-deny-stub"),
+                              "allowlistedUids": "boot-scoped Manager publication",
+                              "token": "none"},
+                          "diagnostics": diagnostics,
                           "pool": L3_ABI["pool"],
                           "ownerRange": L3_ABI["ownerRange"],
                           "magic": L3_ABI["magic"],
@@ -6087,6 +6632,113 @@ def gate_l3_root_subject(ctx: VerifyContext, gate: Gate) -> None:
     gate.extras["rootSubject"] = facts
 
 
+
+def gate_l3_identity_hide(ctx: VerifyContext, gate: Gate) -> None:
+    """L3-13: the ordinary-reader surface the audit named is removed, safely.
+
+    Statements, in the order the gate makes them:
+
+      1. the derivation exists and names a mode; a `hide` build records the four
+         kernel symbols it resolved and the order proof;
+      2. the -D list the compiler saw carries exactly the derived offsets (a
+         default from the header is a build error, not a fallback);
+      3. a `hide` artifact carries the four lookup names in .rodata, a `none`
+         artifact carries none of them;
+      4. the source calls `maplesu_identity_hide()` last in init_module (after
+         both control bridges exist and after the resident printk), marks it
+         MAPLESU_NOCFI (no new KCFI check site), and cleanup_module never
+         re-links the module into the list;
+      5. the kobject name is cleared before the list/kobject operations (so the
+         load path's post-init KOBJ_ADD cannot reach netlink), and no kernel
+         image byte is written (the image-write statement is G5's, repeated here
+         for the one new path).
+    """
+    facts = (ctx.l3_facts or {}).get("identityHide") or {}
+    mode = facts.get("mode")
+    gate.require(mode in ("hide", "none"),
+                 "the image derivation names the visible-surface mode",
+                 "identity hide mode is %r" % mode)
+    defines = {flag[2:].split("=", 1)[0]: int(flag.split("=", 1)[1], 0)
+               for flag in ctx.cflags
+               if flag.startswith("-DMAPLESU_") and "=" in flag
+               and not flag.startswith("-DMAPLESU_L3_KPROBE")}
+    source = strip_c_comments(ctx.source)
+    literals = l3_rodata_literals(ctx.elf)
+    if mode == "hide":
+        gate.require(defines.get("MAPLESU_L3_IDENTITY_HIDE") == 1,
+                     "the compiler saw MAPLESU_L3_IDENTITY_HIDE=1",
+                     "injected value: %r" % defines.get("MAPLESU_L3_IDENTITY_HIDE"))
+        for key, value in facts["layout"].items():
+            macro = {"moduleListOffset": "MAPLESU_L3_MODULE_LIST_OFF",
+                     "moduleMkobjOffset": "MAPLESU_L3_MODULE_MKOBJ_OFF",
+                     "moduleKobjectKobjOffset": "MAPLESU_L3_MKOBJ_KOBJ_OFF",
+                     "kobjectNameOffset": "MAPLESU_L3_KOBJ_NAME_OFF"}[key]
+            gate.require(defines.get(macro) == value,
+                         "%s equals the image-derived 0x%x" % (macro, value),
+                         "injected %r" % defines.get(macro))
+        order = facts["order"]
+        gate.require(order["initBeforeMutex"] is True and
+                     order["initCallIndex"] < order["moduleMutexLockIndex"],
+                     "the image calls init_module before it takes module_mutex",
+                     "init at %s, mutex_lock(&module_mutex) at %s"
+                     % (order["initCallAddress"], order["moduleMutexLockAddress"]))
+        used = sorted(name for name in L3_IDENTITY_SYMBOLS if name in literals)
+        gate.require(used == sorted(L3_IDENTITY_SYMBOLS),
+                     "the artifact carries all four identity-hide lookups",
+                     "carried: %s" % used)
+        gate.require("maplesu_identity_hide" in source,
+                     "the source defines maplesu_identity_hide")
+        body = function_body(source, "maplesu_identity_hide")
+        gate.require(bool(body), "maplesu_identity_hide has a body")
+        gate.require(nocfi_covers(source, "maplesu_identity_hide"),
+                     "maplesu_identity_hide is MAPLESU_NOCFI (no new check site)")
+        normalized = " ".join(body.split())
+        gate.require("MAPLESU_L3_MKOBJ_KOBJ_OFF" in normalized and
+                     "MAPLESU_L3_MODULE_LIST_OFF" in normalized,
+                     "the body uses the injected struct module offsets")
+        gate.require(normalized.index("MAPLESU_L3_KOBJ_NAME_OFF") <
+                     normalized.index("maplesu_module_lock("),
+                     "the kobject name is cleared before the list unlink/uevent path")
+        gate.require("maplesu_kobject_del" in normalized and
+                     "maplesu_module_lock" in normalized,
+                     "the body takes module_mutex and calls kobject_del")
+        install = function_body(source, "init_module")
+        gate.require(bool(install), "init_module has a body")
+        gate.require("maplesu_identity_hide()" in install,
+                     "init_module calls the removal")
+        if install:
+            gate.require(install.index("maplesu_policy_init()") <
+                         install.index("maplesu_identity_hide()"),
+                         "both control bridges are initialized before the removal")
+            gate.require(install.index("identity hidden") <
+                         install.rindex("return 0;"),
+                         "the removal is the last privileged step of init_module")
+        cleanup = function_body(source, "cleanup_module")
+        gate.require(bool(cleanup), "cleanup_module has a body")
+        for forbidden in ("list_add", "__module", "maplesu_identity_hide"):
+            gate.require(forbidden not in cleanup,
+                         "cleanup_module does not re-link or re-hide the module",
+                         "found %r" % forbidden)
+        wrote = sorted(name for name in L3_FORBIDDEN_SOURCE
+                       if re.search(r"\b%s\b" % re.escape(name), source))
+        gate.require(not wrote,
+                     "the new path names no kernel-image write primitive",
+                     "found: %s" % wrote)
+    else:
+        gate.require(defines.get("MAPLESU_L3_IDENTITY_HIDE") == 0,
+                     "the diagnostic build compiles the removal out",
+                     "injected value: %r" % defines.get("MAPLESU_L3_IDENTITY_HIDE"))
+        # Only the two names unique to the hide path are checked: mutex_lock/
+        # mutex_unlock are also used by the one-shot status view, so their
+        # presence in a `none` artifact is legitimate.
+        hide_only = (b"module_mutex", b"kobject_del")
+        leaked = sorted(name for name in hide_only if name in literals)
+        gate.require(not leaked,
+                     "a `none` artifact carries neither hide-specific lookup",
+                     "carried: %s" % leaked)
+    gate.extras["identityHide"] = facts
+
+
 GATE_FUNCTIONS = {
     "G1": gate_layout, "G2": gate_plt, "G3": gate_imports, "G4": gate_cleanup,
     "G5": gate_patch_plan, "G6": gate_kcfi, "G7": gate_struct_shim,
@@ -6106,6 +6758,7 @@ GATE_FUNCTIONS = {
     "L3-9": gate_l3_registration_name, "L3-10": gate_l3_arm_gate,
     "L3-11": gate_l3_no_frame_write,
     "L3-12": gate_l3_root_subject,
+    "L3-13": gate_l3_identity_hide,
 }
 
 
@@ -6640,6 +7293,13 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
         "sha256": sha256_file(module),
         "bytes": module.stat().st_size,
         "kernelRelease": contract["kernelRelease"],
+        # Shipping or kernel-stability bisection build: which features were
+        # compiled out (empty switches and both features true for shipping).
+        "diagnostics": diag_record(),
+        # Per-application module-mount hiding actually compiled into this
+        # artifact ("on"/"hook"), or "none" when the mode is off or this family
+        # has no measured static layout (runtime CONFIGURE layout).
+        "moduleUmount": module_umount_compiled(built["commands"] if built else None),
         "contract": {"path": rel(contract_path), "sha256": sha256_file(contract_path)},
         "image": {"path": rel(image_path), "sha256": sha256_file(image_path),
                   "bytes": image_path.stat().st_size},
@@ -6679,10 +7339,28 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
         "abi": {
             "schema": L3_ABI["schema"],
             "version": L3_ABI["version"],
+            "compatibleWith": L3_ABI["compatibleWith"],
             "option": "0x%08x" % L3_ABI["option"],
             "optionName": L3_ABI["optionName"],
             "opArm": L3_ABI["opArm"],
             "opSu": L3_ABI["opSu"],
+            "opAppSu": L3_ABI["opAppSu"],
+            "appSuTagLo": "0x%08x" % L3_ABI["appSuTagLo"],
+            "appSuTagHi": "0x%08x" % L3_ABI["appSuTagHi"],
+            "opOrigin": L3_ABI["opOrigin"],
+            "originTagLo": "0x%08x" % L3_ABI["originTagLo"],
+            "originTagHi": "0x%08x" % L3_ABI["originTagHi"],
+            "appSuAuthority": {
+                "accessor": L3_APP_SU_ACCESSOR,
+                "objectGroup": ("diagnostic-stub"
+                                if diag_enabled("no-su-compat")
+                                else "l3-boot-sdk"
+                                if (context.l3_facts or {}).get("bootSdk")
+                                else "local-deny-stub"),
+                "allowlistedUids": "boot-scoped Manager publication",
+                "token": "none",
+            },
+            "diagnostics": diag_record(),
             "pool": L3_ABI["pool"],
             "ownerRange": L3_ABI["ownerRange"],
             "errno": L3_ABI["errno"],
@@ -6696,6 +7374,7 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
             "evidenceTokenFormat": None,
             "evidenceTokenJsonField": L3_ABI["evidenceTokenJsonField"],
             "evidenceGateFormat": L3_ABI["evidenceGateFormat"],
+            "evidenceAppSuFormat": L3_ABI["evidenceAppSuFormat"],
             "imports": sorted(L3_EXPECTED_IMPORTS),
             "lookupWhitelist": sorted(L3_LOOKUP_WHITELIST),
             "entry": "kprobe",
@@ -6712,6 +7391,7 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
             "selinux": context.l3_facts["selinux"],
             "credSource": context.l3_facts["credSource"],
             "rootSubject": context.l3_facts["rootSubject"],
+            "identityHide": context.l3_facts.get("identityHide"),
             "callbackSize": "0x%x" % context.l3_facts["callbackSize"],
             "referenceKcfi": gate_extras.get("L3-1", {}).get("prefix"),
             "prefixMeasurement": context.l3_prefix_measurement,
@@ -6736,6 +7416,7 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
             "cleanup": gate_extras.get("L3-6", {}).get("cleanup"),
             "registration": gate_extras.get("L3-9", {}).get("registration"),
             "armGate": gate_extras.get("L3-10", {}).get("armGate"),
+            "identityHide": gate_extras.get("L3-13", {}).get("identityHide"),
             "printkCalls": gate_extras.get("L3-8", {}).get("printkCalls"),
             "abiGate": gate_extras.get("L3-7", {}).get("abi"),
             "patchPlan": gate_extras.get("G5", {}).get("patchPlan"),
@@ -6928,13 +7609,13 @@ def run_l3(args) -> int:
             # callback is the function the kernel's kprobe machinery checks, so it
             # gets the same image-aligned treatment (a no-op where they agree).
             callbacks = {"maplesu_l3_pre": dispatch_pre, "maplesu_avc_pre": dispatch_pre}
-            if l3_facts.get("statusView"):
-                for callback in ("maplesu_status_read_pre",):
-                    callbacks[callback] = dispatch_pre
+            # The status view installs no kprobe: there is no status callback to
+            # patch. Its normalization runs inside the policy listener above.
             if l3_facts.get("policyBridge"):
                 callbacks.update({name: dispatch_pre for name in ("maplesu_policy_control_pre", "msu_policy_pre")})
             if l3_facts.get("bootSdk"):
-                callbacks.update({name: dispatch_pre for name in ("msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre")})
+                callbacks.update({name: dispatch_pre for name in (
+                    "msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre")})
             patch_kcfi_prefixes(module, image_path, contract, log, extra_prefixes=callbacks)
             shipped = emitted_handler_prefix(module)
             measured = {"emittedPrefix": emitted, "shippedPrefix": shipped,
@@ -7083,6 +7764,57 @@ def main(argv: list | None = None) -> int:
                         help="write the transcript here (default for --verify-only: "
                              "<out-dir>/verify-build.txt)")
     parser.add_argument("--quiet", action="store_true", help="do not echo the transcript")
+    parser.add_argument("--l3-status-view",
+                        default=os.environ.get("MAPLESU_L3_STATUS_VIEW", "oneshot"),
+                        choices=STATUS_VIEW_MODES,
+                        help="L3 SELinux status-page backend: 'oneshot' (default) "
+                             "normalizes the counter exactly once from L3's existing "
+                             "authenticated process-context control dispatch and never "
+                             "hooks kernel text; 'none' compiles the status path out "
+                             "entirely for a diagnostic stability build")
+    parser.add_argument("--l3-identity-hide",
+                        default=os.environ.get("MAPLESU_L3_IDENTITY_HIDE_MODE",
+                                                "none"),
+                        choices=IDENTITY_HIDE_MODES,
+                        help="resident-module visible-surface removal: 'none' "
+                             "(shipping default until device-validated) compiles "
+                             "the path out; 'hide' removes the module from "
+                             "/proc/modules, "
+                             "/proc/kallsyms and /sys/module once, last in "
+                             "init_module, after deriving the struct module "
+                             "offsets and the init-before-module_mutex order "
+                             "from this image; 'none' compiles the whole path "
+                             "out for the kernel-stability bisect")
+    parser.add_argument("--l3-module-umount",
+                        default=os.environ.get("MAPLESU_L3_MODULE_UMOUNT_MODE",
+                                                "none"),
+                        choices=MODULE_UMOUNT_MODES,
+                        help="per-application module-mount hiding: 'on' compiles "
+                             "the setresuid kprobe + root-cred path_umount worker "
+                             "and the control command; 'hook' keeps only the "
+                             "kprobe redirect (no mount work, control refused) for "
+                             "a kernel-stability bisect; 'none' (default) compiles "
+                             "the whole path out, so the Manager receives the "
+                             "honest -EINVAL and capability bit 0")
+    parser.add_argument("--diag-disable-app-su",
+                        action="store_true",
+                        default="no-app-su" in diag_env(),
+                        help="diagnostic build (not for shipping): compile the ABI v3 "
+                             "op-5 standard-SU grant out of the prctl gate, so an op-5 "
+                             "call is denied exactly like a pre-v3 artifact")
+    parser.add_argument("--diag-disable-su-compat",
+                        action="store_true",
+                        default="no-su-compat" in diag_env(),
+                        help="diagnostic build (not for shipping): compile the kernel "
+                             "standard-SU compatibility block out of the boot-SDK "
+                             "translation unit (no allowlist, no execve redirect)")
+    parser.add_argument("--diag-su-trace",
+                        action="store_true",
+                        default="su-trace" in diag_env(),
+                        help="diagnostic build (not for shipping): keep the standard-SU "
+                             "compatibility block but print one decision line per su "
+                             "exec/control request (enabled/uid/entry/name/redirect only) "
+                             "so a silent redirect failure can be captured in dmesg")
     parser.add_argument("--evidence", action="store_true",
                         help="run the whole step-1 host acceptance (this script's "
                              "--verify-only, check_traceless_invariants.py, both unit-test "
@@ -7090,6 +7822,28 @@ def main(argv: list | None = None) -> int:
                              "write <out-dir>/%s with every command's verbatim output; "
                              "device-side is NOT_EXERCISED" % EVIDENCE_NAME)
     args = parser.parse_args(argv)
+    global STATUS_VIEW_MODE, L3_DIAG, IDENTITY_HIDE_MODE, MODULE_UMOUNT_MODE
+    STATUS_VIEW_MODE = args.l3_status_view
+    IDENTITY_HIDE_MODE = args.l3_identity_hide
+    MODULE_UMOUNT_MODE = args.l3_module_umount
+    L3_DIAG = set(diag_env())
+    if args.diag_disable_app_su:
+        L3_DIAG.add("no-app-su")
+    if args.diag_disable_su_compat:
+        L3_DIAG.add("no-su-compat")
+    if args.diag_su_trace:
+        L3_DIAG.add("su-trace")
+    unknown = L3_DIAG - set(DIAG_SWITCHES)
+    if unknown:
+        raise BuildError("unknown diagnostic switch(es): %s (supported: %s)"
+                         % (", ".join(sorted(unknown)), ", ".join(DIAG_SWITCHES)))
+    if L3_DIAG:
+        # A diagnostic build must never be mistaken for a shipping artifact by a
+        # receipt reader: say so once, loudly, before anything is written.
+        print("MAPLESU L3 DIAGNOSTIC BUILD: %s (compiled-out features: %s); "
+              "not a shipping artifact"
+              % (", ".join(sorted(L3_DIAG)),
+                 ", ".join(name for name in DIAG_SWITCHES if diag_enabled(name))))
 
     if args.contract and legacy_cfi.enabled(load_contract(resolve_contract(args.contract))):
         return legacy_cfi.run(args, sys.modules[__name__])

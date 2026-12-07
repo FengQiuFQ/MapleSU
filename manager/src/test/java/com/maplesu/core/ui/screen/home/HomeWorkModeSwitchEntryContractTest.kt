@@ -122,6 +122,11 @@ class HomeWorkModeSwitchEntryContractTest {
         assertTrue(miuixEntry.contains("WorkModeTargetRow("))
         assertTrue(miuixEntry.contains("if (!state.visible || current == null) return"))
         assertTrue(miuixEntry.contains("enabled = state.enabled"))
+        // 临时越狱运行中必须显示「越狱模式」（用户要求），而不是只显示内部模式名。
+        for (entry in listOf(materialEntry, miuixEntry)) {
+            assertTrue("入口必须按真实越狱事实显示越狱模式", entry.contains("showsJailbreakLabel"))
+            assertTrue(entry.contains("R.string.jailbreak_mode"))
+        }
         // 首页真的把入口摆出来了（而不是写了个没人用的组件）。
         assertTrue(text(homeMaterial).contains("HomeWorkModeSwitchEntryMaterial("))
         assertTrue(text(homeMiuix).contains("HomeWorkModeSwitchEntryMiuix("))

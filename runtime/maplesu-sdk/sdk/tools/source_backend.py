@@ -69,6 +69,8 @@ def build_kernel_bundle(output: Path, *, source_618: Path | None,
 
     build_receipt = output / 'kernel-build.json'
     run('kbuild', [sys.executable, scripts / 'tests/test-ultra-policy-kernel.py',
+        'android12-5.10', 'android13-5.15', 'android14-6.1',
+        'android15-6.6', 'android16-6.12', 'android17-6.18',
         '--output', output, '--save', build_receipt, '--source-618', source_618,
         '--objtree-618', objtree_618, '--toolchain-618', toolchain_618])
     built = json.loads(build_receipt.read_text(encoding='utf-8'))

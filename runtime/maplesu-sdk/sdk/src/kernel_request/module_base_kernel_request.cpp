@@ -1619,7 +1619,12 @@ CleanupReceiptScope::~CleanupReceiptScope() noexcept {
     management_reply = saved_reply_;
     errno = saved_errno_;
 }
-KModErr maplesu_request_owner_close() {
+// One management session is open per selected transport. Owner v3 and the
+// legacy Key SESSION_OPEN session both close with the same authenticated
+// SESSION_CLOSE command, but the caller must use the entry of the transport it
+// actually selected. This helper never selects or changes the mode and never
+// invents a closed effect.
+static KModErr close_management_session(bool owner_transport) {
     management_reset_after_fork();
     management_reply = {};
     if (!owner_management.session && !owner_management.uncertain) return KModErr::OK;
@@ -1634,10 +1639,19 @@ KModErr maplesu_request_owner_close() {
     const auto error = management_exchange(MAPLESU_REQUEST_SESSION_CLOSE, operation, binding);
     if (management_reply.completed && (management_reply.effects & MAPLESU_EFFECT_SESSION_CLOSED)) {
         owner_management = {};
-        owner_channel = {};
+        if (owner_transport) owner_channel = {};
         return error; // Resource cleanup may have failed after the session closed.
     }
     return is_failed(error) ? error : KModErr::ERR_MODULE_TEST_CHANNEL;
+}
+KModErr maplesu_request_owner_close() {
+    return close_management_session(true);
+}
+KModErr maplesu_request_key_management_close() {
+    // Explicit mode split: this entry only closes the legacy Key management
+    // session opened by maplesu_request_credential_channel().
+    if (!maplesu_request_auth_legacy(maplesu_request_auth_state())) return KModErr::ERR_MODULE_PARAM;
+    return close_management_session(false);
 }
 KModErr maplesu_request_owner_deployment(RequestDeploymentNamespace& output) {
     RequestDeploymentNamespace candidate{};

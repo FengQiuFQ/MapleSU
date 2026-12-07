@@ -89,11 +89,18 @@ def layout_header(image,contract,symbols,bundles):
     facts={'MSU_PH_PAGE_BYTES':pages[0],'MSU_PH_KPROBE_SIZE':probe['size'],
         'MSU_PH_KP_ADDR':members['addr'],'MSU_PH_KP_NAME':members['symbol_name'],
         'MSU_PH_KP_PRE':members['pre_handler'],'MSU_PH_REGS_PC':nested_offset(btf,regs,'pc'),
+        'MSU_PH_REGS_SP':nested_offset(btf,regs,'sp'),
+        'MSU_PH_REGS_X0':nested_offset(btf,regs,'regs'),
         'MSU_PH_PROC_OPS_SIZE':proc['size'],'MSU_PH_PROC_IOCTL':nested_offset(btf,proc,'proc_ioctl')}
     if symbols.address('module_alloc') is None:
         facts['MSU_PH_EXECMEM_MODULE_TEXT']=enum_value(btf,image,'execmem_type','EXECMEM_MODULE_TEXT')
     else:facts['MSU_PH_EXECMEM_MODULE_TEXT']=0 # not used by this image
     if facts['MSU_PH_REGS_PC']!=256:raise ValueError('AArch64 register ABI needs a new audit')
+    # syscall filename (regs[0]) and user sp are rewritten by the kernel-side su
+    # compatibility redirect: refuse any image whose pt_regs does not place the
+    # register array at 0 and sp directly below pc.
+    if facts['MSU_PH_REGS_X0']!=0 or facts['MSU_PH_REGS_SP']!=facts['MSU_PH_REGS_PC']-8:\
+        raise ValueError('AArch64 pt_regs layout needs a new audit')
     lines=['/* Generated from the selected image; do not edit. */']
     lines += ['#define '+key+' '+str(value) for key,value in facts.items()]
     lines += ['#define MSU_PH_ALLOWED_SYMBOLS '+','.join(json.dumps(n) for n in sorted(names))]

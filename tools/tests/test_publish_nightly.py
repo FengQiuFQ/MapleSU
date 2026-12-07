@@ -3,16 +3,22 @@ from datetime import datetime, timezone, timedelta
 import json
 import hashlib
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 import zipfile
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_su_jni_shim as shim_gate  # noqa: E402
+
 spec = importlib.util.spec_from_file_location('publish_nightly', Path(__file__).parents[1] / 'publish_nightly.py')
 nightly = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nightly)
 SHA = '12345678' + 'a' * 32
+#: The checked-in source-built reference shim (same bytes the Gradle build generates).
+SU_SHIM = Path('manager/src/main/jniLibs/arm64-v8a/libmaplesu_l3_su.so')
 
 
 class FakeGitHub:
@@ -152,7 +158,7 @@ class NightlyPublicationTest(unittest.TestCase):
         self.assertNotIn('update', github.releases)
         self.assertTrue(github.releases[self.version['releaseTag']]['draft'])
 
-    def packaged_fixture(self, changed=False):
+    def packaged_fixture(self, changed=False, packaged_shim=None):
         archive = self.root / 'inputs.zip'
         lock = self.root / 'lock.json'
         sdk = dict(appVersion='5.2.1', versionCode=50201, sdkBuildId='selected-sdk',
@@ -165,31 +171,92 @@ class NightlyPublicationTest(unittest.TestCase):
             output.writestr('sdk/helper/autorun_bootstrap', b'helper')
             output.writestr('sdk/assets/su.bin', b'su-payload')
             output.writestr('normal/arm64-v8a/libksud_ksu.so', b'normal-retained')
+            # A pinned archive may carry a stale L3 SU shim; it must be ignored, not
+            # packaged. The delivered APK's shim comes from the source build below.
+            output.writestr('normal/arm64-v8a/libmaplesu_l3_su.so', b'stale-archived-shim')
             for name, raw in assets.items():
                 output.writestr(name, raw)
+        shim = packaged_shim if packaged_shim is not None else SU_SHIM.read_bytes()
         with zipfile.ZipFile(self.apk, 'w') as output:
             for name, raw in assets.items():
                 output.writestr(name, raw + b'changed' if changed else raw)
             output.writestr('lib/arm64-v8a/libmaplesu_policy_boot.so', b'backend')
             output.writestr('lib/arm64-v8a/libmaplesu_ultra_bridge.so', b'helper|su-payload|selected-sdk')
             output.writestr('lib/arm64-v8a/libksud_ksu.so', b'normal-retained')
+            output.writestr('lib/arm64-v8a/libmaplesu_l3_su.so', shim)
             output.writestr('classes.dex', b'selected-sdk')
         nightly.write_json(lock, dict(bytes=archive.stat().st_size, sha256=hashlib.sha256(archive.read_bytes()).hexdigest()))
         return archive, lock
 
+    @staticmethod
+    def symbol_less_shim():
+        data = SU_SHIM.read_bytes()
+        needle = b'Java_dev_maplesu_manager_runtime_NativeSuControl_apply'
+        return data.replace(needle, b'Java_dev_maplesu_manager_runtime_NativeSuControl_applx')
+
+    @staticmethod
+    def text_tampered_shim():
+        data = bytearray(SU_SHIM.read_bytes())
+        data[shim_gate.Elf(bytes(data), 'fixture').sections['.text']['offset']] ^= 0xFF
+        return bytes(data)
+
     def test_packaged_inputs_preserve_original_component_identity(self):
         archive, lock = self.packaged_fixture()
-        value = nightly.verify_packaged_inputs(self.apk, archive, lock)
+        value = nightly.verify_packaged_inputs(self.apk, archive, lock, su_shim_reference=SU_SHIM)
         self.assertEqual(value['componentVersionCode'], 50201)
         self.assertEqual(value['componentAppVersion'], '5.2.1')
         self.assertEqual(value['exactComponentAssets'], 2)
         self.assertEqual(value['retainedNormalLibraries'], 1)
+        self.assertEqual(value['suShim']['packaged']['sha256'],
+                         hashlib.sha256(SU_SHIM.read_bytes()).hexdigest())
+        self.assertEqual(value['suShim']['packaged']['textSha256'],
+                         value['suShim']['reference']['textSha256'])
         self.assertFalse(value['deviceAccepted'])
+
+    def test_archived_stale_shim_is_ignored_when_packaged_shim_is_source_built(self):
+        # The archive member and the packaged shim differ on purpose: the pinned
+        # archive copy is excluded from the packaging path, so it must not fail the
+        # release binding (the old verifier compared it to the packaged bytes).
+        archive, lock = self.packaged_fixture()
+        with zipfile.ZipFile(archive) as selected:
+            self.assertEqual(selected.read('normal/arm64-v8a/libmaplesu_l3_su.so'),
+                             b'stale-archived-shim')
+        value = nightly.verify_packaged_inputs(self.apk, archive, lock, su_shim_reference=SU_SHIM)
+        self.assertEqual(value['retainedNormalLibraries'], 1)
+
+    def test_symbol_less_packaged_shim_stops_before_publication(self):
+        archive, lock = self.packaged_fixture(packaged_shim=self.symbol_less_shim())
+        with self.assertRaisesRegex(ValueError, 'missing JNI exports'):
+            nightly.verify_packaged_inputs(self.apk, archive, lock, su_shim_reference=SU_SHIM)
+
+    def test_foreign_packaged_shim_stops_before_publication(self):
+        archive, lock = self.packaged_fixture(packaged_shim=self.text_tampered_shim())
+        with self.assertRaisesRegex(ValueError, r'\.text'):
+            nightly.verify_packaged_inputs(self.apk, archive, lock, su_shim_reference=SU_SHIM)
+
+    def test_missing_packaged_shim_stops_before_publication(self):
+        archive, lock = self.packaged_fixture()
+        with zipfile.ZipFile(self.apk) as source:
+            entries = {name: source.read(name) for name in source.namelist()}
+        entries.pop('lib/arm64-v8a/libmaplesu_l3_su.so')
+        with zipfile.ZipFile(self.apk, 'w') as output:
+            for name, raw in entries.items():
+                output.writestr(name, raw)
+        with self.assertRaisesRegex(ValueError, 'packages no L3 SU shim'):
+            nightly.verify_packaged_inputs(self.apk, archive, lock, su_shim_reference=SU_SHIM)
+
+    def test_missing_source_built_shim_reference_stops_publication(self):
+        archive, lock = self.packaged_fixture()
+        with self.assertRaisesRegex(ValueError, 'source-built L3 SU shim reference is required'):
+            nightly.verify_packaged_inputs(self.apk, archive, lock)
+        with self.assertRaisesRegex(ValueError, 'reference is missing'):
+            nightly.verify_packaged_inputs(self.apk, archive, lock,
+                                           su_shim_reference=self.root / 'absent-sham.so')
 
     def test_changed_component_bytes_stop_before_publication(self):
         archive, lock = self.packaged_fixture(changed=True)
         with self.assertRaisesRegex(ValueError, 'component bytes mismatch'):
-            nightly.verify_packaged_inputs(self.apk, archive, lock)
+            nightly.verify_packaged_inputs(self.apk, archive, lock, su_shim_reference=SU_SHIM)
 
     def test_draft_resolves_authenticated_exact_release_id(self):
         draft = dict(id=42, tag_name='nightly-fixture', draft=True, assets=[])

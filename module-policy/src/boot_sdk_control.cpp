@@ -35,7 +35,8 @@ int boot_sdk_control(int argc, char** argv) {
             throw std::runtime_error("BOOT_SDK_TRANSPORT:" + std::to_string(errno));
         if (request.version != MSU_BOOT_SDK_VERSION || request.command != command ||
             request.status == INT_MIN || request.reserved || request.state > MSU_BOOT_SDK_FAILED ||
-            (request.capabilities & ~7u) || request.key[48])
+            (request.capabilities & ~(MSU_BOOT_SDK_CHANNEL | MSU_BOOT_SDK_KERNEL_BASE |
+             MSU_BOOT_SDK_ENVIRONMENT | MSU_BOOT_SDK_CAP_SU_COMPAT)) || request.key[48])
             throw std::runtime_error("BOOT_SDK_RESPONSE");
     };
     // Discover without mutating the listener. A READY gateway is never rebound.

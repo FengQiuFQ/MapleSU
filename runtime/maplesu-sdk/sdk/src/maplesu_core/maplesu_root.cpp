@@ -406,12 +406,18 @@ void transition_root(RootCommandResult& result) {
     }
 }
 
+// The transition selected exactly one credential transport: the Owner v3
+// channel (owner mode) or the legacy Key management session opened inside
+// maplesu_request_credential_channel(). Close that same session through its own
+// entry; the two transports must never substitute for each other.
 void close_command_owner(RootCommandResult& result) {
     result.owner_close_attempted = true;
     kernel_module::CleanupReceiptScope preserve_root_receipt;
     errno = 0;
     try {
-        result.owner_close_error = kernel_module::maplesu_request_owner_close();
+        result.owner_close_error = result.root_transition.owner_mode
+            ? kernel_module::maplesu_request_owner_close()
+            : kernel_module::maplesu_request_key_management_close();
         result.owner_close = kernel_module::maplesu_request_management_reply();
         if (is_failed(result.owner_close_error))
             command_failure(result, result.owner_close_error, RootCommandPhase::Receipt, errno);
@@ -805,12 +811,20 @@ KModErr run_root_cmd(const char* cmd, std::string& out_result) {
             result.vendor_child_status = result.child_status;
             result.vendor_child_status_valid = result.child_status_valid;
             if (is_ok(root_error) && result.root_transition.credentials_managed) {
-                maplesu_metadata_owner_v3 metadata{};
-                uint64_t descriptor = 0;
-                kernel_module::RequestOwnerBinding binding{};
-                errno = 0;
-                const auto checked = kernel_module::maplesu_request_owner_channel(metadata, descriptor, binding);
-                if (is_failed(checked)) command_failure(result, checked, RootCommandPhase::Root, errno);
+                // Only the Owner v3 transport binds task metadata into the
+                // worker. A legacy managed transition keeps the SESSION_OPEN
+                // management session that already served CRED_ROOT/TASK_STATE/
+                // PROCATTR; querying the Owner channel there returns
+                // ERR_MODULE_TEST_CHANNEL (-19999) after the transition already
+                // committed, which is the device run_root_cmd failure.
+                if (result.root_transition.owner_mode) {
+                    maplesu_metadata_owner_v3 metadata{};
+                    uint64_t descriptor = 0;
+                    kernel_module::RequestOwnerBinding binding{};
+                    errno = 0;
+                    const auto checked = kernel_module::maplesu_request_owner_channel(metadata, descriptor, binding);
+                    if (is_failed(checked)) command_failure(result, checked, RootCommandPhase::Root, errno);
+                }
             }
             if (is_ok(result.error)) {
                 result.phase = RootCommandPhase::Popen;

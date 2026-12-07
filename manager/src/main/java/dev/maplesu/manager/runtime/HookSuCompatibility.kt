@@ -34,6 +34,11 @@ internal object HookSuCompatibility {
                             outcome.failure == null) { outcome?.failure ?: "SU_EXECUTOR_NOT_PUBLISHED" }
                     },
                 )
+                // The standard-SU surface of this route is the kernel allowlist of
+                // delivered client images. It is part of publication: a pass that
+                // cannot publish it must not report the entry as ready, so the
+                // failure is raised instead of returning an ignorable setup reason.
+                HookSuCompat.publish(app)?.let { failure -> check(false) { failure } }
                 if (mode == SuEntryMode.Mode.COOPERATIVE_MINIMAL) null else {
                     val result = if (prepareEnvironment) UltraEnvironmentAutoSetup.ensure(app) else null
                     sdkSession = UltraSdkSession.current(app)
@@ -66,7 +71,7 @@ internal object HookSuCompatibility {
                 brokerReady = true)
         }
         SuAuditLog.append(app, SuAuditEvent(backend = "hook", event = "entry",
-            decision = "ready", detail = "uid-redirect:$STANDARD_PATH"))
+            decision = "ready", detail = "kernel-sucompat:uids=${HookSuCompat.lastPublishedCount}"))
         return RuntimeDeployment.Status(standardPath = STANDARD_PATH, brokerReady = true,
             entryCurrent = checkNotNull(sessionCurrent))
     }

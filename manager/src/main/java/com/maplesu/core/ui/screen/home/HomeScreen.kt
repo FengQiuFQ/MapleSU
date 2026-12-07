@@ -20,7 +20,6 @@ import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
 import com.maplesu.core.R
 import com.maplesu.core.ui.component.OperationErrors
-import com.maplesu.core.ui.component.dialog.rememberInfoDialog
 import com.maplesu.core.ui.screen.settings.rememberUltraEnvironmentInstallPanel
 import com.maplesu.core.ui.screen.settings.rememberUltraEnvironmentPanel
 import com.maplesu.core.ui.screen.settings.UltraComponentDiagnosticRequests
@@ -132,6 +131,22 @@ fun HomePager(
         foreground = isCurrentPage && navigator.current() in listOf(Route.Main, Route.Home),
     )
 
+    // 唯一落点：工作模式选择框（WorkModeNavigation.Destination.SWITCH_SHEET）。
+    var showWorkModeSheet by rememberSaveable { mutableStateOf(false) }
+    // 入口（大卡 / 工作模式行）只负责打开唯一落点；当前模式与真实阻断原因由选择框展示。
+    // 越狱模式下切换被真实阻断（ModeSwitchPreflight S0-08 / SWITCH_JAILBREAK_ACTIVE），
+    // 选择框必须打开并把该真实原因显示出来，不得静默隐藏入口、也不得伪造可切换。
+    // 大卡在临时越狱运行中是真入口：即使入口事实尚未发布（known-mode 快照滞后），也允许打开。
+    val workModeEntryOpenable = !suppressEntries &&
+        (workModeSwitch.visible || displayState.jailbreakRuntimeActive)
+    val onOpenWorkMode: () -> Unit = {
+        if (UltraSdkUpgradeRequirement.current() != null) {
+            onRequiredSdkUpgrade()
+        } else if (workModeEntryOpenable) {
+            showWorkModeSheet = true
+        }
+    }
+
     val actions = HomeActions(
         onInstallClick = { navigator.push(Route.Install) },
         onOpenUrl = uriHandler::openUri,
@@ -155,21 +170,8 @@ fun HomePager(
             else navigator.push(Route.Module)
         },
         onFeedbackClick = { openFeedbackInBrowser(context) },
+        onOpenWorkMode = onOpenWorkMode,
     )
-    // 唯一落点：工作模式选择框（WorkModeNavigation.Destination.SWITCH_SHEET）。
-    var showWorkModeSheet by rememberSaveable { mutableStateOf(false) }
-    val jailbreakModeDialog = rememberInfoDialog()
-    val jailbreakModeTitle = stringResource(R.string.work_mode_switch_button)
-    val jailbreakModeMessage = stringResource(R.string.work_mode_jailbreak_blocked)
-    val onOpenWorkMode: () -> Unit = {
-        if (UltraSdkUpgradeRequirement.current() != null) {
-            onRequiredSdkUpgrade()
-        } else if (workModeSwitch.blocked == HomeWorkModeSwitchBlock.JAILBREAK_ACTIVE) {
-            jailbreakModeDialog.show(jailbreakModeTitle, jailbreakModeMessage)
-        } else if (workModeSwitch.enabled) {
-            showWorkModeSheet = true
-        }
-    }
 
     // W20/W21 外部 Root 迁移入口：有 root、未识别本机模式且非安全模式时显示；
     // 隐身时 HomeUiState 已被 asStealthKernelNotReady 归一化 ⇒ 条件自然为 false（00 §3.8 隐身互斥）。
@@ -180,9 +182,11 @@ fun HomePager(
     }
 
     // 隐藏一旦生效，选择框随入口一起收起，不留下任何模式信息。
+    // 只要入口可见就允许打开（含被真实阻断的越狱状态）：原因在选择框内展示，而非静默禁用。
     WorkModeSwitchSheet(
-        show = showWorkModeSheet && !suppressEntries && workModeSwitch.enabled,
+        show = showWorkModeSheet && workModeEntryOpenable,
         onDismiss = { showWorkModeSheet = false },
+        jailbreakActive = workModeSwitch.jailbreak || displayState.jailbreakRuntimeActive,
     )
 
     CompositionLocalProvider(

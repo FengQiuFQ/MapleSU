@@ -1,3 +1,4 @@
 <resources>
     <string name="work_mode_jailbreak_blocked">Working modes cannot be switched during jailbreak mode. Restart the device, then jailbreak again to choose a mode.</string>
+    <string name="uninstall_jailbreak_blocked">Uninstall is not available in jailbreak mode. Restart the device, then jailbreak again to choose.</string>
 </resources>

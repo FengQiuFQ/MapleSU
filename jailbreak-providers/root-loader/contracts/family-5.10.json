@@ -20,7 +20,24 @@
     "nameOffset": 24,
     "initOffset": 400,
     "exitOffset": 952,
-    "sizeSource": "reference .gnu.linkonce.this_module section; not image BTF"
+    "sizeSource": "reference .gnu.linkonce.this_module section; not image BTF",
+    "members": [
+      {"name": "state", "byteOffset": 0, "byteOffsetHex": "0x0",
+       "source": "enum module_state (4 bytes) at the start of struct module; the same placement on every arm64 family"},
+      {"name": "list", "byteOffset": 8, "byteOffsetHex": "0x8",
+       "source": "struct list_head after the state word (arm64 ABI, verified against the five BTF-bearing families)"},
+      {"name": "name", "byteOffset": 24, "byteOffsetHex": "0x18",
+       "source": "char name[MODULE_NAME_LEN] after list; equals this contract's nameOffset"},
+      {"name": "mkobj", "byteOffset": 80, "byteOffsetHex": "0x50",
+       "source": "measured on this image: load_module inlines mod_sysfs_init as `str xzr,[x9,#0x50]!; mov x0,x9; bl kobject_init_and_add`, i.e. &mod->mkobj.kobj == mod+0x50 and struct module_kobject.kobj is member 0"}
+    ]
+  },
+  "identity": {
+    "moduleListOffset": 8,
+    "moduleMkobjOffset": 80,
+    "moduleKobjectKobjOffset": 0,
+    "kobjectNameOffset": 0,
+    "source": "this image has no BTF blob, so the identity-hide layout is measured from its own code instead: the struct module list/mkobj placements are the thisModule.members rows above, module_kobject.kobj is the first member (the kobject_init_and_add call site above passes mod+0x50), and struct kobject.name is its first member. The five BTF-bearing families derive the same four numbers from their own BTF; the build compares them."
   },
   "kprobe": {
     "size": 136,

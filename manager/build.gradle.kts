@@ -1,4 +1,5 @@
 // UI and dependency catalog: 7kimisu dafd0a96 (GPL-3.0-or-later).
+import com.android.build.api.artifact.SingleArtifact
 import com.google.protobuf.gradle.id
 import groovy.json.JsonSlurper
 import groovy.json.JsonOutput
@@ -271,16 +272,55 @@ abstract class PackageNormalRetainedJni : DefaultTask() {
     abstract val libraries: ConfigurableFileCollection
     @get:InputDirectory abstract val sourceDirectory: DirectoryProperty
     @get:OutputDirectory abstract val jniDirectory: DirectoryProperty
+    @get:OutputFile abstract val provenance: RegularFileProperty
+
+    private fun digest(file: File): String =
+        MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
 
     @TaskAction fun packageLibraries() {
         val source = sourceDirectory.get().asFile
         val output = jniDirectory.get().asFile
+        // The L3 NativeSu JNI shim is built from manager/src/main/cpp/maplesu_su.c
+        // by buildVerifiedSuShimJni. A staged copy under the restored Normal payload
+        // is a hand-maintained artifact - the 2026-12 incident packaged exactly such
+        // an archived stale build, which lacked the NativeSuControl.apply export and
+        // failed on device with HOOK_SU_COMPAT_NATIVE_FAILED:UnsatisfiedLinkError.
+        // Refuse it explicitly rather than trusting a future edit to keep the
+        // exclusion list intact.
+        val stagedShim = libraries.firstOrNull { it.name == "libmaplesu_l3_su.so" }
+        check(stagedShim == null) {
+            "Normal payload staged libmaplesu_l3_su.so at ${stagedShim!!.absolutePath}; " +
+                "the L3 JNI shim is built from manager/src/main/cpp/maplesu_su.c " +
+                "(task buildVerifiedSuShimJni). Exclude the staged copy instead of packaging it."
+        }
         if (output.isDirectory) output.listFiles()?.forEach { it.deleteRecursively() }
+        val records = mutableListOf<Map<String, Any>>()
         libraries.forEach { library ->
             val target = output.resolve(library.relativeTo(source))
             target.parentFile.mkdirs()
             library.copyTo(target, overwrite = true)
+            records += mapOf(
+                "path" to library.relativeTo(source).invariantSeparatorsPath,
+                "size" to library.length(),
+                "sha256" to digest(library),
+            )
         }
+        // Digest record for the retained companions that are still packaged from the
+        // pinned input archive (libksud_ksu.so today). The source-built shim is
+        // recorded separately by buildVerifiedSuShimJni so the two provenances never
+        // blur into "some file was copied".
+        val report = mapOf(
+            "schema" to "maplesu-normal-retained-jni/1",
+            "sourceDirectory" to source.absolutePath,
+            "sourceBuilt" to listOf(mapOf(
+                "path" to "arm64-v8a/libmaplesu_l3_su.so",
+                "task" to "buildVerifiedSuShimJni",
+              "note" to "compiled from manager/src/main/cpp/maplesu_su.c, never copied from the payload")),
+            "libraries" to records.sortedBy { it["path"] as String },
+        )
+        provenance.get().asFile.parentFile.mkdirs()
+        provenance.get().asFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(report)) + "\n")
     }
 }
 val normalPayloadDirectory = providers.gradleProperty("maplesuNormalPayloadDirectory")
@@ -289,9 +329,14 @@ val packageNormalRetainedJni = tasks.register<PackageNormalRetainedJni>("package
     sourceDirectory.set(normalPayloadDirectory)
     libraries.from(fileTree(normalPayloadDirectory) {
         include("**/*.so")
-        exclude("**/libmaplesu_ksu.so", "**/libadbroot.so")
+        // libmaplesu_ksu.so and libadbroot.so are compiled by the module's CMake.
+        // libmaplesu_l3_su.so is compiled by buildVerifiedSuShimJni; the pinned input
+        // archive carried a stale build of it, which is exactly the provenance bug
+        // this exclusion fixes.
+        exclude("**/libmaplesu_ksu.so", "**/libadbroot.so", "**/libmaplesu_l3_su.so")
     })
     jniDirectory.set(layout.buildDirectory.dir("generated/normalRetainedJni"))
+    provenance.set(layout.buildDirectory.file("reports/normal-retained-jni/provenance.json"))
 }
 androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(packageNormalRetainedJni, PackageNormalRetainedJni::jniDirectory)
@@ -318,6 +363,140 @@ val runtimeBuild = layout.buildDirectory.dir("maplesuRuntime")
 val runtimeJni = layout.buildDirectory.dir("generated/maplesuRuntimeJni")
 val runtimeSdk = androidComponents.sdkComponents.sdkDirectory
 val runtimeToolSuffix = if (System.getProperty("os.name").startsWith("Windows")) ".exe" else ""
+
+// --- L3 NativeSu JNI shim: a generated build input with a provenance gate -----
+// The shim used to be a hand-staged file. The pinned Manager input archive ships
+// normal/arm64-v8a/libmaplesu_l3_su.so, PackageNormalRetainedJni copied every .so,
+// and the archived stale build (no NativeSuControl.apply export) therefore won
+// over the correct source. Device effect:
+//   HOOK_SU_COMPAT_NATIVE_FAILED: UnsatisfiedLinkError: No implementation found
+//   for NativeSuControl.apply
+// The fix has three parts, all here so they cannot drift apart:
+//   1. buildVerifiedSuShimJni compiles manager/src/main/cpp/maplesu_su.c with the
+//      pinned NDK clang on every packaging run and feeds jniLibs directly;
+//   2. PackageNormalRetainedJni excludes (and refuses) the staged copy;
+//   3. verify<Variant>PackagedSuShim reads the shim back out of the final APK and
+//      fails assemble<Variant> unless it exports the source-declared JNI symbols
+//      and its .text matches the source-built reference (AGP's llvm-strip only
+//      drops .symtab, so .text/.dynsym are strip-invariant).
+// gate implementation: tools/check_su_jni_shim.py (host-tested).
+val suShimSource = rootProject.layout.projectDirectory.file("manager/src/main/cpp/maplesu_su.c")
+val suShimBuilder = rootProject.layout.projectDirectory.file("tools/build_su_jni_shim.py")
+val suShimChecker = rootProject.layout.projectDirectory.file("tools/check_su_jni_shim.py")
+val suShimBuildDirectory = layout.buildDirectory.dir("generated/suShimJni")
+val suShimReportDirectory = layout.buildDirectory.dir("reports/su-shim")
+// Same NDK the jailbreak providers pin (ndk;28.2.13676358): it is the toolchain
+// that produced the checked-in source-built reference
+// manager/src/main/jniLibs/arm64-v8a/libmaplesu_l3_su.so and the one
+// tools/build_su_client.sh defaults to, so a manual rebuild and Gradle agree.
+val suShimNdk = providers.gradleProperty("maplesuSuShimNdk")
+    .orElse(providers.environmentVariable("MAPLESU_SU_SHIM_NDK"))
+    .orElse(providers.provider {
+        runtimeSdk.get().asFile.resolve("ndk/28.2.13676358").absolutePath
+    })
+val suShimPython = providers.gradleProperty("maplesuPython")
+    .orElse(providers.environmentVariable("MAPLESU_PYTHON")).getOrElse("python")
+
+abstract class BuildVerifiedSuShim : DefaultTask() {
+    @get:InputFile abstract val source: RegularFileProperty
+    @get:InputFile abstract val builder: RegularFileProperty
+    @get:InputFile abstract val checker: RegularFileProperty
+    @get:Input abstract val ndkDirectory: Property<String>
+    @get:Input abstract val api: Property<Int>
+    @get:Input abstract val pythonExecutable: Property<String>
+    @get:OutputDirectory abstract val jniDirectory: DirectoryProperty
+    @get:OutputFile abstract val buildProvenance: RegularFileProperty
+    @get:OutputFile abstract val verificationReport: RegularFileProperty
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @TaskAction fun buildAndVerify() {
+        val output = jniDirectory.get().file("arm64-v8a/libmaplesu_l3_su.so").asFile
+        output.parentFile.mkdirs()
+        // A failed compile must never leave a previous shim behind to be packaged.
+        if (output.exists() && !output.delete()) error("cannot replace " + output.absolutePath)
+        buildProvenance.get().asFile.parentFile.mkdirs()
+        execOperations.exec {
+            commandLine(pythonExecutable.get(), builder.get().asFile.absolutePath,
+                "--source", source.get().asFile.absolutePath,
+                "--ndk", ndkDirectory.get(),
+                "--api", api.get().toString(),
+                "--output", output.absolutePath,
+                "--provenance", buildProvenance.get().asFile.absolutePath)
+        }
+        execOperations.exec {
+            commandLine(pythonExecutable.get(), checker.get().asFile.absolutePath,
+                "--shim", output.absolutePath,
+                "--expected-from-source", source.get().asFile.absolutePath,
+                "--report", verificationReport.get().asFile.absolutePath)
+        }
+    }
+}
+
+val buildVerifiedSuShim = tasks.register<BuildVerifiedSuShim>("buildVerifiedSuShimJni") {
+    source.set(suShimSource)
+    builder.set(suShimBuilder)
+    checker.set(suShimChecker)
+    ndkDirectory.set(suShimNdk.map { rootProject.file(it).absolutePath })
+    api.set(21)
+    pythonExecutable.set(suShimPython)
+    jniDirectory.set(suShimBuildDirectory)
+    buildProvenance.set(suShimReportDirectory.map { it.file("build.json") })
+    verificationReport.set(suShimReportDirectory.map { it.file("generated.json") })
+}
+
+abstract class VerifyPackagedSuShim : DefaultTask() {
+    /** The final APK directory; wired from SingleArtifact.APK so Gradle runs the packaging task first. */
+    @get:InputDirectory abstract val apkDirectory: DirectoryProperty
+    /** The source-built shim the packaged bytes must equal (strip-invariant .text). */
+    @get:InputFile abstract val reference: RegularFileProperty
+    @get:InputFile abstract val source: RegularFileProperty
+    @get:InputFile abstract val checker: RegularFileProperty
+    @get:Input abstract val pythonExecutable: Property<String>
+    @get:OutputFile abstract val report: RegularFileProperty
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @TaskAction fun verify() {
+        val apks = apkDirectory.get().asFile.listFiles { file -> file.isFile && file.extension == "apk" }
+            .orEmpty().sortedBy { it.name }
+        check(apks.size == 1) {
+            "expected exactly one packaged APK in ${apkDirectory.get().asFile}, found " +
+                apks.joinToString { it.name }.ifEmpty { "none" }
+        }
+        val reportFile = report.get().asFile
+        reportFile.parentFile.mkdirs()
+        execOperations.exec {
+            commandLine(pythonExecutable.get(), checker.get().asFile.absolutePath,
+                "--apk", apks.single().absolutePath,
+                "--entry", "lib/arm64-v8a/libmaplesu_l3_su.so",
+                "--reference", reference.get().asFile.absolutePath,
+                "--expected-from-source", source.get().asFile.absolutePath,
+                "--report", reportFile.absolutePath)
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    // Packaging consumes the generated shim before any .so merge/copy task runs.
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildVerifiedSuShim, BuildVerifiedSuShim::jniDirectory)
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val verifyPackaged = tasks.register<VerifyPackagedSuShim>("verify${variantName}PackagedSuShim") {
+        apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
+        reference.set(buildVerifiedSuShim.flatMap { it.jniDirectory.file("arm64-v8a/libmaplesu_l3_su.so") })
+        dependsOn(buildVerifiedSuShim)
+        source.set(suShimSource)
+        checker.set(suShimChecker)
+        pythonExecutable.set(suShimPython)
+        report.set(suShimReportDirectory.map { it.file("${variant.name}-packaged.json") })
+    }
+    // toListenTo declares the APK dependency without producing another artifact.
+    variant.artifacts.use(verifyPackaged).wiredWith { it.apkDirectory }.toListenTo(SingleArtifact.APK)
+    // Both normal build entry points must fail if the packaged shim is not the
+    // source-built one; a bare `assemble` must never be a way around the gate.
+    for (lifecycle in listOf("assemble$variantName", "install$variantName")) {
+        tasks.matching { it.name == lifecycle }.configureEach { dependsOn(verifyPackaged) }
+    }
+}
+
 val configureMapleSuRuntime = tasks.register<Exec>("configureMapleSuRuntime") {
     inputs.file(runtimeSource.file("CMakeLists.txt"))
     inputs.property("ultraSdkDirectory", ultraSdkDirectory.absolutePath)
@@ -1323,3 +1502,10 @@ val verifyUltraSdkIdentity by tasks.registering(Exec::class) {
     }
 }
 tasks.named("preBuild") { dependsOn(verifyUltraSdkIdentity) }
+
+// Real-kernel generator regressions (e.g. the vivo 6.12.58 cave-allocation case) hold a ~41 MB
+// Image plus its decoded copies, so the forked unit-test JVM needs more than the default heap.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    maxHeapSize = "2g"
+    jvmArgs("-XX:MaxMetaspaceSize=1g")
+}

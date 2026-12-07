@@ -183,6 +183,13 @@ class GateGuardedLiteImplantRecorder(
         packageName, uid, deliverPath, deliverSha256, createdDirs, now,
     )
 
+    override fun recordConfirmedDelivery(
+        packageName: String, uid: Int, deliverPath: String, deliverSha256: String,
+        createdDirs: List<String>, now: Long,
+    ): ImplantPreparation = rejection() ?: delegate.recordConfirmedDelivery(
+        packageName, uid, deliverPath, deliverSha256, createdDirs, now,
+    )
+
     override fun afterDelivery(preparation: ImplantPreparation) = delegate.afterDelivery(preparation)
 
     override fun beforeWiring(

@@ -13,7 +13,8 @@
 #define MSU_BOOT_SDK_PACKET_BYTES 85u
 #define MSU_BOOT_SDK_MAX_STAGE (4u * 1024u * 1024u)
 
-enum msu_boot_sdk_command { MSU_BOOT_SDK_QUERY, MSU_BOOT_SDK_BOOTSTRAP, MSU_BOOT_SDK_CONFIGURE };
+enum msu_boot_sdk_command { MSU_BOOT_SDK_QUERY, MSU_BOOT_SDK_BOOTSTRAP, MSU_BOOT_SDK_CONFIGURE,
+    MSU_BOOT_SDK_SU_COMPAT, MSU_BOOT_SDK_MODULE_UMOUNT };
 enum msu_boot_sdk_state { MSU_BOOT_SDK_EMPTY, MSU_BOOT_SDK_READY,
     MSU_BOOT_SDK_INITIALIZING, MSU_BOOT_SDK_FAILED };
 
@@ -54,6 +55,94 @@ struct msu_boot_sdk_configuration {
     struct msu_boot_sdk_request reply;
     struct msu_boot_sdk_layout layout;
 };
+
+/*
+ * SU compatibility control (MSU_BOOT_SDK_SU_COMPAT), ABI v2.
+ *
+ * The hook route has no mount and no `su` file. Authorised application UIDs are
+ * redirected inside the exec hook to the client image the Manager delivered into
+ * that application's own library directory; every other process keeps the
+ * original pathname and observes the plain ENOENT of a device without `su`.
+ *
+ * v1 -> v2 (this revision):
+ *   * the delivered path is the application's real `nativeLibraryDir/su`; the
+ *     v1 96-byte field could not hold `/data/app/~~<random>==/<pkg>-<hash>==/lib/
+ *     arm64/su` (about 120 bytes on a modern Android install), so a v1 record
+ *     could never describe a genuinely exec-able per-app path. The field is now
+ *     256 bytes and the record version is 2: a kernel built for v1 refuses a v2
+ *     record with -EINVAL and a Manager built for v2 refuses a v1 kernel the
+ *     same way (fail closed in both directions, never a silently truncated path).
+ *   * both exec entry points are covered: `__arm64_sys_execve` and the path-based
+ *     `__arm64_sys_execveat` (dirfd == AT_FDCWD, flags == 0). Android releases
+ *     have used both spellings for `ProcessBuilder`/`exec`; KSU's own sucompat
+ *     hooks both. A record whose uid matches therefore redirects either spelling
+ *     to the same delivered client.
+ *
+ * The Manager replaces the whole list with RESET, one or more ADD batches, then
+ * COMMIT. The kernel only publishes a complete list, so a failed batch leaves
+ * the previously published list in force (fail closed).
+ */
+#define MSU_BOOT_SDK_SU_VERSION 2u
+#define MSU_BOOT_SDK_SU_ACTION_RESET 1u
+#define MSU_BOOT_SDK_SU_ACTION_ADD 2u
+#define MSU_BOOT_SDK_SU_ACTION_COMMIT 3u
+#define MSU_BOOT_SDK_SU_MAX_ENTRIES 32u
+#define MSU_BOOT_SDK_SU_MAX_BATCH 8u
+#define MSU_BOOT_SDK_SU_PATH_BYTES 256u
+/* Reply capabilities: the running module can honour MSU_BOOT_SDK_SU_COMPAT. */
+#define MSU_BOOT_SDK_CAP_SU_COMPAT 8u
+
+struct msu_boot_sdk_su_entry {
+    unsigned int uid;
+    unsigned int length;
+    char path[MSU_BOOT_SDK_SU_PATH_BYTES];
+};
+struct msu_boot_sdk_su_compat {
+    unsigned int version, action, count, reserved;
+    struct msu_boot_sdk_su_entry entries[MSU_BOOT_SDK_SU_MAX_BATCH];
+};
+
+/*
+ * Per-application module-mount hiding (MSU_BOOT_SDK_MODULE_UMOUNT), ABI v1.
+ *
+ * The KernelSU/FinaSU provenance: module file projections are built in the
+ * initial mount namespace (PID 1), and every application process unshares its
+ * own copy of that namespace during zygote specialization *before* the final
+ * `setresuid`. The boot SDK holds the bounded list of mount points the module
+ * projection created; after a successful `__arm64_sys_setresuid` in a process
+ * whose mount namespace is NOT the initial one, the resident hook unmounts
+ * exactly those entries from the process's private copy, with MNT_DETACH, under
+ * a kernel root credential. The initial namespace (root, Manager, system
+ * servers, module consumers) is never touched, so the modules keep working.
+ *
+ * The write side is the same replace-only publication as SU compat: RESET, one
+ * or more ADD batches, COMMIT. The kernel publishes a complete list on COMMIT
+ * only; an interrupted publication leaves the previous complete list in force
+ * (fail closed: the previous module set stays hidden). The list is bounded
+ * ([MSU_BOOT_SDK_UMOUNT_MAX_ENTRIES] x 256-byte paths, 8 per request), and the
+ * hook accepts no list at all unless the setresuid probe and every kernel
+ * symbol it needs are resident ([MSU_BOOT_SDK_CAP_UMOUNT]).
+ */
+#define MSU_BOOT_SDK_UMOUNT_VERSION 1u
+#define MSU_BOOT_SDK_UMOUNT_ACTION_RESET 1u
+#define MSU_BOOT_SDK_UMOUNT_ACTION_ADD 2u
+#define MSU_BOOT_SDK_UMOUNT_ACTION_COMMIT 3u
+#define MSU_BOOT_SDK_UMOUNT_MAX_ENTRIES 64u
+#define MSU_BOOT_SDK_UMOUNT_MAX_BATCH 8u
+#define MSU_BOOT_SDK_UMOUNT_PATH_BYTES 256u
+
+struct msu_boot_sdk_umount_entry {
+    unsigned int length;
+    char path[MSU_BOOT_SDK_UMOUNT_PATH_BYTES];
+};
+struct msu_boot_sdk_module_umount {
+    unsigned int version, action, count, reserved;
+    struct msu_boot_sdk_umount_entry entries[MSU_BOOT_SDK_UMOUNT_MAX_BATCH];
+};
+
+/* Reply capabilities: the running module can hide the module projection from
+ * application mount namespaces (the setresuid hook is resident). */
+#define MSU_BOOT_SDK_CAP_MODULE_UMOUNT 16u
 
 #define MSU_BOOT_SDK_ALLOCATOR_NOPROF 1u
 #define MSU_BOOT_SDK_ALLOCATOR_INNER 2u

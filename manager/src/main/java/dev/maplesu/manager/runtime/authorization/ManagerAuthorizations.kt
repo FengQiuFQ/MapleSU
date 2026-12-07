@@ -11,6 +11,7 @@ import dev.maplesu.manager.runtime.State
 import dev.maplesu.manager.runtime.stateFor
 import dev.maplesu.manager.runtime.ultra.UltraAuthorization
 import dev.maplesu.manager.runtime.ultra.UltraRuntimeClient
+import dev.maplesu.manager.runtime.ultra.environmentStorageAbsent
 
 /** App-private management API. Request adapters must capture the caller UID before consulting policy. */
 internal object ManagerAuthorizations {
@@ -70,6 +71,13 @@ internal object ManagerAuthorizations {
     ) {
         fun isCurrent(): Boolean = current()
 
+        /**
+         * The environment's durable storage does not exist yet, so the SDK has no
+         * recorded profile to deliver: this is "nothing recorded", not a read
+         * failure. The original receipt stays available on [uidProfiles].
+         */
+        val storageAbsent: Boolean get() = uidProfiles?.receipt?.environmentStorageAbsent == true
+
         fun confirms(uid: Int, packageName: String, allow: Boolean): Boolean = confirms(uid, setOf(packageName), allow)
 
         fun confirms(uid: Int, members: Set<String>, allow: Boolean): Boolean =
@@ -77,13 +85,14 @@ internal object ManagerAuthorizations {
                 ?.let { it.packageName in members && it.allow == allow } == true
 
         val code: String? get() = when {
-            uidProfiles?.ok == false -> uidProfiles.receipt.sdkError
+            uidProfiles?.ok == false && !storageAbsent -> uidProfiles.receipt.sdkError
             !isCurrent() -> "SU_AUTH_SCOPE_CHANGED"
             uidProfiles == null -> "PROFILE_CURRENT_DELIVERY_UNCONFIRMED"
             else -> null
         }
 
-        val detail: String get() = listOfNotNull(uidProfiles?.receipt?.raw,
+        val detail: String get() = listOfNotNull(
+            uidProfiles?.receipt?.raw?.takeUnless { storageAbsent },
             "SU_AUTH_SCOPE_CHANGED".takeUnless { isCurrent() }).joinToString("\n")
     }
 
@@ -133,8 +142,13 @@ internal object ManagerAuthorizations {
                                     current: CurrentDeliveryRead): Natives.ProfileReadResult {
         if (name !in members) return Natives.ProfileReadResult(null, code = "PROFILE_IDENTITY_MISMATCH")
         val read = current.uidProfiles
-        if (read?.ok != true || !current.isCurrent())
+        if (read?.ok != true || !current.isCurrent()) {
+            // Environment storage not installed yet: no stored decision exists, so the
+            // original editable default is the honest answer (not a delivery failure).
+            if (read != null && read.receipt.environmentStorageAbsent && current.isCurrent())
+                return Natives.ProfileReadResult(Natives.Profile(name, currentUid = uid))
             return Natives.ProfileReadResult(null, code = current.code, detail = current.detail)
+        }
         val row = read.profiles.singleOrNull { it.uid == uid }
         if (row == null) {
             // No stored decision keeps the original editable default; absence is no delivery proof.

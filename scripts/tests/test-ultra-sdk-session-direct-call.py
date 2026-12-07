@@ -81,26 +81,34 @@ object UltraRootKeyStore {
 import android.content.Context
 import dev.maplesu.manager.runtime.ultra.Fixture
 import org.json.JSONObject
-data class HookResult(val ok: Boolean, val code: Int = 0, val output: String = "", val detail: String = "")
+data class RootExecResult(val ok: Boolean, val code: Int = 0, val output: String = "", val detail: String = "")
 class HookRootExecutor {
     fun available(): Boolean { Fixture.events += "hook-available"; return Fixture.hookAvailable }
-    fun run(command: String): HookResult {
+    fun run(command: String): RootExecResult {
         if (command.endsWith("boot-sdk-start")) {
             Fixture.events += "gateway-start"
             check(Fixture.preferences().all["bootstrapSubmitted"] == Fixture.boot)
             Fixture.gatewayState = 1
-            return HookResult(true)
+            return RootExecResult(true)
         }
-        check(command.endsWith("boot-sdk-info"))
-        Fixture.events += "gateway-info"
-        val ready = Fixture.gatewayState == 1
-        val receipt = JSONObject().put("v", 1).put("bootId", Fixture.boot)
-            .put("state", Fixture.gatewayState).put("error", 0)
-            .put("capabilities", if (ready) Fixture.gatewayCapabilities else 0)
-            .put("kernelBase", if (ready) Fixture.base else "0x0000000000000000")
-        return HookResult(true, output = "MAPLESU_BOOT_SDK:$receipt")
+        if (command.endsWith("boot-sdk-info")) {
+            Fixture.events += "gateway-info"
+            val ready = Fixture.gatewayState == 1
+            val receipt = JSONObject().put("v", 1).put("bootId", Fixture.boot)
+                .put("state", Fixture.gatewayState).put("error", 0)
+                .put("capabilities", if (ready) Fixture.gatewayCapabilities else 0)
+                .put("kernelBase", if (ready) Fixture.base else "0x0000000000000000")
+                .put("key", if (ready) Fixture.gatewayKey else "")
+            return RootExecResult(true, output = "MAPLESU_BOOT_SDK:$receipt")
+        }
+        Fixture.events += "hook-run"
+        Fixture.lastHookScript = command
+        return RootExecResult(Fixture.hookExitCode == 0, Fixture.hookExitCode,
+            output = Fixture.hookOutput, detail = Fixture.hookDetail)
     }
-    companion object { fun production(context: Context) = HookRootExecutor() }
+    companion object {
+        fun production(context: Context, timeoutMillis: Int = 30_000) = HookRootExecutor()
+    }
 }
 ''',
     "Boundaries.kt": '''package dev.maplesu.manager.runtime.ultra
@@ -122,6 +130,11 @@ internal object Fixture {
     var removalCurrent = true
     var gatewayState = 0
     var gatewayCapabilities = 7
+    var gatewayKey: String = "A".repeat(48)
+    var legacyCredential: UltraLegacyCredential? = null
+    var ownerIdentity: UltraRuntimeClient.ManagerOwnerIdentity? = UltraRuntimeClient.ManagerOwnerIdentity()
+    val storedCredentials = mutableListOf<String>()
+    val legacyUsed = mutableListOf<String>()
     var environment: String? = "Unknown"
     var environmentAfterSubmit: String? = "Running"
     var installReceipt = receipt("install_maplesu_environment")
@@ -138,6 +151,9 @@ internal object Fixture {
     fun reset() {
         context = Context(); boot = BOOT; events.clear(); hookAvailable = false; basicsOk = false
         ownerOk = true; removalCurrent = true; gatewayState = 0; gatewayCapabilities = 7
+        gatewayKey = "A".repeat(48); legacyCredential = null
+        ownerIdentity = UltraRuntimeClient.ManagerOwnerIdentity()
+        storedCredentials.clear(); legacyUsed.clear()
         environment = "Unknown"; environmentAfterSubmit = "Running"
         installReceipt = receipt("install_maplesu_environment"); rootUid = 0
         preparationFailure = null; nativeSubmissions = 0; submitError = null; moduleError = false; environmentError = false; ModeRuntime.activation = Any()
@@ -147,13 +163,21 @@ internal object Fixture {
             .put("operation", operation).put("ok", code == 0).put("sdkError", error)
             .put("sdkErrorCode", code).put("data", data).toString()))
 }
-internal class UltraRuntimeClient(private val scopes: List<() -> Boolean> = emptyList()) {
+internal fun interface RootScriptRunner { fun run(script: String): SuExecResult }
+internal class UltraRuntimeClient(
+    private val scopes: List<() -> Boolean> = emptyList(),
+    private val rootCommands: RootScriptRunner? = null,
+) {
+    constructor(rootCommands: RootScriptRunner) : this(emptyList(), rootCommands)
     data class ManagerOwnerIdentity(val fullUid: Int = 10498, val epoch: Int = 1, val hostInstance: String = "host")
     data class OwnerResult(val identity: ManagerOwnerIdentity?, val receipt: NativeReceipt) {
         val succeeded get() = receipt.succeeded
     }
-    fun scoped(current: () -> Boolean) = UltraRuntimeClient(scopes + current)
-    fun withLegacyCredential(credential: UltraLegacyCredential) = this
+    fun scoped(current: () -> Boolean) = UltraRuntimeClient(scopes + current, rootCommands)
+    fun withLegacyCredential(credential: UltraLegacyCredential): UltraRuntimeClient {
+        Fixture.legacyUsed += credential.value
+        return this
+    }
     private fun call(name: String, block: () -> NativeReceipt): NativeReceipt {
         Fixture.events += name
         if (!scopes.all { it() }) return NativeReceipt.bridgeFailure(name, "SDK_IDENTITY_SCOPE_CHANGED", "fixture scope changed")
@@ -184,16 +208,28 @@ internal class UltraRuntimeClient(private val scopes: List<() -> Boolean> = empt
     fun moduleList() = call("modules") { Fixture.receipt("module_list", if (Fixture.moduleError) "MODULE_TRANSPORT" else "OK", if (Fixture.moduleError) -19914 else 0, JSONObject().put("modules", JSONArray())) }
     companion object { const val BACKEND = "maplesu_ultra" }
 }
-internal class UltraLegacyCredential {
-    companion object { fun read(context: Context): UltraLegacyCredential? = null }
+internal class UltraLegacyCredential(val value: String, val fingerprint: String) {
+    fun isCurrent(context: Context): Boolean = true
+    internal fun storeVerified(context: Context, current: () -> Boolean): Boolean {
+        if (!current()) return false
+        Fixture.storedCredentials += value
+        Fixture.legacyCredential = this
+        return true
+    }
+    companion object {
+        internal fun fromKernelClaim(value: String): UltraLegacyCredential? =
+            value.takeIf { it.matches(Regex("[0-9A-Za-z]{48}")) }
+                ?.let { UltraLegacyCredential(it, "fp-" + Integer.toHexString(it.hashCode())) }
+        fun read(context: Context): UltraLegacyCredential? = Fixture.legacyCredential
+    }
 }
 internal object UltraEnvironmentAutoSetup {
     fun currentBootId() = Fixture.boot
     fun blockedReason(context: Context, bootSession: Boolean): String? = null
 }
 internal object UltraEnvironmentProbe {
-    data class Snapshot(val managerOwnerIdentity: UltraRuntimeClient.ManagerOwnerIdentity? = UltraRuntimeClient.ManagerOwnerIdentity())
-    fun currentSnapshot(context: Context? = null) = Snapshot()
+    data class Snapshot(val managerOwnerIdentity: UltraRuntimeClient.ManagerOwnerIdentity? = Fixture.ownerIdentity)
+    fun currentSnapshot(context: Context? = null) = Snapshot(Fixture.ownerIdentity)
     fun invalidateAvailability() { Fixture.events += "invalidate" }
 }
 internal object UltraPolicyBackendDeployment {
@@ -207,10 +243,12 @@ internal object UltraIdentityRecovery {
     fun uid(client: UltraRuntimeClient): Int { Fixture.events += "root"; return Fixture.rootUid }
 }
 internal object UltraSelfWhitelist {
-    fun ensureCurrentAuthority(context: Context, client: UltraRuntimeClient, current: () -> Boolean): NativeReceipt {
+    data class AuthorityResult(val succeeded: Boolean, val receipt: NativeReceipt?, val readReceipt: NativeReceipt? = null)
+    fun ensureCurrentAuthority(context: Context, client: UltraRuntimeClient, current: () -> Boolean): AuthorityResult {
         Fixture.events += "whitelist"
-        return if (current()) Fixture.receipt("whitelist")
+        val receipt = if (current()) Fixture.receipt("whitelist")
         else NativeReceipt.bridgeFailure("whitelist", "SDK_IDENTITY_SCOPE_CHANGED", "fixture scope changed")
+        return AuthorityResult(receipt.succeeded, receipt)
     }
     fun verifyExec(current: () -> Boolean, probe: () -> Boolean,
                    refresh: () -> Boolean): Boolean {
@@ -245,6 +283,47 @@ class SessionDirectCallTest {
         assertTrue(Fixture.events.isEmpty())
         assertEquals(Fixture.BOOT, UltraSdkSession.current(context)?.bootId)
     }
+    @Test fun gatewayReceiptCarriesTheBootCredentialOnlyWhenReady() {
+        fun receipt(state: Int, key: String) = "MAPLESU_BOOT_SDK:" + org.json.JSONObject()
+            .put("v", 1).put("bootId", Fixture.BOOT).put("state", state).put("error", 0)
+            .put("capabilities", if (state == 1) 7 else 0)
+            .put("kernelBase", if (state == 1) Fixture.base else "0x0000000000000000")
+            .put("key", key).toString()
+        val ready = UltraBootSdkGateway.parse(receipt(1, "K".repeat(48)), Fixture.BOOT)
+        assertEquals("K".repeat(48), ready?.key)
+        assertNull(UltraBootSdkGateway.parse(receipt(1, "K".repeat(47)), Fixture.BOOT)?.key)
+        assertNull(UltraBootSdkGateway.parse(receipt(0, ""), Fixture.BOOT)?.key)
+        assertFalse(ready.toString().contains("K".repeat(8)))
+    }
+    @Test fun bindAdoptsAReadyBootCredentialWithoutAProvisionedOwner() {
+        Fixture.ownerIdentity = null
+        val key = "B".repeat(48)
+        assertTrue(UltraSdkSession.bind(context, Fixture.BOOT, Fixture.base, key))
+        assertEquals(listOf(key), Fixture.storedCredentials)
+        assertEquals(key, Fixture.legacyCredential?.value)
+        UltraSdkCredentials.client(context)
+        assertEquals(listOf(key), Fixture.legacyUsed)
+    }
+    @Test fun bindAdoptsTheCredentialWhenTheSessionAlreadyExists() {
+        assertTrue(UltraSdkSession.bind(context, Fixture.BOOT, Fixture.base))
+        Fixture.ownerIdentity = null
+        val key = "E".repeat(48)
+        assertTrue(UltraSdkSession.bind(context, Fixture.BOOT, Fixture.base, key))
+        assertEquals(listOf(key), Fixture.storedCredentials)
+    }
+    @Test fun bindKeepsTheOwnerTransportWhenAnOwnerIsProvisioned() {
+        val key = "C".repeat(48)
+        assertTrue(UltraSdkSession.bind(context, Fixture.BOOT, Fixture.base, key))
+        assertTrue(Fixture.storedCredentials.isEmpty())
+        UltraSdkCredentials.client(context)
+        assertTrue(Fixture.legacyUsed.isEmpty())
+    }
+    @Test fun clientUsesAnExistingVerifiedCredentialWithoutAnOwner() {
+        Fixture.ownerIdentity = null
+        Fixture.legacyCredential = UltraLegacyCredential("D".repeat(48), "fp")
+        UltraSdkCredentials.client(context)
+        assertEquals(listOf("D".repeat(48)), Fixture.legacyUsed)
+    }
     @Test fun ensureDirectlySubmitsOnceForEveryInitialEnvironment() {
         for (initial in listOf("Running", "NotInstalled", "Fault", "Unknown", null)) {
             Fixture.reset(); Fixture.saveSession(); Fixture.environment = initial
@@ -255,7 +334,7 @@ class SessionDirectCallTest {
             assertTrue(Fixture.events.indexOf("prepare") < Fixture.events.indexOf("install"))
             assertTrue(Fixture.events.indexOf("install") < Fixture.events.indexOf("environment"))
             assertEquals(1, Fixture.events.count { it == "environment" })
-            assertFalse(Fixture.events.contains("hook-available"))
+            assertTrue(Fixture.events.indexOf("hook-available") > Fixture.events.indexOf("install"))
             assertFalse(Fixture.events.any { it.startsWith("basics-") || it.startsWith("gateway-") })
             assertEquals(1, Fixture.events.count { it == "root" })
             assertTrue(Fixture.events.containsAll(listOf("whitelist", "su", "modules")))
@@ -505,10 +584,10 @@ def main():
     inputs.mkdir()
     originals = [args.session_source.resolve(), args.boot_source.resolve(), ULTRA / "UltraBootSdkGateway.kt",
                  ULTRA / "UltraReceipt.kt", ULTRA / "UltraAuthorizationResult.kt", ULTRA / "UltraSuChannel.kt",
-                 Path(__file__).resolve()]
+                 ULTRA / "UltraManagerRoot.kt", Path(__file__).resolve()]
     before = {str(path): sha(path) for path in originals}
     sources = []
-    for source in originals[:5]:
+    for source in originals[:5] + originals[6:7]:
         target = inputs / source.name
         target.write_bytes(source.read_bytes())
         sources.append(target)
@@ -563,7 +642,7 @@ def main():
         "sourceSha256": before, "inputsUnchanged": before == after,
         "compiledInputSha256": {path.name: sha(path) for path in sources},
         "dependencySha256": {str(path): sha(Path(path)) for path in [compiler, *deps, java]},
-        "productionFullFiles": [path.name for path in originals[:5]],
+        "productionFullFiles": [path.name for path in originals[:5] + originals[6:7]],
         "extractedDeclaration": "Complete SuExecResult from UltraSuChannel.kt; line endings normalized",
         "scope": "Complete UltraSdkSession, Credentials, BootSdkSession/Install, Gateway and NativeReceipt/authorization parser. Android preferences/clock/thread, Hook execution, native transport, preparation and post-install capability effects are fixtures. Assertions prove wrapper dispatch and marker/readback control, not actual device publication or SU.",
         "deviceAccess": False, "gradleBuild": False, "productionEdits": False,

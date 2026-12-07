@@ -367,8 +367,28 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             android.util.Log.w("MapleSUModules", "Module marker committed; catalog preference failed: $id", error)
         }
         if (!enabled) cancel(entry.report)
-        android.util.Log.i("MapleSUModules", "MAPLESU_MODULE_TOGGLE id=${entry.report.id} enabled=$enabled markerVerified=true")
-        true
+        // The marker only changes the desired state; the projection is what an
+        // application can actually see. Rebuild it now in the initial namespace
+        // and publish the new per-application hide list, so a disable really
+        // removes the mounts/views and an enable really projects them - no
+        // reboot and no deferred "will apply later" claim.
+        val boot = bootId()
+        val projection = reprojectModuleMounts(boot,
+            { line -> android.util.Log.i("MapleSUModules", "MAPLESU_MOUNT ${entry.report.id}: $line") },
+            { line -> android.util.Log.w("MapleSUModules", "MAPLESU_MOUNT ${entry.report.id}: $line") })
+        val mountsOk = projection?.mountsOk == true
+        val hideText = projection?.hide?.let { dev.maplesu.manager.runtime.ModuleMountHide.describe(it) }
+            ?: "unavailable"
+        synchronized(lock) {
+            updateStage(entry.report, MOUNT_STAGE, boot,
+                if (mountsOk) "ok" else "failed",
+                if (mountsOk) null else (projection?.mountCode ?: 1),
+                projection?.hide?.let { "hide:" + dev.maplesu.manager.runtime.ModuleMountHide.describe(it) })
+        }
+        android.util.Log.i("MapleSUModules",
+            "MAPLESU_MODULE_TOGGLE id=${entry.report.id} enabled=$enabled markerVerified=true " +
+                "mounts=${projection?.mountCode ?: "unavailable"} hide=$hideText")
+        mountsOk
     }
 
     fun markRemove(id: String, remove: Boolean): Boolean = changeModule(id) { entry ->
@@ -1059,12 +1079,22 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         }
     }
 
-    private fun runModuleMounts(boot: String, stdout: (String) -> Unit, stderr: (String) -> Unit) {
-        val active = synchronized(lock) { activeModules() }
-        val delegated = active.any { Feature.METAMODULE in it.report.features &&
-            regular(File(tree(it.report), "metamount.sh")) }
-        val candidates = active.filter { state(it.report).installedBootId != boot && needsMount(tree(it.report)) }
-        val targets = if (delegated) emptyList() else candidates
+    /**
+     * One module-mount projection run: the root script receipt plus the kernel's
+     * answer for the per-application hide list.
+     */
+    private data class MountProjection(
+        val mountCode: Int,
+        val delegated: Boolean,
+        val hide: dev.maplesu.manager.runtime.ModuleMountHide.Result?,
+        val out: List<String> = emptyList(),
+    ) {
+        /** The projection itself was applied (a metamodule owns its own mounts). */
+        val mountsOk: Boolean get() = delegated || mountCode == 0
+    }
+
+    /** Content-addressed mount helper; a stale file can never be selected. */
+    private fun mountHelper(): File {
         val bytes = context.assets.open("maplesu/modules/mount.sh").use { it.readBytes() }
         val helper = File(runtimeRoot, "mount-${sha256(bytes).take(16)}.sh")
         if (!helper.isFile) {
@@ -1073,8 +1103,29 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                 temporary.writeBytes(bytes)
                 Files.move(temporary.toPath(), helper.toPath(), StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING)
-            } finally { temporary.delete() }
+            } finally {
+                temporary.delete()
+            }
         }
+        return helper
+    }
+
+    /**
+     * Runs one complete projection and publishes its hide receipt.
+     *
+     * `mount.sh` unwinds the previous ledger and rebuilds exactly the requested
+     * module set, so every successful run prints the complete new mount-point
+     * list. That list is the only input the resident kernel hook receives: the
+     * kernel keeps the previous complete publication when this one fails, and a
+     * run whose mount code is non-zero publishes nothing.
+     */
+    private fun projectModuleMounts(
+        targets: List<ScriptEntry>,
+        delegated: Boolean,
+        stdout: (String) -> Unit,
+        stderr: (String) -> Unit,
+    ): MountProjection {
+        val helper = mountHelper()
         val command = listOf("/system/bin/sh", helper.absolutePath) +
             targets.flatMap { listOf(it.report.id, tree(it.report).absolutePath) }
         val result = trustedShell().use { shell ->
@@ -1083,18 +1134,75 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         }
         result.out.forEach(stdout)
         result.err.forEach(stderr)
+        val hide = if (result.code != 0 || delegated) null else {
+            val parsed = dev.maplesu.manager.runtime.ModuleMountHideCodec.parseProjection(result.out)
+            when (parsed) {
+                null -> dev.maplesu.manager.runtime.ModuleMountHide.Result.Invalid("MODULE_UMOUNT_LIST_INVALID")
+                else -> dev.maplesu.manager.runtime.ModuleMountHide.publish(context, parsed.paths)
+            }
+        }
+        hide?.let { stdout("MAPLESU_MOUNT_HIDE:${dev.maplesu.manager.runtime.ModuleMountHide.describe(it)}") }
+        return MountProjection(result.code, delegated, hide, result.out)
+    }
+
+    /** One hide receipt for the common mount stage; -1000 means "not attempted". */
+    private fun hideCode(projection: MountProjection): Int = when (
+        val hide = projection.hide
+    ) {
+        null -> -1000
+        is dev.maplesu.manager.runtime.ModuleMountHide.Result.Published -> 0
+        is dev.maplesu.manager.runtime.ModuleMountHide.Result.Unsupported -> hide.code
+        is dev.maplesu.manager.runtime.ModuleMountHide.Result.Invalid -> -1001
+        dev.maplesu.manager.runtime.ModuleMountHide.Result.NoToken -> -1001
+        is dev.maplesu.manager.runtime.ModuleMountHide.Result.Failed -> hide.code
+    }
+
+    private fun runModuleMounts(boot: String, stdout: (String) -> Unit, stderr: (String) -> Unit) {
+        val active = synchronized(lock) { activeModules() }
+        val delegated = active.any { Feature.METAMODULE in it.report.features &&
+            regular(File(tree(it.report), "metamount.sh")) }
+        val candidates = active.filter { state(it.report).installedBootId != boot && needsMount(tree(it.report)) }
+        val targets = if (delegated) emptyList() else candidates
+        val projection = projectModuleMounts(targets, delegated, stdout, stderr)
         synchronized(lock) {
             candidates.forEach { entry ->
                 val prefix = "MAPLESU_MOUNT_RESULT:${entry.report.id}:"
-                val code = result.out.lastOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.toIntOrNull()
+                val code = projection.out.lastOrNull { it.startsWith(prefix) }
+                    ?.removePrefix(prefix)?.toIntOrNull()
                 updateStage(entry.report, MOUNT_STAGE, boot,
                     if (delegated) "skipped" else if (code == 0) "ok" else "failed",
-                    if (delegated) null else code ?: result.code.takeIf { it != 0 } ?: 1,
+                    if (delegated) null else code ?: projection.mountCode.takeIf { it != 0 } ?: 1,
                     if (delegated) "metamodule" else null)
             }
         }
-        writeCommonReceipt(MOUNT_STAGE, boot, listOf("batch" to result.code))
+        writeCommonReceipt(MOUNT_STAGE, boot,
+            listOf("batch" to projection.mountCode, "hide" to hideCode(projection)))
     }
+
+    /**
+     * Re-runs the whole projection for the current boot's active module set.
+     *
+     * This is what makes a module toggle real before the next reboot: the
+     * marker only changes the desired state, while this call unwinds the
+     * previous ledger, projects exactly the now-enabled modules and publishes
+     * the new hide list (an empty one after the last module is disabled). It is
+     * also the only path that can retire mounts after an uninstall completes.
+     */
+    private fun reprojectModuleMounts(
+        boot: String,
+        stdout: (String) -> Unit,
+        stderr: (String) -> Unit,
+    ): MountProjection? = runCatching {
+        refreshTrees()
+        val active = synchronized(lock) { activeModules() }
+        val delegated = active.any { Feature.METAMODULE in it.report.features &&
+            regular(File(tree(it.report), "metamount.sh")) }
+        val targets = if (delegated) emptyList() else active.filter { needsMount(tree(it.report)) }
+        projectModuleMounts(targets, delegated, stdout, stderr)
+    }.onFailure { error ->
+        android.util.Log.w("MapleSUModules", "Module mount reprojection failed", error)
+        stderr("MAPLESU_MODULE_MOUNT_REPROJECT_FAILED: ${error.message}")
+    }.getOrNull()
 
     /**
      * Trusted Root shell for module work.
@@ -1140,6 +1248,15 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         retireOrRemove(report)
         if (catalog.get(report.type, report.id) != null) catalog.uninstall(report.type, report.id)
         synchronized(lock) { diskEntries = diskEntries - report.id }
+        // The removed module's projection must not outlive it in this boot either:
+        // unwind the ledger, rebuild the remaining modules and publish the new
+        // (possibly empty) hide list. A failure here keeps the uninstall receipt
+        // honest but does not resurrect the removed module.
+        runCatching {
+            reprojectModuleMounts(bootId(),
+                { line -> android.util.Log.i("MapleSUModules", "MAPLESU_MOUNT removed: $line") },
+                { line -> android.util.Log.w("MapleSUModules", "MAPLESU_MOUNT removed: $line") })
+        }
         // T3: the receipt stays as the durable record that the uninstall stage ran and
         // what it returned ("回执残留为最终状态"). Deleting it would erase the only
         // evidence; a reinstall of this revision overwrites it through the normal

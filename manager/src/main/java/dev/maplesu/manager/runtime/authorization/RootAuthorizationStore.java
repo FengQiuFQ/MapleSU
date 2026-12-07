@@ -43,7 +43,9 @@ public final class RootAuthorizationStore {
     }
 
     /** The exact same immutable locator used by open; root-side snapshot/ops only.
-     * Missing/conflicting selection is an error, never a newly empty authority. */
+     * A missing layout is still an error, but a recoverable upgrade (several complete
+     * legacy directories from previous manager full UIDs) is selected exactly as open()
+     * would select it, without initializing, copying or emptying any store. */
     public static Path authorityDirectory(int managerUid) throws IOException {
         requireRoot(managerUid);
         try { ancestors(); }

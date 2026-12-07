@@ -89,6 +89,7 @@
     <string name="ui_d_env_restore_summary">按需安装或恢复工作环境，保留已有数据。</string>
     <string name="ui_d_env_restore_action">安装 / 恢复</string>
     <string name="ui_d_env_restore_confirm">安装或恢复 Ultra 环境，保留授权和模块数据，完成后将自动重启设备。</string>
+    <string name="ui_d_env_native_image_blocked">临时越狱模式不写入内核镜像或分区。SDK 工作环境通过 HotLoad/boot-SDK 在 /data 安装；原生镜像安装/恢复仅在持久化内核模式下可用。[%1$s]</string>
     <string name="ultra_env_existing_upgrade_title">需要升级 Ultra</string>
     <string name="ultra_env_existing_upgrade_summary">升级 Ultra，完成后自动重启设备。</string>
     <string name="ultra_env_existing_upgrade_confirm">升级 Ultra，保留授权和模块数据，完成后将自动重启设备。</string>

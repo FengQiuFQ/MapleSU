@@ -121,6 +121,16 @@ private class GuardedLiteImplantRecorder(
     ): ImplantPreparation = rejection()
         ?: delegate.beforeDelivery(packageName, uid, deliverPath, deliverSha256, createdDirs, now)
 
+    override fun recordConfirmedDelivery(
+        packageName: String,
+        uid: Int,
+        deliverPath: String,
+        deliverSha256: String,
+        createdDirs: List<String>,
+        now: Long,
+    ): ImplantPreparation = rejection()
+        ?: delegate.recordConfirmedDelivery(packageName, uid, deliverPath, deliverSha256, createdDirs, now)
+
     override fun afterDelivery(preparation: ImplantPreparation) = delegate.afterDelivery(preparation)
 
     override fun beforeWiring(
@@ -156,7 +166,7 @@ fun createLiteImplantQuiesceHooks(
     registry: LiteImplantRegistry? = null,
     writerStopper: LiteWriterStopper? = null,
 ): LiteImplantQuiesceHooks {
-    val runner = DirectRootScriptRunner(context)
+    val runner = W19RootScriptRunner(context)
     val actualRegistry = registry ?: FileLiteImplantRegistry(
         directory = sharedDirectory,
         originals = FileOriginalBackupStore(sharedDirectory),

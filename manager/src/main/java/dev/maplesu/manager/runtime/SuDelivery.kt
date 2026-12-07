@@ -13,6 +13,41 @@ import dev.maplesu.manager.workmode.superuser.LiteImplantRecorderProvider
 import java.io.File
 import java.security.MessageDigest
 
+/** How the delivery script must treat an entry that already exists at the target path. */
+internal enum class DeliveryTargetKind {
+    /** Nothing at the path: create it. */
+    ABSENT,
+
+    /**
+     * A symlink, dangling or resolving: the Manager's own previous delivery (or a
+     * replaced Manager install). It is atomically replaceable — a dangling link
+     * cannot be backed up anyway and a resolving one addresses a stale client.
+     */
+    SYMLINK,
+
+    /** Any non-symlink entry: a real foreign file/dir/device. Never overwrite. */
+    FOREIGN,
+}
+
+/**
+ * The single classification the root delivery script enforces, expressed once so a
+ * host test can pin its matrix.
+ *
+ * <p>`exists` is the shell's `[ -e path ]` (follows symlinks), `symlink` is
+ * `[ -L path ]`. This deliberately runs **inside the root delivery script**, not in
+ * the Manager app process: on device the target lives in another app's
+ * `/data/app/.../lib/arm64`, which the app process may not be allowed to resolve
+ * (SELinux traversal denial looks like "unknown"), and a dangling symlink is not
+ * discernible from a missing file there. The kernel-side KernelSU baseline has no
+ * backup at all; the only W19 property kept is "never overwrite a real foreign
+ * file", which the script enforces by refusing it.
+ */
+internal fun deliveryTargetKind(exists: Boolean, symlink: Boolean): DeliveryTargetKind = when {
+    symlink -> DeliveryTargetKind.SYMLINK
+    exists -> DeliveryTargetKind.FOREIGN
+    else -> DeliveryTargetKind.ABSENT
+}
+
 /**
  * Publishes the shipped, unmodified SU client to one authorised application.
  * The client uses the current caller's SU admission; its bytes carry no reusable secret.
@@ -46,76 +81,100 @@ object SuDelivery {
         return File(path).isFile
     }
 
+    /**
+     * True when the delivered image is present **and executable**. A kernel redirect
+     * whose target is not executable returns the same `ENOENT`-shaped failure the
+     * user sees for "no redirect at all", so publication must not treat the mere
+     * presence of the link as a ready client.
+     */
+    fun executablePresent(context: Context, packageName: String): Boolean {
+        val path = deliveredPath(context, packageName) ?: return false
+        val file = File(path)
+        return file.isFile && file.canExecute()
+    }
+
     fun deliver(context: Context, packageName: String): Result {
         val application = context.applicationContext
         // W19 写者静默：切换期间拒绝任何新投递（fail closed，不写目标 App）。
         LiteImplantQuiesceGate.blockedCode()?.let { code ->
-            return Result(false, detail = code)
+            return Result(false, detail = "SU_DELIVER_FAILED stage=quiesce code=$code")
         }
-        if (packageName == application.packageName) return Result(false, detail = "refusing to deliver to the manager itself")
+        if (packageName == application.packageName) {
+            return Result(false, detail = "SU_DELIVER_FAILED stage=self")
+        }
         val uid = runCatching { application.packageManager.getApplicationInfo(packageName, 0).uid }.getOrNull()
-            ?: return Result(false, detail = "unknown package")
+            ?: return Result(false, detail = "SU_DELIVER_FAILED stage=target-package")
         // Short-lived root tool: the grant check must not start (or keep) a resident
         // executor merely to answer one question.
         val enabled = DirectPolicy.isEnabled(application)
-            ?: return Result(false, detail = "AUTH_STATE_UNAVAILABLE")
-        if (!enabled) return Result(false, detail = "AUTH_DISABLED")
+            ?: return Result(false, detail = "SU_DELIVER_FAILED stage=auth-state")
+        if (!enabled) return Result(false, detail = "SU_DELIVER_FAILED stage=auth-disabled")
         when (DirectPolicy.hasGrantStrict(application, uid)) {
             true -> Unit
-            false -> return Result(false, detail = "AUTH_NOT_GRANTED")
-            null -> return Result(false, detail = "AUTH_STATE_UNAVAILABLE")
+            false -> return Result(false, detail = "SU_DELIVER_FAILED stage=grant-not-present")
+            null -> return Result(false, detail = "SU_DELIVER_FAILED stage=grant-unreadable")
         }
         val current = UltraSdkCredentials.captureOwnerMarker(application)
-        if (!current()) return Result(false, detail = "SDK_IDENTITY_SCOPE_CHANGED")
+        if (!current()) return Result(false, detail = "SU_DELIVER_FAILED stage=owner-marker-changed")
 
         val source = File(application.applicationInfo.nativeLibraryDir, "libmaplesu_su.so")
-        if (!source.isFile) return Result(false, detail = "client image unavailable")
+        if (!source.isFile) return Result(false, detail = "SU_DELIVER_FAILED stage=client-image-missing")
         val directory = runCatching {
             File(application.packageManager.getApplicationInfo(packageName, 0).nativeLibraryDir)
-        }.getOrNull() ?: return Result(false, detail = "target library directory unknown")
+        }.getOrNull() ?: return Result(false, detail = "SU_DELIVER_FAILED stage=target-directory-unknown")
         val target = File(directory, NAME).absolutePath
-        // W19: back up and register before changing the target or creating directories.
-        val preparation = prepareImplantRecord(packageName, uid, target, source, directory)
-        if (preparation != null && !preparation.ok) return Result(false, detail = preparation.code)
-        if (!current()) return Result(false, detail = "SDK_IDENTITY_SCOPE_CHANGED")
+        // Fixed-KernelSU baseline: standard-SU delivery has no pre-delivery backup. The
+        // safety classification happens inside the delivery root script, against the real
+        // filesystem: absent, or a symlink (our previous delivery, dangling or resolving)
+        // is atomically replaceable; any non-symlink entry fails closed (stage=target-present)
+        // without a backup and without an overwrite. The host app process cannot decide this:
+        // the target is in another app's /data/app tree and a stat there can be denied.
+        // createdDirs is only informational for the post-receipt W19 booking.
+        val createdDirs = createdDirsFor(directory)
+        if (!current()) return Result(false, detail = "SU_DELIVER_FAILED stage=owner-marker-changed")
         // /proc/self/exe must resolve to the installed Manager image: the existing client
         // derives its APK/bootstrap paths there and retains the executing caller's fullUID.
+        //
+        // ABI v2 carries the real nativeLibraryDir path (about 120 bytes), and the exec
+        // redirect only works when the resolved client image carries a DAC execute bit.
+        // The APK's extracted jni library may not (it is normally dlopen'ed, not exec'ed),
+        // so delivery makes the client executable before publishing it. An unexecutable
+        // target would otherwise fail the kernel's exec exactly like "no redirect" - the
+        // one failure mode the device cannot tell apart from a missing entry.
         val pending = "$target.maplesu-new"
         try {
-            val script = """
-                set -eu
-                /system/bin/mkdir -p ${quote(directory.absolutePath)}
-                /system/bin/chown 0:0 ${quote(directory.absolutePath)}
-                /system/bin/chmod 0755 ${quote(directory.absolutePath)}
-                /system/bin/chcon u:object_r:apk_data_file:s0 ${quote(directory.absolutePath)}
-                /system/bin/chmod 0755 ${quote(directory.parent.orEmpty())}
-                /system/bin/chcon u:object_r:apk_data_file:s0 ${quote(directory.parent.orEmpty())}
-                trap ${quote("/system/bin/rm -f ${quote(pending)}")} EXIT
-                /system/bin/ln -sfn ${quote(source.absolutePath)} ${quote(pending)}
-                /system/bin/chown -h $uid:$uid ${quote(pending)}
-                /system/bin/chcon -h u:object_r:apk_data_file:s0 ${quote(pending)}
-                /system/bin/mv -f ${quote(pending)} ${quote(target)}
-                test -x ${quote(target)}
-                /system/bin/printf 'DELIVERED:%s\n' ${quote(target)}
-            """.trimIndent()
-            if (!current()) return Result(false, detail = "SDK_IDENTITY_SCOPE_CHANGED")
+            val script = deliveryScript(source, directory, target, pending, uid)
+            if (!current()) return Result(false, detail = "SU_DELIVER_FAILED stage=owner-marker-changed")
             when (DirectPolicy.hasGrantStrict(application, uid)) {
                 true -> Unit
-                false -> return Result(false, detail = "AUTH_NOT_GRANTED")
-                null -> return Result(false, detail = "AUTH_STATE_UNAVAILABLE")
+                false -> return Result(false, detail = "SU_DELIVER_FAILED stage=grant-not-present")
+                null -> return Result(false, detail = "SU_DELIVER_FAILED stage=grant-unreadable")
             }
             val outcome = runRoot(application, script)
-            if (outcome.first != 0) {
-                return Result(false, detail = "delivery failed (${outcome.first}): ${outcome.second.take(160)}")
+            if (outcome.code != 0) {
+                val stage = Regex("SU_DELIVER_FAILED stage=([a-z-]+)").find(outcome.detail)
+                    ?.groupValues?.get(1)
+                val detail = stage?.let { "SU_DELIVER_FAILED stage=$it code=${outcome.code}" }
+                    ?: "SU_DELIVER_FAILED stage=root-transport code=${outcome.code}" +
+                        outcome.detail.takeIf { it.isNotEmpty() }?.let { ":${it.take(120)}" }.orEmpty()
+                return Result(false, detail = detail)
             }
-            if (!current()) return Result(false, detail = "SDK_IDENTITY_SCOPE_CHANGED")
+            if (!outcome.output.lineSequence().any { it.startsWith("DELIVERED:") }) {
+                return Result(false, detail = "SU_DELIVER_FAILED stage=delivery-not-confirmed")
+            }
+            if (!current()) return Result(false, detail = "SU_DELIVER_FAILED stage=owner-marker-changed")
             Log.i("MapleSU", "SU_CLIENT_DELIVERED package=$packageName uid=$uid")
-            if (preparation != null) {
-                runCatching { LiteImplantRecorderProvider.current()?.afterDelivery(preparation) }
-            }
-            return Result(true, target, "delivered")
+            // Informational W19 booking, after the real receipt and never gating: the fixed
+            // KernelSU baseline has no booking at all; this only lets a mode switch delete
+            // the file we created. A failure is named in the result and logged, never faked.
+            val bookingWarning = recordDeliveredImplant(packageName, uid, target, source, createdDirs)
+            return Result(
+                true,
+                target,
+                if (bookingWarning == null) "delivered" else "delivered;implant-record=$bookingWarning",
+            )
         } catch (error: java.io.IOException) {
-            return Result(false, detail = "delivery failed: ${error.javaClass.simpleName}")
+            return Result(false, detail = "SU_DELIVER_FAILED stage=transport:${error.javaClass.simpleName}")
         }
     }
 
@@ -130,8 +189,8 @@ object SuDelivery {
             /system/bin/printf 'WITHDRAWN\n'
         """.trimIndent()
         val outcome = runRoot(application, script)
-        return if (outcome.first == 0) Result(true, null, "withdrawn")
-        else Result(false, detail = "withdraw failed (${outcome.first}): ${outcome.second.take(160)}")
+        return if (outcome.code == 0) Result(true, null, "withdrawn")
+        else Result(false, detail = "withdraw failed (${outcome.code}): ${outcome.output.take(160)}")
     }
 
     /** Digest of all bytes actually delivered. */
@@ -141,26 +200,39 @@ object SuDelivery {
     }
 
     /**
-     * W19：投递前备份 `nativeLibraryDir/su`（若已存在）并登记未激活条目。
-     * 未安装 recorder（旧行为）→ null；安装后任何失败 → 调用方必须放弃写入。
+     * Informational W19 booking for a delivery that already produced its real
+     * `DELIVERED:` receipt. Never gates the delivery and never claims success when the
+     * registry write failed; returns the failure code (or null) for the result detail.
+     *
+     * <p>The fixed KernelSU baseline has no booking at all; this exists only so a mode
+     * switch can delete the file we created (the script refused to overwrite any real
+     * foreign file, so the only replaceable pre-state is absent or a symlink).
      */
-    private fun prepareImplantRecord(
+    private fun recordDeliveredImplant(
         packageName: String,
         uid: Int,
         target: String,
         source: File,
-        directory: File,
-    ): ImplantPreparation? {
+        createdDirs: List<String>,
+    ): String? {
         val recorder = LiteImplantRecorderProvider.current() ?: return null
-        val sha = deliveredImageSha(source)
-            ?: return ImplantPreparation.failed(LiteImplantCodes.BACKUP_FAILED, "image digest")
-        val createdDirs = buildList {
-            directory.parentFile?.takeIf { !it.exists() }?.let { add(it.absolutePath) }
-            if (!directory.exists()) add(directory.absolutePath)
+        val sha = deliveredImageSha(source) ?: return LiteImplantCodes.REGISTRY_WRITE_FAILED
+        val preparation = runCatching {
+            recorder.recordConfirmedDelivery(
+                packageName, uid, target, sha, createdDirs, System.currentTimeMillis(),
+            )
+        }.getOrElse {
+            ImplantPreparation.failed(LiteImplantCodes.REGISTRY_WRITE_FAILED, it.javaClass.simpleName)
         }
-        return runCatching {
-            recorder.beforeDelivery(packageName, uid, target, sha, createdDirs, System.currentTimeMillis())
-        }.getOrElse { ImplantPreparation.failed(LiteImplantCodes.BACKUP_FAILED, it.javaClass.simpleName) }
+        if (preparation.ok) return null
+        Log.w("MapleSU", "SU_IMPLANT_RECORD_UNAVAILABLE package=$packageName uid=$uid code=${preparation.code}")
+        return preparation.code
+    }
+
+    /** Directories the delivery will create under the target's library path (W19 revert list). */
+    private fun createdDirsFor(directory: File): List<String> = buildList {
+        directory.parentFile?.takeIf { !it.exists() }?.let { add(it.absolutePath) }
+        if (!directory.exists()) add(directory.absolutePath)
     }
 
     /** The record binds the complete raw client image, including its final byte. */
@@ -177,13 +249,88 @@ object SuDelivery {
         digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }.getOrNull()
 
+    /** One root script's outcome: exit code plus the transport's stdout and diagnostic. */
+    private data class RootRun(val code: Int, val output: String, val detail: String)
+
     /**
      * Every delivery step runs as one short-lived direct-admission process: no root
      * service, no Binder connection and nothing left behind between operations.
+     *
+     * <p>The diagnostic detail is kept: a failing stage names itself through it
+     * (`SU_DELIVER_FAILED stage=...`), which is exactly the reason the audit log could
+     * not show when delivery failed on device.
      */
-    private fun runRoot(context: Context, script: String): Pair<Int, String> {
+    private fun runRoot(context: Context, script: String): RootRun {
+        // The temporary-jailbreak route has no Ultra environment admission for the
+        // direct runtime; its root transport is the armed Hook gate, and delivery
+        // must use the channel that this boot actually has.
+        val hook = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
+        if (hook) {
+            val result = RootExec.executeHook(context, script)
+            return RootRun(result.code, result.output, result.detail)
+        }
         val result = DirectRoot.run(context, script)
-        return result.code to result.output
+        return RootRun(result.code, result.output, result.output)
+    }
+
+    /**
+     * The one root script that publishes the client image.
+     *
+     * <p>The W19 safety decision is made here, against the real filesystem, and not in
+     * the Manager app process (which may be denied traversal of the target's
+     * `/data/app/.../lib/arm64`, and cannot tell a dangling symlink from a missing
+     * file). Just before publishing, a **non-symlink** entry at the target path — a
+     * real foreign file/directory — fails the delivery closed (`stage=target-present`,
+     * exit 9) without a backup and without an overwrite. Absent paths and symlinks
+     * (our previous delivery, dangling after a Manager update or resolving) are
+     * atomically replaced. That is the whole upstream-compatible contract: the fixed
+     * KernelSU baseline never backs up and never overwrites, because it does not touch
+     * an app path at all.
+     */
+    internal fun deliveryScript(
+        source: File,
+        directory: File,
+        target: String,
+        pending: String,
+        uid: Int,
+    ): String {
+        val targetGuard = """
+            stage=target-present
+            if [ -e ${quote(target)} ] && [ ! -L ${quote(target)} ]; then
+                /system/bin/echo "SU_DELIVER_FAILED stage=target-present" >&2
+                exit 9
+            fi
+        """.trimEnd()
+        return """
+            set -eu
+            stage=start
+            trap 'code=${'$'}?; if [ "${'$'}code" -ne 0 ]; then /system/bin/echo "SU_DELIVER_FAILED stage=${'$'}stage code=${'$'}code" >&2; /system/bin/rm -f ${quote(pending)}; fi' EXIT
+            stage=source-image
+            test -f ${quote(source.absolutePath)}
+            if ! test -x ${quote(source.absolutePath)}; then
+                /system/bin/chmod 0755 ${quote(source.absolutePath)}
+            fi
+            test -x ${quote(source.absolutePath)}
+            stage=target-directory
+            /system/bin/mkdir -p ${quote(directory.absolutePath)}
+            /system/bin/chown 0:0 ${quote(directory.absolutePath)}
+            /system/bin/chmod 0755 ${quote(directory.absolutePath)}
+            /system/bin/chcon u:object_r:apk_data_file:s0 ${quote(directory.absolutePath)}
+            stage=parent-directory
+            /system/bin/chmod 0755 ${quote(directory.parent.orEmpty())} || true
+            /system/bin/chcon u:object_r:apk_data_file:s0 ${quote(directory.parent.orEmpty())} || true
+            $targetGuard
+            stage=staging-link
+            /system/bin/rm -f ${quote(pending)}
+            /system/bin/ln -sfn ${quote(source.absolutePath)} ${quote(pending)}
+            /system/bin/chown -h $uid:$uid ${quote(pending)}
+            /system/bin/chcon -h u:object_r:apk_data_file:s0 ${quote(pending)}
+            stage=publish-link
+            /system/bin/mv -f ${quote(pending)} ${quote(target)}
+            stage=verify
+            test -x ${quote(target)}
+            /system/bin/printf 'DELIVERED:%s\n' ${quote(target)}
+        """.trimIndent()
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

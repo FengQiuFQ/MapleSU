@@ -57,6 +57,9 @@ struct cred { u32 uid, euid; uptr groups; };
 #define MAPLESU_L3_OPTION 4u
 #define MAPLESU_L3_OP_ARM 0u
 #define MAPLESU_L3_OP_SU 1u
+#define MAPLESU_L3_OP_APP_SU 5u
+#define MAPLESU_L3_APP_SU_TAG_LO 5u
+#define MAPLESU_L3_APP_SU_TAG_HI 6u
 #define MAPLESU_L3_OWNER_MIN 10000u
 #define MAPLESU_L3_OWNER_MAX 100000u
 #define MAPLESU_EPERM 1
@@ -79,6 +82,9 @@ static void *maplesu_status_control(uptr p) { (void)p; return NULL; }
 static typeof(state) *maplesu_selinux=&state;
 static uptr maplesu_current_task(void) { return (uptr)&child; }
 static u32 maplesu_caller_uid(const struct maplesu_pt_regs *f) { (void)f; return ((struct cred *)child.cred)->uid; }
+/* ABI v3 op-5 authority: this fixture drives the v2 SU branch; the op-5 branch
+ * only has to compile, and its authority answers "not allowlisted". */
+static int msu_su_compat_uid_authorized(unsigned int uid) { (void)uid; return 0; }
 static uptr maplesu_pool_take(void) { return pool_cred; }
 static void maplesu_handover(uptr p) { child.cred=p; }
 static int maplesu_deny(u32 *s,u32 o,int e,u32 u) { (void)s;(void)o;(void)e;(void)u;return 0; }

@@ -21,6 +21,35 @@ object UltraAuthorization {
     internal fun captureScope(context: Context, session: UltraBootSdkSession,
                               expectedCurrent: () -> Boolean): Scope? = capture(context, session, expectedCurrent)
 
+    /**
+     * Diagnostics for a failed [captureScope]: names the exact check that failed
+     * instead of collapsing every cause into a generic identity-scope token. Read-only.
+     */
+    internal fun captureScopeFailure(context: Context, session: UltraBootSdkSession,
+                                     expectedCurrent: () -> Boolean): String = try {
+        val app = context.applicationContext
+        val bootId = UltraEnvironmentAutoSetup.currentBootId()
+        val activation = ModeRuntime.activation
+        when {
+            !expectedCurrent() -> "EXPECTED_CURRENT"
+            bootId == null -> "BOOT_ID_UNAVAILABLE"
+            session.bootId != bootId -> "BOOT_CHANGED"
+            else -> {
+                val sessionMarker = UltraSdkSession.captureOwnerMarker(app)
+                val installationMarker = UltraRootKeyStore.captureOwnerMarker(app)
+                when {
+                    Thread.currentThread().isInterrupted -> "INTERRUPTED"
+                    ModeRuntime.activation !== activation -> "ACTIVATION_CHANGED"
+                    !sessionMarker() -> "SESSION_MARKER"
+                    !installationMarker() -> "INSTALLATION_MARKER"
+                    else -> "UNKNOWN"
+                }
+            }
+        }
+    } catch (error: Throwable) {
+        "EXCEPTION:${error.javaClass.simpleName}"
+    }
+
     internal fun captureClientScope(context: Context, client: UltraRuntimeClient,
                                     expectedCurrent: () -> Boolean): Scope? {
         val scope = capture(context, null) { expectedCurrent() && client.scopeCurrent() } ?: return null

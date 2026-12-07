@@ -5,6 +5,9 @@
 #ifdef MAPLESU_L3_POLICY_BRIDGE
 #ifdef MAPLESU_L3_BOOT_SDK
 #include "../boot_sdk_abi.h"
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+#include "maplesu_legacy_provider_l3.h"
+#endif
 extern int msu_boot_sdk_init(uptr (*lookup)(const char *), int (*subject)(void),
     int (*handover)(void));
 extern long msu_boot_sdk_control(uptr);
@@ -42,11 +45,18 @@ static int maplesu_policy_matches(const struct maplesu_pt_regs *args)
 }
 
 /* Entered only after kprobe dispatch has returned. Allocation, policy snapshot,
- * mutexes and VMA reconciliation belong to normal syscall process context. */
+ * mutexes and VMA reconciliation belong to normal syscall process context.
+ *
+ * The boot-SDK and policy-hook paths are byte-for-byte the pre-status-view
+ * dispatch (tail return, one call, no post-processing): status-view work must
+ * never sit between a control request and its gateway reply. Only a packet whose
+ * own tags are the status tags is diverted, and that handler runs the page work
+ * in this same process context. */
 static MAPLESU_NOCFI __attribute__((noinline))
 long maplesu_policy_control(const struct maplesu_pt_regs *args)
 {
     if (!maplesu_policy_available || !maplesu_policy_subject()) return -1;
+    if (maplesu_status_matches(args)) return maplesu_status_control((uptr)args->regs[4]);
 #ifdef MAPLESU_L3_BOOT_SDK
     if (maplesu_sdk_available && maplesu_sdk_matches(args))
         return msu_boot_sdk_control((uptr)args->regs[4]);
@@ -64,16 +74,18 @@ int maplesu_policy_control_pre(struct kprobe *probe, struct pt_regs *regs)
     if (!frame || !maplesu_policy_available || !maplesu_policy_subject()) return 0;
     args = (const void *)(uptr)frame->regs[0];
     if ((uptr)args < MAPLESU_KERNEL_VA_MIN) return 0;
-    if (!maplesu_policy_matches(args)
+    if (maplesu_status_matches(args) || maplesu_policy_matches(args)
 #ifdef MAPLESU_L3_BOOT_SDK
-        && !(maplesu_sdk_available && maplesu_sdk_matches(args))
+        || (maplesu_sdk_available && maplesu_sdk_matches(args))
 #endif
-    ) return 0;
-    /* Prevent unload between redirection and entry. The operation does not run
-     * here and no userspace address survives the synchronous syscall. */
-    if (msu_policy_embedded_retain()) return 0;
-    frame->pc = (uptr)maplesu_policy_control;
-    return 1;
+    ) {
+        /* Prevent unload between redirection and entry. The operation does not run
+         * here and no userspace address survives the synchronous syscall. */
+        if (msu_policy_embedded_retain()) return 0;
+        frame->pc = (uptr)maplesu_policy_control;
+        return 1;
+    }
+    return 0;
 }
 
 static MAPLESU_NOCFI int maplesu_policy_prefix_valid(void *callback)
@@ -92,7 +104,12 @@ static MAPLESU_NOCFI void maplesu_policy_cleanup(void)
     maplesu_policy_available = 0;
 #ifdef MAPLESU_L3_BOOT_SDK
     maplesu_sdk_available = 0;
+    /* The boot SDK cleanup unregisters the execve probe and waits for in-flight
+     * handlers; only then can the provider tables behind them be retired. */
     msu_boot_sdk_cleanup();
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+    msu_l3_legacy_provider_cleanup();
+#endif
 #endif
     msu_policy_embedded_cleanup();
 }

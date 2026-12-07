@@ -1,3 +1,4 @@
 <resources>
     <string name="work_mode_jailbreak_blocked">越狱模式下暂不支持切换工作模式，可重启后重新越狱选择。</string>
+    <string name="uninstall_jailbreak_blocked">越狱模式下暂不支持卸载，可重启后重新越狱选择。</string>
 </resources>

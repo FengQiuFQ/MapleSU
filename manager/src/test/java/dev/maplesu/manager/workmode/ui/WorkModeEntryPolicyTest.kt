@@ -56,6 +56,75 @@ class WorkModeEntryPolicyTest {
         assertTrue(decideWorkModeEntry(ModeState.NOT_INSTALLED, stealthLooksStealthy = false, pendingSwitch = true).showSettingsRow)
     }
 
+    // 用户要求（2026-12-05）：临时越狱下设置页「切换工作模式」行必须**保留但禁用**，
+    // 摘要显示真实原因；不得隐藏、不得伪造可点击。
+    @Test
+    fun settingRowStaysVisibleButDisabledDuringJailbreak() {
+        val row = workModeSettingsRowState(
+            showSettingsRow = true,
+            showsWorkModeSection = true,
+            jailbreakActive = true,
+        )
+        assertTrue("越狱下入口不许消失", row.visible)
+        assertFalse("越狱下禁止点击进入切换", row.enabled)
+
+        val normal = workModeSettingsRowState(
+            showSettingsRow = true,
+            showsWorkModeSection = true,
+            jailbreakActive = false,
+        )
+        assertEquals(SettingsRowState(visible = true, enabled = true), normal)
+    }
+
+    @Test
+    fun settingRowStaysHiddenWhenPolicyOrModeSectionSaysSo() {
+        assertEquals(
+            SettingsRowState.HIDDEN,
+            workModeSettingsRowState(showSettingsRow = false, showsWorkModeSection = true, jailbreakActive = true),
+        )
+        assertEquals(
+            SettingsRowState.HIDDEN,
+            workModeSettingsRowState(showSettingsRow = true, showsWorkModeSection = false, jailbreakActive = false),
+        )
+    }
+
+    // 用户要求（2026-12-05，follow-up 4）：同一份越狱运行事实下，设置页「卸载」行也必须
+    // **保留但置灰不可点**（真实原因由皮肤显示 uninstall_jailbreak_blocked），不得隐藏或伪造移除。
+    @Test
+    fun uninstallRowStaysVisibleButDisabledDuringJailbreak() {
+        val row = settingsUninstallRowState(visible = true, jailbreakActive = true)
+        assertTrue("越狱下卸载入口不许消失", row.visible)
+        assertFalse("越狱下禁止点击卸载", row.enabled)
+
+        assertEquals(
+            SettingsRowState(visible = true, enabled = true),
+            settingsUninstallRowState(visible = true, jailbreakActive = false),
+        )
+    }
+
+    @Test
+    fun uninstallRowStaysHiddenWhenCallerPolicySaysSo() {
+        assertEquals(
+            SettingsRowState.HIDDEN,
+            settingsUninstallRowState(visible = false, jailbreakActive = false),
+        )
+        assertEquals(
+            SettingsRowState.HIDDEN,
+            settingsUninstallRowState(visible = false, jailbreakActive = true),
+        )
+    }
+
+    @Test
+    fun everyJailbreakDisabledRowUsesTheSameVerdict() {
+        // 同一份越狱事实 ⇒ 工作模式行与卸载行的可用性裁决一致（避免两行分叉）。
+        for (jailbreak in listOf(false, true)) {
+            val workMode = workModeSettingsRowState(
+                showSettingsRow = true, showsWorkModeSection = true, jailbreakActive = jailbreak)
+            val uninstall = settingsUninstallRowState(visible = true, jailbreakActive = jailbreak)
+            assertEquals(jailbreak, workMode.enabled == uninstall.enabled && !workMode.enabled)
+        }
+    }
+
     // 2026-10-31 真机缺陷：Ultra（LITE）下 `Stealth.looksStealthy()` 恒 true（KSU stealth 不存在），
     // 导致首页入口被永久隐藏、工作模式页说“隐身模式下不显示工作模式信息”。隐藏信号必须按模式取。
     @Test

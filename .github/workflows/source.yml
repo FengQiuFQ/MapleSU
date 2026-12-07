@@ -67,6 +67,10 @@ jobs:
         run: python scripts/tests/test-ultra-probe-direct-observation.py --out "${{ runner.temp }}/ultra-observation-tests"
       - name: Test native input restoration
         run: python -m unittest discover -s tools/tests -p "test_restore_release_inputs.py" -v
+      - name: Test the packaged JNI shim gate
+        run: python -m unittest discover -s tools/tests -p "test_check_su_jni_shim.py" -v
+      - name: Test the JNI shim builder contract
+        run: python -m unittest discover -s tools/tests -p "test_build_su_jni_shim.py" -v
 
   sdk:
     runs-on: ubuntu-latest

@@ -124,7 +124,7 @@ class HomeReadinessDisplayContractTest {
         assertFalse(screen.contains("ModeRuntime.active"))
         val shared = source("com/maplesu/core/ui/screen/home/HomeThemeLayouts.kt")
         assertTrue(shared.contains("val title = homeInstalledStatusTitle(state)"))
-        assertTrue(shared.contains("state.isLateLoadMode && state.environmentMode != null"))
+        assertTrue(shared.contains("state.isLateLoadMode || state.jailbreakRuntimeActive"))
     }
 
     @Test fun identityDetectionResourcesRemainInProgressAndUpdateErrorsNameTheirComponent() {

@@ -35,6 +35,44 @@
 #ifndef MSU_BS_STATIC_BOOTSTRAP
 #define MSU_BS_STATIC_BOOTSTRAP 1
 #endif
+/* Kernel-side standard-su compatibility (KSU style). Off unless the build
+ * enables it: with the flag at 0 this file is byte-for-byte the previous
+ * artifact and no L3 behavior changes. */
+#ifndef MSU_SU_COMPAT
+#define MSU_SU_COMPAT 0
+#endif
+/*
+ * KSU-aligned pre-exec escape: before the redirected standard-SU exec the L3
+ * core commits one of its pre-allocated kernel-root credentials to the calling
+ * task (the `escape_with_root_profile()` equivalent; see maplesu_l3.c), exactly
+ * as KernelSU does before its `execveat` call. Available only where the L3 boot
+ * SDK is the carrier (the escape functions live in the L3 core object) and only
+ * when the target exposes a task-death primitive for the failed-exec path.
+ *
+ * 0 is a diagnostic/bisect value: the redirect then keeps the pre-escape
+ * behaviour (filename substitution + original syscall), so a build can isolate
+ * the escape's effect on device.
+ */
+#ifndef MSU_SU_ESCAPE
+#if MSU_SU_COMPAT && (defined(MAPLESU_L3_BOOT_SDK) || defined(MSU_SU_ESCAPE_HOST_TEST))
+#define MSU_SU_ESCAPE 1
+#else
+#define MSU_SU_ESCAPE 0
+#endif
+#endif
+/* Per-application module-mount hiding (KSU/FinaSU-style kernel umount at the
+ * app credential transition). Built only for the L3 boot-SDK carriers, whose
+ * Manager owns the module projection; the native init-bridge environment has
+ * its own su_nonroot_* implementation. */
+#ifndef MSU_MODULE_UMOUNT
+#define MSU_MODULE_UMOUNT 0
+#endif
+/* 0 = hook-only kernel-stability bisect build: the setresuid probe redirects
+ * and returns the original syscall result, but no mount work runs and the
+ * control command stays unavailable. */
+#ifndef MSU_MODULE_UMOUNT_WORK
+#define MSU_MODULE_UMOUNT_WORK 1
+#endif
 
 typedef unsigned long uptr;
 #ifndef MSU_BOOT_SDK_NATIVE
@@ -71,6 +109,9 @@ extern void unregister_kprobe(void *);
 extern unsigned char msu_sdk_call_template[];
 #define MSU_SDK_CODE_START msu_sdk_call_template
 #define MSU_SDK_CODE_ENTRY 0UL
+#endif
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+int msu_boot_sdk_exit_pre(struct kprobe *p, struct pt_regs *regs);
 #endif
 extern unsigned char msu_sdk_call_blr[], msu_sdk_call_template_end[];
 extern unsigned char msu_sdk_original_return[];
@@ -129,6 +170,20 @@ static void (*release)(const void *);
 #ifndef MSU_BOOT_SDK_NATIVE
 static void (*random_bytes)(void *, unsigned long);
 #endif
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+#include "maplesu_legacy_provider_l3.h"
+/* Lead-wired procattr writer helpers, resolved in msu_boot_sdk_init(). */
+static void *sdk_filp_open;
+static void *sdk_vfs_write;
+static void *sdk_filp_close;
+extern unsigned long msu_sdk_call3(void *, unsigned long, unsigned long,
+                                   unsigned long);
+extern unsigned long msu_sdk_call4(void *, unsigned long, unsigned long,
+                                   unsigned long, unsigned long);
+extern int msu_l3_provider_gate_ready(void);
+extern unsigned long msu_l3_provider_take_root_cred(void);
+extern int msu_l3_provider_commit_root_cred(unsigned long cred);
+#endif
 static void (*flush_code)(uptr, uptr);
 static int (*memory_ro)(uptr, int), (*memory_rw)(uptr, int);
 static int (*memory_x)(uptr, int), (*memory_nx)(uptr, int);
@@ -144,10 +199,51 @@ static void (*drop_cred)(void *);
 static void *(*hold_cred)(void *);
 #endif
 static uptr native_execve, kernel_base, arena, avc_result;
+#if MSU_SU_COMPAT
+/* ABI v2 also covers `__arm64_sys_execveat` (the path-based spelling Android's
+ * process-launch paths can use). It is a second probe object; the one
+ * pre-handler below dispatches on the probe identity, so the kernel still sees a
+ * single measured KCFI callback type. When the symbol or its registration is
+ * unavailable the list command is refused instead of covering only execve. */
+static uptr native_execveat;
+/* The KSU-aligned pre-exec escape terminates a task whose escaped exec failed
+ * instead of returning to userspace with a root credential. `make_task_dead` is
+ * the kernel's "this task cannot continue" primitive (5.10 - 6.18); `do_exit` is
+ * the fallback spelling. Both are optional: without one the escape stays
+ * disabled and the redirect behaves exactly as before this change. */
+static void (*sdk_task_dead)(int);
+#endif
 #if MSU_BS_ENVIRONMENT
 static uptr native_avc;
 #endif
 static unsigned char probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+#if MSU_SU_COMPAT
+static unsigned char execveat_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+static u32 execveat_probe_installed;
+#endif
+#if MSU_MODULE_UMOUNT
+/* Per-application module-mount hiding: a third probe object sharing the same
+ * measured pre-handler callback type (the handler dispatches on probe identity,
+ * so the kernel still sees one KCFI callback type). The boundary symbols are
+ * resolved by kallsyms at bootstrap; the initial mount namespace is read from
+ * `init_nsproxy.mnt_ns`. */
+static unsigned char setresuid_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+static u32 setresuid_probe_installed;
+static u32 msu_umount_initialized;
+static uptr native_setresuid;
+static uptr umount_kern_path, umount_path_umount, umount_path_put;
+static uptr umount_override_creds, umount_revert_creds;
+static uptr umount_prepare_kernel_cred, umount_put_cred;
+static uptr umount_init_nsproxy, umount_init_task;
+static uptr umount_root_cred;
+#endif
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+/* One additional pre-handler-only probe: retire a provider session/lease when
+ * its owning task exits. No register/unregister import change (the execve probe
+ * already imports both); the symbol is resolved by name from kallsyms. */
+static unsigned char exit_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+static int exit_probe_installed;
+#endif
 /* The native dialect is issued only to an authenticated real-Root worker.
  * Every native packet still authenticates the current Root task. */
 static char root_key[MSU_BOOT_SDK_KEY_BYTES + 1];
@@ -228,6 +324,18 @@ static u32 sdk_execve_offset, sdk_filldir_offset, sdk_audit_offset, sdk_seccomp_
 #define MSU_BS_KP_PRE sdk_layout.kp_pre
 #define MSU_BS_KP_ADDR sdk_layout.kp_addr
 #define MSU_BS_REGS_PC sdk_layout.regs_pc
+/* AArch64 `struct pt_regs` field order is kernel UAPI: regs[31], sp, pc,
+ * pstate. The builder measures syscall filename (regs[0]) and sp from the
+ * image's BTF and refuses to derive the boot SDK facts when either moved, so a
+ * pt_regs change cannot silently adopt this file's arithmetic. */
+#ifndef MSU_BS_REGS_X0
+#define MSU_BS_REGS_X0 0
+#define MSU_BS_REGS_SP (MSU_BS_REGS_PC - 8)
+#endif
+#ifndef MSU_BS_CRED_UID
+#define MSU_BS_CRED_UID (MSU_BS_CRED_SUID - 8)
+#define MSU_BS_CRED_GID (MSU_BS_CRED_SUID - 4)
+#endif
 struct stage {
     uptr address;
     u32 bytes, pages, written, quarantined;
@@ -956,6 +1064,795 @@ static long preinit_original_execve(const void *args)
     return msu_sdk_call_original(native_execve, args);
 }
 #endif
+#if MSU_SU_COMPAT
+/* MSU_SU_COMPAT_BLOCK_START (host tests extract this block verbatim) */
+/*
+ * Kernel-side standard-su compatibility (KSU-style `sucompat`).
+ *
+ * ## Why this shape
+ *
+ * The fixed KernelSU baseline answers `execve("/system/bin/su")` inside the
+ * kernel (third_party/kernelsu/applied/kernel/feature/sucompat.c): the hook
+ * reads the filename, asks the kernel allowlist whether the *current* UID may
+ * run su, and only then changes the exec target. This module already owns an
+ * execve hook (the `sdk_execve` replacement the probe dispatches to), so the
+ * same decision is made here with three constraints taken from the product:
+ *
+ *  - nothing is mounted, created, relabeled or made visible: no `su` file
+ *    exists at any standard path, for any UID;
+ *  - a UID outside the allowlist executes the original syscall pathname
+ *    unchanged, so it still gets the device baseline answer (ENOENT) and the
+ *    only work it pays is one counter load, one cred read and a bounded scan;
+ *  - the allowlist is memory-only, boot-scoped and is never inferred from a
+ *    file: the Manager pushes the complete list through the existing resident
+ *    control channel after every grant/revoke and after each jailbreak.
+ *
+ * ## Redirect mechanics
+ *
+ * The hook runs inside the exec syscall with the *user* `pt_regs` in hand. For a
+ * matched allowlist entry the helper path is copied with
+ * `copy_to_user_nofault` into the caller's own stack below `sp` (the method
+ * KernelSU uses in `userspace_stack_buffer()`) and the syscall's filename
+ * argument is replaced with that address (`regs[0]` for execve, `regs[1]` for
+ * execveat; a path-based execveat of `AT_FDCWD` is the only execveat spelling
+ * this hook redirects). The syscall then continues through the original entry,
+ * so all of the kernel's own checks (path walk, permissions, LSM) still run on
+ * the substituted path. No kernel text is patched, no user pointer is
+ * dereferenced without a nofault copy, and a copy failure simply leaves the
+ * original exec in place (fail closed: the caller sees the same ENOENT as an
+ * ungranted UID).
+ *
+ * ## Concurrency and bounds
+ *
+ * Two fixed banks live in this module's .bss. The writer only ever fills the
+ * bank that is not published, then swaps the active index with one release
+ * store, so a reader can never observe a half-written list. Readers take no
+ * lock and allocate nothing (execve may run under probe dispatch). The list is
+ * bounded (`MSU_BOOT_SDK_SU_MAX_ENTRIES`, 32) and so is every path; no
+ * allocation, no garbage collection and no unbounded loop exists here.
+ */
+#define MSU_SU_KERNEL_VA_MIN 0xffff000000000000ull
+#define MSU_SU_USER_VA_MAX 0x0000800000000000ull /* 1 << 55: user VAs stay below it */
+#define MSU_SU_PATH_MAX MSU_BOOT_SDK_SU_PATH_BYTES
+#define MSU_SU_MAX_ENTRIES MSU_BOOT_SDK_SU_MAX_ENTRIES
+#define MSU_SU_MAX_BATCH MSU_BOOT_SDK_SU_MAX_BATCH
+#define MSU_SU_ACTION_RESET MSU_BOOT_SDK_SU_ACTION_RESET
+#define MSU_SU_ACTION_ADD MSU_BOOT_SDK_SU_ACTION_ADD
+#define MSU_SU_ACTION_COMMIT MSU_BOOT_SDK_SU_ACTION_COMMIT
+/* The module owns no path literal (L3-3). The standard `su` spellings are
+ * recognised structurally instead: the final component is exactly "su", with
+ * or without a directory prefix. That covers every path a `su` lookup can
+ * present - an absolute standard path and the relative spelling - while the
+ * binary stays free of any data-path literal. */
+#define MSU_SU_NAME_MAX 256u
+/* execveat(2): only the path-based spelling can be redirected. The x86-style
+ * AT_FDCWD value is the same ABI constant on arm64 (-100). */
+#define MSU_SU_AT_FDCWD (-100)
+
+/*
+ * Diagnostic-only decision log (builder token `su-trace`).
+ *
+ * It answers the only question a silent redirect failure leaves open: did the
+ * exec of an authorised spelling reach the hook at all, which kernel uid did the
+ * module see, did the uid match a published entry, and was the frame redirected?
+ * It prints exactly those four facts - never a path, a filename, a token or any
+ * per-request data - and a shipping build compiles every call out.
+ */
+#if defined(MSU_DIAG_SU_TRACE)
+extern int _printk(const char *format, ...);
+#define MSU_SU_TRACE(...) _printk(__VA_ARGS__)
+#else
+#define MSU_SU_TRACE(...) ((void)0)
+#endif
+
+#if MSU_SU_ESCAPE
+/*
+ * The KernelSU-style pre-exec escape lives in the L3 core object (it owns the
+ * credential pool and the bounded caller-identity records); this translation
+ * unit only invokes it at the correct point: after the filename substitution,
+ * before the original exec.
+ */
+extern int msu_l3_su_escape_begin(void);
+extern void msu_l3_su_escape_abort(void);
+
+/*
+ * Run the original exec with the escape applied.
+ *
+ * Why the order matters (KernelSU baseline, `feature/sucompat.c:197-228`):
+ * open/resolve the carrier and become root *first*, then issue the exec, so the
+ * kernel's permission and LSM checks run with the root profile rather than with
+ * the calling application's sandbox domain. Here the carrier is the
+ * Manager-delivered path (substituted by the redirect); the escape is the L3
+ * module's pre-allocated root credential.
+ *
+ * If the exec returns at all it failed (`execve` only returns on error): the
+ * caller must not continue with the escaped credential, so the identity record
+ * is dropped and the task is terminated with SIGKILL. `task_dead` is NULL only
+ * on an image that exposes neither `make_task_dead` nor `do_exit`; in that case
+ * no escape is attempted and the syscall behaves exactly as before this change.
+ */
+static MSU_PH_NOCFI long msu_su_compat_escaped_exec(uptr target, const void *args,
+                                                    void (*task_dead)(int))
+{
+    int escaped = 0;
+    long result;
+    if (task_dead) escaped = msu_l3_su_escape_begin();
+    MSU_SU_TRACE("maplesu_l3: sucompat escape=%d task_dead=%d\n",
+        (int)escaped, (int)(task_dead != 0));
+    result = msu_sdk_call_original(target, args);
+    if (escaped) {
+        MSU_SU_TRACE("maplesu_l3: sucompat escaped exec failed=%ld kill=1\n",
+            (long)result);
+        msu_l3_su_escape_abort();
+        task_dead(9 /* SIGKILL */);
+    }
+    return result;
+}
+#endif /* MSU_SU_ESCAPE */
+
+/* Both exec hooks have to be resident before a list may be published: ABI v2
+ * promises execve *and* path-based execveat coverage, so a module that could not
+ * install the second probe answers -EINVAL (the "unsupported" answer) instead of
+ * silently covering one spelling. Set by bootstrap() after both registrations. */
+static u32 msu_su_hooks_ready;
+
+struct msu_su_bank {
+    u32 count;
+    struct msu_boot_sdk_su_entry entries[MSU_SU_MAX_ENTRIES];
+};
+static struct msu_su_bank msu_su_banks[2];
+static volatile u32 msu_su_active;    /* published bank index */
+static volatile u32 msu_su_enabled;   /* fast path: published list is non-empty */
+static volatile u32 msu_su_published; /* diagnostic: completed publications */
+static u32 msu_su_building;           /* writer-owned bank index */
+static u32 msu_su_building_count;
+
+/* An entry is (uid, absolute .../su path). Everything else is refused before
+ * it can reach a bank: uid outside the app range, relative or truncated path,
+ * control bytes, and the ambiguous "//", "/./" and "/../" spellings. */
+static int msu_su_entry_valid(const struct msu_boot_sdk_su_entry *entry)
+{
+    unsigned int n, length;
+    if (!entry) return 0;
+    if (entry->uid < 10000u || entry->uid >= 100000u) return 0;
+    length = entry->length;
+    if (length < 4u || length >= MSU_SU_PATH_MAX) return 0;
+    if (entry->path[0] != '/') return 0;
+    if (entry->path[length] != 0) return 0;
+    if (entry->path[length - 3] != '/' || entry->path[length - 2] != 's' ||
+        entry->path[length - 1] != 'u') return 0;
+    for (n = 0; n < length; ++n) {
+        const unsigned char at = (unsigned char)entry->path[n];
+        if (at < 0x20 || at == 0x7f) return 0;
+        if (at != '/' || n + 1 >= length) continue;
+        if (entry->path[n + 1] == '/') return 0;
+        if (entry->path[n + 1] != '.') continue;
+        if (n + 2 == length || entry->path[n + 2] == '/') return 0;
+        if (entry->path[n + 2] == '.' &&
+            (n + 3 == length || entry->path[n + 3] == '/')) return 0;
+    }
+    return 1;
+}
+
+/* The current task's real UID, read through the BTF-measured cred offsets with
+ * the nofault kernel reader (a torn or moved structure answers "no list
+ * lookup", never a fault in the exec path). Only application-range UIDs can
+ * match an entry, so 0 means "no list lookup". */
+static MSU_PH_NOCFI u32 msu_su_current_uid(void)
+{
+    uptr task = sdk_current_task();
+    uptr cred = 0;
+    u32 uid = 0;
+    if (!task || task < MSU_SU_KERNEL_VA_MIN) return 0;
+    if (read_kernel(&cred, (const void *)(task + MSU_BS_TASK_CRED), sizeof cred)) return 0;
+    if (!cred || cred < MSU_SU_KERNEL_VA_MIN) return 0;
+    if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
+    return uid >= 10000u && uid < 100000u ? uid : 0;
+}
+
+/* Is the syscall's filename the standard su spelling? The name is read one
+ * nofault byte at a time and never trusted to be NUL-terminated inside the
+ * caller's mapping; any fault or overflow answers "no" (no redirect). */
+static MSU_PH_NOCFI int msu_su_name_matches(uptr filename)
+{
+    char name[MSU_SU_NAME_MAX];
+    unsigned int length;
+    if (!filename) return 0;
+    for (length = 0; length < sizeof(name) - 1; ++length) {
+        if (copy_in(name + length, (const void *)(filename + length), 1)) return 0;
+        if (!name[length]) break;
+    }
+    if (length >= sizeof(name) - 1) return 0;
+    if (length == 2u && name[0] == 's' && name[1] == 'u') return 1;
+    return length >= 3u && name[length - 3] == '/' &&
+        name[length - 2] == 's' && name[length - 1] == 'u';
+}
+
+/* Writer side: RESET/ADD/COMMIT from the resident control channel. Runs in
+ * normal syscall process context (the control channel redirects after probe
+ * dispatch), so it may read and write ordinary kernel memory, but it still
+ * never allocates and never touches the published bank. */
+static int msu_su_compat_control(const struct msu_boot_sdk_su_compat *request)
+{
+    u32 n, at, count, active;
+    if (!msu_su_hooks_ready) return -22;
+    if (!request || request->version != MSU_BOOT_SDK_SU_VERSION || request->reserved) return -22;
+    count = request->count;
+    if (count > MSU_SU_MAX_BATCH) return -22;
+    if (request->action == MSU_SU_ACTION_RESET) {
+        if (count) return -22;
+        active = __atomic_load_n(&msu_su_active, __ATOMIC_ACQUIRE) & 1u;
+        msu_su_building = active ^ 1u;
+        zero(&msu_su_banks[msu_su_building], sizeof msu_su_banks[0]);
+        msu_su_building_count = 0;
+        MSU_SU_TRACE("maplesu_l3: sucompat control action=reset status=0\n");
+        return 0;
+    }
+    if (request->action == MSU_SU_ACTION_ADD) {
+        if (!count) return -22;
+        if (msu_su_building_count > MSU_SU_MAX_ENTRIES ||
+            count > MSU_SU_MAX_ENTRIES - msu_su_building_count) return -12;
+        for (n = 0; n < count; ++n)
+            if (!msu_su_entry_valid(&request->entries[n])) return -22;
+        for (n = 0; n < count; ++n) {
+            volatile struct msu_boot_sdk_su_entry *destination;
+            unsigned int k;
+            at = 0;
+            while (at < msu_su_building_count &&
+                msu_su_banks[msu_su_building].entries[at].uid != request->entries[n].uid) ++at;
+            if (at == msu_su_building_count) ++msu_su_building_count;
+            /* Field-wise, volatile copy: a plain struct assignment of the
+             * 256-byte path can lower to a compiler `memcpy` libcall, which the
+             * module's measured import set forbids. */
+            destination = &msu_su_banks[msu_su_building].entries[at];
+            destination->uid = request->entries[n].uid;
+            destination->length = request->entries[n].length;
+            for (k = 0; k < sizeof destination->path; ++k)
+                destination->path[k] = request->entries[n].path[k];
+        }
+        __atomic_store_n(&msu_su_banks[msu_su_building].count, msu_su_building_count,
+            __ATOMIC_RELEASE);
+        MSU_SU_TRACE("maplesu_l3: sucompat control action=add count=%u total=%u status=0\n",
+            (unsigned)count, (unsigned)msu_su_building_count);
+        return 0;
+    }
+    if (request->action == MSU_SU_ACTION_COMMIT) {
+        if (count || msu_su_building_count > MSU_SU_MAX_ENTRIES) return -22;
+        __atomic_store_n(&msu_su_active, msu_su_building & 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&msu_su_enabled, msu_su_building_count ? 1u : 0u, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&msu_su_published, 1u, __ATOMIC_RELAXED);
+        MSU_SU_TRACE("maplesu_l3: sucompat control action=commit total=%u enabled=%u\n",
+            (unsigned)msu_su_building_count,
+            (unsigned)__atomic_load_n(&msu_su_enabled, __ATOMIC_ACQUIRE));
+        return 0;
+    }
+    return -22;
+}
+
+/*
+ * Reader side: called from an exec hook, once per syscall, for every exec.
+ *
+ * `args` is the syscall's `struct pt_regs` (the syscall wrapper's argument, as
+ * KernelSU's own sucompat uses it), `filename` is the userspace pathname pointer
+ * the syscall will walk, and `slot` is the register index that carries the
+ * filename for this syscall (x0 for execve, x1 for execveat). The redirect
+ * replaces exactly that register, so the original syscall entry runs with the
+ * substituted path - its own path walk, permission checks and LSM checks all run
+ * on the delivered client image.
+ *
+ * Every failure (no list, unknown uid, non-`su` name, an unreadable filename, a
+ * bad stack pointer, a copy fault) leaves the frame untouched and returns 0: the
+ * original syscall executes the original pathname. There is no branch that turns
+ * a failure into a redirect.
+ */
+static MSU_PH_NOCFI int msu_su_compat_redirect_at(const void *args, uptr filename, u32 slot)
+{
+    const struct msu_boot_sdk_su_entry *entry = (void *)0;
+    uptr *frame = (uptr *)args;
+    uptr sp, target;
+    u32 uid = 0, active, count, n;
+    unsigned int length;
+    char path[MSU_SU_PATH_MAX];
+    if (!__atomic_load_n(&msu_su_enabled, __ATOMIC_ACQUIRE)) return 0;
+    uid = msu_su_current_uid();
+    if (!uid) return 0;
+    active = __atomic_load_n(&msu_su_active, __ATOMIC_ACQUIRE) & 1u;
+    count = __atomic_load_n(&msu_su_banks[active].count, __ATOMIC_ACQUIRE);
+    if (!count || count > MSU_SU_MAX_ENTRIES) return 0;
+    for (n = 0; n < count; ++n) {
+        if (__atomic_load_n(&msu_su_banks[active].entries[n].uid, __ATOMIC_RELAXED) == uid) {
+            entry = &msu_su_banks[active].entries[n];
+            break;
+        }
+    }
+    if (!entry) {
+        MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=0 redirect=0\n",
+            (unsigned)slot, (unsigned)uid);
+        return 0;
+    }
+    if (!msu_su_name_matches(filename)) {
+        MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=0 redirect=0\n",
+            (unsigned)slot, (unsigned)uid);
+        return 0;
+    }
+    length = __atomic_load_n(&entry->length, __ATOMIC_RELAXED);
+    if (!length || length >= MSU_SU_PATH_MAX) return 0;
+    {
+        /* Volatile byte copy for the same reason as the writer side: the
+         * module must not gain a compiler `memcpy` import. */
+        volatile char *destination = path;
+        for (n = 0; n < length; ++n) destination[n] = entry->path[n];
+        destination[length] = 0;
+    }
+    sp = frame[MSU_BS_REGS_SP / sizeof(uptr)];
+    if (!sp || sp > MSU_SU_USER_VA_MAX) {
+        MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 sp=bad redirect=0\n",
+            (unsigned)slot, (unsigned)uid);
+        return 0;
+    }
+    /* Write below the current user stack pointer, aligned like a call frame. */
+    target = (sp - (uptr)length - 16u) & ~(uptr)15u;
+    if (target >= sp || target < 16u) return 0;
+    if (copy_out((void *)target, path, (unsigned long)length + 1)) {
+        MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 copy=fault redirect=0\n",
+            (unsigned)slot, (unsigned)uid);
+        return 0;
+    }
+    frame[slot] = target;
+    MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 bytes=%u redirect=1\n",
+        (unsigned)slot, (unsigned)uid, (unsigned)length);
+    return 1;
+}
+
+/* execve: the filename is x0. */
+static MSU_PH_NOCFI int msu_su_compat_redirect(const void *args, uptr filename)
+{
+    return msu_su_compat_redirect_at(args, filename, MSU_BS_REGS_X0 / sizeof(uptr));
+}
+
+/* execveat: the filename is x1; only the path-based spelling is redirectable.
+ * A dirfd-relative or AT_EMPTY_PATH exec names no standard spelling we can read,
+ * and a non-zero flags word changes the lookup, so both stay with the original
+ * syscall (fail closed). */
+static MSU_PH_NOCFI int msu_su_compat_redirect_execveat(const void *args, uptr filename)
+{
+    const uptr *frame = (const uptr *)args;
+    if (!frame || (int)(u32)frame[0] != MSU_SU_AT_FDCWD || (u32)frame[4] != 0) return 0;
+    return msu_su_compat_redirect_at(args, filename, 1u);
+}
+
+
+/* Reader side: the L3 gate's op-5 (Manager-endpoint-independent) authority.
+ *
+ * The published bank is the *only* decision input: a uid is authorized exactly
+ * when the Manager's last complete publication named it and the module has not
+ * retired the list. The caller passes the uid it read from the kernel's own
+ * credentials (the L3 callback's `__arm64_sys_getuid`), so this function is a
+ * bounded scan with no allocation, no user access and no kernel-structure read -
+ * it is safe to call from kprobe context. Any inconsistency (retired list, empty
+ * bank, out-of-range bank count) answers "no", never a grant. */
+int msu_su_compat_uid_authorized(u32 uid)
+{
+    u32 active, count, n;
+    if (uid < 10000u || uid >= 100000u) return 0;
+    if (!__atomic_load_n(&msu_su_enabled, __ATOMIC_ACQUIRE)) return 0;
+    active = __atomic_load_n(&msu_su_active, __ATOMIC_ACQUIRE) & 1u;
+    count = __atomic_load_n(&msu_su_banks[active].count, __ATOMIC_ACQUIRE);
+    if (!count || count > MSU_SU_MAX_ENTRIES) return 0;
+    for (n = 0; n < count; ++n)
+        if (__atomic_load_n(&msu_su_banks[active].entries[n].uid, __ATOMIC_RELAXED) == uid)
+            return 1;
+    return 0;
+}
+
+/* Module cleanup drops the published list first: a later exec must never be
+ * redirected to an image whose owner is being retired. */
+static void msu_su_compat_retire(void)
+{
+    __atomic_store_n(&msu_su_enabled, 0u, __ATOMIC_RELEASE);
+}
+/* MSU_SU_COMPAT_BLOCK_END */
+#endif
+#if MSU_MODULE_UMOUNT
+/* MSU_MODULE_UMOUNT_BLOCK_START (host tests extract this block verbatim) */
+/*
+ * KSU/FinaSU-style per-application module-mount hiding for the Hook route.
+ *
+ * ## The problem this solves
+ *
+ * The Lite/Hook route projects module files over system paths from the initial
+ * mount namespace (PID 1): `mount.sh` builds a merged view under
+ * `module-mounts/views/<name>` and bind-mounts it over `/system/etc`, `/vendor`
+ * and so on. Those mounts are inherited by zygote's private mount namespace and
+ * therefore by every application process, so an ordinary no-root application
+ * can read them from `/proc/self/mountinfo` and see the module projection (the
+ * exact evidence a detection tool prints for "KernelSU hook" and "root mount").
+ *
+ * KernelSU and FinaSU do not expose the module projection to applications: the
+ * kernel's `kernel_umount` feature keeps a bounded list of the mount points the
+ * metamodule created and, when a zygote child finishes its final `setresuid`
+ * (the app-UID transition), it `path_umount`s those entries - with the kernel's
+ * root credential - inside the *child's own* private mount namespace. The
+ * initial namespace and any process that keeps it (root, the Manager, system
+ * servers, module consumers) are untouched.
+ *
+ * ## The Android invariant this relies on
+ *
+ * AOSP zygote specialization creates the app's private mount namespace *before*
+ * the final `setresuid`: `MountEmulatedStorage()` and the unconditional
+ * `ensureInAppMountNamespace()` run first, `setresgid`/`setresuid` after
+ * (`frameworks/base/core/jni/com_android_internal_os_Zygote.cpp`). This module
+ * additionally requires the process's live `mnt_ns` to differ from the initial
+ * namespace's `mnt_ns` before it touches anything, so a process that still
+ * shares the initial namespace (any UID) is skipped: the worst case of a failed
+ * check is that the mounts stay visible (the previous behavior), never that a
+ * shared namespace is modified.
+ *
+ * ## Why a setresuid kprobe with a PC redirect is safe here
+ *
+ * The probe follows the module's proven exec-hook shape: the pre-handler only
+ * rewrites the saved PC to `sdk_setresuid` and returns 1. The exception frame is
+ * released by the kprobe core before that function runs, so the function body
+ * executes in ordinary syscall process context (where `kern_path`,
+ * `path_umount` and `prepare_kernel_cred` may sleep) - exactly like
+ * `sdk_execve` already does for user copies and JIT calls. The pre-handler
+ * itself allocates, copies and sleeps never.
+ *
+ * ## Ordering, bounds and failure semantics
+ *
+ * The KernelSU order is kept: call the original `setresuid` first; only when it
+ * succeeded (return 0) and the resulting uid is an application UID (primary or
+ * isolated, plus webview_zygote) does the worker run. The list is a fixed pair
+ * of banks in this module's .bss; the writer fills the inactive bank and the
+ * reader sees a complete list only after the one release store. RESET/ADD never
+ * publish; only COMMIT does, and every failure answers the kernel's errno, so a
+ * refused publication leaves the previous complete list in force (fail closed:
+ * the previously hidden module set stays hidden). Entries and paths are bounded
+ * by the ABI; there is no allocation, no user copy and no unbounded loop in the
+ * hook path.
+ *
+ * ## Residual (documented, not hidden)
+ *
+ * 5.10/5.15 have no boot SDK, so this half does not exist there; processes that
+ * never change uid through `setresuid` (system servers parented by init, root
+ * shells) keep the module view by design. A process that changes its uid to an
+ * application UID inside its own private namespace but is not a zygote child
+ * (for example a root shell that created a private namespace and then dropped
+ * privileges) loses the module view for that process only; its namespace is a
+ * private copy, so no other process is affected.
+ */
+#define MSU_UMOUNT_PATH_MAX MSU_BOOT_SDK_UMOUNT_PATH_BYTES
+#define MSU_UMOUNT_MAX_ENTRIES MSU_BOOT_SDK_UMOUNT_MAX_ENTRIES
+#define MSU_UMOUNT_MAX_BATCH MSU_BOOT_SDK_UMOUNT_MAX_BATCH
+#define MSU_UMOUNT_ACTION_RESET MSU_BOOT_SDK_UMOUNT_ACTION_RESET
+#define MSU_UMOUNT_ACTION_ADD MSU_BOOT_SDK_UMOUNT_ACTION_ADD
+#define MSU_UMOUNT_ACTION_COMMIT MSU_BOOT_SDK_UMOUNT_ACTION_COMMIT
+#define MSU_UMOUNT_VERSION MSU_BOOT_SDK_UMOUNT_VERSION
+/* The only umount flag this hook uses. MNT_DETACH detaches the whole subtree
+ * from *this* namespace; the mounts stay alive for other namespaces that still
+ * reference them (the initial namespace keeps the module projection). */
+#define MSU_UMOUNT_MNT_DETACH 2
+#define MSU_UMOUNT_UID_APP_MIN 10000u
+#define MSU_UMOUNT_UID_APP_MAX 19999u
+#define MSU_UMOUNT_UID_ISOLATED_MIN 99000u
+#define MSU_UMOUNT_UID_ISOLATED_MAX 99999u
+/* KernelSU also hides the module mounts from webview_zygote (uid 1053). */
+#define MSU_UMOUNT_UID_WEBVIEW_ZYGOTE 1053u
+#ifndef MSU_UMOUNT_KERNEL_VA_MIN
+#define MSU_UMOUNT_KERNEL_VA_MIN 0xffff000000000000ull
+#endif
+#if defined(MSU_DIAG_SU_TRACE)
+extern int _printk(const char *format, ...);
+#define MSU_UMOUNT_TRACE(...) _printk(__VA_ARGS__)
+#else
+#define MSU_UMOUNT_TRACE(...) ((void)0)
+#endif
+
+/* `struct path` is two pointers and every supported arm64 kernel lays it out
+ * as (mnt, dentry). The block never dereferences it: it only hands it back to
+ * the kernel's own `path_umount`/`path_put`. */
+struct msu_umount_path {
+    uptr mnt;
+    uptr dentry;
+};
+typedef int (*msu_umount_kern_path_fn)(const char *, unsigned int,
+    struct msu_umount_path *);
+typedef int (*msu_umount_path_umount_fn)(struct msu_umount_path *, int);
+typedef void (*msu_umount_path_put_fn)(struct msu_umount_path *);
+/* Install this module's private kernel root credential for the duration of the
+ * unmount loop and restore the caller's credential afterwards. Production
+ * provides two equivalent implementations: the kernel's `override_creds` /
+ * `revert_creds` pair where the image exports them, and the same operation
+ * performed directly on the task's cred pointer (the kernel 6.18 build made
+ * `override_creds` an inline that does exactly this and no longer exports a
+ * symbol). Both are per-task: no other task's credential is changed. */
+typedef uptr (*msu_umount_take_creds_fn)(uptr root_cred);
+typedef void (*msu_umount_restore_creds_fn)(uptr saved);
+/* The kernel boundary, injected by the resident module at bootstrap. Keeping it
+ * a table makes the decision logic below testable on the host with fakes while
+ * the production object fills it with kallsyms-resolved addresses. */
+struct msu_umount_ops {
+    msu_umount_kern_path_fn kern_path;
+    msu_umount_path_umount_fn path_umount;
+    msu_umount_path_put_fn path_put;
+    msu_umount_take_creds_fn take_root_creds;
+    msu_umount_restore_creds_fn restore_creds;
+    uptr root_cred;
+    uptr init_mnt_ns;
+};
+static struct msu_umount_ops msu_umount_ops;
+struct msu_umount_bank {
+    u32 count;
+    char paths[MSU_UMOUNT_MAX_ENTRIES][MSU_UMOUNT_PATH_MAX];
+};
+static struct msu_umount_bank msu_umount_banks[2];
+static volatile u32 msu_umount_active;   /* 0 = nothing published, else bank + 1 */
+static volatile u32 msu_umount_enabled;  /* fast path: a published list is non-empty */
+static volatile u32 msu_umount_ready;    /* setresuid probe and every symbol resident */
+static volatile u32 msu_umount_worker;   /* one worker per task at a time */
+static u32 msu_umount_building;          /* writer-owned bank index */
+static u32 msu_umount_building_count;
+
+/* A path is accepted only in the exact shape the projection ledger emits:
+ * absolute, bounded, printable, no empty/`.`/`..` component. The list's
+ * authority is the authenticated Manager control channel; this validator keeps
+ * a malformed request from writing arbitrary bytes into the published bank. */
+static int msu_umount_path_valid(const struct msu_boot_sdk_umount_entry *entry)
+{
+    unsigned int n, length;
+    if (!entry) return 0;
+    length = entry->length;
+    if (length < 5u || length >= MSU_UMOUNT_PATH_MAX) return 0;
+    if (entry->path[0] != '/') return 0;
+    if (entry->path[length] != 0) return 0;
+    for (n = 0; n < length; ++n) {
+        const unsigned char at = (unsigned char)entry->path[n];
+        if (at < 0x20 || at == 0x7f) return 0;
+        if (at != '/' || n + 1 >= length) continue;
+        if (entry->path[n + 1] == '/') return 0;
+        if (entry->path[n + 1] != '.') continue;
+        if (n + 2 == length || entry->path[n + 2] == '/') return 0;
+        if (entry->path[n + 2] == '.' &&
+            (n + 3 == length || entry->path[n + 3] == '/')) return 0;
+    }
+    return 1;
+}
+
+/* Two paths are the same entry when both bytes and length agree. */
+static int msu_umount_same_path(const char *left, const char *right,
+    unsigned int length)
+{
+    unsigned int n;
+    for (n = 0; n < length; ++n)
+        if (left[n] != right[n]) return 0;
+    return left[length] == 0;
+}
+
+/* Writer side: RESET/ADD/COMMIT from the resident control channel. Runs in
+ * normal syscall process context, never allocates and never touches the
+ * published bank. */
+static int msu_module_umount_control(const struct msu_boot_sdk_module_umount *request)
+{
+    u32 n, at, count, active;
+    if (__atomic_load_n(&msu_umount_ready, __ATOMIC_ACQUIRE) != 1u) return -22;
+    if (!request || request->version != MSU_UMOUNT_VERSION || request->reserved) return -22;
+    count = request->count;
+    if (count > MSU_UMOUNT_MAX_BATCH) return -22;
+    if (request->action == MSU_UMOUNT_ACTION_RESET) {
+        if (count) return -22;
+        active = __atomic_load_n(&msu_umount_active, __ATOMIC_ACQUIRE);
+        msu_umount_building = active ? (active - 1u) ^ 1u : 0u;
+        zero(&msu_umount_banks[msu_umount_building], sizeof msu_umount_banks[0]);
+        msu_umount_building_count = 0;
+        return 0;
+    }
+    if (request->action == MSU_UMOUNT_ACTION_ADD) {
+        if (!count) return -22;
+        if (msu_umount_building_count > MSU_UMOUNT_MAX_ENTRIES ||
+            count > MSU_UMOUNT_MAX_ENTRIES - msu_umount_building_count) return -12;
+        for (n = 0; n < count; ++n)
+            if (!msu_umount_path_valid(&request->entries[n])) return -22;
+        for (n = 0; n < count; ++n) {
+            volatile char *destination;
+            unsigned int k, length = request->entries[n].length;
+            at = 0;
+            while (at < msu_umount_building_count &&
+                !msu_umount_same_path(msu_umount_banks[msu_umount_building].paths[at],
+                    request->entries[n].path, length)) ++at;
+            if (at == msu_umount_building_count) ++msu_umount_building_count;
+            /* Field-wise, volatile copy: a plain loop over a 256-byte row can
+             * lower to a compiler `memcpy` libcall, which the module's measured
+             * import set forbids. */
+            destination = msu_umount_banks[msu_umount_building].paths[at];
+            for (k = 0; k < length; ++k) destination[k] = request->entries[n].path[k];
+            destination[length] = 0;
+        }
+        __atomic_store_n(&msu_umount_banks[msu_umount_building].count,
+            msu_umount_building_count, __ATOMIC_RELEASE);
+        return 0;
+    }
+    if (request->action == MSU_UMOUNT_ACTION_COMMIT) {
+        if (count || msu_umount_building_count > MSU_UMOUNT_MAX_ENTRIES) return -22;
+        __atomic_store_n(&msu_umount_active, msu_umount_building + 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&msu_umount_enabled,
+            msu_umount_building_count ? 1u : 0u, __ATOMIC_RELEASE);
+        return 0;
+    }
+    return -22;
+}
+
+/* The current task's real UID (nofault cred read); 0 means "no decision". */
+static MSU_PH_NOCFI u32 msu_umount_current_uid(void)
+{
+    uptr task = sdk_current_task();
+    uptr cred = 0;
+    u32 uid = 0;
+    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (read_kernel(&cred, (const void *)(task + MSU_BS_TASK_CRED), sizeof cred)) return 0;
+    if (!cred || cred < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
+    return uid;
+}
+
+/* KernelSU's application-uid test (plus webview_zygote). */
+static MSU_PH_NOCFI int msu_umount_application_uid(u32 uid)
+{
+    return (uid >= MSU_UMOUNT_UID_APP_MIN && uid <= MSU_UMOUNT_UID_APP_MAX) ||
+        (uid >= MSU_UMOUNT_UID_ISOLATED_MIN && uid <= MSU_UMOUNT_UID_ISOLATED_MAX) ||
+        uid == MSU_UMOUNT_UID_WEBVIEW_ZYGOTE;
+}
+
+/*
+ * True only when the current task may have its mount namespace modified.
+ *
+ * Two positive facts are required:
+ *  - the task's live `mnt_ns` is not the initial namespace (root, Manager,
+ *    system servers and module consumers keep the projection);
+ *  - the task's `nsproxy` is *exclusive* to it (`count == 1`). A zygote child
+ *    that has not unshared yet still points at zygote's shared nsproxy, whose
+ *    refcount is > 1; modifying that namespace would change the view of zygote
+ *    and every other process sharing it. KernelSU's SELinux zygote check has
+ *    the same job; here the refcount is the positive proof, and a failure to
+ *    prove exclusivity simply skips the unmount (fail closed: mounts stay
+ *    visible) instead of touching a shared namespace.
+ */
+static MSU_PH_NOCFI int msu_umount_private_namespace(void)
+{
+    uptr task = sdk_current_task();
+    uptr nsproxy = 0, mnt_ns = 0;
+    u32 refs = 0;
+    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (!msu_umount_ops.init_mnt_ns) return 0;
+    if (read_kernel(&nsproxy, (const void *)(task + MSU_BS_TASK_NSPROXY),
+        sizeof nsproxy)) return 0;
+    if (!nsproxy || nsproxy < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (read_kernel(&refs, (const void *)(nsproxy + MSU_BS_NSPROXY_COUNT),
+        sizeof refs)) return 0;
+    if (refs != 1u) return 0;
+    if (read_kernel(&mnt_ns, (const void *)(nsproxy + MSU_BS_NSPROXY_MNT_NS),
+        sizeof mnt_ns)) return 0;
+    if (!mnt_ns || mnt_ns < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    return mnt_ns != msu_umount_ops.init_mnt_ns;
+}
+
+/* The credential the task had before the syscall. The mount work is only
+ * meaningful for a zygote-root drop (uid 0) or a further app/isolated drop;
+ * a system/service uid that somehow changes to an app uid is not a zygote
+ * specialization and keeps its (initial or service) namespace. */
+static MSU_PH_NOCFI int msu_umount_parent_uid(u32 uid)
+{
+    return uid == 0u || msu_umount_application_uid(uid);
+}
+
+/*
+ * Reader side: called from `sdk_setresuid` after the original syscall returned 0.
+ *
+ * Every failure (feature not resident, non-application uid, initial namespace,
+ * no published list, missing boundary symbol) returns without touching the
+ * mount namespace. The unmount runs under the module's private kernel root
+ * credential so the VFS capability check sees CAP_SYS_ADMIN in the mount
+ * namespace's user namespace; the caller's own credentials are restored before
+ * this function returns.
+ */
+static MSU_PH_NOCFI __attribute__((unused)) void msu_module_umount_after_setresuid(u32 old_uid)
+{
+    u32 active, count, n, uid;
+    uptr saved = 0;
+    if (!MSU_MODULE_UMOUNT_WORK) return;
+    if (!__atomic_load_n(&msu_umount_enabled, __ATOMIC_ACQUIRE)) return;
+    if (__atomic_load_n(&msu_umount_ready, __ATOMIC_ACQUIRE) != 1u) return;
+    if (__atomic_exchange_n(&msu_umount_worker, 1u, __ATOMIC_ACQ_REL)) return;
+    uid = msu_umount_current_uid();
+    if (!msu_umount_application_uid(uid)) goto out;
+    if (!msu_umount_parent_uid(old_uid)) goto out;
+    if (!msu_umount_private_namespace()) {
+        MSU_UMOUNT_TRACE("maplesu_l3: umount decision old=%u uid=%u private=0 done=0\n",
+            (unsigned)old_uid, (unsigned)uid);
+        goto out;
+    }
+    active = __atomic_load_n(&msu_umount_active, __ATOMIC_ACQUIRE);
+    if (!active) goto out;
+    count = __atomic_load_n(&msu_umount_banks[(active - 1u) & 1u].count,
+        __ATOMIC_ACQUIRE);
+    if (!count || count > MSU_UMOUNT_MAX_ENTRIES) goto out;
+    if (!msu_umount_ops.kern_path || !msu_umount_ops.path_put) goto out;
+    if (msu_umount_ops.take_root_creds && msu_umount_ops.root_cred)
+        saved = msu_umount_ops.take_root_creds(msu_umount_ops.root_cred);
+    for (n = 0; n < count; ++n) {
+        struct msu_umount_path path;
+        const char *target = msu_umount_banks[(active - 1u) & 1u].paths[n];
+        path.mnt = 0;
+        path.dentry = 0;
+        if (msu_umount_ops.kern_path(target, 0u, &path)) continue;
+        if (msu_umount_ops.path_umount)
+            (void)msu_umount_ops.path_umount(&path, MSU_UMOUNT_MNT_DETACH);
+        msu_umount_ops.path_put(&path);
+    }
+    if (saved && msu_umount_ops.restore_creds)
+        msu_umount_ops.restore_creds(saved);
+    MSU_UMOUNT_TRACE("maplesu_l3: umount decision old=%u uid=%u private=1 entries=%u done=1\n",
+        (unsigned)old_uid, (unsigned)uid, (unsigned)count);
+out:
+    __atomic_store_n(&msu_umount_worker, 0u, __ATOMIC_RELEASE);
+}
+
+/* Bootstrap injection point: the resident module resolves the kernel boundary
+ * and the initial mount namespace, then declares the feature usable. An
+ * incomplete boundary keeps the feature unavailable (capability off, hook
+ * refused) instead of guessing. */
+static void msu_module_umount_configure(msu_umount_kern_path_fn kern_path,
+    msu_umount_path_umount_fn path_umount, msu_umount_path_put_fn path_put,
+    msu_umount_take_creds_fn take_root_creds,
+    msu_umount_restore_creds_fn restore_creds, uptr root_cred, uptr init_mnt_ns)
+{
+    zero(&msu_umount_ops, sizeof msu_umount_ops);
+    msu_umount_ops.kern_path = kern_path;
+    msu_umount_ops.path_umount = path_umount;
+    msu_umount_ops.path_put = path_put;
+    msu_umount_ops.take_root_creds = take_root_creds;
+    msu_umount_ops.restore_creds = restore_creds;
+    msu_umount_ops.root_cred = root_cred;
+    msu_umount_ops.init_mnt_ns = init_mnt_ns;
+    msu_umount_building = 0;
+    msu_umount_building_count = 0;
+    __atomic_store_n(&msu_umount_active, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_enabled, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_worker, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_ready,
+        MSU_MODULE_UMOUNT_WORK && kern_path && path_put && init_mnt_ns &&
+            root_cred && take_root_creds && restore_creds ? 1u : 0u,
+        __ATOMIC_RELEASE);
+}
+
+static u32 msu_module_umount_capability(void)
+{
+    return __atomic_load_n(&msu_umount_ready, __ATOMIC_ACQUIRE) == 1u ? 1u : 0u;
+}
+
+/* Module cleanup drops the published list and the capability first: a later
+ * setresuid must never run the worker against a boundary being retired. */
+static void msu_module_umount_retire(void)
+{
+    __atomic_store_n(&msu_umount_ready, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_enabled, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_active, 0u, __ATOMIC_RELEASE);
+}
+/* MSU_MODULE_UMOUNT_BLOCK_END */
+#endif
+
+/* The L3 callback references the accessor regardless of this flag. A boot-SDK L3
+ * build with the compatibility block compiled out therefore still has to answer
+ * "no allowlist" instead of failing to link. The guard keeps the native
+ * init-bridge build (MSU_BOOT_SDK_NATIVE, no MAPLESU_L3_BOOT_SDK, bytes
+ * digest-bound in the packaged components) byte-identical. */
+#if !MSU_SU_COMPAT && defined(MAPLESU_L3_BOOT_SDK)
+int msu_su_compat_uid_authorized(u32 uid)
+{
+    (void)uid;
+    return 0;
+}
+#endif
+
 /* All user copies, credential allocation and JIT calls run after probe dispatch. */
 static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *args)
 {
@@ -979,6 +1876,24 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
      * must receive its user address; native passthrough retains the original.
      * Never turn a bit-55 kernel address into a user address. */
     if (!(filename & (1ULL << 55))) filename &= 0x00ffffffffffffffULL;
+#if MSU_SU_COMPAT
+    /* Standard-su compatibility: an allowlisted application UID's su exec is
+     * redirected to its own delivered client image; every other exec keeps the
+     * original pathname and the device baseline ENOENT.
+     *
+     * KSU-aligned ordering: the redirect only substitutes the filename; the
+     * pre-exec escape (root credential + seccomp, the `escape_with_root_profile`
+     * equivalent) is applied immediately before the original exec, so the exec's
+     * permission/LSM checks run with the escaped identity exactly as KernelSU
+     * does. On an exec that returns (failure) the escaped task is terminated by
+     * the helper instead of returning to userspace with root credentials. */
+    if (msu_su_compat_redirect(args, filename))
+#if MSU_SU_ESCAPE
+        return msu_su_compat_escaped_exec(native_execve, args, sdk_task_dead);
+#else
+        return msu_sdk_call_original(native_execve, args);
+#endif
+#endif
 #ifdef MSU_BOOT_SDK_NATIVE
     /* Current-task v3 only; short native names do not
      * require an 86-byte readable user mapping. */
@@ -1041,15 +1956,146 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     return error ? error : -2;
 #endif
 }
+#if MSU_SU_COMPAT
+/*
+ * The execveat entry of the standard-su hook (ABI v2).
+ *
+ * `args` is the syscall's `struct pt_regs`, exactly as for execve. execveat's
+ * filename is x1 (x0 is the dirfd, x4 the flags); only the path-based spelling
+ * (AT_FDCWD, flags 0) can name a standard `su` path, so everything else keeps the
+ * original syscall. No credential packet is decoded here: that channel is the
+ * execve spelling's, and execveat is only the second spelling of the same
+ * standard-su redirect.
+ */
+static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execveat(const void *args)
+{
+    const uptr *syscall = args;
+    uptr filename = syscall[1];
+    if ((int)(u32)syscall[0] != MSU_SU_AT_FDCWD || (u32)syscall[4] != 0)
+        return msu_sdk_call_original(native_execveat, args);
+    /* ARM64 malloc may tag the filename's top byte. The generic nofault copy
+     * must receive its user address. Never turn a bit-55 kernel address into a
+     * user address. */
+    if (!(filename & (1ULL << 55))) filename &= 0x00ffffffffffffffULL;
+    if (msu_su_compat_redirect_execveat(args, filename))
+#if MSU_SU_ESCAPE
+        return msu_su_compat_escaped_exec(native_execveat, args, sdk_task_dead);
+#else
+        return msu_sdk_call_original(native_execveat, args);
+#endif
+    return msu_sdk_call_original(native_execveat, args);
+}
+#endif
+#if MSU_MODULE_UMOUNT
+/*
+ * The setresuid arm of the per-application module-mount hiding.
+ *
+ * Like `sdk_execve`, this function is entered after kprobe dispatch released
+ * the exception frame, so it runs in ordinary syscall process context. The
+ * KernelSU order is preserved exactly: the original `setresuid` runs first and
+ * the mount work happens only after it succeeded, never before the credential
+ * transition. A failed syscall returns its own errno untouched.
+ */
+static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_setresuid(const void *args)
+{
+    u32 old_uid = msu_umount_current_uid();
+    long result = msu_sdk_call_original(native_setresuid, args);
+#if MSU_MODULE_UMOUNT_WORK
+    if (result == 0) msu_module_umount_after_setresuid(old_uid);
+#else
+    /* Hook-only bisect build: the redirect runs and returns the original
+     * syscall result, but no mount work happens. One diagnostic line proves
+     * the redirect itself executed without changing any kernel state. */
+    MSU_UMOUNT_TRACE("maplesu_l3: umount redirect old=%u result=%ld work=0\n",
+        (unsigned)old_uid, result);
+#endif
+    return result;
+}
+/*
+ * Two equivalent implementations of "borrow this module's private kernel root
+ * credential for the current task": the kernel's exported `override_creds` /
+ * `revert_creds` pair where this image exports it (5.10 - 6.12 families), and
+ * the identical per-task cred-pointer operation that the 6.18 family made
+ * `override_creds` inline (it no longer exports a symbol). The 6.18 form is not
+ * a reimplementation: it is `rcu`-free only because the window and the whole
+ * setresuid syscall are the calling task's own context; no other task's
+ * credential is referenced or changed, and the caller's credential is restored
+ * before this hook returns. The module's held reference keeps the borrowed cred
+ * alive in both forms.
+ */
+static MSU_PH_NOCFI uptr msu_umount_take_creds_override(uptr root_cred)
+{
+    if (!umount_override_creds) return 0;
+    return ((uptr (*)(uptr))umount_override_creds)(root_cred);
+}
+static MSU_PH_NOCFI void msu_umount_restore_creds_override(uptr saved)
+{
+    if (umount_revert_creds) ((void (*)(uptr))umount_revert_creds)(saved);
+}
+static MSU_PH_NOCFI uptr msu_umount_take_creds_direct(uptr root_cred)
+{
+    uptr task = sdk_current_task();
+    uptr old = 0;
+    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (read_kernel(&old, (const void *)(task + MSU_BS_TASK_CRED), sizeof old)) return 0;
+    if (!old) return 0;
+    if (write_kernel((void *)(task + MSU_BS_TASK_CRED), &root_cred, sizeof root_cred))
+        return 0;
+    return old;
+}
+static MSU_PH_NOCFI void msu_umount_restore_creds_direct(uptr saved)
+{
+    uptr task = sdk_current_task();
+    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN || !saved) return;
+    (void)write_kernel((void *)(task + MSU_BS_TASK_CRED), &saved, sizeof saved);
+}
+#endif
 __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_regs *regs)
 {
     uptr *frame = (void *)regs;
-    (void)p;
     if (!frame || frame[30] == (uptr)msu_sdk_original_return ||
         __atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY) return 0;
+#if MSU_MODULE_UMOUNT
+    /* Third probe sharing this callback: the credential transition of every
+     * zygote child. The probe object tells the entries apart. */
+    if ((void *)p == (void *)setresuid_probe) {
+        frame[MSU_BS_REGS_PC / sizeof(uptr)] = (uptr)sdk_setresuid;
+        return 1;
+    }
+#endif
+#if MSU_SU_COMPAT
+    /* Two probes share this one callback (one measured KCFI type); the probe
+     * object tells the two syscall entries apart. */
+    if ((void *)p == (void *)execveat_probe)
+        frame[MSU_BS_REGS_PC / sizeof(uptr)] = (uptr)sdk_execveat;
+    else
+        frame[MSU_BS_REGS_PC / sizeof(uptr)] = (uptr)sdk_execve;
+#else
+    (void)p;
     frame[MSU_BS_REGS_PC / sizeof(uptr)] = (uptr)sdk_execve;
+#endif
     return 1;
 }
+
+
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+/*
+ * Pre-handler-only probe on do_exit. A session/lease belongs to one task_struct,
+ * so when that task exits its provider entries can never be presented again;
+ * retire exactly that task's entries. The provider tables are static module
+ * .bss and this callback performs plain zeroing only: no allocation, no sleep,
+ * no dereference of the exiting task's cred/mm, and no other task's entry is
+ * touched. The registered probe keeps a kernel-side text pointer, so it is
+ * unregistered before the provider tables are retired at module cleanup.
+ */
+__attribute__((__noinline__)) int msu_boot_sdk_exit_pre(struct kprobe *p, struct pt_regs *regs)
+{
+    (void)p;
+    (void)regs;
+    msu_l3_legacy_provider_task_exit((unsigned long)sdk_current_task());
+    return 0;
+}
+#endif
 
 /* Legacy controllers retain exact-image qualification. Current controllers
  * provide BTF-qualified layouts and observe native allocator call arguments. */
@@ -1473,11 +2519,120 @@ static MSU_PH_NOCFI int bootstrap(void)
         !(*(uptr *)(probe + MSU_BS_KP_ADDR) == native_execve + 4 &&
           *(const u32 *)native_execve == 0xd503245f)) { error = -95; goto failed; }
 #endif
+#if MSU_SU_COMPAT
+    /*
+     * The second spelling of the standard-su exec (ABI v2). Best-effort relative
+     * to the boot SDK, fail-closed relative to the SU-compat feature: the list
+     * command is only honoured when both hooks are resident, so a kernel where
+     * this registration fails answers "unsupported" instead of covering only one
+     * spelling. The SU capability bit in the reply follows the same flag.
+     */
+    msu_su_hooks_ready = 0;
+    native_execveat = lookup_name("__arm64_sys_execveat");
+    if (native_execveat) {
+        zero(execveat_probe, sizeof execveat_probe);
+        *(const char **)(execveat_probe + MSU_BS_KP_NAME) = "__arm64_sys_execveat";
+        *(uptr *)(execveat_probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
+        if (!register_kprobe(execveat_probe)) {
+            uptr probed = *(uptr *)(execveat_probe + MSU_BS_KP_ADDR);
+            if (probed == native_execveat ||
+                (probed == native_execveat + 4 &&
+                 *(const u32 *)native_execveat == 0xd503245f)) {
+                execveat_probe_installed = 1;
+                msu_su_hooks_ready = 1;
+            } else {
+                unregister_kprobe(execveat_probe);
+            }
+        }
+    }
+    MSU_SU_TRACE("maplesu_l3: sucompat hooks execve=1 execveat=%u\n",
+        (unsigned)execveat_probe_installed);
+#endif
+#if MSU_MODULE_UMOUNT
+    /*
+     * Per-application module-mount hiding is best-effort relative to the boot
+     * SDK and fail-closed relative to itself: without the setresuid probe, the
+     * kernel root credential and the initial mount namespace the feature is
+     * simply unavailable (no list is accepted and the capability bit is 0).
+     * It never fails the boot SDK, whose other channels keep their semantics.
+     */
+    if (!msu_umount_initialized) {
+    if (native_setresuid && umount_kern_path && umount_path_umount &&
+        umount_path_put && umount_init_nsproxy && umount_init_task &&
+        umount_prepare_kernel_cred) {
+        uptr init_mnt_ns;
+        msu_umount_take_creds_fn umount_take;
+        msu_umount_restore_creds_fn umount_restore;
+        init_mnt_ns = 0;
+        umount_take = msu_umount_take_creds_direct;
+        umount_restore = msu_umount_restore_creds_direct;
+        if (umount_override_creds && umount_revert_creds) {
+            umount_take = msu_umount_take_creds_override;
+            umount_restore = msu_umount_restore_creds_override;
+        } else if (!read_kernel || !write_kernel) {
+            umount_take = (msu_umount_take_creds_fn)0;
+            umount_restore = (msu_umount_restore_creds_fn)0;
+        }
+        if (umount_take && umount_restore &&
+            !read_kernel(&init_mnt_ns,
+                (const void *)(umount_init_nsproxy + MSU_BS_NSPROXY_MNT_NS),
+                sizeof init_mnt_ns) && init_mnt_ns) {
+            if (!umount_root_cred)
+                umount_root_cred = (uptr)((void *(*)(void *))umount_prepare_kernel_cred)
+                    ((void *)umount_init_task);
+            if (umount_root_cred) {
+                zero(setresuid_probe, sizeof setresuid_probe);
+                *(const char **)(setresuid_probe + MSU_BS_KP_NAME) = "__arm64_sys_setresuid";
+                *(uptr *)(setresuid_probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
+                if (!register_kprobe(setresuid_probe)) {
+                    uptr probed = *(uptr *)(setresuid_probe + MSU_BS_KP_ADDR);
+                    if (probed == native_setresuid ||
+                        (probed == native_setresuid + 4 &&
+                         *(const u32 *)native_setresuid == 0xd503245f)) {
+                        setresuid_probe_installed = 1;
+                        msu_module_umount_configure(
+                            (msu_umount_kern_path_fn)umount_kern_path,
+                            (msu_umount_path_umount_fn)umount_path_umount,
+                            (msu_umount_path_put_fn)umount_path_put,
+                            umount_take, umount_restore,
+                            umount_root_cred, init_mnt_ns);
+                    } else {
+                        unregister_kprobe(setresuid_probe);
+                    }
+                }
+            }
+        }
+    }
+    /* A repeated BOOTSTRAP control request must never zero or re-register a
+     * probe that is already live (that would corrupt the kprobe lists). One
+     * successful configuration is final for the life of the load. */
+    if (setresuid_probe_installed) msu_umount_initialized = 1;
+    }
+    MSU_UMOUNT_TRACE("maplesu_l3: umount hooks setresuid=%u ready=%u\n",
+        (unsigned)setresuid_probe_installed,
+        (unsigned)msu_module_umount_capability());
+#endif
     request_v2_init(audit_published);
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+    /* Session-owner exit retirement. Best-effort: if this vendor image hides
+     * do_exit from kprobes, the provider's capacity+eviction path still bounds
+     * the table, so a failed auxiliary registration never fails the boot SDK. */
+    zero(exit_probe, sizeof exit_probe);
+    *(const char **)(exit_probe + MSU_BS_KP_NAME) = "do_exit";
+    *(uptr *)(exit_probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_exit_pre;
+    if (!register_kprobe(exit_probe)) exit_probe_installed = 1;
+#endif
     __atomic_store_n(&state, MSU_BOOT_SDK_READY, __ATOMIC_RELEASE);
     return 0;
 failed:
     if (probe_installed) { unregister_kprobe(probe); probe_installed = 0; }
+#if MSU_MODULE_UMOUNT
+    msu_module_umount_retire();
+    if (setresuid_probe_installed) {
+        unregister_kprobe(setresuid_probe);
+        setresuid_probe_installed = 0;
+    }
+#endif
 #ifdef MSU_BOOT_SDK_NATIVE
     if (native_host_started) {
         int discarded = msu_init_bridge_host_abort();
@@ -1513,14 +2668,32 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
 {
     struct msu_boot_sdk_request request;
     struct msu_boot_sdk_layout layout;
+#if MSU_SU_COMPAT
+    struct msu_boot_sdk_su_compat compat;
+#endif
+#if MSU_MODULE_UMOUNT
+    struct msu_boot_sdk_module_umount umount;
+#endif
     unsigned int n;
     int error;
     if (!root_subject || !root_subject()) return -1;
     if (!take(&control_busy)) return -16;
     error = copy_in(&request, (const void *)user, sizeof request) ? -14 : 0;
     if (error) goto out;
+#if MSU_SU_COMPAT && MSU_MODULE_UMOUNT
+    if (request.version != MSU_BOOT_SDK_VERSION || request.reserved ||
+        request.command > MSU_BOOT_SDK_MODULE_UMOUNT) error = -22;
+#elif MSU_SU_COMPAT
+    if (request.version != MSU_BOOT_SDK_VERSION || request.reserved ||
+        request.command > MSU_BOOT_SDK_SU_COMPAT) error = -22;
+#elif MSU_MODULE_UMOUNT
+    if (request.version != MSU_BOOT_SDK_VERSION || request.reserved ||
+        (request.command > MSU_BOOT_SDK_CONFIGURE &&
+         request.command != MSU_BOOT_SDK_MODULE_UMOUNT)) error = -22;
+#else
     if (request.version != MSU_BOOT_SDK_VERSION || request.reserved ||
         request.command > MSU_BOOT_SDK_CONFIGURE) error = -22;
+#endif
     for (n = 0; n < sizeof request.padding; ++n)
         if (request.padding[n]) error = -22;
     if (!error && request.command == MSU_BOOT_SDK_CONFIGURE) {
@@ -1528,12 +2701,47 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
         else error = configure(&layout);
         zero(&layout, sizeof layout);
     }
+#if MSU_SU_COMPAT
+    if (!error && request.command == MSU_BOOT_SDK_SU_COMPAT) {
+        zero(&compat, sizeof compat);
+        if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY) {
+            error = -11; /* EAGAIN: the resident gate is not bootstrapped yet */
+        } else if (copy_in(&compat, (const void *)(user + sizeof request), sizeof compat)) {
+            error = -14;
+        } else {
+            error = msu_su_compat_control(&compat);
+        }
+        zero(&compat, sizeof compat);
+    }
+#endif
+#if MSU_MODULE_UMOUNT
+    if (!error && request.command == MSU_BOOT_SDK_MODULE_UMOUNT) {
+        zero(&umount, sizeof umount);
+        if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY) {
+            error = -11; /* EAGAIN: the resident gate is not bootstrapped yet */
+        } else if (copy_in(&umount, (const void *)(user + sizeof request), sizeof umount)) {
+            error = -14;
+        } else {
+            error = msu_module_umount_control(&umount);
+        }
+        zero(&umount, sizeof umount);
+    }
+#endif
     if (!error && request.command == MSU_BOOT_SDK_BOOTSTRAP) error = bootstrap();
     if (!error && state == MSU_BOOT_SDK_FAILED) error = bootstrap_error;
     request.status = error; request.state = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
     request.kernel_base = request.state == MSU_BOOT_SDK_READY ? kernel_base : 0;
     request.capabilities = request.state == MSU_BOOT_SDK_READY ?
         MSU_BOOT_SDK_CHANNEL | MSU_BOOT_SDK_KERNEL_BASE
+#if MSU_SU_COMPAT
+        /* The capability tracks the two resident exec hooks: a list command is
+         * only honoured (and only advertised) when both spellings are covered. */
+        | (msu_su_hooks_ready ? MSU_BOOT_SDK_CAP_SU_COMPAT : 0)
+#endif
+#if MSU_MODULE_UMOUNT
+        /* The capability tracks the resident setresuid probe and boundary. */
+        | (msu_module_umount_capability() ? MSU_BOOT_SDK_CAP_MODULE_UMOUNT : 0)
+#endif
 #if MSU_BS_ENVIRONMENT
         | (sdk_layout.environment ? MSU_BOOT_SDK_ENVIRONMENT : 0)
 #endif
@@ -1556,6 +2764,81 @@ out:
     __atomic_store_n(&control_busy, 0, __ATOMIC_RELEASE);
     return error;
 }
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+/* The provider session layer copies small management payloads with the same
+ * nofault primitive the boot SDK already resolved. */
+static MAPLESU_NOCFI int l3_provider_copy_from_user(void *destination,
+                                      const void *source, unsigned long bytes)
+{
+    return copy_in(destination, source, bytes) ?
+        MAPLESU_REQUEST_STATUS_FAULT : 0;
+}
+
+static MAPLESU_NOCFI unsigned long long l3_provider_random_u64(void)
+{
+    unsigned long long value = 0;
+    if (random_bytes) random_bytes(&value, sizeof value);
+    return value;
+}
+
+/* CRED_PROCATTR writer: write the caller-provided bytes to this task's own
+ * proc attr node. The path is fixed (never caller supplied), opened nofollow,
+ * and the write length is bounded before the user copy. */
+#define L3_PROCATTR_O_WRONLY 1
+#define L3_PROCATTR_O_NOCTTY 0x100
+#define L3_PROCATTR_O_NONBLOCK 0x800
+#define L3_PROCATTR_O_NOFOLLOW 0x8000
+static MAPLESU_NOCFI int l3_provider_procattr_write(unsigned int which,
+                                      unsigned long user, unsigned int length,
+                                      long *written, int *cred_changed)
+{
+    static const char l3_current_path[] = "/proc/thread-self/attr/current";
+    static const char l3_exec_path[] = "/proc/thread-self/attr/exec";
+    const char *path;
+    unsigned long opened;
+    long position = 0;
+    long count;
+    void *file;
+    if (written) *written = 0;
+    if (cred_changed) *cred_changed = 0;
+    if (!sdk_filp_open || !sdk_vfs_write || !sdk_filp_close)
+        return -95;
+    if (!user || !length || length > MAPLESU_PROCATTR_MAX_BYTES)
+        return -22;
+    if (which == MAPLESU_PROCATTR_CURRENT)
+        path = l3_current_path;
+    else if (which == MAPLESU_PROCATTR_EXEC)
+        path = l3_exec_path;
+    else
+        return -22;
+    opened = msu_sdk_call3(sdk_filp_open, (unsigned long)path,
+                           L3_PROCATTR_O_WRONLY | L3_PROCATTR_O_NOCTTY |
+                               L3_PROCATTR_O_NONBLOCK | L3_PROCATTR_O_NOFOLLOW,
+                           0);
+    if ((long)opened <= -1 && (long)opened >= -4095)
+        return (int)(long)opened;
+    if (opened < 0xffff000000000000UL)
+        return -5;
+    file = (void *)opened;
+    /* vfs_write is the Native host's primitive: proc_pid_attr_operations is a
+     * .write-only fops and kernel_write() rejects it (-EINVAL). The provider
+     * already validated the caller's user range; access_ok inside vfs_write is
+     * the second gate. */
+    count = (long)msu_sdk_call4(sdk_vfs_write, (unsigned long)file,
+                                (unsigned long)user, (unsigned long)length,
+                                (unsigned long)&position);
+    (void)msu_sdk_call3(sdk_filp_close, (unsigned long)file, 0, 0);
+    if (count < 0)
+        return (int)(count > -4095 ? count : -5);
+    if (written) *written = count;
+    /* SELinux setprocattr() commits a new cred for BOTH the current and the exec
+     * endpoint, so the provider session's active cred changes for either write. */
+    if (cred_changed && count == (long)length)
+        *cred_changed = 1;
+    return 0;
+}
+#endif
+
 MSU_PH_NOCFI int msu_boot_sdk_init(uptr (*lookup)(const char *), int (*subject)(void),
     int (*handover)(void))
 {
@@ -1588,6 +2871,11 @@ MSU_PH_NOCFI int msu_boot_sdk_init(uptr (*lookup)(const char *), int (*subject)(
     RESOLVE(release, "vfree");
 #ifndef MSU_BOOT_SDK_NATIVE
     RESOLVE(random_bytes, "get_random_bytes");
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+    RESOLVE(sdk_filp_open, "filp_open");
+    RESOLVE(sdk_vfs_write, "vfs_write");
+    RESOLVE(sdk_filp_close, "filp_close");
+#endif
 #endif
     RESOLVE(memory_ro, "set_memory_ro"); RESOLVE(memory_rw, "set_memory_rw");
     RESOLVE(memory_x, "set_memory_x"); RESOLVE(memory_nx, "set_memory_nx");
@@ -1595,15 +2883,58 @@ MSU_PH_NOCFI int msu_boot_sdk_init(uptr (*lookup)(const char *), int (*subject)(
     if (!flush_code) RESOLVE(flush_code, "__flush_icache_range");
     RESOLVE(prepare_cred, "prepare_creds"); RESOLVE(commit_cred, "commit_creds");
     RESOLVE(hold_cred, "get_task_cred"); RESOLVE(drop_cred, "__put_cred");
+#if MSU_SU_COMPAT
+    /* The task-death primitive for a failed exec after the pre-exec escape.
+     * Both spellings exist across 5.10 - 6.18; keep either (an image with
+     * neither simply keeps the pre-escape behaviour for failed execs). */
+    RESOLVE(sdk_task_dead, "make_task_dead");
+    if (!sdk_task_dead) RESOLVE(sdk_task_dead, "do_exit");
+#endif
     native_execve = lookup_name("__arm64_sys_execve");
     kernel_base = lookup_name("_text");
     if (!kernel_base) kernel_base = lookup_name("_stext");
+#if MSU_MODULE_UMOUNT
+    /* Per-application module-mount hiding boundary. Everything is optional for
+     * the boot SDK itself: when a symbol is missing the feature stays
+     * unavailable (no list is accepted, no capability bit) instead of guessing. */
+    native_setresuid = (uptr)lookup_name("__arm64_sys_setresuid");
+    umount_kern_path = (uptr)lookup_name("kern_path");
+    umount_path_umount = (uptr)lookup_name("path_umount");
+    umount_path_put = (uptr)lookup_name("path_put");
+    umount_override_creds = (uptr)lookup_name("override_creds");
+    umount_revert_creds = (uptr)lookup_name("revert_creds");
+    umount_prepare_kernel_cred = (uptr)lookup_name("prepare_kernel_cred");
+    umount_put_cred = (uptr)lookup_name("put_cred");
+    if (!umount_put_cred) umount_put_cred = (uptr)lookup_name("__put_cred");
+    umount_init_nsproxy = (uptr)lookup_name("init_nsproxy");
+    umount_init_task = (uptr)lookup_name("init_task");
+#endif
 #ifdef MSU_BOOT_SDK_NATIVE
     legacy_provider_get = maplesu_legacy_hook_provider_get;
     legacy_provider_put = maplesu_legacy_hook_provider_put;
 #else
     RESOLVE(legacy_provider_get, "maplesu_legacy_hook_provider_get");
     RESOLVE(legacy_provider_put, "maplesu_legacy_hook_provider_put");
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+    /* Temporary-jailbreak L3 carries its own provider fallback: the external
+     * registry only exists in the Native init-bridge host. */
+    if (!legacy_provider_get || !legacy_provider_put) {
+        static struct msu_l3_provider_core l3_provider_core;
+        l3_provider_core.schema = MSU_L3_PROVIDER_CORE_SCHEMA;
+        l3_provider_core.gate_ready = msu_l3_provider_gate_ready;
+        l3_provider_core.random_u64 = l3_provider_random_u64;
+        l3_provider_core.take_root_cred = msu_l3_provider_take_root_cred;
+        l3_provider_core.commit_root_cred = msu_l3_provider_commit_root_cred;
+        l3_provider_core.copy_from_user = l3_provider_copy_from_user;
+        l3_provider_core.procattr_write =
+            (sdk_filp_open && sdk_vfs_write && sdk_filp_close) ?
+            l3_provider_procattr_write : 0;
+        if (!msu_l3_legacy_provider_install(&l3_provider_core)) {
+            legacy_provider_get = msu_l3_legacy_provider_get;
+            legacy_provider_put = msu_l3_legacy_provider_put;
+        }
+    }
+#endif
 #endif
     if (legacy_provider_get && legacy_provider_put) {
         sdk_request_descriptor.legacy.magic = MAPLESU_LEGACY_HOOK_METADATA_MAGIC;
@@ -1681,7 +3012,41 @@ int msu_boot_sdk_native_abort(void)
 #endif
 MSU_PH_NOCFI void msu_boot_sdk_cleanup(void)
 {
+    /* Retire the published su compatibility list before any probe is removed:
+     * a later exec must never resolve to an image whose owner is being retired. */
+#if MSU_SU_COMPAT
+    msu_su_compat_retire();
+    msu_su_hooks_ready = 0;
+#endif
+#if MSU_MODULE_UMOUNT
+    /* Retire the module-mount list and the capability before the setresuid
+     * probe goes away, then release the private root credential the worker
+     * borrowed. A later setresuid must not reach a half-retired boundary. */
+    msu_module_umount_retire();
+    if (setresuid_probe_installed) {
+        unregister_kprobe(setresuid_probe);
+        setresuid_probe_installed = 0;
+    }
+    if (umount_root_cred && umount_put_cred) {
+        ((void (*)(uptr))umount_put_cred)(umount_root_cred);
+        umount_root_cred = 0;
+    }
+#endif
     /* The authenticated resident control pins the LKM before bootstrap. Only
      * an unused listener can reach module cleanup through native unload. */
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+    /* Retire the exit probe before the provider tables are zeroed: the policy
+     * cleanup calls this function first and the provider cleanup second. */
+    if (exit_probe_installed) {
+        unregister_kprobe(exit_probe);
+        exit_probe_installed = 0;
+    }
+#endif
+#if MSU_SU_COMPAT
+    if (execveat_probe_installed) {
+        unregister_kprobe(execveat_probe);
+        execveat_probe_installed = 0;
+    }
+#endif
     if (probe_installed) unregister_kprobe(probe);
 }

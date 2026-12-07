@@ -30,6 +30,7 @@ import dev.maplesu.manager.runtime.ultra.UltraPhase
 import dev.maplesu.manager.runtime.ultra.UltraReceipt
 import dev.maplesu.manager.runtime.ultra.UltraRuntimeClient
 import dev.maplesu.manager.runtime.ultra.UltraSdkCredentials
+import dev.maplesu.manager.runtime.ultra.environmentStorageAbsent
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -49,7 +50,7 @@ internal class UltraModuleListException(val receipt: NativeReceipt) : IllegalSta
     override val retryablePageRead: Boolean = retryableModuleListReceipt(receipt)
 }
 
-private fun retryableModuleListReceipt(receipt: NativeReceipt): Boolean {
+internal fun retryableModuleListReceipt(receipt: NativeReceipt): Boolean {
     if (receipt.succeeded || receipt.operation != "get_all_modules_list") return false
     val raw = runCatching { JSONObject(receipt.raw) }.getOrNull() ?: return false
     fun integer(name: String): Int? = when (val value = raw.opt(name)) {
@@ -61,6 +62,11 @@ private fun retryableModuleListReceipt(receipt: NativeReceipt): Boolean {
         integer("bridgeVersion") != 1 || raw.opt("operation") != receipt.operation ||
         raw.opt("ok") != false || raw.opt("sdkError") != receipt.sdkError ||
         integer("sdkErrorCode") != receipt.sdkErrorCode) return false
+    // A not-installed environment answers OPEN_DIR (-19930) / OPEN_FILE (-19934) /
+    // STORAGE_NOT_FOUND (-19964) / ENV_UNPREPARED (-19916): the module directory does
+    // not exist yet. That is a retryable absence (the receipt is preserved), not a
+    // hard module-list failure.
+    if (receipt.environmentStorageAbsent) return true
     if (raw.has("authModeRestoreErrorCode") && integer("authModeRestoreErrorCode") != 0) return false
     // This admission result proves that no native request was submitted.
     if (receipt.sdkError == "MAPLESU_SDK_BUSY" && receipt.sdkErrorCode == -1005)

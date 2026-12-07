@@ -73,6 +73,7 @@ def derive(b, image, symbols, probe_size):
         raise ValueError("invalid resident policy symbol name")
     return dict(defines={"MSU_PH_PAGE_BYTES": pages[0], "MSU_PH_KPROBE_SIZE": probe_size,
         "MSU_PH_KP_ADDR": 40, "MSU_PH_KP_NAME": 48, "MSU_PH_KP_PRE": 64, "MSU_PH_REGS_PC": 256,
+        "MSU_PH_REGS_SP": 248, "MSU_PH_REGS_X0": 0,
         "MSU_PH_EXECMEM_MODULE_TEXT": 0 if symbols.address("module_alloc") is not None else execmem_type(b, image)},
         allowedSymbols=sorted(allowed), lookupSymbols=sorted(allowed | set(INTERNAL)),
         bundleSourceSha256=document["generatedSourceSha256"])

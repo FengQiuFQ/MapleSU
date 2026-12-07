@@ -191,7 +191,8 @@ object RuntimeDeployment {
             } catch (error: Exception) {
                 Log.e("MapleSU", "Native su deployment failed", error)
                 ready = false
-                val reason = error.message?.substringBefore(':')?.takeIf {
+                val message = error.message.orEmpty().take(240)
+                val reason = message.substringBefore(':').takeIf {
                     it.startsWith("SU_") || it.startsWith("HOOK_") ||
                         it.startsWith("SDK_") || it.startsWith("BOOT_SDK_") ||
                         it.startsWith("MODULE_POLICY_LAYOUT_")
@@ -204,8 +205,12 @@ object RuntimeDeployment {
                 } else {
                     current = current.copy(brokerReady = brokerReady, error = reason)
                 }
+                // The refusal detail (named stage, kernel answer, no secret) goes to the
+                // audit record so a device report can name the failing step instead of
+                // only "HOOK_SU_COMPAT_DELIVER_FAILED".
                 SuAuditLog.append(application, SuAuditEvent(backend = if (hook) "hook" else "runtime",
-                    event = "entry", decision = "error", reason = reason))
+                    event = "entry", decision = "error", reason = reason,
+                    detail = message.takeIf { it.isNotEmpty() && it != reason }))
             } finally {
                 val superseded = expectedSession != null && retry.generation != publicationGeneration.get()
                 if (!ready && !superseded) {

@@ -110,10 +110,12 @@ def artifacts(root: Path) -> list[dict]:
             "kind": "jni",
             "abi": "arm64-v8a",
             "path": "manager/src/main/jniLibs/arm64-v8a/libmaplesu_l3_su.so",
-            "producedBy": "NDK r28c 手工编译 manager/src/main/cpp/maplesu_su.c"
-                          "（Gradle externalNativeBuild 尚未接线）",
+            "producedBy": "Gradle task buildVerifiedSuShimJni → tools/build_su_jni_shim.py (NDK r28c clang) "
+                          "编译 manager/src/main/cpp/maplesu_su.c；jniLibs 保留源构建参考件，"
+                          "打包任务另有导出/散列闸门",
             "status": "present" if (jni / "libmaplesu_l3_su.so").is_file() else "pending-ci",
-            "note": "L3 NativeSu JNI：导出 Java_dev_maplesu_manager_runtime_NativeSu_run"
+            "note": "L3 NativeSu JNI：导出 Java_dev_maplesu_manager_runtime_NativeSu_run 与 "
+                    "Java_dev_maplesu_manager_runtime_NativeSuControl_apply"
                     "（NativeSu.LIBRARY=\"maplesu_l3_su\"）",
         },
         {

@@ -1,5 +1,5 @@
 /*
- * maplesu_l3 -- the kernel-side credential gate (ABI v2), entered through kprobe.
+ * maplesu_l3 -- the kernel-side credential gate (ABI v3), entered through kprobe.
  *
  * What this is
  * ------------
@@ -9,14 +9,15 @@
  *
  * The entry point is a kprobe on `__arm64_sys_prctl`'s first instruction. The
  * gate rides on the kernel's own `PR_SET_DUMPABLE` (option 4), which carries no
- * payload: in every real call `arg3 == arg4 == 0`, so it is a non-zero token that
+ * payload: in every real call `arg3 == arg4 == 0`, so it is a non-zero tag that
  * makes the call this gate's --
  *
  *     prctl(4, op, token_lo, token_hi, owner_uid)               ABI v2
+ *     prctl(4, 5, tag_lo, tag_hi, 0)                            ABI v3 (op 5)
  *
  *     option = 4 is PR_SET_DUMPABLE; op is the syscall's arg2.
  *
- *     magic     option == 4 && (token_lo | token_hi) != 0. Anything else is a real
+ *     magic     option == 4 && (arg3 | arg4) != 0. Anything else is a real
  *               PR_SET_DUMPABLE: observed, never touched. A zero token is never
  *               magic (the ABI's explicit rule).
  *     op = 0    (ARM) only inside the window (`selinux_state.enforcing == 0`), only
@@ -26,6 +27,17 @@
  *     op = 1    (SU) requires ARMED + token match + caller uid == owner_uid;
  *               commits a reference to a pre-allocated root cred; a refusal
  *               is -EPERM, or -ENOMEM if no credential is available.
+ *     op = 5    (APP_SU, ABI v3 additive) requires only that the caller's real
+ *               uid is in the boot-scoped standard-SU allowlist the Manager
+ *               published through the resident control channel; it then commits
+ *               one root cred with exactly the same handover as op 1. It carries
+ *               no token and reveals none. This is the path that keeps an
+ *               authorised application's `su` working when the Manager's
+ *               `:root_directory` process is dead or force-stopped; the
+ *               allowlist remains the single boot-scoped authority, so an
+ *               ungranted or revoked uid is refused here. The op is unknown to a
+ *               v2 module (deny-by-default) and a v2 request is unchanged here,
+ *               so the extension is compatible in both directions.
  *
  * The decision values above are the ABI's errno, and this module prints them as
  * `rc=-<errno>` on the (bounded) denial lines. They are *not* the syscall's return
@@ -154,10 +166,54 @@ extern int _printk(const char *fmt, ...);
  * matches one. `op` is the call's arg2, and 0/1 are exactly the two values the
  * native PR_SET_DUMPABLE accepts -- which is what makes `prctl() == 0` the same
  * answer for a granted and a denied request (see the header).
+ *
+ * ABI v3 (additive, 2026-12-05): op 5 is the Manager-endpoint-independent grant
+ * for an application UID. Its magic is still option 4 plus the two non-zero tag
+ * words, but it carries no token: the caller cannot know one and does not need
+ * one, because the authority is the boot-scoped standard-SU allowlist the
+ * Manager published through the resident control channel. The op is *not* a
+ * native PR_SET_DUMPABLE value (native accepts only 0/1), so the syscall itself
+ * still answers -EINVAL; as with ARM/SU, success is the credential handover
+ * (`getuid() == 0`), never the prctl return value. A v2 module never sees the
+ * op (it falls into the deny-by-default branch), so an old artifact plus a new
+ * client fails closed instead of granting anything.
  */
+#define MAPLESU_L3_ABI_VERSION	4u
 #define MAPLESU_L3_OPTION	4u	/* prctl option: PR_SET_DUMPABLE */
 #define MAPLESU_L3_OP_ARM	0u	/* arg2 = 0: arm the gate */
 #define MAPLESU_L3_OP_SU	1u	/* arg2 = 1: take one cred */
+#define MAPLESU_L3_OP_APP_SU	5u	/* arg2 = 5: allowlisted app uid takes one */
+/* The op-5 tag words: "APUS"/"MSU3", distinct from every other op's tags. */
+#define MAPLESU_L3_APP_SU_TAG_LO	0x53555041u
+#define MAPLESU_L3_APP_SU_TAG_HI	0x4d535533u
+
+/*
+ * ABI v4 (additive, 2026-12-06): op 6 is the identity claim of the KernelSU-style
+ * pre-exec escape. The standard-SU exec hook commits a module root credential to
+ * the calling task before the O_orig exec (KSU's `escape_with_root_profile`
+ * equivalent), and records the caller's app uid. The exec'ed client is the same
+ * task, so this op lets it read that uid back once (`arg5` = 4-byte user
+ * destination) and then restore its application identity for the existing
+ * Manager-endpoint / op-5 authorization flow.
+ *
+ * Properties, all fail-closed:
+ *   * the slot is keyed by the exact task that was escaped; another task can
+ *     never read it;
+ *   * the caller must still carry the module's root credential marker (uid 0,
+ *     euid 0 and the module's private group_info), so an ordinary process cannot
+ *     ask;
+ *   * the caller must not be able to place a kernel pointer in arg5:
+ *     `copy_to_user_nofault` rejects a non-user destination with -EFAULT;
+ *   * no token exists on this op (there is no secret to carry), and an unknown
+ *     op stays denied by the switch's default branch.
+ */
+#define MAPLESU_L3_OP_ORIGIN	6u	/* arg2 = 6: claim the escaped caller uid */
+/* The op-6 tag words: "ORIG"/"MU3-", distinct from every other op's tags. */
+#define MAPLESU_L3_ORIGIN_TAG_LO	0x4f524947u
+#define MAPLESU_L3_ORIGIN_TAG_HI	0x2d33554du
+/* Escaped-exec records are bounded: at most one in flight per task, and the
+ * table is a fixed .bss array (no allocation anywhere near the exec path). */
+#define MAPLESU_L3_ORIGIN_SLOTS	8u
 
 /*
  * The magic and the token, each one statement so the gate can assert the shape
@@ -339,6 +395,26 @@ static uptr maplesu_cred_source;	/* NULL or &init_task */
 /* One bounded evidence line per denial class (no flooding from a hostile app). */
 static u32 maplesu_arm_denied;
 static u32 maplesu_su_denied;
+#ifdef MAPLESU_L3_BOOT_SDK
+static u32 maplesu_origin_denied;
+#endif
+
+/*
+ * Visible-surface removal (init_module only; see kernel_compat.h). These are
+ * runtime lookups, exactly like the cred path, so the import set stays the
+ * three symbols L3-2 names.
+ */
+#if MAPLESU_L3_IDENTITY_HIDE
+typedef void (*maplesu_mutex_fn)(void *lock);
+typedef void (*maplesu_kobject_del_fn)(void *kobj);
+static void *maplesu_module_mutex;
+static maplesu_mutex_fn maplesu_module_lock;
+static maplesu_mutex_fn maplesu_module_unlock;
+static maplesu_kobject_del_fn maplesu_kobject_del;
+/* `.gnu.linkonce.this_module`; the glue defines it, as it does for the root
+ * module. Only data fields are read here, never a function pointer. */
+extern unsigned char __this_module[];
+#endif
 
 /* The callback. Global so its address is taken and its prefix is emitted. */
 int maplesu_l3_pre(struct kprobe *p, struct pt_regs *regs);
@@ -417,6 +493,27 @@ static uptr maplesu_pool_take(void)
 			   1u, __ATOMIC_RELAXED);
 	return cred;
 }
+
+#ifdef MAPLESU_L3_LEGACY_PROVIDER
+/* Built-in legacy-hook-provider integration. These wrappers only expose the
+ * existing statics above; they add no behavior and no new lookup. */
+int msu_l3_provider_gate_ready(void)
+{
+	return __atomic_load_n(&maplesu_ready, __ATOMIC_ACQUIRE) &&
+	       __atomic_load_n(&maplesu_armed, __ATOMIC_ACQUIRE);
+}
+
+unsigned long msu_l3_provider_take_root_cred(void)
+{
+	return (unsigned long)maplesu_pool_take();
+}
+
+int msu_l3_provider_commit_root_cred(unsigned long cred)
+{
+	maplesu_handover((uptr)cred);
+	return 0;
+}
+#endif
 
 /*
  * The 4 bytes in front of the callback, read back at load time.
@@ -520,6 +617,210 @@ static MAPLESU_NOCFI int maplesu_sdk_root_handover(void)
 	maplesu_root_seccomp_disable();
 	return 0;
 }
+
+/*
+ * The KernelSU-style standard-SU pre-exec escape (ABI v4 op 6 companion).
+ *
+ * Why this exists
+ * ---------------
+ * The KernelSU baseline does not merely rewrite the app's `su` exec to its root
+ * carrier: before issuing the exec it applies the selected root profile to the
+ * calling task (`escape_with_root_profile`, `kernel/policy/app_profile.c:125-226`
+ * -> uid/gid/capabilities and the profile's SELinux SID via `setup_selinux`), so
+ * the exec's permission and LSM checks run with the escaped credentials. The L3
+ * standard-SU redirect originally only substituted the filename; the granted
+ * app's `untrusted_app_34` domain then had to exec the Manager-delivered carrier
+ * (a symlink into another app's `apk_data_file` install tree), which the platform
+ * can deny with EACCES. This escape makes the granted exec use the same identity
+ * class KernelSU uses: one of this module's pre-allocated kernel-root credentials
+ * (`prepare_kernel_cred(init_task)`-derived, full capability sets, the module's
+ * private group marker) - the exact credential the Manager's Hook root channel
+ * and op 5 already hand to the endpoint's root child.
+ *
+ * What it is not
+ * --------------
+ * No SELinux policy write, no mount, no file, no property, no process: only the
+ * calling task's own credential pointer changes, for one exec. No new kernel
+ * symbol is imported (the global symbol set of this module stays the measured
+ * three: L3-2); the credential still comes from `maplesu_pool_take()`.
+ *
+ * The caller's identity
+ * ---------------------
+ * The record below keeps the task's real (application) uid. The successful exec
+ * keeps the same task_struct, so the exec'ed client claims it once through op 6
+ * and restores its application identity before running the existing Manager
+ * endpoint / op-5 authorization flow. A record is consumed once, keyed by the
+ * exact task, and only a task that still carries this module's root credential
+ * marker may claim it.
+ *
+ * Failure
+ * -------
+ * The escape is applied immediately before the original exec. If that exec
+ * returns, it did not happen: the caller clears the record and is terminated with
+ * SIGKILL by the caller side (`maplesu_boot_sdk.c`) instead of returning to
+ * userspace holding a root credential. KernelSU leaves the caller escaped on a
+ * failed exec; a per-request-authority product cannot.
+ */
+struct maplesu_l3_su_origin {
+	uptr task;
+	u32 uid;
+	u32 used;
+};
+static struct maplesu_l3_su_origin maplesu_su_origins[MAPLESU_L3_ORIGIN_SLOTS];
+static u32 maplesu_su_origin_cursor;
+/*
+ * `copy_to_user_nofault`: the only user access op 6 performs. It is resolved at
+ * init and wrapped in a NOCFI helper so `maplesu_l3_pre` (whose kCFI prefix is a
+ * kernel dispatch id and must not grow a compare site) never calls it indirectly.
+ */
+static long (*maplesu_copy_out)(void *, const void *, unsigned long);
+
+/*
+ * The module's own root credential marker, without the ARM-readiness gate that
+ * `maplesu_root_subject()` layers on top for the SDK/gate channels. After a
+ * successful exec the credential is a copy made by `prepare_exec_creds()`, so its
+ * pointer differs; the marker (uid/euid 0 plus this module's private group_info)
+ * is what identifies it.
+ */
+static MAPLESU_NOCFI int maplesu_module_root_cred(uptr task)
+{
+	uptr cred;
+	if (!maplesu_groups || !task || task < MAPLESU_KERNEL_VA_MIN)
+		return 0;
+	cred = *(const volatile uptr *)(task + MAPLESU_TASK_CRED_OFF);
+	if (!cred || cred < MAPLESU_KERNEL_VA_MIN)
+		return 0;
+	return *(const volatile u32 *)(cred + MAPLESU_CRED_UID_OFF) == 0 &&
+	       *(const volatile u32 *)(cred + MAPLESU_CRED_EUID_OFF) == 0 &&
+	       *(const volatile uptr *)(cred + MAPLESU_CRED_GROUPS_OFF) == maplesu_groups;
+}
+
+/* Disable the inherited syscall filter for the escaped task itself (the
+ * equivalent of KernelSU's `disable_seccomp()` in `escape_with_root_profile`).
+ * Marker-checked, so it can only run for a credential this module minted. */
+static void maplesu_escape_seccomp_disable(uptr task)
+{
+	if (!maplesu_module_root_cred(task))
+		return;
+	__atomic_store_n((u32 *)(task + MAPLESU_TASK_SECCOMP_MODE_OFF),
+			 0u, __ATOMIC_RELAXED);
+	__atomic_fetch_and((u64 *)(task + MAPLESU_TASK_THREAD_FLAGS_OFF),
+			   ~((u64)MAPLESU_TIF_SECCOMP_MASK), __ATOMIC_RELEASE);
+}
+
+static void maplesu_su_origin_store(uptr task, u32 uid)
+{
+	u32 slot = __atomic_fetch_add(&maplesu_su_origin_cursor, 1u,
+				      __ATOMIC_RELAXED) % MAPLESU_L3_ORIGIN_SLOTS;
+	__atomic_store_n(&maplesu_su_origins[slot].used, 0u, __ATOMIC_RELAXED);
+	maplesu_su_origins[slot].task = task;
+	maplesu_su_origins[slot].uid = uid;
+	/* Publish the complete record with one release store. */
+	__atomic_store_n(&maplesu_su_origins[slot].used, 1u, __ATOMIC_RELEASE);
+}
+
+static void maplesu_su_origin_clear(uptr task)
+{
+	u32 slot;
+	if (!task)
+		return;
+	for (slot = 0; slot < MAPLESU_L3_ORIGIN_SLOTS; ++slot) {
+		if (__atomic_load_n(&maplesu_su_origins[slot].used,
+				    __ATOMIC_ACQUIRE) &&
+		    maplesu_su_origins[slot].task == task) {
+			__atomic_store_n(&maplesu_su_origins[slot].used, 0u,
+					 __ATOMIC_RELEASE);
+			maplesu_su_origins[slot].task = 0;
+			maplesu_su_origins[slot].uid = 0;
+		}
+	}
+}
+
+static int maplesu_su_origin_claim(uptr task, u32 *uid)
+{
+	u32 slot;
+	if (!task || !uid)
+		return -1;
+	for (slot = 0; slot < MAPLESU_L3_ORIGIN_SLOTS; ++slot) {
+		if (!__atomic_load_n(&maplesu_su_origins[slot].used,
+				     __ATOMIC_ACQUIRE))
+			continue;
+		if (maplesu_su_origins[slot].task != task)
+			continue;
+		*uid = maplesu_su_origins[slot].uid;
+		__atomic_store_n(&maplesu_su_origins[slot].used, 0u,
+				 __ATOMIC_RELEASE);
+		maplesu_su_origins[slot].task = 0;
+		maplesu_su_origins[slot].uid = 0;
+		return 0;
+	}
+	return -1;
+}
+
+/* Retire every escaped-exec record (module cleanup / diagnostic builds). The
+ * records carry no references, so clearing is the complete teardown. */
+static void maplesu_su_origin_retire(void)
+{
+	u32 slot;
+	for (slot = 0; slot < MAPLESU_L3_ORIGIN_SLOTS; ++slot) {
+		__atomic_store_n(&maplesu_su_origins[slot].used, 0u,
+				 __ATOMIC_RELEASE);
+		maplesu_su_origins[slot].task = 0;
+		maplesu_su_origins[slot].uid = 0;
+	}
+}
+
+/*
+ * Begin the standard-SU escape for the current task. Process context only (the
+ * boot-SDK exec hook runs after kprobe dispatch). Returns 1 when the task now
+ * holds the module root credential and the caller identity is recorded, 0 when
+ * the escape is unavailable (no pool credential / non-application uid) - the
+ * caller then runs the original syscall exactly as before.
+ */
+int msu_l3_su_escape_begin(void)
+{
+	uptr task = maplesu_current_task();
+	uptr cred;
+	uptr root;
+	u32 uid;
+
+	if (!task || task < MAPLESU_KERNEL_VA_MIN)
+		return 0;
+	cred = *(const volatile uptr *)(task + MAPLESU_TASK_CRED_OFF);
+	if (!cred || cred < MAPLESU_KERNEL_VA_MIN)
+		return 0;
+	uid = *(const volatile u32 *)(cred + MAPLESU_CRED_UID_OFF);
+	/*
+	 * The exec hook has already matched this uid against the published
+	 * standard-SU allowlist; the range check is the same ABI statement the
+	 * allowlist itself enforces (an application uid, never root/system).
+	 */
+	if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX)
+		return 0;
+	root = maplesu_pool_take();
+	if (!root)
+		return 0;
+	maplesu_handover(root);
+	maplesu_escape_seccomp_disable(task);
+	maplesu_su_origin_store(task, uid);
+	return 1;
+}
+
+/* The original exec returned (i.e. it failed): drop the record. The caller side
+ * terminates this task before it can return to userspace with the root cred. */
+void msu_l3_su_escape_abort(void)
+{
+	maplesu_su_origin_clear(maplesu_current_task());
+}
+
+/* NOCFI wrapper for op 6's single user write (see maplesu_copy_out). */
+static MAPLESU_NOCFI __attribute__((noinline))
+int maplesu_origin_uid_write(uptr destination, const u32 *uid)
+{
+	if (!maplesu_copy_out)
+		return -1;
+	return maplesu_copy_out((void *)destination, uid, sizeof *uid) ? -1 : 0;
+}
 #endif
 
 /* Only this separate, entry-only callback changes a return. The builder rejects
@@ -563,6 +864,36 @@ static MAPLESU_NOCFI void maplesu_groups_release(void)
 /* ------------------------------------------------------------------------ */
 /* The gate.                                                                 */
 /* ------------------------------------------------------------------------ */
+
+/*
+ * The op-5 authority: the boot-scoped standard-SU allowlist the Manager replaced
+ * through the resident control channel (MSU_BOOT_SDK_SU_COMPAT). It lives in the
+ * L3 boot-SDK translation unit, so only the boot-SDK object group defines it.
+ * The callback runs in kprobe context and must not allocate: the accessor is a
+ * bounded scan of the published bank, exactly like the execve redirect's lookup.
+ *
+ * A module built without the boot SDK (no execve hook, no allowlist, no SDK
+ * resident host) answers "no" for every uid. That is the fail-closed answer:
+ * op 5 exists and is refused, rather than being undefined behaviour.
+ *
+ * MAPLESU_DIAG_NO_APP_SU (build-time diagnostic, not a shipping ABI) compiles
+ * the whole op-5 branch and this declaration out, which is exactly the pre-op-5
+ * behaviour of the module: a kernel-stability bisect can then run a build whose
+ * only difference from the previous artifact is this feature. The ABI v3
+ * constants stay in the source (and in the receipt) so the gates can still state
+ * what was measured; the receipt records that the feature is compiled out.
+ */
+#ifndef MAPLESU_DIAG_NO_APP_SU
+#ifdef MAPLESU_L3_BOOT_SDK
+extern int msu_su_compat_uid_authorized(unsigned int uid);
+#else
+static int msu_su_compat_uid_authorized(unsigned int uid)
+{
+	(void)uid;
+	return 0;
+}
+#endif
+#endif /* !MAPLESU_DIAG_NO_APP_SU */
 
 /*
  * `int (struct kprobe *, struct pt_regs *)` -- the kernel's
@@ -622,11 +953,92 @@ int maplesu_l3_pre(struct kprobe *p, struct pt_regs *regs)
 	    (u32)argp->regs[3] == MSU_POLICY_HOOK_TAG_HI)
 		return 0; /* handled only by the independent process-context listener */
 	if (op == MSU_STATUS_OP && (u32)argp->regs[2] == MSU_STATUS_TAG_LO &&
-	    (u32)argp->regs[3] == MSU_STATUS_TAG_HI) {
-		maplesu_status_control((uptr)argp->regs[4]);
+	    (u32)argp->regs[3] == MSU_STATUS_TAG_HI)
+		/*
+		 * Handled only by the independent process-context listener: the
+		 * status-page normalization takes the native status mutex and
+		 * must never run in a kprobe handler or any atomic context. This
+		 * gate observes nothing and changes nothing.
+		 */
+		return 0;
+	token = MAPLESU_L3_TOKEN(argp->regs[2], argp->regs[3]);
+
+#ifndef MAPLESU_DIAG_NO_APP_SU
+	/*
+	 * ABI v3, op 5: the Manager-endpoint-independent grant.
+	 *
+	 * The delivered standard-SU client talks to the Manager's `:root_directory`
+	 * endpoint first; that endpoint is the authoritative per-request decision.
+	 * When the whole Manager application is force-stopped there is no endpoint
+	 * left, but the boot-scoped allowlist the Manager published is still in
+	 * force. This branch is that remaining authority: the caller's *real* uid (the
+	 * kernel's own `__arm64_sys_getuid`, so no offset can be wrong) must appear in
+	 * the published allowlist; then one pre-allocated kernel-root cred is handed
+	 * over with exactly the op-1 machinery.
+	 *
+	 * Fail-closed rules, all of them refusals:
+	 *   * the caller is not an application uid: the allowlist only ever holds
+	 *     [10000, 100000), so a root/system process gains nothing here (it does
+	 *     not need this path) and an out-of-range uid is refused;
+	 *   * the list is empty, retired or does not name this uid (revocation is a
+	 *     list replacement, so a revoked uid is refused as soon as the Manager's
+	 *     next publication lands);
+	 *   * the module has no cred available.
+	 * No token exists on this op, so there is nothing to leak; the two tag words
+	 * are public ABI constants, not a secret.
+	 *
+	 * With MAPLESU_DIAG_NO_APP_SU the branch is compiled out and an op-5 call
+	 * falls into the switch's deny-by-default case, exactly like a pre-v3
+	 * artifact: the diagnostic build disables this feature completely.
+	 */
+	if (op == MAPLESU_L3_OP_APP_SU &&
+	    (u32)argp->regs[2] == MAPLESU_L3_APP_SU_TAG_LO &&
+	    (u32)argp->regs[3] == MAPLESU_L3_APP_SU_TAG_HI) {
+		uid = maplesu_caller_uid(frame);
+		if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX)
+			return maplesu_deny(&maplesu_su_denied, op, MAPLESU_EPERM, uid);
+		if (!msu_su_compat_uid_authorized(uid))
+			return maplesu_deny(&maplesu_su_denied, op, MAPLESU_EPERM,
+					    uid);
+		cred = maplesu_pool_take();
+		if (cred == 0)
+			return maplesu_deny(&maplesu_su_denied, op, MAPLESU_ENOMEM,
+					    uid);
+		maplesu_handover(cred);
+		maplesu_root_seccomp_disable();
+		_printk(MAPLESU_TAG "sucompat granted uid=%u pool=%u\n",
+			(unsigned)uid,
+			(unsigned)__atomic_load_n(&maplesu_pool_count,
+						  __ATOMIC_RELAXED));
 		return 0;
 	}
-	token = MAPLESU_L3_TOKEN(argp->regs[2], argp->regs[3]);
+#endif /* !MAPLESU_DIAG_NO_APP_SU */
+
+#ifdef MAPLESU_L3_BOOT_SDK
+	/*
+	 * ABI v4, op 6: the standard-SU exec hook escaped this task before the
+	 * exec; the exec'ed client (same task) now claims the caller's application
+	 * uid and restores its identity for the existing per-request authority.
+	 *
+	 * Fail-closed rules: the caller must still carry this module's root
+	 * credential marker, must be exactly the recorded task, must have a record,
+	 * and the destination must be a user address (copy_to_user_nofault). The
+	 * record is consumed exactly once; the frame is never changed and the
+	 * syscall's return value stays the native -EINVAL of the non-native op.
+	 */
+	if (op == MAPLESU_L3_OP_ORIGIN &&
+	    (u32)argp->regs[2] == MAPLESU_L3_ORIGIN_TAG_LO &&
+	    (u32)argp->regs[3] == MAPLESU_L3_ORIGIN_TAG_HI) {
+		u32 origin_uid = 0;
+		uptr origin_task = maplesu_current_task();
+		if (!maplesu_module_root_cred(origin_task) ||
+		    maplesu_su_origin_claim(origin_task, &origin_uid) ||
+		    maplesu_origin_uid_write((uptr)argp->regs[4], &origin_uid))
+			return maplesu_deny(&maplesu_origin_denied, op,
+					    MAPLESU_EPERM, 0xffffffffu);
+		return 0;
+	}
+#endif
 
 	switch (op) {
 	case MAPLESU_L3_OP_ARM:
@@ -761,6 +1173,62 @@ void maplesu_pool_release(const char *why, u32 held)
 	maplesu_groups_release();
 }
 
+#if MAPLESU_L3_IDENTITY_HIDE
+/*
+ * Remove this module from the ordinary reader surface.
+ *
+ * Called once, last, from init_module: by then every kprobe is registered, the
+ * cred pool exists and the control bridges are up, so hiding cannot interfere
+ * with module bring-up. It runs in normal syscall process context (the
+ * finit_module caller), which is what makes `mutex_lock` and `kobject_del`
+ * legal here.
+ *
+ * Success is defined as: all four kernel functions resolved, the list unlink
+ * performed under the module mutex, and kobject_del called. The verify step
+ * re-reads the list entry's `prev`; list_del_rcu stores LIST_POISON2 there, so
+ * a second unlink (a bug, never a runtime path) would fault instead of silently
+ * corrupting the module list.
+ */
+static MAPLESU_NOCFI __attribute__((noinline)) u32 maplesu_identity_hide(void)
+{
+	unsigned char *module = (unsigned char *)(void *)__this_module;
+	unsigned char *kobj = module + MAPLESU_L3_MODULE_MKOBJ_OFF +
+			      MAPLESU_L3_MKOBJ_KOBJ_OFF;
+	struct maplesu_list_head *entry =
+		(struct maplesu_list_head *)(void *)(module +
+						    MAPLESU_L3_MODULE_LIST_OFF);
+	struct maplesu_list_head *next;
+	struct maplesu_list_head *prev;
+
+	if (!maplesu_module_mutex || !maplesu_module_lock ||
+	    !maplesu_module_unlock || !maplesu_kobject_del)
+		return 0;
+
+	/* Silence the two internal module uevents before they can be built: the
+	 * load path's KOBJ_ADD runs after init_module returns, and kobject_del
+	 * emits KOBJ_REMOVE itself. With no name, kobject_get_path() answers "no
+	 * path" and both end in -ENOENT without a netlink message. */
+	__atomic_store_n((void *volatile *)(void *)(kobj +
+						   MAPLESU_L3_KOBJ_NAME_OFF),
+			 MAPLESU_NULL, __ATOMIC_RELEASE);
+
+	maplesu_module_lock(maplesu_module_mutex);
+	next = (struct maplesu_list_head *)__atomic_load_n(&entry->next,
+							   __ATOMIC_ACQUIRE);
+	prev = (struct maplesu_list_head *)__atomic_load_n(&entry->prev,
+							   __ATOMIC_ACQUIRE);
+	/* list_del_rcu, spelled out: the neighbours forget the entry, the entry
+	 * keeps ->next for RCU readers, and ->prev becomes LIST_POISON2. */
+	__atomic_store_n(&prev->next, (void *)next, __ATOMIC_RELEASE);
+	__atomic_store_n(&next->prev, (void *)prev, __ATOMIC_RELEASE);
+	entry->prev = (void *)0xdead000000000122UL;
+	maplesu_module_unlock(maplesu_module_mutex);
+
+	maplesu_kobject_del((void *)kobj);
+	return 1;
+}
+#endif /* MAPLESU_L3_IDENTITY_HIDE */
+
 /*
  * init_module does everything that may sleep or fail: resolve, build the pool,
  * check its own KCFI prefix, register the kprobe. On any failure it undoes what
@@ -805,6 +1273,15 @@ int init_module(void)
 	if (maplesu_put == MAPLESU_NULL)
 		maplesu_put_final = (maplesu_put_cred_fn)maplesu_sym("__put_cred");
 	maplesu_getuid = (maplesu_getuid_fn)maplesu_sym("__arm64_sys_getuid");
+#ifdef MAPLESU_L3_BOOT_SDK
+	/*
+	 * Op 6's one user write. A missing symbol refuses the claim (the escaped
+	 * client then runs the root path directly instead of restoring its app
+	 * identity) but never affects the exec escape itself.
+	 */
+	maplesu_copy_out = (long (*)(void *, const void *, unsigned long))
+		(void *)maplesu_sym("copy_to_user_nofault");
+#endif
 	maplesu_selinux =
 		(struct maplesu_selinux_state *)maplesu_sym("selinux_state");
 #if MAPLESU_CRED_SOURCE == MAPLESU_CRED_INIT_TASK
@@ -933,6 +1410,31 @@ int init_module(void)
 	}
 	maplesu_registered = 1;
 	_printk(MAPLESU_TAG "init stage=prctl-ready\n");
+	/*
+	 * Kernel-stability bisection marker (diagnostic builds only): the device log
+	 * must say which feature set was compiled out, so a panic boot can never be
+	 * mis-attributed to a variant that was not running. No shipping build prints
+	 * this line and no ABI numeric changes because of the switch.
+	 */
+#if defined(MAPLESU_DIAG_NO_APP_SU) || defined(MAPLESU_DIAG_NO_SU_COMPAT) || \
+	defined(MSU_DIAG_SU_TRACE)
+	_printk(MAPLESU_TAG "init diag app_su=%d su_compat=%d su_trace=%d\n",
+#ifdef MAPLESU_DIAG_NO_APP_SU
+		(int)0,
+#else
+		(int)1,
+#endif
+#ifdef MAPLESU_DIAG_NO_SU_COMPAT
+		(int)0,
+#else
+		(int)1,
+#endif
+#ifdef MSU_DIAG_SU_TRACE
+		(int)1);
+#else
+		(int)0);
+#endif
+#endif
 	maplesu_status_init();
 	maplesu_policy_init();
 
@@ -950,6 +1452,36 @@ int init_module(void)
 		(void *)maplesu_probe.addr, (unsigned)got,
 		(unsigned)MAPLESU_L3_PRE_KCFI_ID, (unsigned)MAPLESU_CRED_SOURCE,
 		(unsigned)enforcing);
+#endif
+
+	/*
+	 * 7. Visible-surface removal, last. Everything above is registered and
+	 *    proven, so hiding cannot interfere with bring-up. The four names are
+	 *    resolved here (not earlier) so a diagnostic build with the feature
+	 *    compiled out carries none of them; a shipping build only reaches this
+	 *    point when the builder confirmed the image carries all four.
+	 *
+	 *    A lookup that fails anyway leaves the module functional and visible
+	 *    with this one line -- the only honest degraded state, because failing
+	 *    the load after the kprobes are registered would leave them pointing
+	 *    into a module the kernel is about to free.
+	 */
+#if MAPLESU_L3_IDENTITY_HIDE
+	maplesu_module_mutex = (void *)maplesu_sym("module_mutex");
+	maplesu_module_lock =
+		(maplesu_mutex_fn)(void *)maplesu_sym("mutex_lock");
+	maplesu_module_unlock =
+		(maplesu_mutex_fn)(void *)maplesu_sym("mutex_unlock");
+	maplesu_kobject_del =
+		(maplesu_kobject_del_fn)(void *)maplesu_sym("kobject_del");
+	if (maplesu_identity_hide())
+		_printk(MAPLESU_TAG "identity hidden (module list, sysfs)\n");
+	else
+		_printk(MAPLESU_TAG "identity hide unavailable\n");
+#else
+	/* Diagnostic build only: a panic boot must not be mis-attributed to the
+	 * shipping variant. No shipping artifact carries this line. */
+	_printk(MAPLESU_TAG "identity hide disabled (diagnostic build)\n");
 #endif
 	return 0;
 }
@@ -983,5 +1515,9 @@ MAPLESU_NOCFI void cleanup_module(void)
 		MAPLESU_L3_SYMBOL,
 		(unsigned)__atomic_load_n(&maplesu_armed, __ATOMIC_RELAXED),
 		(unsigned)held);
-	maplesu_pool_release("module exit", held);
-}
+#ifdef MAPLESU_L3_BOOT_SDK
+	/* Escaped-exec records carry no references; clearing them is the complete
+	 * teardown and keeps a reused task address from matching a stale record. */
+	maplesu_su_origin_retire();
+#endif
+	maplesu_pool_release("module exit", held);}

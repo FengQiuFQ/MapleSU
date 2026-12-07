@@ -3,6 +3,7 @@ package dev.maplesu.manager.runtime.authorization
 import dev.maplesu.manager.runtime.ultra.UltraAuthorizationAttempt
 import dev.maplesu.manager.runtime.ultra.NativeReceipt
 import dev.maplesu.manager.runtime.ultra.authorizationDiagnosticSummary
+import dev.maplesu.manager.runtime.ultra.storageUnavailable
 import dev.maplesu.manager.runtime.ultra.suAuthLogCode
 import dev.maplesu.manager.runtime.ultra.SuUidProfile
 
@@ -82,6 +83,10 @@ internal class UltraAllowlistMirror(
         val beforeRead = port.uidProfilesRead()
         if (!beforeRead.current()) return uidReadFailure("SDK_UID_SCOPE_CHANGED", beforeRead)
         val before = beforeRead.profiles?.takeIf { beforeRead.receipt?.succeeded != false } ?: run {
+            // An absent environment's durable storage is not a corrupt list: reads map
+            // it to "nothing recorded", writes defer until the environment exists.
+            if (beforeRead.receipt?.storageUnavailable == true)
+                return uidDeferred("SDK_UID_LIST_DEFERRED", beforeRead)
             // This explicit apply may rebuild the existing authority once. Ordinary
             // list/readback paths stay read-only and never replay a grant.
             if (!port.reconcileUidMapping()) return uidReadFailure("SDK_UID_LIST_UNREADABLE", beforeRead)
@@ -119,6 +124,10 @@ internal class UltraAllowlistMirror(
             if (targetUid == null && !profile.allow && before[uid] == profile) continue
             val attempt = port.setAllowed(uid, profile.packageName, profile.allow)
             last = attempt
+            // The environment was never installed on this boot: no durable su_auth blob
+            // exists yet. The decision stays in force in the Manager authority (the hook
+            // route enforces it); the mirror is pending for the boot reconcile, not failed.
+            if (attempt.storageUnavailable) return writeDeferred(uid, attempt)
             if (!attempt.succeeded || !attempt.decisionVerified) return MirrorOutcome.failure(
                 "SDK_UID_APPLY_FAILED:$uid ${attempt.diagnosticSummary}")
         }
@@ -130,8 +139,13 @@ internal class UltraAllowlistMirror(
         val afterRead = readback?.let { UltraAllowlistUidRead(it.profiles, it.receipt, it.current) }
             ?: port.uidProfilesRead()
         if (!afterRead.current()) return uidReadFailure("SDK_UID_SCOPE_CHANGED", afterRead, last)
-        val after = afterRead.profiles?.takeIf { afterRead.receipt?.succeeded != false }
-            ?: return uidReadFailure("SDK_UID_READBACK_UNREADABLE", afterRead, last)
+        val after = afterRead.profiles?.takeIf { afterRead.receipt?.succeeded != false } ?: run {
+            // Storage disappearing between the write and its readback is still an absent
+            // environment, never proof that the mirror applied.
+            if (afterRead.receipt?.storageUnavailable == true)
+                return uidDeferred("SDK_UID_READBACK_DEFERRED", afterRead, last)
+            return uidReadFailure("SDK_UID_READBACK_UNREADABLE", afterRead, last)
+        }
         val wanted = desired.values.filter { it.allow }.mapTo(hashSetOf()) { it.uid }
         val observed = after.values.filter { it.allow && it.uid !in protectedUids }.mapTo(hashSetOf()) { it.uid }
         fun matches(profile: SuUidProfile): Boolean = after[profile.uid] == profile ||
@@ -141,6 +155,23 @@ internal class UltraAllowlistMirror(
         return if (applied) MirrorOutcome(true, last?.diagnosticSummary.orEmpty(), globalApplied = globalApplied)
             else MirrorOutcome.failure("SDK_UID_READBACK_MISMATCH ${last?.diagnosticSummary.orEmpty()}")
     }
+
+    /**
+     * The SDK's durable su_auth storage does not exist: deferred, not failed. The real
+     * receipt/code stays in the detail and the caller keeps the pending watermark.
+     */
+    private fun writeDeferred(uid: Int, attempt: UltraAuthorizationAttempt): MirrorOutcome =
+        MirrorOutcome.deferred("SDK_UID_APPLY_DEFERRED:$uid ${attempt.diagnosticSummary}")
+
+    private fun uidDeferred(code: String, read: UltraAllowlistUidRead,
+                            last: UltraAuthorizationAttempt? = null): MirrorOutcome =
+        MirrorOutcome.deferred(buildString {
+            append(code)
+            last?.let { append(' ').append(it.diagnosticSummary) }
+            if (read.current()) read.receipt?.let {
+                append(" readReceipt=[").append(it.authorizationDiagnosticSummary()).append(']')
+            }
+        })
 
     private fun uidReadFailure(code: String, read: UltraAllowlistUidRead,
                                last: UltraAuthorizationAttempt? = null): MirrorOutcome =

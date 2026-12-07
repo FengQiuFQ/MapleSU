@@ -41,12 +41,16 @@ struct msu_selinux_anchors {
     unsigned int page_code[MSU_STATUS_ANCHOR_WORDS], enforce_code[MSU_STATUS_ANCHOR_WORDS];
 };
 
-/* A narrow no-BTF fallback, not arbitrary instruction rewriting. Track either
- * the native state argument or an ADRP/ADR-derived global to mutex_lock. The
- * module supplies its resolved selinux_state address; user code chooses none. */
-static inline int msu_status_lock_anchor(const unsigned int *code,
+/* A narrow no-BTF fallback, not arbitrary instruction rewriting. Walk a native
+ * prologue up to its first `bl mutex_lock`. The tracked x0 is either the
+ * symbolic `struct selinux_state *` argument (1) or a concrete PC-relative
+ * global (2); the status functions changed from the former to the latter when
+ * the state argument was removed. `state` is the resolved global address, or 0
+ * when the caller only needs the ABI. Returns 0 when the prologue is outside
+ * the shapes this decoder understands. */
+static inline int msu_status_scan_mutex_call(const unsigned int *code,
     unsigned long long address, unsigned long long mutex, unsigned long long state,
-    unsigned int *offset, unsigned int *state_argument)
+    unsigned int *state_argument, unsigned long long *lock)
 {
     unsigned long long value[31];
     unsigned int known[31], i;
@@ -56,14 +60,13 @@ static inline int msu_status_lock_anchor(const unsigned int *code,
         unsigned int word = code[i], rd = word & 31u, rn = (word >> 5) & 31u;
         if ((word & 0xfc000000u) == 0x94000000u) {
             long long relative = (long long)(word & 0x3ffffffu);
-            unsigned long long lock;
             if (relative & 0x2000000) relative -= 0x4000000;
             if (address + i * 4 + relative * 4 != mutex) return 0;
-            if (known[0] == 1) lock = value[0];
-            else if (known[0] == 2 && state && value[0] >= state) lock = value[0] - state;
-            else return 0;
-            if (lock < 8 || lock > 65536 || (lock & 7)) return 0;
-            *offset = (unsigned int)lock;
+            if (known[0] == 1) {
+                *lock = value[0];
+            } else if (known[0] == 2) {
+                *lock = state && value[0] >= state ? value[0] - state : 0;
+            } else return 0;
             *state_argument = known[0] == 1;
             return 1;
         }
@@ -97,21 +100,57 @@ static inline int msu_status_lock_anchor(const unsigned int *code,
     return 0;
 }
 
+/* The status mutex offset and its call ABI, from the same two anchors. The
+ * module supplies its resolved selinux_state address; user code chooses none. */
+static inline int msu_status_lock_anchor(const unsigned int *code,
+    unsigned long long address, unsigned long long mutex, unsigned long long state,
+    unsigned int *offset, unsigned int *state_argument)
+{
+    unsigned long long lock = 0;
+    unsigned int argument = 0;
+    if (!msu_status_scan_mutex_call(code, address, mutex, state, &argument, &lock)) return 0;
+    if (lock < 8 || lock > 65536 || (lock & 7)) return 0;
+    *offset = (unsigned int)lock;
+    *state_argument = argument;
+    return 1;
+}
+
+/* The call ABI alone (0 = no argument, 1 = struct selinux_state argument). The
+ * status backend calls the page accessor with the shape its own prologue proves;
+ * it never derives an object offset from a missing symbol. */
+static inline int msu_status_param_abi(const unsigned int *code,
+    unsigned long long address, unsigned long long mutex, unsigned int *state_argument)
+{
+    unsigned long long lock = 0;
+    unsigned int argument = 0;
+    if (!msu_status_scan_mutex_call(code, address, mutex, 0, &argument, &lock)) return 0;
+    *state_argument = argument;
+    return 1;
+}
+
+/* The status layout from the page accessor's own prologue. Only one kernel text
+ * function is inspected: `selinux_kernel_status_page` is the accessor the backend
+ * calls, and the same function takes the status mutex, so its first
+ * `bl mutex_lock` yields the mutex offset and whether the native call takes a
+ * `struct selinux_state *`. No kernel text is patched or probed, and no second
+ * function has to agree. `state` (the resolved selinux_state address) is needed
+ * only when the running image reads the global rather than taking an argument. */
 static inline int msu_status_layout_from_anchors(const struct msu_selinux_anchors *anchors,
     unsigned int page_bytes, struct msu_selinux_layout *layout)
 {
-    unsigned int page_lock, enforce_lock, page_argument, enforce_argument;
-    if (!anchors->page_function || !anchors->enforce_function || !anchors->mutex_lock ||
-        !msu_status_lock_anchor(anchors->page_code, anchors->page_function, anchors->mutex_lock, anchors->state, &page_lock, &page_argument) ||
-        !msu_status_lock_anchor(anchors->enforce_code, anchors->enforce_function, anchors->mutex_lock, anchors->state, &enforce_lock, &enforce_argument) ||
-        page_lock != enforce_lock) return 0;
+    unsigned long long lock = 0;
+    unsigned int argument = 0;
+    if (!anchors->page_function || !anchors->mutex_lock) return 0;
+    if (!msu_status_scan_mutex_call(anchors->page_code, anchors->page_function,
+            anchors->mutex_lock, anchors->state, &argument, &lock)) return 0;
+    if (!lock || lock < 8 || lock > 65536 || (lock & 7)) return 0;
     layout->source = MSU_STATUS_RUNTIME_ANCHORS;
     /* These sizes are not known without type metadata, and not used to
      * allocate/copy objects. Do not invent them from a reference kernel. */
     layout->state_size = layout->mutex_size = 0;
-    layout->status_lock = page_lock;
+    layout->status_lock = (unsigned int)lock;
     layout->page_bytes = page_bytes;
-    layout->status_page_abi = page_argument;
+    layout->status_page_abi = argument;
     return 1;
 }
 
@@ -146,6 +185,18 @@ static inline int msu_status_stock_valid(const struct msu_selinux_status *status
         status->enforcing == 1 && status->deny_unknown <= 1;
 }
 
+/* The detector's stock-initial counters. A page that already carries a policy
+ * load is the modern initial state (sequence 4, policyload 1); the legacy page
+ * is created after the boot transactions and reads 0/0. Derive the counter from
+ * the field it is paired with instead of a kernel version string, so the same
+ * backend works for the 6.1..6.18 families without per-release input. */
+#define MSU_STATUS_STOCK_SEQUENCE 4u
+#define MSU_STATUS_LEGACY_SEQUENCE 0u
+static inline unsigned int msu_status_stock_sequence(unsigned int policyload)
+{
+    return policyload ? MSU_STATUS_STOCK_SEQUENCE : MSU_STATUS_LEGACY_SEQUENCE;
+}
+
 /* A raw snapshot proves no policy transactions. A rooted repair window also
  * records its end, so unrelated later events are not mistaken for jailbreak
  * history. Unsigned differences allow a single counter wrap, not stale history. */
@@ -157,14 +208,30 @@ static inline int msu_status_baseline_valid(const struct msu_selinux_status *bas
         baseline->policyload == live->policyload && baseline->deny_unknown == live->deny_unknown;
 }
 
+/* The one-shot normalization runs in process context while it holds the native
+ * status mutex, so a leftover odd sequence is a settled jailbreak-window value,
+ * not a live seqlock window: compare only the fields that must agree instead of
+ * requiring the live counter's parity or order. */
+static inline int msu_status_baseline_settled(const struct msu_selinux_status *baseline,
+                                             const struct msu_selinux_status *live)
+{
+    return msu_status_stock_valid(baseline) && live->version == 1 &&
+        live->enforcing == 1 &&
+        baseline->policyload == live->policyload &&
+        baseline->deny_unknown == live->deny_unknown;
+}
+
 static inline int msu_status_window_delta(const struct msu_selinux_hide *request,
     const struct msu_selinux_status *live, unsigned int *delta)
 {
     const struct msu_selinux_status *start = &request->baseline, *end = &request->window_end;
     unsigned int restore = request->restore_from != request->restore_to ? 2u : 0u;
     unsigned int repair = end->sequence - start->sequence, later = live->sequence - end->sequence;
+    /* The caller holds the status mutex: a leftover odd live counter is settled,
+     * so validate the policy identity instead of the live seqlock parity. */
     if (!msu_status_stock_valid(start) || !msu_status_stock_valid(end) ||
-        !msu_status_stock_valid(live) || request->restore_from > 1 || request->restore_to != 1 ||
+        live->version != 1 || live->enforcing != 1 || request->restore_from > 1 ||
+        request->restore_to != 1 ||
         start->deny_unknown != end->deny_unknown || repair >= 0x80000000u - restore ||
         end->policyload - start->policyload >= 0x80000000u ||
         later < restore || later >= 0x80000000u || live->policyload - end->policyload >= 0x80000000u ||

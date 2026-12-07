@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "sdk_build_id": "maplesu-ultra-source-ccb0d0fded3bd66f",
-  "sdk_archive_sha256": "ccb0d0fded3bd66f61058d9e210094844c96027c2f79731b84d54c6d8a802ec2",
-  "helper_sha256": "0bc164aaa184d4fc4ce92ebd8fd40290bab11ef5dff298e0e5dd487b55e1d284",
-  "policy_backend_sha256": "3ad9a45d2201c715e2d6d2178c9d1255af6dd60ec384fb2683c48eef75b52b84",
+  "sdk_build_id": "maplesu-ultra-source-28cb9e40c55517fa",
+  "sdk_archive_sha256": "28cb9e40c55517faf0f0ff458a53e51e0b270ee290b0d02a461da53f67a5134d",
+  "helper_sha256": "d5b9cba2216050513fdcc0e4fc908e5db727e9569b7f9043a0a02184258d56a8",
+  "policy_backend_sha256": "9f72e0bae11a60f25f66177bb4cd712013505e608b3dac5bf571ca9ce13e3700",
   "files": [
     {
       "path": ".deps/selinux/.circleci/config.yml",
@@ -11635,8 +11635,8 @@
     },
     {
       "path": "runtime/CMakeLists.txt",
-      "bytes": 13360,
-      "sha256": "56a619636f9746e391468791301fd1d54ae660bebf5a762730d8eedb7496fe24"
+      "bytes": 13416,
+      "sha256": "22b504759b962738d19ec9500ee853d8197009c7a39cae840b0226b35a9bab20"
     },
     {
       "path": "runtime/maplesu-sdk/PROVENANCE.json",
@@ -13507,8 +13507,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/include/maplesu_request_private.h",
-      "bytes": 19271,
-      "sha256": "33c16bc97e9d38bd1fac28d9503eb83bb23773ee09f1fb48e9b9432c66339921"
+      "bytes": 19800,
+      "sha256": "501c6af81ae7bca6cbcbc6819ba06d91c27b90145671f0b7e6d35b2d962a56d3"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/include/maplesu_root_command_private.h",
@@ -15252,8 +15252,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/kernel_request/module_base_kernel_request.cpp",
-      "bytes": 152613,
-      "sha256": "15805f2d5cc81598be322480fc40f9d6716a301c5942a444b747f440d39eef37"
+      "bytes": 153415,
+      "sha256": "804e46f8902c5c9ae808f79bffe460e094dc6f6b73bf5a5433073728a753534a"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/maplesu/compat/fork_exports_legacy_abi.h",
@@ -15487,8 +15487,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/maplesu/install/lifecycle.cpp",
-      "bytes": 29777,
-      "sha256": "6ee37d82ebc3898ef01591ccee2611b5a5852b27ec4397b3eea2dfa719a4af2e"
+      "bytes": 34681,
+      "sha256": "197feb4cf66d58bfafbdcac307654c6c9c105341b73a832ba427f4ec931606aa"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/maplesu/install/lifecycle.h",
@@ -15777,8 +15777,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/maplesu_core/maplesu_root.cpp",
-      "bytes": 43086,
-      "sha256": "5326e9029b452cd816fea7b1c4a9c1aca885f947c53a1734b51f6c809d624d1e"
+      "bytes": 45869,
+      "sha256": "668540dad12b5b6b315eadd0a8637325ab0e70cf7412017e8e9e34e777bf4137"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/maplesu_core/maplesu_root_private.h",
@@ -15867,8 +15867,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/module/idx070/module_root.cpp",
-      "bytes": 28796,
-      "sha256": "4b1b81f9e4a917548d6d5b90e1096a2cfa86dc2436dde01776cd5c127c976335"
+      "bytes": 28949,
+      "sha256": "0c084cc59bb18fab85f90a35010c38c5a6a5bf8a50522a3583ab040e8c406e83"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/src/module/idx070/selinux_procattr_util.h",
@@ -18467,8 +18467,8 @@
     },
     {
       "path": "runtime/maplesu-sdk/sdk/tools/source_backend.py",
-      "bytes": 30997,
-      "sha256": "0d49130661a621e0857cf9bf8272cef27eea5bafdb732da37283f6beffa1f709"
+      "bytes": 31119,
+      "sha256": "92c981b4ccf9c036cb33ae21cbbcc8e0636063e32258d601f70ae9d022e73ac2"
     },
     {
       "path": "runtime/maplesu-sdk/sdk/tools/source_provenance.py",
@@ -19853,157 +19853,157 @@
     {
       "path": "manager/src/main/assets/ultra-init-bridge/catalog-kmi.json",
       "bytes": 1686,
-      "sha256": "16806c0ddeda469a766921f6383cbc76bf0005a35a276d40a7835ad3f36d36ad"
+      "sha256": "bd62d98b67da4577779da5683edf34bf4d8cbdb42f9ee97fe3ba3d482477b771"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/0eeee5214dc85ed4228d93db4a5c44a5b8fe6fdd53ffd35e8c4925df47ccc866/bridge.ko",
-      "bytes": 1577720,
-      "sha256": "a3dbd3ce3cbb2b55bd65b1ee3d0cc5ae2d457bf2c01b42ff0f670723b7c4a4a6"
+      "path": "manager/src/main/assets/ultra-init-bridge/components/058f0b233988e69df7ca4996ee95d7dd5979336fe2fd625acf5bb4c46c37f2b6/BUNDLE-SOURCES.json",
+      "bytes": 32071,
+      "sha256": "c97f030e708ffe0b690d0b80b672995ca78abfd8066d83f0c6744e7ab2ed71ed"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/0eeee5214dc85ed4228d93db4a5c44a5b8fe6fdd53ffd35e8c4925df47ccc866/BUNDLE-SOURCES.json",
-      "bytes": 31598,
-      "sha256": "a413b33a04388e3960a4cffa5bf1dbe7ac1eb0936c66ef5731d72dd9465fa470"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/0eeee5214dc85ed4228d93db4a5c44a5b8fe6fdd53ffd35e8c4925df47ccc866/COMPONENT-PROOF.json",
+      "path": "manager/src/main/assets/ultra-init-bridge/components/058f0b233988e69df7ca4996ee95d7dd5979336fe2fd625acf5bb4c46c37f2b6/COMPONENT-PROOF.json",
       "bytes": 688,
-      "sha256": "73410cb965645b7c205ef155922398cb41c40c5a8921ad1ddeb1e37faeda7775"
+      "sha256": "892408e4c23d00a270adc5fee9db0bf71ad3178f027028ed6cb47a2cda3e949d"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/0eeee5214dc85ed4228d93db4a5c44a5b8fe6fdd53ffd35e8c4925df47ccc866/manifest.json",
-      "bytes": 715,
-      "sha256": "0eeee5214dc85ed4228d93db4a5c44a5b8fe6fdd53ffd35e8c4925df47ccc866"
+      "path": "manager/src/main/assets/ultra-init-bridge/components/058f0b233988e69df7ca4996ee95d7dd5979336fe2fd625acf5bb4c46c37f2b6/bridge.ko",
+      "bytes": 1493216,
+      "sha256": "d7a3305ebf5ea9d7cc1455cf1c549a891cfa7afe58878843f45cf3b6207fcb27"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/0eeee5214dc85ed4228d93db4a5c44a5b8fe6fdd53ffd35e8c4925df47ccc866/ultra-init",
-      "bytes": 449512,
-      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/c23fdb3fe3c7a1fc21316ca29ee4e8ebda0d6480a4d6b2d042dc71e5eebc96cc/bridge.ko",
-      "bytes": 1003736,
-      "sha256": "47c1f7d795e12bac25026a13e00d9e19a5b3d3ff18e56b0a46938d12ae1af797"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/c23fdb3fe3c7a1fc21316ca29ee4e8ebda0d6480a4d6b2d042dc71e5eebc96cc/BUNDLE-SOURCES.json",
-      "bytes": 30915,
-      "sha256": "24695a6614644975a577bc797147ca828aa2c4f5e4737521ff0e5503e42f2c3b"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/c23fdb3fe3c7a1fc21316ca29ee4e8ebda0d6480a4d6b2d042dc71e5eebc96cc/COMPONENT-PROOF.json",
-      "bytes": 676,
-      "sha256": "68bb8f42349cf629c247b84834cf2cc4358d61a9779e966b3bf2b78af4927596"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/c23fdb3fe3c7a1fc21316ca29ee4e8ebda0d6480a4d6b2d042dc71e5eebc96cc/manifest.json",
-      "bytes": 697,
-      "sha256": "c23fdb3fe3c7a1fc21316ca29ee4e8ebda0d6480a4d6b2d042dc71e5eebc96cc"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/c23fdb3fe3c7a1fc21316ca29ee4e8ebda0d6480a4d6b2d042dc71e5eebc96cc/ultra-init",
-      "bytes": 449512,
-      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/d89d5215bbdf66e37d072637f6ada5a314498e82671964cb2b96efe9be980bc1/bridge.ko",
-      "bytes": 1110944,
-      "sha256": "4e998ee5652c4805f380f017874e95ce9a5271ea9b77e15360477590eac2cac6"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/d89d5215bbdf66e37d072637f6ada5a314498e82671964cb2b96efe9be980bc1/BUNDLE-SOURCES.json",
-      "bytes": 30928,
-      "sha256": "5e49b701a8ca3ae27b1d5a9c6975ec202f087f31ef9d5fc62a3fe5c42d62ef15"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/d89d5215bbdf66e37d072637f6ada5a314498e82671964cb2b96efe9be980bc1/COMPONENT-PROOF.json",
-      "bytes": 677,
-      "sha256": "c762a8a59dfa0c45cba8c6e34ce8032626d35fd964f6556a757499df49e2e290"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/d89d5215bbdf66e37d072637f6ada5a314498e82671964cb2b96efe9be980bc1/manifest.json",
-      "bytes": 678,
-      "sha256": "d89d5215bbdf66e37d072637f6ada5a314498e82671964cb2b96efe9be980bc1"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/d89d5215bbdf66e37d072637f6ada5a314498e82671964cb2b96efe9be980bc1/ultra-init",
-      "bytes": 449512,
-      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/df2202f5e7cd1d170fe924c0c689caf74de88888f15fa6440c26bd8856d13420/bridge.ko",
-      "bytes": 1477928,
-      "sha256": "54c387a03ef6f415ada2ca46c30eefe777d34bf48df8d9995bfe2f27cf017c30"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/df2202f5e7cd1d170fe924c0c689caf74de88888f15fa6440c26bd8856d13420/BUNDLE-SOURCES.json",
-      "bytes": 31544,
-      "sha256": "e65025e466e5b8be9f1b60e467d14ab0def69ec25a0468b22d07e884e64a63e5"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/df2202f5e7cd1d170fe924c0c689caf74de88888f15fa6440c26bd8856d13420/COMPONENT-PROOF.json",
-      "bytes": 688,
-      "sha256": "cd8bb5ae4111b712210e4508ecc10e0fe9394768aeb38617e286dee091d6099b"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/df2202f5e7cd1d170fe924c0c689caf74de88888f15fa6440c26bd8856d13420/manifest.json",
+      "path": "manager/src/main/assets/ultra-init-bridge/components/058f0b233988e69df7ca4996ee95d7dd5979336fe2fd625acf5bb4c46c37f2b6/manifest.json",
       "bytes": 692,
-      "sha256": "df2202f5e7cd1d170fe924c0c689caf74de88888f15fa6440c26bd8856d13420"
+      "sha256": "058f0b233988e69df7ca4996ee95d7dd5979336fe2fd625acf5bb4c46c37f2b6"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/df2202f5e7cd1d170fe924c0c689caf74de88888f15fa6440c26bd8856d13420/ultra-init",
-      "bytes": 449512,
-      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+      "path": "manager/src/main/assets/ultra-init-bridge/components/058f0b233988e69df7ca4996ee95d7dd5979336fe2fd625acf5bb4c46c37f2b6/ultra-init",
+      "bytes": 449768,
+      "sha256": "413f758928385a6b22ff80a986637f119d3afb180097b4810832b2cccc13a22f"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ed0d801c560607564408391c622f07b067e60b69e2ac5be1681a35303792b11c/bridge.ko",
-      "bytes": 1115256,
-      "sha256": "0a5a177dfc18c9929c05a1911ea2b520fdb92577b64b7b13d3daccfc8182a1fd"
+      "path": "manager/src/main/assets/ultra-init-bridge/components/18b4cb8274bf80877a13f79f7d3a232a6596e6527b270b3f65588e6c3cd3925e/BUNDLE-SOURCES.json",
+      "bytes": 31442,
+      "sha256": "f644502afdf9aa544ea85448d54da315dc15fdae184354f817e88d8d861eabc5"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ed0d801c560607564408391c622f07b067e60b69e2ac5be1681a35303792b11c/BUNDLE-SOURCES.json",
-      "bytes": 30900,
-      "sha256": "b8aca570bb671d01735142cef689008a0c9b081ea7d87072b7c615f500867e4e"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ed0d801c560607564408391c622f07b067e60b69e2ac5be1681a35303792b11c/COMPONENT-PROOF.json",
-      "bytes": 677,
-      "sha256": "52342307a9a7275f7923c3709a39842a57541fe4b32765fecaf2214ec1f50ea9"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ed0d801c560607564408391c622f07b067e60b69e2ac5be1681a35303792b11c/manifest.json",
-      "bytes": 696,
-      "sha256": "ed0d801c560607564408391c622f07b067e60b69e2ac5be1681a35303792b11c"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ed0d801c560607564408391c622f07b067e60b69e2ac5be1681a35303792b11c/ultra-init",
-      "bytes": 449512,
-      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ff2b4dc79153efefe50e555067e6889ecdb1089e8d7eec78061f355ca445a027/bridge.ko",
-      "bytes": 1041240,
-      "sha256": "3d4db4cf2b656de284f1a8c79472ac7d10aa014b54c3c4074466a13cfcec0a61"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ff2b4dc79153efefe50e555067e6889ecdb1089e8d7eec78061f355ca445a027/BUNDLE-SOURCES.json",
-      "bytes": 30916,
-      "sha256": "e576c1ca361a294c78ec2cf3cdc58023c9f9a59941817465d74dafc0e334dc3d"
-    },
-    {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ff2b4dc79153efefe50e555067e6889ecdb1089e8d7eec78061f355ca445a027/COMPONENT-PROOF.json",
+      "path": "manager/src/main/assets/ultra-init-bridge/components/18b4cb8274bf80877a13f79f7d3a232a6596e6527b270b3f65588e6c3cd3925e/COMPONENT-PROOF.json",
       "bytes": 676,
-      "sha256": "e11acdea951fb3e57c91edc85d11336a2b9ffd087382ed2befd8b838a9e3ed2f"
+      "sha256": "711db287d87015c99ea9fa93810cebf519a56731c8cf19fc45650e3129f46fc4"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ff2b4dc79153efefe50e555067e6889ecdb1089e8d7eec78061f355ca445a027/manifest.json",
+      "path": "manager/src/main/assets/ultra-init-bridge/components/18b4cb8274bf80877a13f79f7d3a232a6596e6527b270b3f65588e6c3cd3925e/bridge.ko",
+      "bytes": 1022384,
+      "sha256": "0a147888871ec510bf8e7e2a1fdc2b71ca726ed75572db781070dc5cfb85885f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/18b4cb8274bf80877a13f79f7d3a232a6596e6527b270b3f65588e6c3cd3925e/manifest.json",
+      "bytes": 697,
+      "sha256": "18b4cb8274bf80877a13f79f7d3a232a6596e6527b270b3f65588e6c3cd3925e"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/18b4cb8274bf80877a13f79f7d3a232a6596e6527b270b3f65588e6c3cd3925e/ultra-init",
+      "bytes": 449768,
+      "sha256": "413f758928385a6b22ff80a986637f119d3afb180097b4810832b2cccc13a22f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/48b30a8087437a5db6832243a38f37b9aa4e8f3b683ab53ca7fb72aca7e006c2/BUNDLE-SOURCES.json",
+      "bytes": 31455,
+      "sha256": "c2f87e2f9651950a0227bbf6cda018bd40e8737416f84b8dd2c290e51091eb17"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/48b30a8087437a5db6832243a38f37b9aa4e8f3b683ab53ca7fb72aca7e006c2/COMPONENT-PROOF.json",
+      "bytes": 677,
+      "sha256": "cf4878c7d80d47c9c067f61d6f7c577261e1dbb5b0b6fa31834f76c6b2d8222c"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/48b30a8087437a5db6832243a38f37b9aa4e8f3b683ab53ca7fb72aca7e006c2/bridge.ko",
+      "bytes": 1125400,
+      "sha256": "7b5023e2007e61f36c8ee997a7defef1680a653a20c2b5d1984320524364bac5"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/48b30a8087437a5db6832243a38f37b9aa4e8f3b683ab53ca7fb72aca7e006c2/manifest.json",
+      "bytes": 678,
+      "sha256": "48b30a8087437a5db6832243a38f37b9aa4e8f3b683ab53ca7fb72aca7e006c2"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/48b30a8087437a5db6832243a38f37b9aa4e8f3b683ab53ca7fb72aca7e006c2/ultra-init",
+      "bytes": 449768,
+      "sha256": "413f758928385a6b22ff80a986637f119d3afb180097b4810832b2cccc13a22f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/9585e22ef0869fbbb17245f6149522c8b98047838f4a348575b3a4e7c29c4b13/BUNDLE-SOURCES.json",
+      "bytes": 31443,
+      "sha256": "132789e479970b50c79560e29779e2f908f6f3fd68b94a6fd673a7b5a520c602"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/9585e22ef0869fbbb17245f6149522c8b98047838f4a348575b3a4e7c29c4b13/COMPONENT-PROOF.json",
+      "bytes": 676,
+      "sha256": "62645c27d92abfff9cb8c9d0d7b6dfb4a5412600697086ee60f24df88543014d"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/9585e22ef0869fbbb17245f6149522c8b98047838f4a348575b3a4e7c29c4b13/bridge.ko",
+      "bytes": 1056496,
+      "sha256": "a357f10b4dfdea1a780403047dfdd31375bac8798933273b558ee88c4472ece2"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/9585e22ef0869fbbb17245f6149522c8b98047838f4a348575b3a4e7c29c4b13/manifest.json",
       "bytes": 680,
-      "sha256": "ff2b4dc79153efefe50e555067e6889ecdb1089e8d7eec78061f355ca445a027"
+      "sha256": "9585e22ef0869fbbb17245f6149522c8b98047838f4a348575b3a4e7c29c4b13"
     },
     {
-      "path": "manager/src/main/assets/ultra-init-bridge/components/ff2b4dc79153efefe50e555067e6889ecdb1089e8d7eec78061f355ca445a027/ultra-init",
-      "bytes": 449512,
-      "sha256": "d55f281f7dababc091b13b5f29e0045094316fc5955a40ac2b6bfe5d32d29341"
+      "path": "manager/src/main/assets/ultra-init-bridge/components/9585e22ef0869fbbb17245f6149522c8b98047838f4a348575b3a4e7c29c4b13/ultra-init",
+      "bytes": 449768,
+      "sha256": "413f758928385a6b22ff80a986637f119d3afb180097b4810832b2cccc13a22f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/b34bc407cbb5d0e9026e46c81ca0f52b95255c22909de45d00c3237d73c0f93a/BUNDLE-SOURCES.json",
+      "bytes": 31427,
+      "sha256": "315f95f5b2b0fed73ab7837468b3deaf132f8ec02b023652f8029afe0096d93f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/b34bc407cbb5d0e9026e46c81ca0f52b95255c22909de45d00c3237d73c0f93a/COMPONENT-PROOF.json",
+      "bytes": 677,
+      "sha256": "ddc186f3408788635b196fb617c4854b24bf77868d5fdbd3d284ad6c041f36a0"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/b34bc407cbb5d0e9026e46c81ca0f52b95255c22909de45d00c3237d73c0f93a/bridge.ko",
+      "bytes": 1128624,
+      "sha256": "c84974d8f6d1f892b8f075d0fc8028c6e80cd29fe05df2a2a77dfe2da29abd56"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/b34bc407cbb5d0e9026e46c81ca0f52b95255c22909de45d00c3237d73c0f93a/manifest.json",
+      "bytes": 696,
+      "sha256": "b34bc407cbb5d0e9026e46c81ca0f52b95255c22909de45d00c3237d73c0f93a"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/b34bc407cbb5d0e9026e46c81ca0f52b95255c22909de45d00c3237d73c0f93a/ultra-init",
+      "bytes": 449768,
+      "sha256": "413f758928385a6b22ff80a986637f119d3afb180097b4810832b2cccc13a22f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/d3ee66133771604097d4fae33c4e34c897f9b45552c28836d914752981370f83/BUNDLE-SOURCES.json",
+      "bytes": 32125,
+      "sha256": "b1e1dcd4b3bb27e9bc5d1d5f781429b23b307f703b502e4eab66dc246c8fa09f"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/d3ee66133771604097d4fae33c4e34c897f9b45552c28836d914752981370f83/COMPONENT-PROOF.json",
+      "bytes": 688,
+      "sha256": "5e951870fe373e464127d73249e46f3a3bfc05dc33b4985e4e92843252696855"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/d3ee66133771604097d4fae33c4e34c897f9b45552c28836d914752981370f83/bridge.ko",
+      "bytes": 1584520,
+      "sha256": "cfbc6b5e376e4eda16f15cbe47daa4f3d70abdbc462c73689887487d5580c9ef"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/d3ee66133771604097d4fae33c4e34c897f9b45552c28836d914752981370f83/manifest.json",
+      "bytes": 715,
+      "sha256": "d3ee66133771604097d4fae33c4e34c897f9b45552c28836d914752981370f83"
+    },
+    {
+      "path": "manager/src/main/assets/ultra-init-bridge/components/d3ee66133771604097d4fae33c4e34c897f9b45552c28836d914752981370f83/ultra-init",
+      "bytes": 449768,
+      "sha256": "413f758928385a6b22ff80a986637f119d3afb180097b4810832b2cccc13a22f"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/bootstrap.bin",
@@ -20012,13 +20012,13 @@
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/claim.so",
-      "bytes": 390344,
-      "sha256": "78c0faaee1ab142325f5401ce1f397531a6c8b778f5d0759f06b4d0ba27c781f"
+      "bytes": 391544,
+      "sha256": "bd440eb5df39ffee60025034f1a9c3a7e3309ccce503929c6af58c0c9c430cd3"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android14-6.1/metadata-000.json.xz.part",
-      "bytes": 162932,
-      "sha256": "cde3875082d000565cef68650b4eaf842bf31f29e7b27d5284e425926b2123fb"
+      "bytes": 163588,
+      "sha256": "cdfa8892fb1829bcf163534821fbbc6976df7b86fb599d271f9e083019f089fc"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/bootstrap.bin",
@@ -20027,13 +20027,13 @@
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/claim.so",
-      "bytes": 386416,
-      "sha256": "a3af396cac82da4eba91d91bea6f5a3f2f60176c3ec728f2c726f9b997482eec"
+      "bytes": 387536,
+      "sha256": "5a64db2dfb57b684c0e4976f1777efbe179c165b81caaac0561cf5fc65add7a2"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android15-6.6/metadata-000.json.xz.part",
-      "bytes": 164204,
-      "sha256": "c380b3a9f18e996d45144a116aacdf773290de34ccff3b89842ade70786fe22f"
+      "bytes": 164996,
+      "sha256": "a9c19eeb859615a08c75134f86850d616c39773a083559abf1427d4fbf2794bd"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/bootstrap.bin",
@@ -20042,13 +20042,13 @@
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/claim.so",
-      "bytes": 424968,
-      "sha256": "cf42770979901e698218bf136b096e838b8bf416a3a9865ba1f6a28a1baf79ba"
+      "bytes": 426104,
+      "sha256": "56d3df6c43cda5c70fbb59cdd62db6893c85d26b9fb161ef208cda81c5917a16"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android16-6.12/metadata-000.json.xz.part",
-      "bytes": 170556,
-      "sha256": "70bbeb5e6929ac2d2bc2ff3fdb109616fc4ae6887bef68c3a45f9208a63886da"
+      "bytes": 171244,
+      "sha256": "dded16cb36545ce6fe7c258d8b22dde69a0c5d18b5b886b338e83ac9aaf682be"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/bootstrap.bin",
@@ -20057,13 +20057,13 @@
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/claim.so",
-      "bytes": 416272,
-      "sha256": "ec24f7620bb509c37da6d5d75e9bd417c9e7cbc28efa3fd5552b191c8c4dff40"
+      "bytes": 417328,
+      "sha256": "0e5f71d163a890dcf00b285cac89b40918fa79f60df8f373a8a893f10444008f"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/android17-6.18/metadata-000.json.xz.part",
-      "bytes": 171084,
-      "sha256": "191900a5cda4ed7f7df5bae740c434d18f833cbbdb209555f18cfc5151283505"
+      "bytes": 171796,
+      "sha256": "6acac056ec0e09d2c9c5d91e2dc67e0225de31f9aa324e22f39bed8a6e1ece34"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/bootstrap.bin",
@@ -20072,8 +20072,8 @@
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/manifest.json",
-      "bytes": 53188,
-      "sha256": "f4e25fadcf17e9a92104281d262c03db613e52c85362e2cecf39200d9092f1fa"
+      "bytes": 46176,
+      "sha256": "f37036b239736bcca5173e0aa13dd8a9107f446aaa525f1c54d71e328487e45f"
     },
     {
       "path": "manager/src/main/assets/ultra-manager-claim/materializer.bin",

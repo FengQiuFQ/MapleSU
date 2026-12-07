@@ -1,16 +1,51 @@
 package dev.maplesu.manager.workmode.superuser
 
 import android.content.Context
+import dev.maplesu.manager.runtime.HookRootExecutor
 import dev.maplesu.manager.runtime.RootExec
+import dev.maplesu.manager.runtime.RootExecResult
 import dev.maplesu.manager.workmode.detect.Clock
 import dev.maplesu.manager.workmode.detect.WallClock
 import java.io.File
 
-/** root 脚本执行结果（与 libsu/DirectRoot 解耦，便于主机 fake）。 */
-data class RootScriptResult(val code: Int, val out: String)
+/** root 脚本执行结果（与 libsu/DirectRoot 解耦，便于主机 fake）。[detail] 保留传输层诊断。 */
+data class RootScriptResult(val code: Int, val out: String, val detail: String = "")
 
 fun interface RootScriptRunner {
     fun run(script: String): RootScriptResult
+}
+
+/**
+ * 选择本次开机真实存在的 root 传输：Hook Gate 已武装时**只**走 Hook 传输。
+ *
+ * 固定 KernelSU 基线只有一个内核内传输；MapleSU 的 Hook 临时越狱没有 Ultra SDK
+ * runtime，而 [RootExec.execute] 的候选是**按模式**挑的（LITE → Ultra Env）。W19
+ * 备份/还原与 SuDelivery 的投递一样，必须使用这条开机实际武装的通道，否则会把
+ * "传输不可用"误报成备份失败。Hook Gate 未武装时保持原来的模式感知路由。
+ *
+ * <p>范围：只用于 W19 的备份/还原 runner（[W19RootScriptRunner]）与 SuDelivery。
+ * 其它 mode-switch/诊断 root 脚本继续使用 [DirectRootScriptRunner] 的旧路由，
+ * 避免把这次 KSU 对齐修复扩散到无关流程。
+ */
+internal object W19RootScriptTransport {
+    fun hookArmed(context: Context): Boolean = runCatching {
+        HookRootExecutor.production(context.applicationContext).available()
+    }.getOrDefault(false)
+
+    fun run(context: Context, script: String): RootExecResult =
+        runWith(context, hookArmed(context), script)
+
+    /** 主机测试入口：router 由 [RootExec.installForTest] 注入，context 可为 null。 */
+    internal fun runWith(context: Context?, hookArmed: Boolean, script: String): RootExecResult =
+        if (hookArmed) RootExec.executeHook(context, script) else RootExec.execute(context, script)
+}
+
+/** W19 备份/还原专用 runner：本次开机武装了 Hook Gate 时使用 Hook 传输，否则模式感知。 */
+class W19RootScriptRunner(private val context: Context) : RootScriptRunner {
+    override fun run(script: String): RootScriptResult {
+        val result = W19RootScriptTransport.run(context.applicationContext, script)
+        return RootScriptResult(result.code, result.output, result.detail)
+    }
 }
 
 /**
@@ -20,7 +55,7 @@ fun interface RootScriptRunner {
 class DirectRootScriptRunner(private val context: Context) : RootScriptRunner {
     override fun run(script: String): RootScriptResult {
         val result = RootExec.execute(context.applicationContext, script)
-        return RootScriptResult(result.code, result.output)
+        return RootScriptResult(result.code, result.output, result.detail)
     }
 }
 
@@ -181,6 +216,43 @@ class LiteImplantBackupWorkflow(
         evidenceName = "deliver-su",
     )
 
+    /**
+     * 目标投递前**不存在**：没有原件可备份，也没有任何 root 工作要做。
+     *
+     * <p>固定 KernelSU 基线的标准 SU 投递根本没有备份/登记这一步（内核在 exec 时
+     * 直接改路径），MapleSU 的 W19 登记只服务于"切出 LITE 时能撤回我们写下的文件"。
+     * 对原本不存在的目标，撤回语义就是删除我们新增的文件
+     * （[ImplantIntent.originalAbsent]），因此这里**不执行任何 root 脚本**，只构造
+     * 未激活登记项交给 registry。
+     */
+    fun registerAbsentDelivery(
+        packageName: String,
+        uid: Int,
+        deliverPath: String,
+        deliverSha256: String,
+        createdDirs: List<String> = emptyList(),
+        now: Long = clock.nowMillis(),
+    ): ImplantIntent = ImplantIntent(
+        packageName = packageName,
+        uid = uid,
+        deliverPath = deliverPath,
+        deliverSha256 = deliverSha256,
+        wiringTargetLib = null,
+        wiringOriginalSha256 = null,
+        sideLibraryPath = null,
+        createdDirs = createdDirs.distinct().sorted(),
+        pathInjection = false,
+        recordedAt = now,
+        kind = ImplantKinds.DELIVERY,
+        originalAbsent = true,
+        originalBackupPath = null,
+        originalSha256 = null,
+        originalMode = null,
+        originalUid = null,
+        originalGid = null,
+        active = false,
+    )
+
     fun prepareWiring(
         packageName: String,
         uid: Int,
@@ -222,7 +294,8 @@ class LiteImplantBackupWorkflow(
             return ImplantPreparation.failed(LiteImplantCodes.BACKUP_FAILED, error.javaClass.simpleName)
         }
         if (result.code != 0) {
-            return ImplantPreparation.failed(LiteImplantCodes.BACKUP_FAILED, "code=${result.code}")
+            val transport = result.detail.takeIf { it.isNotEmpty() }?.let { ":${it.take(120)}" }.orEmpty()
+            return ImplantPreparation.failed(LiteImplantCodes.BACKUP_FAILED, "code=${result.code}$transport")
         }
         val evidence = LiteImplantScripts.parseBackup(result.out)
             ?: return ImplantPreparation.failed(LiteImplantCodes.BACKUP_FAILED, "unparsable evidence")

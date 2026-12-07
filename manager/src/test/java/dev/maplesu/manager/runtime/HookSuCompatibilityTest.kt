@@ -97,7 +97,9 @@ class HookSuCompatibilityTest {
         val grant = source(root + "authorization/SuperuserControl.kt")
         val display = source(root + "SuDelivery.kt")
         assertTrue(deploy.contains("HookSuCompatibility.publish(application, mode,"))
-        assertTrue(grant.substringAfter("if (HookRootExecutor.production(context).available()) {")
+        // The commit path reads the route into `hookRoute` and republishes only then;
+        // the assertion is about the ordering, not the spelling of the condition.
+        assertTrue(grant.substringAfter("// Every committed Hook decision")
             .substringBefore("val mirror").contains("RuntimeDeployment.start(context)"))
         assertTrue(display.contains("val wired = HookSuCompatibility.traditionalReady(context)"))
         assertTrue(display.contains("managerSuState(isGranted, packageName in stale, pending = false, entryReady = wired)"))

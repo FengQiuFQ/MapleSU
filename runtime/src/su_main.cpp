@@ -1,4 +1,5 @@
 #include "su_protocol.h"
+#include "l3_su_abi.h"
 #include <algorithm>
 #include <climits>
 #include <csignal>
@@ -564,13 +565,202 @@ int run_interactive(const std::string& executable, std::vector<char*>& arguments
 }
 }  // namespace
 
+/* MSU_KILL_RESILIENCE_BLOCK_START (host tests extract this block verbatim) */
+namespace maplesu {
+/*
+ * One endpoint reply, classified into exactly one of the four client actions.
+ *
+ * The letters are the bootstrap's answers, in the order it can produce them:
+ *  - 'R': the endpoint accepted the request and the session is streaming. The
+ *    client relays it; no fallback is involved.
+ *  - 'D': the endpoint answered with a SecurityException. That is the
+ *    authoritative per-request refusal (no grant, revoked, identity changed, gate
+ *    not armed). The client must NOT fall back: the Manager is alive and said no.
+ *  - 'X': the endpoint could not be reached at all - the broker/`:root_directory`
+ *    process is gone, e.g. after an LMK kill or a whole-app force-stop. Only this
+ *    answer allows the kernel-direct path, because it is the only answer that
+ *    means "there is no authoritative decision to contradict".
+ *  - anything else ('U' included): the endpoint answered a non-security failure
+ *    (authority unreadable, executor not ready, protocol error). The Manager
+ *    process is alive and its answer is the decision; fail closed, no fallback.
+ */
+enum class EndpointReply { Ready, Denied, Unavailable, Broken };
+
+inline EndpointReply classify_endpoint_reply(char reply) {
+    if (reply == 'R') return EndpointReply::Ready;
+    if (reply == 'D') return EndpointReply::Denied;
+    if (reply == 'X') return EndpointReply::Unavailable;
+    return EndpointReply::Broken;
+}
+
+/*
+ * The kernel-direct admission: ask the L3 module for one of its pre-allocated
+ * kernel-root credentials. See l3_su_abi.h for the ABI. There is no token in the
+ * call; the module checks this task's real uid against the boot-scoped allowlist
+ * the Manager published, and a caller that is not in it (ungranted, revoked,
+ * unknown) gets nothing.
+ *
+ * Success is the credential, never the syscall's return value: `arg2 = 5` is not
+ * a native PR_SET_DUMPABLE value, so the syscall answers -EINVAL whether the
+ * kprobe granted credentials or not. The two getuid() probes are the grant.
+ *
+ * The identity guard is deliberate: this client only ever asks for an app's own
+ * uid, so a root/system identity or a mismatched real/effective pair is refused
+ * before the call instead of relying on the module's range check alone.
+ */
+enum class AppSuAdmission { NotAnApplication, Refused, Granted };
+
+inline AppSuAdmission request_kernel_direct_root(unsigned real_uid,
+                                                 unsigned effective_uid) {
+    if (real_uid < L3_APP_UID_MIN || real_uid >= L3_APP_UID_MAX ||
+        effective_uid != real_uid)
+        return AppSuAdmission::NotAnApplication;
+    (void)prctl(L3_PRCTL_OPTION, static_cast<unsigned long>(L3_OP_APP_SU),
+                static_cast<unsigned long>(L3_APP_SU_TAG_LO),
+                static_cast<unsigned long>(L3_APP_SU_TAG_HI),
+                static_cast<L3PrctlWord>(0));
+    if (getuid() != 0 || geteuid() != 0) return AppSuAdmission::Refused;
+    return AppSuAdmission::Granted;
+}
+
+/*
+ * KSU-style pre-exec escape claim (ABI v4 op 6).
+ *
+ * The standard-SU exec hook commits a module kernel-root credential to this task
+ * before the original exec (the `escape_with_root_profile()` equivalent), so the
+ * client starts as root and the granted exec is no longer at the mercy of the
+ * application sandbox's exec permissions. The kernel keeps the caller's real
+ * (application) uid in a one-shot record keyed by this exact task; this call
+ * reads it back. Success is the written value, never `prctl()`'s return value
+ * (`arg2 = 6` is not a native PR_SET_DUMPABLE value, so the syscall answers
+ * -EINVAL either way). An absent record, a different task, an ungranted caller
+ * or an older module writes nothing, and the value stays 0.
+ */
+inline bool claim_kernel_escape_origin(unsigned& origin) {
+    unsigned value = 0;
+    (void)prctl(L3_PRCTL_OPTION, static_cast<unsigned long>(L3_OP_CLAIM_ORIGIN),
+                static_cast<unsigned long>(L3_ORIGIN_TAG_LO),
+                static_cast<unsigned long>(L3_ORIGIN_TAG_HI),
+                static_cast<L3PrctlWord>(reinterpret_cast<std::uintptr_t>(&value)));
+    if (value < L3_APP_UID_MIN || value >= L3_APP_UID_MAX) return false;
+    origin = value;
+    return true;
+}
+
+/*
+ * Restore the escaped client's application identity.
+ *
+ * The escaped task started with the module root credential. Reducing it to the
+ * caller's real uid lets the unchanged per-request flow run: the same-UID
+ * app_process companion and `HookSuEndpoint` must see `Binder.getCallingUid()`
+ * as the application's uid, and the kernel-direct op-5 fallback checks the real
+ * uid against the same boot allowlist. The credentials are a private copy of the
+ * module credential, so only this task is affected; no other process changes.
+ *
+ * `setresgid` must run first: after `setresuid` drops the effective uid the
+ * process no longer holds the capability that a gid change requires.
+ */
+inline bool restore_application_identity(unsigned origin) {
+    if (setresgid(origin, origin, origin) != 0) return false;
+    if (setresuid(origin, origin, origin) != 0) return false;
+    return getuid() == origin && geteuid() == origin;
+}
+}  // namespace maplesu
+/* MSU_KILL_RESILIENCE_BLOCK_END */
+
 namespace {
 /** Recorded for the invocation log only; never used for decisions. */
 int g_argc = 0;
 bool g_short_command = false;
 }
+
+/**
+ * Runs one parsed request with credentials that are already root.
+ *
+ * This is the body both root paths share: a process that was already root (a
+ * module script, or the client re-executed by one) and the delivered client that
+ * obtained the boot's kernel-root credential from the L3 module after the
+ * Manager endpoint proved unreachable. Keeping one implementation is what makes
+ * "the fallback behaves exactly like the endpoint's child" a code fact instead of
+ * a promise: same identity restore, same supervisor, same environment/tty
+ * handling.
+ */
+int run_with_root_credentials(const maplesu::SuRequest& request, bool has_command,
+                              uid_t caller_uid) {
+    if (request.global_mount) {
+        const int namespace_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
+        if (namespace_fd < 0 || setns(namespace_fd, CLONE_NEWNS) != 0) return fail("global namespace unavailable", 71);
+        close(namespace_fd);
+    }
+    if (chdir(request.directory.c_str()) != 0 || clearenv() != 0) return fail("root environment setup failed", 71);
+    for (const auto& variable : request.environment) {
+        const size_t separator = variable.find('=');
+        if (setenv(variable.substr(0, separator).c_str(), variable.c_str() + separator + 1, 1) != 0)
+            return fail("root environment setup failed", 71);
+    }
+    if (setgroups(0, nullptr) != 0 || setresgid(request.uid, request.uid, request.uid) != 0 ||
+        setresuid(request.uid, request.uid, request.uid) != 0) return fail("identity setup failed", 71);
+    // Keep the caller's real uid: a process whose real uid is root cannot be signalled by
+    // the application that started it, so a cancelled session would keep running.
+    if (request.uid == 0 && caller_uid != 0 && setresuid(caller_uid, 0, 0) != 0) {
+        return fail("caller identity restore failed", 71);
+    }
+    std::vector<char*> arguments;
+    // execv's argv is `char* const[]`; it never writes the strings, so the const
+    // view of a parsed request is safe to pass.
+    for (const auto& argument : request.arguments)
+        arguments.push_back(const_cast<char*>(argument.data()));
+    arguments.push_back(nullptr);
+    signal(SIGPIPE, SIG_DFL);
+    // A one-command session runs under a supervisor. Executing the shell directly would
+    // make the escalated process the command itself: the caller can only signal this
+    // process, so cancelling it killed the shell while the command it started was
+    // reparented to init and kept running. The supervisor forwards cancellation and the
+    // child dies with it.
+    if (has_command) {
+        const pid_t supervisor = fork();
+        if (supervisor == 0) {
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            execv(request.executable.c_str(), arguments.data());
+            _exit(errno == ENOENT ? 127 : 126);
+        }
+        if (supervisor < 0) return fail("supervisor creation failed", 71);
+        g_supervised_child = supervisor;
+        for (int forwarded : {SIGTERM, SIGINT, SIGHUP, SIGQUIT}) {
+            struct sigaction action {};
+            action.sa_handler = forward_to_child;
+            action.sa_flags = SA_RESTART;
+            sigemptyset(&action.sa_mask);
+            sigaction(forwarded, &action, nullptr);
+        }
+        int status = 0;
+        while (waitpid(supervisor, &status, 0) < 0 && errno == EINTR) {
+        }
+        if (WIFEXITED(status)) return WEXITSTATUS(status);
+        if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+        return 1;
+    }
+    if (!has_command && isatty(STDIN_FILENO)) {
+        const int relayed = run_interactive(request.executable, arguments);
+        if (relayed >= 0) return relayed;
+    }
+    execv(request.executable.c_str(), arguments.data());
+    return fail("exec failed", errno == ENOENT ? 127 : 126);
+}
+
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
+    // KernelSU-style pre-exec escape claim. When an allowlisted application executes a
+    // standard `su` spelling, the L3 exec hook commits one of the module's pre-allocated
+    // kernel-root credentials to this (same) task before the original exec - the
+    // `escape_with_root_profile()` equivalent that makes the granted exec executable at
+    // all. The kernel kept this task's application uid in a one-shot record; claim it
+    // and hand the process back to that identity below, so the existing per-UID
+    // Manager-endpoint / kernel-direct authorization runs unchanged.
+    unsigned escape_origin = 0;
+    const bool kernel_escaped = (geteuid() == 0) && maplesu::claim_kernel_escape_origin(escape_origin);
+    bool identity_restored = false;
+    if (kernel_escaped) identity_restored = maplesu::restore_application_identity(escape_origin);
     // Hand over to the application's delivered image before normal UID admission.
     if (thin_shared_client()) {
         // The Manager publishes u/<fullUID> as a link to that installation's library
@@ -587,8 +777,10 @@ int main(int argc, char** argv) {
     }
     // The caller must stay able to signal us after we escalate: a process whose real uid
     // is root cannot be signalled by the application that started it, so a cancelled
-    // session would keep running. The real uid is restored before the final exec.
-    const uid_t caller_uid = getuid();
+    // session would keep running. The real uid is restored before the final exec. For an
+    // escaped client that is the recorded application uid, not the escaped root uid.
+    const uid_t caller_uid = kernel_escaped ? static_cast<uid_t>(escape_origin) : getuid();
+    (void)identity_restored;
     g_argc = argc;
     for (int probe = 1; probe < argc; ++probe) {
         if (std::strcmp(argv[probe], "-c") == 0) g_short_command = true;
@@ -719,64 +911,7 @@ int main(int argc, char** argv) {
         }
     }
     // Already-root module scripts keep conventional su semantics without consulting an app grant.
-    if (geteuid() == 0) {
-        if (request.global_mount) {
-            const int namespace_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
-            if (namespace_fd < 0 || setns(namespace_fd, CLONE_NEWNS) != 0) return fail("global namespace unavailable", 71);
-            close(namespace_fd);
-        }
-        if (chdir(request.directory.c_str()) != 0 || clearenv() != 0) return fail("root environment setup failed", 71);
-        for (const auto& variable : request.environment) {
-            const size_t separator = variable.find('=');
-            if (setenv(variable.substr(0, separator).c_str(), variable.c_str() + separator + 1, 1) != 0)
-                return fail("root environment setup failed", 71);
-        }
-        if (setgroups(0, nullptr) != 0 || setresgid(request.uid, request.uid, request.uid) != 0 ||
-            setresuid(request.uid, request.uid, request.uid) != 0) return fail("identity setup failed", 71);
-        // Keep the caller's real uid: a process whose real uid is root cannot be signalled by
-        // the application that started it, so a cancelled session would keep running.
-        if (request.uid == 0 && caller_uid != 0 && setresuid(caller_uid, 0, 0) != 0) {
-            return fail("caller identity restore failed", 71);
-        }
-        std::vector<char*> arguments;
-        for (auto& argument : request.arguments) arguments.push_back(argument.data());
-        arguments.push_back(nullptr);
-        signal(SIGPIPE, SIG_DFL);
-        // A one-command session runs under a supervisor. Executing the shell directly would
-        // make the escalated process the command itself: the caller can only signal this
-        // process, so cancelling it killed the shell while the command it started was
-        // reparented to init and kept running. The supervisor forwards cancellation and the
-        // child dies with it.
-        if (has_command) {
-            const pid_t supervisor = fork();
-            if (supervisor == 0) {
-                prctl(PR_SET_PDEATHSIG, SIGKILL);
-                execv(request.executable.c_str(), arguments.data());
-                _exit(errno == ENOENT ? 127 : 126);
-            }
-            if (supervisor < 0) return fail("supervisor creation failed", 71);
-            g_supervised_child = supervisor;
-            for (int forwarded : {SIGTERM, SIGINT, SIGHUP, SIGQUIT}) {
-                struct sigaction action {};
-                action.sa_handler = forward_to_child;
-                action.sa_flags = SA_RESTART;
-                sigemptyset(&action.sa_mask);
-                sigaction(forwarded, &action, nullptr);
-            }
-            int status = 0;
-            while (waitpid(supervisor, &status, 0) < 0 && errno == EINTR) {
-            }
-            if (WIFEXITED(status)) return WEXITSTATUS(status);
-            if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-            return 1;
-        }
-        if (!has_command && isatty(STDIN_FILENO)) {
-            const int relayed = run_interactive(request.executable, arguments);
-            if (relayed >= 0) return relayed;
-        }
-        execv(request.executable.c_str(), arguments.data());
-        return fail("exec failed", errno == ENOENT ? 127 : 126);
-    }
+    if (geteuid() == 0) return run_with_root_credentials(request, has_command, caller_uid);
     // Refuse to bootstrap for anything that is not a real application identity. The
     // helper must run as the caller's own UID: the Root endpoint authorizes this
     // exact installation by the real Binder caller UID, and shell/system callers
@@ -784,22 +919,71 @@ int main(int argc, char** argv) {
     const uint32_t caller = getuid();
     if (caller < 10000 || caller != geteuid()) return fail("an application identity is required");
     std::string apk, library;
-    if (!derive_layout(apk, library)) return fail("runtime deployment is not ready");
-    Bootstrap bootstrap;
-    if (!bootstrap.start(caller, apk, library, request.terminals)) return fail("Binder helper unavailable");
-    const int socket = bootstrap.control;
-    timeval timeout{15, 0};
-    setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    if (!maplesu::write_u32(socket, frame_size(request)) || !request.write_to(socket)) return fail("request transmission failed");
-    char response;
-    if (!maplesu::read_all(socket, &response, 1)) return fail("runtime unavailable");
-    if (response == 'D') return fail("request denied", 77);
-    if (response != 'R') return fail("runtime unavailable");
-    int master = -1;
-    if (request.terminals && !maplesu::receive_fds(socket, 'P', &master, 1)) return fail("PTY descriptor unavailable", 71);
-    timeout = {0, 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    const int result = relay(socket, master, request);
-    if (master >= 0) close(master);
-    return result;
+    // A kernel-escaped client already holds the kernel's per-UID authorization for this
+    // exact exec (the list entry that produced the redirect). If the endpoint transport
+    // cannot even be established - the layout is unreadable, or the same-UID companion
+    // cannot start - no request has been sent and no authoritative decision exists, so
+    // that client may use the pre-existing kernel-direct fallback below exactly like the
+    // force-stopped-Manager case. A non-escaped client keeps the original fail-closed
+    // behaviour for the same conditions.
+    const bool layout_ready = derive_layout(apk, library);
+    if (!layout_ready && !kernel_escaped) return fail("runtime deployment is not ready");
+    if (layout_ready) {
+        // The endpoint path is the preferred, authoritative one. Its transport is
+        // closed before the kernel fallback so the helper process is reaped first
+        // (a root process must not inherit a transport whose owner is gone).
+        Bootstrap bootstrap;
+        if (!bootstrap.start(caller, apk, library, request.terminals)) {
+            if (!kernel_escaped) return fail("Binder helper unavailable");
+        } else {
+            const int socket = bootstrap.control;
+            timeval timeout{15, 0};
+            setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+            if (!maplesu::write_u32(socket, frame_size(request)) || !request.write_to(socket)) return fail("request transmission failed");
+            char response;
+            if (!maplesu::read_all(socket, &response, 1)) return fail("runtime unavailable");
+            switch (maplesu::classify_endpoint_reply(response)) {
+            case maplesu::EndpointReply::Denied:
+                // The Manager is alive and refused this exact request. That decision is
+                // authoritative; the kernel allowlist is never consulted to overrule it.
+                return fail("request denied", 77);
+            case maplesu::EndpointReply::Ready: {
+                int master = -1;
+                if (request.terminals && !maplesu::receive_fds(socket, 'P', &master, 1)) return fail("PTY descriptor unavailable", 71);
+                timeout = {0, 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+                const int result = relay(socket, master, request);
+                if (master >= 0) close(master);
+                return result;
+            }
+            case maplesu::EndpointReply::Unavailable:
+                // No Manager endpoint on this device state (LMK, force-stop, crash).
+                // Fall through to the kernel-direct admission below.
+                break;
+            case maplesu::EndpointReply::Broken:
+                // The endpoint answered a non-security failure (authority unreadable,
+                // executor not ready, protocol error): the Manager is alive and its
+                // answer stands. Fail closed; never fall back.
+                return fail("runtime unavailable");
+            }
+        }
+    }
+    /*
+     * Kernel-direct fallback (KSU parity). The whole Manager application can be
+     * force-stopped, which kills `:root_directory` and with it the endpoint; the
+     * boot-scoped standard-SU allowlist in the L3 module is still in force. Ask
+     * the module for the boot's kernel-root credential. A caller that is not in
+     * the list - ungranted, revoked, unknown - is refused there and this client
+     * exits without running anything. A kernel-escaped client whose identity was
+     * restored to the application uid takes the same path; the kernel-side list is
+     * the same per-UID admission that authorized its exec.
+     */
+    if (maplesu::request_kernel_direct_root(caller_uid, static_cast<unsigned>(geteuid())) !=
+        maplesu::AppSuAdmission::Granted) {
+        return fail("runtime unavailable", 69);
+    }
+    // The credential is now this task's. Run the same request through the same
+    // root path as the endpoint's child; the caller_uid saved before the handover
+    // is what lets the application signal/kill its own root session.
+    return run_with_root_credentials(request, has_command, caller_uid);
 }

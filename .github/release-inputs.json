@@ -1,7 +1,7 @@
 {
   "schema": "maplesu-release-input-lock/2",
-  "tag": "manager-inputs-5.2.1-r34",
-  "asset": "MapleSU-5.2.1-manager-inputs-r34.zip",
-  "bytes": 39154303,
-  "sha256": "f47de29e3e38e30779f91b67f1508d842ecc4328c82f244383b1f5532e0e799a"
+  "tag": "manager-inputs-5.2.1-r35",
+  "asset": "MapleSU-5.2.1-manager-inputs-r35.zip",
+  "bytes": 39381798,
+  "sha256": "5e97d15cffe14ea945b1040d53709f7f2e85e45018fcc2bf0b528fd36e8e1902"
 }

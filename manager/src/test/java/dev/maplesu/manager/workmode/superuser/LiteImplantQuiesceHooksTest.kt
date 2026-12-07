@@ -39,6 +39,15 @@ class LiteImplantQuiesceHooksTest {
             return ImplantPreparation(ok = true)
         }
 
+        override fun recordConfirmedDelivery(
+            packageName: String,
+            uid: Int,
+            deliverPath: String,
+            deliverSha256: String,
+            createdDirs: List<String>,
+            now: Long,
+        ): ImplantPreparation = ImplantPreparation(ok = true)
+
         override fun afterDelivery(preparation: ImplantPreparation) = Unit
         override fun beforeWiring(
             packageName: String,
@@ -119,6 +128,10 @@ class LiteImplantQuiesceHooksTest {
             val rejected = recorder.beforeDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L)
             assertFalse(rejected.ok)
             assertEquals(LiteImplantCodes.QUIESCING, rejected.code)
+            val rejectedAbsent =
+                recorder.recordConfirmedDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L)
+            assertFalse(rejectedAbsent.ok)
+            assertEquals(LiteImplantCodes.QUIESCING, rejectedAbsent.code)
             assertEquals(0, delegate.beforeDeliveryCalls)
             assertTrue(hooks.restoreAfterFailure(WorkMode.LITE).ok)
             assertFalse(hooks.isQuiescing())
@@ -136,6 +149,7 @@ class LiteImplantQuiesceHooksTest {
             val recorder = hooks.guardedRecorder(delegate)
             assertTrue(recorder.beforeDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L).ok)
             assertEquals(1, delegate.beforeDeliveryCalls)
+            assertTrue(recorder.recordConfirmedDelivery("com.example.app", 1, "/x/su", "", emptyList(), 1L).ok)
             assertTrue(recorder.recordPathInjection("com.example.app", 1, "/x/su", "", 1L).ok)
             assertEquals(1, delegate.pathInjectionCalls)
         } finally {

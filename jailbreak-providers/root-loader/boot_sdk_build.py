@@ -5,12 +5,23 @@ import struct
 REQUEST_PROTOCOL = "../../runtime/ultra/authorization/request_protocol.h"
 LEGACY_HOOK_PRIVATE = "../../runtime/ultra/authorization/legacy_hook_private.h"
 
-SYMBOLS = ("_text", "__arm64_sys_execve", "kallsyms_lookup_name", "copy_from_user_nofault",
+SYMBOLS = ("_text", "__arm64_sys_execve", "__arm64_sys_execveat", "kallsyms_lookup_name",
+    "copy_from_user_nofault",
     "copy_to_user_nofault", "copy_from_kernel_nofault", "copy_to_kernel_nofault", "vfree", "get_random_bytes",
     "set_memory_ro", "set_memory_rw", "set_memory_nx", "set_memory_x", "prepare_creds",
     "commit_creds", "get_task_cred", "__put_cred", "__start_notes", "__stop_notes")
+# Per-application module-mount hiding boundary (MSU_MODULE_UMOUNT). These are
+# runtime lookups, not imports: the resident module resolves them through the
+# loader's kallsyms accessor, so the measured import set stays the three names.
+# The 6.18 family no longer exports override_creds/revert_creds (the kernel made
+# them inline), so the pair is optional and the same per-task cred-pointer
+# operation is used directly there; the feature's availability follows.
+UMOUNT_SYMBOLS = ("__arm64_sys_setresuid", "kern_path", "path_put", "path_umount",
+    "prepare_kernel_cred", "init_task", "init_nsproxy")
+UMOUNT_OPTIONAL_SYMBOLS = ("override_creds", "revert_creds", "put_cred", "__put_cred")
 SOURCES = ("boot_sdk_build.py", "boot_sdk_abi.h", "module/boot_sdk_protocol.h",
     "module/boot_sdk_allocator.h", "module/maplesu_boot_sdk.c", "module/boot_sdk_call.S",
+    "module/maplesu_legacy_provider_l3.c", "module/maplesu_legacy_provider_l3.h",
     REQUEST_PROTOCOL, LEGACY_HOOK_PRIVATE)
 ENV_SYMBOLS = ("do_execveat_common", "avc_denied", "filldir64", "slow_avc_audit")
 
@@ -267,10 +278,23 @@ def _static_facts(b, image, symbols, probe_size, bridge):
 
     if btf.struct("kprobe")["size"] != probe_size:
         raise ValueError("boot SDK kprobe layout differs from contract")
+    # The su compatibility redirect rewrites the syscall's user `pt_regs`:
+    # regs[0] is the filename argument and sp sits directly below pc. The
+    # policy ABI measured both offsets from this image's BTF; refuse any image
+    # that does not place them as the AArch64 UAPI does.
+    if (bridge.get("defines", {}).get("MSU_PH_REGS_X0") != 0 or
+        bridge.get("defines", {}).get("MSU_PH_REGS_SP") !=
+        bridge.get("defines", {}).get("MSU_PH_REGS_PC", -8) - 8):
+        raise ValueError("boot SDK pt_regs layout differs from contract")
     suid = member("cred", "suid")
     if (member("cred", "sgid") != suid + 4 or member("cred", "euid") != suid + 8 or
         member("cred", "securebits") != suid + 24):
         # The fixed SDK's JIT epilogue writes high result words at these offsets.
+        return {}
+    # The kernel-side su compatibility reader loads cred->uid (and the writer
+    # validator documents gid) through these exact relationships; refuse an
+    # image whose cred layout broke them instead of guessing an offset.
+    if member("cred", "uid") != suid - 8 or member("cred", "gid") != suid - 4:
         return {}
     usage = btf.member(btf.struct("cred"), "usage")
     usage_type = btf.types[usage["type"]]
@@ -279,6 +303,35 @@ def _static_facts(b, image, symbols, probe_size, bridge):
     if usage_type["size"] not in (4, 8) or \
         [(m["name"], m["byte"]) for m in usage_type["members"]] != [("counter", 0)]:
         return {}
+    # The module-mount hiding safety gate reads the task's live mount namespace
+    # and compares it against the initial namespace (`init_nsproxy.mnt_ns`): a
+    # process that still shares the initial namespace is never touched. The
+    # `struct path` passed to the kernel's own path_umount/path_put is two
+    # pointers, and the same offsets are what every arm64 kernel uses.
+    nsproxy_mnt_ns = member("nsproxy", "mnt_ns")
+    task_nsproxy = member("task_struct", "nsproxy")
+    # The safety gate also requires the task's nsproxy to be *exclusive*
+    # (refcount 1): a zygote child that still shares zygote's namespace must
+    # never be modified. `struct nsproxy.count` is a refcount_struct whose only
+    # member is a 4-byte refcount at offset 0 on every supported family; the
+    # builder refuses an image whose layout does not match instead of guessing.
+    nsproxy_count = member("nsproxy", "count")
+    if btf.struct("nsproxy")["size"] < 32 or task_nsproxy == 0 or \
+        nsproxy_count != 0 or nsproxy_mnt_ns + 8 > btf.struct("nsproxy")["size"]:
+        return {}
+    count_type = btf.types[btf.struct("nsproxy")["members"][0]["type"]]
+    while count_type["kind"] in (8, 9, 10, 11):
+        count_type = btf.types[count_type["size"]]
+    if count_type["size"] != 4:
+        return {}
+    if member("path", "mnt") != 0 or member("path", "dentry") != 8 or \
+        btf.struct("path")["size"] != 16:
+        return {}
+    umount_symbols = [name for name in UMOUNT_SYMBOLS if symbols.address(name) is not None]
+    if len(umount_symbols) != len(UMOUNT_SYMBOLS):
+        return {}
+    umount_optional = [name for name in UMOUNT_OPTIONAL_SYMBOLS
+                       if symbols.address(name) is not None]
     # Reject renamed or expanded helper ABIs rather than guessing call frames.
     for name, count in {names[0]: 1, "vfree": 1, "get_random_bytes": 2,
         "copy_from_kernel_nofault": 3, "copy_to_kernel_nofault": 3,
@@ -300,14 +353,21 @@ def _static_facts(b, image, symbols, probe_size, bridge):
         "MSU_BS_KP_NAME": member("kprobe", "symbol_name"),
         "MSU_BS_KP_PRE": member("kprobe", "pre_handler"),
         "MSU_BS_REGS_PC": bridge["defines"]["MSU_PH_REGS_PC"],
+        "MSU_BS_REGS_SP": bridge["defines"]["MSU_PH_REGS_SP"],
+        "MSU_BS_REGS_X0": bridge["defines"]["MSU_PH_REGS_X0"],
         "MSU_BS_PAGE_BYTES": bridge["defines"]["MSU_PH_PAGE_BYTES"],
         "MSU_BS_TASK_CRED": member("task_struct", "cred"),
-        "MSU_BS_CRED_SUID": suid, "MSU_BS_CRED_SECUREBITS": suid + 24,
+        "MSU_BS_CRED_SUID": suid, "MSU_BS_CRED_UID": member("cred", "uid"),
+        "MSU_BS_CRED_GID": member("cred", "gid"),
+        "MSU_BS_CRED_SECUREBITS": suid + 24,
         "MSU_BS_CRED_USAGE": usage["byte"], "MSU_BS_CRED_USAGE_SIZE": usage_type["size"],
+        "MSU_BS_TASK_NSPROXY": task_nsproxy, "MSU_BS_NSPROXY_MNT_NS": nsproxy_mnt_ns,
+        "MSU_BS_NSPROXY_COUNT": nsproxy_count,
         "MSU_BS_KALLSYMS": kallsyms, **vm, "MSU_BS_ENVIRONMENT": 0, **environment},
         lookupSymbols=list(SYMBOLS) + list(names) + [flush] +
             [name for name in ("vmalloc_user", "vmalloc_user_noprof") if symbols.address(name) is not None] +
-            (list(ENV_SYMBOLS) + [release_name(symbols)] if environment else []),
+            (list(ENV_SYMBOLS) + [release_name(symbols)] if environment else []) +
+            umount_symbols + umount_optional,
         capabilities=7 if environment else 3, environmentAbi=bool(environment), kernelNotesHex=notes)
 
 

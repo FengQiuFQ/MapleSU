@@ -1,0 +1,218 @@
+package dev.maplesu.manager.runtime
+
+import android.content.Context
+import android.util.Log
+import dev.maplesu.manager.jailbreak.DirtyfragAttempt
+import dev.maplesu.manager.jailbreak.JailbreakRequest
+import dev.maplesu.manager.jailbreak.JailbreakStatus
+import dev.maplesu.manager.runtime.authorization.DirectPolicy
+import java.io.File
+
+/**
+ * Publishes the kernel-side standard-SU allowlist of the Hook route.
+ *
+ * <p>**Why this exists.** Device evidence from the temporary-jailbreak route:
+ * `/system/bin/su`, `/system/xbin/su`, `/vendor/bin/su` and every other standard
+ * candidate are absent, the manager's own SDK UID-redirect is a native kernel
+ * component the provider-hosted HotLoad cannot create, and the Manager's own
+ * root channel works. So a grant produced no usable standard `su` for an
+ * ordinary application, while the UI had nothing to report either.
+ *
+ * <p>**What is published.** For every UID that holds a current grant, the
+ * Manager delivers the shipped client image into that application's own library
+ * directory (the existing, tested [SuDelivery] contract) and pushes
+ * `(uid, delivered path)` to the kernel's in-memory allowlist through the
+ * resident control channel ([NativeSuControl]). The kernel's exec hooks
+ * (`__arm64_sys_execve` and the path-based `__arm64_sys_execveat`, ABI v2) then
+ * redirect only those UIDs' standard `su` exec to their own delivered image;
+ * every other process executes the original pathname, so an ungranted
+ * application observes the device baseline `ENOENT` with no file, mount, label
+ * or path change anywhere.
+ *
+ * <p>**Path and executability.** ABI v2 carries the real per-app
+ * `nativeLibraryDir/su` path (about 120 bytes; v1's 96-byte field could not).
+ * The entry is only published when the delivered link resolves to this
+ * installation's client **and that image is executable**: an unexecutable target
+ * fails a kernel redirect exactly like a missing entry, so it is re-delivered
+ * instead of being reported ready.
+ *
+ * <p>**Who decides.** The kernel list is a coarse, boot-scoped admission gate
+ * only. The actual decision per request is still the Manager authority: the
+ * delivered client talks to [HookSuEndpoint], which re-reads
+ * [dev.maplesu.manager.runtime.authorization.AuthorizationSnapshot] before a
+ * child is forked and again in the commit window. A revoked UID that is still
+ * in the kernel list for one publication cycle therefore gets a refusal from the
+ * endpoint, not root.
+ *
+ * <p>**Failure is never silent.** A grant whose client cannot be delivered, an
+ * authority that cannot be read, an unrepresentable list and a kernel refusal
+ * all return a named reason; the caller turns that into the publication error
+ * instead of claiming the entry is ready. Delivery failures additionally name
+ * the failing stage (`SU_DELIVER_FAILED stage=...`) and the kernel's own answer
+ * is reported (`-EINVAL` on a v1 artifact becomes `HOOK_SU_COMPAT_UNSUPPORTED`).
+ * The previous complete kernel list stays in force until a `COMMIT` succeeds.
+ */
+internal object HookSuCompat {
+    private const val TAG = "MapleSU"
+    private const val RECORD = "hook-su-compat.list"
+
+    /** Reasons the caller reports as the publication failure. */
+    const val REASON_UNSUPPORTED = "HOOK_SU_COMPAT_UNSUPPORTED"
+    const val REASON_AUTH_UNREADABLE = "HOOK_SU_COMPAT_AUTH_UNREADABLE"
+    const val REASON_LIST_INVALID = "HOOK_SU_COMPAT_LIST_INVALID"
+    const val REASON_TOKEN_UNAVAILABLE = "HOOK_SU_COMPAT_TOKEN_UNAVAILABLE"
+
+    data class Published(val uid: Int, val packageName: String, val path: String)
+
+    /** Only one publication at a time; an older one may never win the record. */
+    private val lock = Any()
+
+    /** Size of the last list the kernel accepted; audit/visibility only, never a decision. */
+    @Volatile
+    var lastPublishedCount: Int = 0
+        private set
+
+    /**
+     * Reconciles delivered clients and the kernel allowlist for the current
+     * authority. Returns `null` only when the published list matches the current
+     * grants, otherwise a stable `HOOK_SU_COMPAT_*` reason.
+     */
+    fun publish(context: Context): String? {
+        synchronized(lock) {
+            val app = context.applicationContext
+            val enabled = DirectPolicy.isEnabled(app) ?: return REFUSAL(REASON_AUTH_UNREADABLE)
+            val granted = DirectPolicy.grantedUids(app) ?: return REFUSAL(REASON_AUTH_UNREADABLE)
+            val ownUid = app.applicationInfo.uid
+            val previous = readRecord(app)
+            val wanted = ArrayList<HookSuCompatCodec.Entry>(granted.size)
+            val current = ArrayList<Published>(granted.size)
+            for (uid in granted.sorted()) {
+                if (uid == ownUid) continue // the Manager is not delivered to itself
+                if (!HookSuCompatCodec.acceptedUid(uid)) return REFUSAL("HOOK_SU_COMPAT_UID_INVALID:$uid")
+                val packageName = packageNameOf(app, uid)
+                    ?: return REFUSAL("HOOK_SU_COMPAT_PACKAGE_AMBIGUOUS:$uid")
+                val info = runCatching { app.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+                    ?: return REFUSAL("HOOK_SU_COMPAT_PACKAGE_UNRESOLVED:$uid")
+                if (info.uid != uid) return REFUSAL("HOOK_SU_COMPAT_UID_CHANGED:$uid")
+                var path = SuDelivery.deliveredPath(app, packageName)
+                    ?: return REFUSAL("HOOK_SU_COMPAT_PATH_UNAVAILABLE:$uid")
+                if (!enabled) {
+                    // Grants are disabled: the kernel list must end up empty.
+                    current += Published(uid, packageName, path)
+                    continue
+                }
+                if (!SuDelivery.executablePresent(app, packageName)) {
+                    // Missing, dangling, or present-but-not-executable: the exec redirect
+                    // would fail exactly like a missing entry, so (re)deliver, which also
+                    // sets the client image's execute bit.
+                    val delivered = SuDelivery.deliver(app, packageName)
+                    if (!delivered.ok || delivered.path == null) {
+                        return REFUSAL("HOOK_SU_COMPAT_DELIVER_FAILED:$uid:${delivered.detail}")
+                    }
+                    path = delivered.path
+                } else if (!resolvesToCurrentClient(app, path)) {
+                    // A Manager update installs a new native library directory, so a
+                    // symlink delivered by the previous installation would point at a
+                    // replacing inode. Re-deliver instead of redirecting into ENOENT.
+                    val delivered = SuDelivery.deliver(app, packageName)
+                    if (!delivered.ok || delivered.path == null) {
+                        return REFUSAL("HOOK_SU_COMPAT_REDELIVER_FAILED:$uid:${delivered.detail}")
+                    }
+                    path = delivered.path
+                }
+                val entry = HookSuCompatCodec.Entry(uid, path)
+                if (!HookSuCompatCodec.validEntry(entry)) {
+                    return REFUSAL("HOOK_SU_COMPAT_PATH_INVALID:$uid")
+                }
+                wanted += entry
+                current += Published(uid, packageName, path)
+            }
+
+            val token = suToken(app) ?: return REFUSAL(REASON_TOKEN_UNAVAILABLE)
+            val requests = HookSuCompatCodec.replace(if (enabled) wanted else emptyList())
+                ?: return REFUSAL(REASON_LIST_INVALID)
+            for (request in requests) {
+                val result = runCatching { NativeSuControl.apply(token.first, token.second, request) }
+                    .getOrElse { return REFUSAL("HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}") }
+                if (result == -22) return REFUSAL(REASON_UNSUPPORTED) // older L3 artifact
+                if (!NativeSuControl.applied(result)) return REFUSAL("HOOK_SU_COMPAT_SYNC_FAILED:$result")
+            }
+
+            // Only after the kernel published the new list: withdraw images for
+            // grants that are gone, then commit the bookkeeping record.
+            withdrawRemoved(app, previous, current)
+            writeRecord(app, current)
+            lastPublishedCount = wanted.size
+            Log.i(TAG, "HOOK_SU_COMPAT uid=${wanted.size} enabled=$enabled")
+            return null
+        }
+    }
+
+    /** A named refusal: logged with its exact token and returned to publication. */
+    private fun REFUSAL(reason: String): String {
+        Log.i(TAG, "HOOK_SU_COMPAT_REFUSED " + reason.take(160))
+        return reason
+    }
+
+    /** One package for this UID, or null when the identity is ambiguous. */
+    private fun packageNameOf(context: Context, uid: Int): String? = runCatching {
+        context.packageManager.getPackagesForUid(uid)?.toList()?.singleOrNull()
+    }.getOrNull()
+
+    /**
+     * The delivered entry must still resolve to this installation's client image.
+     * Delivery is a symlink to `<manager nativeLibraryDir>/libmaplesu_su.so`; after
+     * a Manager update that target changes, and a stale link would turn the
+     * kernel redirect into an exec of a replaced image (ENOENT, or worse, a
+     * different build). The readlink is cheap and needs no root.
+     */
+    private fun resolvesToCurrentClient(context: Context, path: String): Boolean = runCatching {
+        val expected = File(context.applicationInfo.nativeLibraryDir, "libmaplesu_su.so").absolutePath
+        File(path).canonicalPath == File(expected).canonicalPath
+    }.getOrDefault(false)
+
+    /**
+     * The current boot's armed L3 token, split into the ABI's two 32-bit words.
+     * A missing, stale or unowned record returns null - never a default token.
+     * The binding lives in [L3ControlChannel] so the module-mount publication
+     * uses the exact same authenticated channel.
+     */
+    private fun suToken(context: Context): Pair<Long, Long>? =
+        L3ControlChannel.token(context)?.let { it.lo to it.hi }
+
+    private fun recordFile(context: Context) = File(context.noBackupFilesDir, RECORD)
+
+    private fun readRecord(context: Context): List<Published> = runCatching {
+        recordFile(context).takeIf { it.isFile }?.readLines().orEmpty().mapNotNull { line ->
+            val parts = line.trim().split(' ')
+            if (parts.size != 3) return@mapNotNull null
+            val uid = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val packageName = parts[1].takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val path = parts[2].takeIf { it.startsWith("/") } ?: return@mapNotNull null
+            Published(uid, packageName, path)
+        }
+    }.getOrDefault(emptyList())
+
+    private fun writeRecord(context: Context, entries: List<Published>) {
+        runCatching {
+            recordFile(context).writeText(entries.joinToString("") {
+                "${it.uid} ${it.packageName} ${it.path}\n"
+            })
+        }
+    }
+
+    /**
+     * Removes exactly the images this pass no longer publishes - a revoked
+     * grant or a UID that changed package. Never touches a path this record did
+     * not name.
+     */
+    private fun withdrawRemoved(context: Context, previous: List<Published>, current: List<Published>) {
+        val keep = current.mapTo(HashSet()) { it.uid }
+        for (old in previous) {
+            if (old.uid in keep) continue
+            val delivered = runCatching { SuDelivery.deliveredPath(context, old.packageName) }.getOrNull()
+            if (delivered != old.path) continue
+            runCatching { SuDelivery.withdraw(context, old.packageName) }
+        }
+    }
+}

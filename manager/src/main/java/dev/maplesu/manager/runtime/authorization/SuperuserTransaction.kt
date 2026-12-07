@@ -65,10 +65,26 @@ interface SuperuserMirror {
     fun apply(snapshot: AuthorizationSnapshot): MirrorOutcome
 }
 
-data class MirrorOutcome(val ok: Boolean, val detail: String = "", val globalApplied: Boolean = ok) {
+data class MirrorOutcome(
+    val ok: Boolean,
+    val detail: String = "",
+    val globalApplied: Boolean = ok,
+    /**
+     * The mirror could not run because its backing storage does not exist yet: the Ultra
+     * environment is not installed on this boot (`ERR_MODULE_STORAGE_NOT_FOUND`, -19964).
+     * This is neither success nor a mirror failure - the decision is in force in the
+     * Manager authority and the mirror keeps its pending watermark for the environment's
+     * retry/reconcile path. Every other mirror error stays a plain failure.
+     */
+    val deferred: Boolean = false,
+) {
     companion object {
         @JvmStatic fun success(): MirrorOutcome = MirrorOutcome(true)
         @JvmStatic fun failure(detail: String): MirrorOutcome = MirrorOutcome(false, detail)
+
+        /** Honest pending: an absent environment's storage, never an applied mirror. */
+        @JvmStatic fun deferred(detail: String): MirrorOutcome =
+            MirrorOutcome(ok = false, detail = detail, globalApplied = false, deferred = true)
     }
 }
 

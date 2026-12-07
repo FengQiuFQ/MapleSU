@@ -21,12 +21,17 @@ final class RootAuthorizationMigration {
                 file -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS));
     }
 
+    /** The immutable owner marker. Its UID is the manager full UID that finalized the import. */
+    static byte[] marker(int managerUid) {
+        return ("MapleSU authorization owner v1\n" + managerUid + "\n")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
     static Path prepare(Path directory, Path legacy, int managerUid, DirectorySync sync,
             LegacyReader reader) throws IOException {
         Path file = directory.resolve("authorizations.bin");
         Path marker = directory.resolve("import-complete");
-        byte[] markerBytes = ("MapleSU authorization owner v1\n" + managerUid + "\n")
-                .getBytes(StandardCharsets.US_ASCII);
+        byte[] markerBytes = marker(managerUid);
         boolean marked = Files.exists(marker, LinkOption.NOFOLLOW_LINKS);
         if (marked) {
             requireRegular(marker);

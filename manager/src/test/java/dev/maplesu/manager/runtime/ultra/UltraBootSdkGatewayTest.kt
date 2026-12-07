@@ -196,6 +196,11 @@ class UltraBootSdkGatewayTest {
         assertTrue(basic.ready)
         assertFalse(basic.environment)
         assertTrue(requireNotNull(parse(json())).environment)
+        // The kernel's SU-compat capability (bit 8) is a known reply bit; rejecting it
+        // made a READY gateway unusable and broke the whole boot-SDK bootstrap.
+        val suCompat = requireNotNull(parse(json().put("capabilities", 15)))
+        assertTrue(suCompat.ready)
+        assertTrue(suCompat.environment)
         assertFalse(basic.toString().contains(diagnostic))
         assertFalse(basic.toString().contains(base))
     }
@@ -206,7 +211,7 @@ class UltraBootSdkGatewayTest {
         assertNull(UltraBootSdkGateway.parse(line, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"))
         assertNull(UltraBootSdkGateway.parse("x".repeat(16_385), boot))
         assertNull(UltraBootSdkGateway.parse("MAPLESU_BOOT_SDK:{}", boot))
-        for (record in listOf(json().put("v", 2), json().put("state", 4), json().put("capabilities", 15),
+        for (record in listOf(json().put("v", 2), json().put("state", 4), json().put("capabilities", 16),
             json().put("capabilities", 4), json().put("kernelBase", "0x1234"),
             json().put("state", 3).put("error", -12))) {
             assertNull(parse(record))

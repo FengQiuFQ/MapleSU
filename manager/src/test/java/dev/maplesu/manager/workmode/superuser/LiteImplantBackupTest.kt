@@ -199,4 +199,76 @@ class LiteImplantBackupTest {
             root.deleteRecursively()
         }
     }
+
+    // --- KSU 对齐：目标原本不存在时，投递前不得执行任何 root 脚本 -------------
+
+    @Test
+    fun absentDeliveryRegistrationRunsNoRootScript() {
+        val root = tempRoot()
+        try {
+            val runner = FakeRoot { error("an absent delivery target must not run a backup script") }
+            val workflow = LiteImplantBackupWorkflow(runner, root)
+            val intent = workflow.registerAbsentDelivery(
+                packageName = "com.example.app",
+                uid = 10_200,
+                deliverPath = "/data/app/com.example.app/lib/arm64/su",
+                deliverSha256 = sha,
+                createdDirs = listOf("/data/app/com.example.app/lib/arm64"),
+            )
+            assertEquals(ImplantKinds.DELIVERY, intent.kind)
+            assertTrue(intent.originalAbsent)
+            assertFalse(intent.active)
+            assertNull(intent.originalBackupPath)
+            assertNull(intent.originalSha256)
+            assertEquals(sha, intent.deliverSha256)
+            assertEquals(listOf("/data/app/com.example.app/lib/arm64"), intent.createdDirs)
+            assertTrue("no root script may run for an absent target", runner.scripts.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun confirmedDeliveryIsBookedActiveWithoutRoot() {
+        val root = tempRoot()
+        try {
+            val runner = FakeRoot { error("confirmed delivery booking must not run a root script") }
+            val (recorder, registry) = createLiteImplantRecorder(root, runner)
+            val preparation = recorder.recordConfirmedDelivery(
+                packageName = "com.example.app",
+                uid = 10_200,
+                deliverPath = "/data/app/com.example.app/lib/arm64/su",
+                deliverSha256 = sha,
+                createdDirs = listOf("/data/app/com.example.app/lib/arm64"),
+                now = 1L,
+            )
+            assertTrue(preparation.ok)
+            val stored = registry.pending().single()
+            assertEquals(ImplantKinds.DELIVERY, stored.kind)
+            assertTrue(stored.originalAbsent)
+            assertTrue("the booking is the confirmed-delivery record", stored.active)
+            assertTrue("no root script may run for a booking", runner.scripts.isEmpty())
+            assertTrue(FileOriginalBackupStore(root).hasOriginal(stored))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun runnerFailureKeepsTheTransportDiagnostic() {
+        val root = tempRoot()
+        try {
+            val workflow = LiteImplantBackupWorkflow(
+                FakeRoot { RootScriptResult(1, "out", "BACKEND_UNAVAILABLE") },
+                root,
+            )
+            val preparation = workflow.prepareDelivery("com.example.app", 1, "/x/su", sha)
+            assertFalse(preparation.ok)
+            assertEquals(LiteImplantCodes.BACKUP_FAILED, preparation.code)
+            assertTrue(preparation.detail.contains("code=1"))
+            assertTrue(preparation.detail.contains("BACKEND_UNAVAILABLE"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

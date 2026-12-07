@@ -162,7 +162,7 @@ fun HomePagerMiuix(
                     state.liteInstalled || state.isManager && state.ksuVersion != null,
                     state.showLiteChecking,
                 ),
-                lateLoad = state.isLateLoadMode,
+                lateLoad = state.isLateLoadMode || state.jailbreakRuntimeActive,
             )
         },
         popupHost = { },
@@ -479,11 +479,8 @@ internal fun StatusCard(
                             },
                             contentColor = statusContentColor,
                         ),
-                        onClick = {
-                            if (state.isSafeMode) actions.onManageModules()
-                            else if (!state.isLateLoadMode) actions.onInstallClick()
-                        },
-                        showIndication = !state.isLateLoadMode,
+                        onClick = { actions.dispatchStatusCard(state) },
+                        showIndication = true,
                         pressFeedbackType = PressFeedbackType.Tilt,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -559,7 +556,7 @@ internal fun StatusCard(
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column {
-                                    if (workingText.isNotBlank() && (!state.showInstalledStatus || !themeArt.hideText || state.showSafeModeBanner || state.isSafeMode || state.isLateLoadMode)) {
+                                    if (workingText.isNotBlank() && (!state.showInstalledStatus || !themeArt.hideText || state.showSafeModeBanner || state.isSafeMode || state.isLateLoadMode || state.jailbreakRuntimeActive)) {
                                         Text(
                                             text = workingText,
                                             color = statusContentColor,
@@ -681,7 +678,7 @@ internal fun StatusCard(
                             )
                         },
                         endActions = {
-                            if (!state.showEnvironmentUnknown && !state.isLateLoadMode) {
+                            if (!state.showEnvironmentUnknown && !state.isLateLoadMode && !state.jailbreakRuntimeActive) {
                                 TextButton(
                                     text = stringResource(R.string.home_jailbreak),
                                     onClick = actions.onJailbreakClick,
@@ -702,12 +699,8 @@ internal fun StatusCard(
                     // 同样是安装入口(内核版本不认识时也走安装);照常可点,
                     // 安装页本身已经显示成"真·没 root"的样子(见 InstallScreen 里的说明)
                     // ⚠️ v0.13.157:隐身时**不再是特例**(v0.13.156 加在这里的 stealthOn 堵法已撤)。
-                    onClick = {
-                        if (!state.isLateLoadMode) {
-                            actions.onInstallClick()
-                        }
-                    },
-                    showIndication = !state.isLateLoadMode,
+                    onClick = { actions.dispatchStatusCard(state) },
+                    showIndication = true,
                     pressFeedbackType = PressFeedbackType.Tilt,
                     colors = if (flat) CardDefaults.defaultColors(color = Color.Transparent)
                              else CardDefaults.defaultColors(),

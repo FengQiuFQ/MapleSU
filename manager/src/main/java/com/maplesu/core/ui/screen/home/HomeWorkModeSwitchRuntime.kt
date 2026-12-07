@@ -82,9 +82,17 @@ internal fun runtimeHomeWorkModeSwitchFacts(): HomeWorkModeSwitchFacts {
         installed = readInstallSignal(active),
         liteHidden = readLiteHiddenSignal(active),
         ksuStealth = readKsuStealthSignal(active),
-        jailbreak = runCatching { Natives.isLateLoadMode }.getOrDefault(false),
+        jailbreak = readJailbreakRuntimeSignal(),
     )
 }
+
+/**
+ * 本次开机是否处于**临时越狱**运行态（真实运行事实，不做健康推断）。
+ *
+ * 判据已上移到 [com.maplesu.core.ui.JailbreakRuntimeFact]，与设置页「工作模式」行、
+ * 设置页「工作环境」面板共用同一事实，避免三处显示分叉。
+ */
+internal fun readJailbreakRuntimeSignal(): Boolean = com.maplesu.core.ui.JailbreakRuntimeFact.active()
 
 /** 已安装/真实管理器态（见 [HomeInstallSignal]）：只负责收集真实事实，裁决在纯函数里。 */
 internal fun readInstallSignal(active: WorkMode?): HomeInstallSignal {

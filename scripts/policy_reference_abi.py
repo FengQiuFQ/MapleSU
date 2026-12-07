@@ -412,6 +412,15 @@ class ReferenceAbi:
                 raise
             return self._fallback(name, 'OBJECT')[0]
 
+    def import_abi(self, name):
+        """Resolve imports by actual reference symbol class, not BTF presence."""
+        rows = self.extents.get(name, [])
+        if len(rows) != 1 or rows[0].get('kind') not in ('FUNC', 'OBJECT'):
+            raise ValueError('Missing/ambiguous actual reference import symbol kind: ' + name)
+        kind = rows[0]['kind']
+        self._reference(name, kind)
+        return self.function(name) if kind == 'FUNC' else self.variable(name)
+
     def function_parameter(self, name, parameter):
         try:
             return self.base.function_parameter(name, parameter)

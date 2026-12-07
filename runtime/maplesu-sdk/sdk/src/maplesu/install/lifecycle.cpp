@@ -3,6 +3,7 @@
 #include "../compat/installer_legacy.h"
 #include "maplesu_storage_private.h"
 #include "maplesu_storage_worker_private.h"
+#include "maplesu_request_private.h"
 
 #include <cerrno>
 #include <cstddef>
@@ -37,6 +38,7 @@ extern "C" long maplesu_installer_result_open(int, int[2]);
 extern "C" long maplesu_installer_result_parent(pid_t, int, int[2]);
 extern "C" void maplesu_installer_result_worker(int[2]);
 extern "C" int maplesu_installer_result_complete(int[2], const char*, int);
+extern "C" int maplesu_installer_bootstrap_ready(const char*);
 
 namespace maplesu::install {
 namespace {
@@ -91,6 +93,83 @@ static std::string version_path() {
     if (directory.empty()) return {};
     return std::filesystem::path(directory) / compat::kInstallerVersionFile;
 }
+
+namespace {
+// The bootstrap state files were created root-owned, single-link and empty by
+// prepare_environment_bootstrap_state() earlier in this same transaction. Write
+// the expected bytes at offset zero without truncation, exactly like the native
+// helper's maintained commit path.
+core::err_t write_owned_receipt(const std::string& path, const std::string& text) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return compat::kInstallerWriteFile;
+    struct stat st{};
+    core::err_t err = compat::kInstallerOk;
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
+        st.st_nlink != 1 ||
+        (st.st_size != 0 && st.st_size != static_cast<off_t>(text.size())))
+        err = compat::kInstallerWriteFile;
+    std::size_t done = 0;
+    while (succeeded(err) && done < text.size()) {
+        const ssize_t count = ::write(fd, text.data() + done, text.size() - done);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            err = compat::kInstallerWriteFile;
+            break;
+        }
+        if (count == 0) { err = compat::kInstallerWriteFile; break; }
+        done += static_cast<std::size_t>(count);
+    }
+    if (succeeded(err) && ::fsync(fd) != 0) err = compat::kInstallerWriteFile;
+    if (::close(fd) != 0 && succeeded(err)) err = compat::kInstallerWriteFile;
+    return err;
+}
+
+// Temporary-jailbreak HotLoad. The native boot-installed helper authenticates
+// through an init-boot Owner/EarlyHelper host that does not exist on this route
+// (its VENDOR_STATE request is answered only by that host), so executing the
+// frozen helper payload cannot initialize the environment here. The kernel-side
+// L3 boot-SDK provider IS the SDK host for the temporary-jailbreak route: it
+// serves the legacy management session, CRED_ROOT/TASK_STATE/PROCATTR and the
+// root/SDK operations the Manager already uses. This branch therefore verifies
+// that provider-hosted host for real (capabilities, a CRED_ROOT commit and the
+// TASK_STATE detach) and only then publishes the same Running receipts the native
+// helper would publish. No image, boot or partition byte is involved.
+core::err_t publish_provider_hosted_environment(const std::string& bootstrap_path,
+                                                const std::string& boot_session) {
+    bool managed = false;
+    uint64_t capabilities = 0;
+    core::err_t err = static_cast<core::err_t>(
+        kernel_module::maplesu_request_credential_channel(managed, capabilities));
+    if (failed(err)) return err;
+    const uint64_t required_caps = MAPLESU_CAP_CREDENTIAL | MAPLESU_CAP_TASK_STATE |
+                                   MAPLESU_CAP_PROCATTR;
+    if (!managed || (capabilities & required_caps) != required_caps) return compat::kInstallerIdentity;
+    // Prove the provider actually performs the host's privileged operations; a
+    // capability bit alone is not evidence that the host is live.
+    err = static_cast<core::err_t>(kernel_module::maplesu_request_owner_root());
+    if (failed(err)) return err;
+    if (::getuid() != 0 || ::geteuid() != 0) return compat::kInstallerIdentity;
+    err = static_cast<core::err_t>(kernel_module::maplesu_request_owner_task_state());
+    if (failed(err)) return err;
+    err = static_cast<core::err_t>(kernel_module::maplesu_request_key_management_close());
+    if (failed(err)) return err;
+    std::string receipt = boot_session;
+    receipt.push_back('\n');
+    err = write_owned_receipt(bootstrap_path + ".safe_flag", "2");
+    if (failed(err)) return err;
+    err = write_owned_receipt(bootstrap_path + ".boot_session.completed", receipt);
+    if (failed(err)) return err;
+    err = write_owned_receipt(bootstrap_path + ".boot_session.work", receipt);
+    if (failed(err)) return err;
+    ::sync();
+    return compat::kInstallerOk;
+}
+
+bool provider_hosted_hotload() {
+    return kernel_module::maplesu_request_auth_legacy(
+        kernel_module::maplesu_request_auth_state());
+}
+}  // namespace
 
 static core::err_t retire_environment_version() {
     const std::string installed_path = version_path();
@@ -533,6 +612,16 @@ core::err_t install_environment(DeploymentMode mode,
 
             const std::string bootstrap_path = get_autorun_bootstrap_path();
             if (bootstrap_path.empty()) return compat::kInstallerIdentity;
+            if (mode == DeploymentMode::HotLoad && provider_hosted_hotload()) {
+                // This installer worker already owns a real SDK child process. Keep
+                // provider publication here so its native error returns through the
+                // existing installation channel instead of a boolean launch result.
+                const core::err_t hosted = publish_provider_hosted_environment(
+                    bootstrap_path, boot_session);
+                if (failed(hosted)) return hosted;
+                return maplesu_installer_bootstrap_ready(bootstrap_path.c_str())
+                    ? compat::kInstallerOk : static_cast<core::err_t>(-21002);
+            }
             int result_pipe[2] = {-1, -1};
             const int mode_value = static_cast<int>(mode);
             const auto pipe_error = maplesu_installer_result_open(mode_value, result_pipe);

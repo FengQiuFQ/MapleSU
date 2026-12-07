@@ -28,17 +28,6 @@ object Device {
         "probe" to "$TMP/probe",
     )
 
-    /** 收尾时该删掉的临时文件（新旧名字都删，避免上一版残留）。 */
-    val CLEAN_FILES = buildList {
-        add(EXP_PATH)
-        EXP_LEGACY.forEach { add("$TMP/$it") }
-        add("$TMP/louise_cmd.sh")
-        add("$TMP/fake_shell.sh")  // 旧名，留给老版本残留
-        add("$TMP/probe")
-        add(LOG)
-        LOG_LEGACY.forEach { add(it) }
-    }
-
     /**
      * 我们会在 /data/local/tmp 留下的全部东西（专有名字）。
      *
@@ -46,7 +35,7 @@ object Device {
      * 只要批次没跑到（推送失败 / 漏洞没命中 / 用户中途退出），残留就会一直躺着，
      * 而且旧清单里漏了 kall、mgr_ksud_path、ksu_stage.sh、mgr_*.apk 这些后加的文件。
      */
-    val TMP_JUNK = buildList {
+    val TMP_JUNK: List<String> = buildList {
         add(EXP_PATH)
         add(LOG)
         add("$TMP/louise_cmd.sh")
@@ -73,6 +62,12 @@ object Device {
         LOG_LEGACY.forEach { add(it) }
     }
 
+    /** 收尾时该删掉的临时文件（新旧名字都删，避免上一版残留）。 */
+    val CLEAN_FILES: List<String> = TMP_JUNK
+
+    /** 目录形式的暂存：只认本运行时自己创建的那几个名字，绝不删 /data/local/tmp 本身。 */
+    val TMP_JUNK_DIRS: List<String> = listOf(CHAN, PLANT, "$TMP/auto")
+
     /**
      * 名字太通用、必须按「尺寸对得上」才删的文件。
      *
@@ -89,12 +84,29 @@ object Device {
         ),
     )
 
+    /** 清理的核心动作：专有名字直接删，通用名字按尺寸删，最后删目录。 */
+    private fun cleanupCore(): String = buildString {
+        append("rm -f " + TMP_JUNK.joinToString(" ") + " 2>/dev/null; ")
+        for ((path, sizes) in TMP_JUNK_GUARDED) {
+            append("if [ -f $path ]; then S=${'$'}(/system/bin/stat -c%s $path 2>/dev/null); ")
+            append("case ${'$'}S in ")
+            append(sizes.joinToString("|") + ") rm -f $path 2>/dev/null ;; ")
+            append("esac; fi; ")
+        }
+        TMP_JUNK_DIRS.forEach { append("rm -rf $it 2>/dev/null; ") }
+    }
+
     /**
      * 清理脚本：先停住上一轮的 dispatcher（只 SIGSTOP，绝不 kill），再删文件与目录。
      * 只清理 /data/local/tmp 里面的东西，永不删 /data/local/tmp 本身。
-     * 既能在 shell（Shizuku）下跑，也能在 root 批次里跑；su 不存在时那半句会被忽略。
+     * 既能在 shell（Shizuku）下跑，也能在 root 批次里跑：
+     *  - shell 语境下再用 su 复跑一遍核心动作（旧版本有些文件是 root 属主）；
+     *  - root 批次（rootContext = true）里本来就已是 root，只需跑一遍。
+     * 新增一个名字 = 同时改 TMP_JUNK / TMP_JUNK_GUARDED / TMP_JUNK_DIRS；
+     * host 侧按审计清单逐项核对
+     * （jailbreak-providers/maplesu-93260/tests/test_tmp_staging_hygiene.py）。
      */
-    val CLEAN_SCRIPT = buildString {
+    fun cleanupScript(rootContext: Boolean): String = buildString {
         // 先冻住漏洞本体（louise fake / exe wait fake 同名）与上一轮的 dispatcher：
         // 只 SIGSTOP，绝不 kill —— kill 掉会让父进程 waitpid 返回、释放 fake cred 页 → 内核 panic。
         append("for n in $EXP ")
@@ -104,15 +116,12 @@ object Device {
         append("for p in ${'$'}(ps -A -o PID,ARGS 2>/dev/null | grep -E 'louise_cmd.sh|fake_shell.sh' | grep -v grep | awk '{print ${'$'}1}'); do ")
         append("kill -STOP ${'$'}p 2>/dev/null; done; ")
 
-        // 核心清理：专有名字直接删，通用名字按尺寸删，最后删目录
-        val core = buildString {
-            append("rm -f $EXP_PATH $LOG $TMP/louise_cmd.sh $TMP/probe $KALL $TMP/PD2546-symbols.json $TMP/.rf_wtest 2>/dev/null; ")
-            append("rm -rf $CHAN 2>/dev/null; ")
-            append("rm -rf $PLANT 2>/dev/null; ")
-        }
-        // 先用 shell 身份跑一遍，再让 root 跑一遍（旧版本有些文件是 root 属主）
+        val core = cleanupCore()
         append(core)
-        append("/system/bin/su -c \"" + core + "\" >/dev/null 2>&1; ")
+        if (!rootContext) append("/system/bin/su -c \"" + core + "\" >/dev/null 2>&1; ")
         append("echo RF_CLEANED")
     }
+
+    /** 旧入口（shell 语境）：RootFlow.cleanTmp / pushFiles 继续按这个名字调用。 */
+    val CLEAN_SCRIPT: String get() = cleanupScript(rootContext = false)
 }

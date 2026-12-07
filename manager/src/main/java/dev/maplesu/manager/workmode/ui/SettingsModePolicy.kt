@@ -160,6 +160,50 @@ fun settingsStatusOf(card: BFeatureCard): SettingsStatus = when {
     else -> SettingsStatus.UNKNOWN
 }
 
+/**
+ * 设置页动作行的最终展示态（纯数据，主机可测）。
+ *
+ * 用户要求（2026-12-05）：临时越狱运行中「切换工作模式」与「卸载」行**必须保留但置灰不可点**，
+ * 摘要显示真实原因，不得隐藏、不得伪造成功/可操作。非越狱状态保持既有可见性/可点击语义。
+ * 所有设置页行共用同一个数据类与 [jailbreakRowEnabled] 裁决，避免 Home/Settings 各行分叉。
+ */
+data class SettingsRowState(
+    val visible: Boolean,
+    val enabled: Boolean,
+) {
+    companion object {
+        val HIDDEN = SettingsRowState(visible = false, enabled = false)
+        val ENABLED = SettingsRowState(visible = true, enabled = true)
+    }
+}
+
+/** 唯一行可用性裁决：可见性由调用方既有策略给出；临时越狱只禁用、不隐藏。 */
+fun jailbreakRowEnabled(jailbreakActive: Boolean): Boolean = !jailbreakActive
+
+/** 「切换工作模式」行：可见性来自既有 WorkModeEntryPolicy + 模式 section。 */
+fun workModeSettingsRowState(
+    showSettingsRow: Boolean,
+    showsWorkModeSection: Boolean,
+    jailbreakActive: Boolean,
+): SettingsRowState {
+    if (!showSettingsRow || !showsWorkModeSection) return SettingsRowState.HIDDEN
+    return SettingsRowState(visible = true, enabled = jailbreakRowEnabled(jailbreakActive))
+}
+
+/**
+ * 「卸载」行：可见性沿用既有调用方策略（LITE=Ultra 面板已安装证据 / KSU=managerValid），
+ * 临时越狱运行中保留但禁用（真实原因由皮肤显示 [com.maplesu.core.R.string.uninstall_jailbreak_blocked]）。
+ * 不隐藏入口、不伪造移除能力。
+ */
+fun settingsUninstallRowState(
+    visible: Boolean,
+    jailbreakActive: Boolean,
+): SettingsRowState = if (!visible) {
+    SettingsRowState.HIDDEN
+} else {
+    SettingsRowState(visible = true, enabled = jailbreakRowEnabled(jailbreakActive))
+}
+
 /** 纯函数：section → 行集合（顺序固定；`when` 穷尽，新增 section 编译器强制补行）。 */
 fun settingsRowsOf(section: SettingsSection): Set<SettingsRow> = when (section) {
     SettingsSection.APPEARANCE -> setOf(SettingsRow.APPEARANCE_ENTRY, SettingsRow.PERSONALIZATION_GROUP)

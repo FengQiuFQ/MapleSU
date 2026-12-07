@@ -68,6 +68,15 @@ data class HomeUiState(
     val rootReadiness: SuReadiness? = null,
     val isSafeMode: Boolean,
     val isLateLoadMode: Boolean,
+    /**
+     * 本次开机由临时越狱（Hook root channel / 越狱 daemon）提供 root。
+     *
+     * 与 [isLateLoadMode] 分开：`Natives.isLateLoadMode` 只在"未选择 Ultra 后端"时成立，
+     * SDK 会话准备好后可能为 false；但"当前 root 来自临时越狱"仍是真实运行事实，
+     * 首页必须据此显示「越狱模式」并让入口可点（真实切换回执由工作模式选择框给出）。
+     * 只做显示与入口路由，不授予任何能力。
+     */
+    val jailbreakRuntimeActive: Boolean = false,
     val checkUpdateEnabled: Boolean,
     val latestVersionInfo: LatestVersionInfo,
     val currentManagerVersionCode: Long,
@@ -469,6 +478,7 @@ fun HomeUiState.asStealthKernelNotReady(): HomeUiState = copy(
     rootReadiness = null,
     isSafeMode = false,
     isLateLoadMode = false,
+    jailbreakRuntimeActive = false,
     // 隐身时不检查更新:更新卡会写版本号 + 下载链接,还多一次联网(伪装期越安静越好)
     checkUpdateEnabled = false,
     latestVersionInfo = LatestVersionInfo(),
@@ -545,4 +555,32 @@ data class HomeActions(
     val onOpenEnvironmentSettings: () -> Unit = {},
     val onManageModules: () -> Unit = {},
     val onFeedbackClick: () -> Unit = {},
+    /** 首页大卡在临时越狱运行中就是当前工作模式入口：点开工作模式选择框。 */
+    val onOpenWorkMode: () -> Unit = {},
 )
+
+/**
+ * 首页大卡片点击的**唯一**路由（纯函数，主机可测）。
+ *
+ * 用户实测（2026-12-05）：临时越狱下大卡 `clickable=true` 却点不进任何有用的地方
+ * （旧实现 late-load 直接 no-op / 落到安装页）。现在：
+ *  - 临时越狱运行中 → 工作模式选择框（当前模式 + 真实阻断原因）；
+ *  - 安全模式且已安装 → 模块管理（保留既有行为）；
+ *  - 其它 → 安装页（5.2.0 既有行为）。
+ */
+enum class HomeStatusCardAction { OPEN_WORK_MODE, MANAGE_MODULES, OPEN_INSTALL }
+
+fun homeStatusCardAction(state: HomeUiState): HomeStatusCardAction = when {
+    state.jailbreakRuntimeActive -> HomeStatusCardAction.OPEN_WORK_MODE
+    state.isSafeMode && state.showInstalledStatus -> HomeStatusCardAction.MANAGE_MODULES
+    else -> HomeStatusCardAction.OPEN_INSTALL
+}
+
+/** 组合层把 [homeStatusCardAction] 映射到既有 actions；皮肤只调用这一处。 */
+fun HomeActions.dispatchStatusCard(state: HomeUiState) {
+    when (homeStatusCardAction(state)) {
+        HomeStatusCardAction.OPEN_WORK_MODE -> onOpenWorkMode()
+        HomeStatusCardAction.MANAGE_MODULES -> onManageModules()
+        HomeStatusCardAction.OPEN_INSTALL -> onInstallClick()
+    }
+}

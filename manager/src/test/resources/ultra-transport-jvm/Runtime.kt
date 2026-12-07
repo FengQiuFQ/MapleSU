@@ -84,3 +84,14 @@ object RootExec {
 object SuAutoWire { fun reconcile(context: Context) = Unit }
 data class SuAuditEvent(val backend: String, val event: String, val decision: String, val reason: String? = null, val detail: String? = null)
 object SuAuditLog { fun append(context: Context, event: SuAuditEvent) = Unit }
+
+/**
+ * Host seam for the production HookSuCompat: the real object drives delivery and
+ * the resident control channel, both of which belong to the device/host boundary
+ * tests, not to the codec test. Publication reports success here so the
+ * compatibility publisher's own order tests stay about ordering.
+ */
+object HookSuCompat {
+    @Volatile var lastPublishedCount: Int = 0
+    fun publish(context: Context): String? { lastPublishedCount = 0; return null }
+}

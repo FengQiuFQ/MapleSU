@@ -384,6 +384,7 @@ class HomeViewModel(
         val mode = ModeRuntime.active
         Log.i(TAG, "home environment probe ${failure.name.lowercase()}/$reason: mode=${mode ?: "unresolved"}")
         return _uiState.value.copy(environmentFailure = failure, isLateLoadMode = false,
+            jailbreakRuntimeActive = false,
             environmentRuntimeReady = false, sdkRootAvailable = false, isRootAvailable = false, rootReadiness = null,
             cachedEnvironmentReady = false, ultraObservationFailure = failure, ultraObservationDetail = reason,
             ultraObservationCode = null, ultraComponentDiagnostic = null)
@@ -572,6 +573,7 @@ class HomeViewModel(
                 evidence?.bootId.orEmpty())
         }
         val identity = HomeStateRead(_uiState.value.copy(isLateLoadMode = false,
+            jailbreakRuntimeActive = false,
             environmentRuntimeReady = false, sdkRootAvailable = false, isRootAvailable = false, rootReadiness = null,
             cachedEnvironmentReady = false,
             ultraObservationFailure = HomeEnvironmentFailure.UNCONFIRMED.takeIf { evidence?.verdict == EnvironmentVerdict.ULTRA },
@@ -832,6 +834,10 @@ class HomeViewModel(
             rootReadiness = liveReadiness,
             isSafeMode = ultraSafeMode || probeRoot && runCatching { Natives.isSafeMode }.getOrDefault(false),
             isLateLoadMode = probeRoot && runCatching { Natives.isLateLoadMode }.getOrDefault(false),
+            // 临时越狱运行态是独立真实事实：SDK/Hook 会话准备好后 isLateLoadMode 可能为 false，
+            // 但当前 root 仍来自越狱 daemon——首页必须如实显示「越狱模式」（用户要求）。
+            // 判据与设置页共用 com.maplesu.core.ui.JailbreakRuntimeFact，避免显示分叉。
+            jailbreakRuntimeActive = probeRoot && com.maplesu.core.ui.JailbreakRuntimeFact.active(),
             checkUpdateEnabled = runCatching { settingsRepo.checkUpdate }.getOrDefault(false),
             latestVersionInfo = LatestVersionInfo(),
             currentManagerVersionCode = managerVersion.versionCode,

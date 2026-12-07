@@ -23,6 +23,8 @@ Run everything from the repository root. The scripts need Python 3.12 or later; 
 | `build_module_policy.py` | Build the standalone module-policy tool from the pinned SELinux and Magisk sources |
 | `build_module_tools.py` | Build the module tool host from the pinned `ksu_props` library |
 | `build_policy_hook_package.py`, `build_su_client.sh` | Package measured policy sidecars; build the L3 `su` JNI shim |
+| `build_su_jni_shim.py` | Compile `manager/src/main/cpp/maplesu_su.c` with the pinned NDK clang; single implementation behind `build_su_client.sh` and the Manager Gradle task `buildVerifiedSuShimJni` |
+| `check_su_jni_shim.py` | Fail-closed provenance gate for the packaged L3 `su` JNI shim: ELF dynsym JNI exports + 16 KB LOAD alignment + strip-invariant `.text` match against the source-built reference |
 
 ## Gates
 

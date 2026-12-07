@@ -14,7 +14,9 @@ internal class UltraLegacyCredential private constructor(val value: String, val 
             if (!current()) return@synchronized false
             check(context.ultraPreferences("maplesu-ultra", Context.MODE_PRIVATE).edit()
                 .putString("rootKey", value).putBoolean("keyVerified", true)
-                .putString("keyVerifiedFor", fingerprint).commit()) { "ULTRA_PAIRING_STORE_FAILED" }
+                .putString("keyVerifiedFor", fingerprint)
+                .putString("keyVerifiedForBoot", UltraEnvironmentAutoSetup.currentBootId() ?: "")
+                .commit()) { "ULTRA_PAIRING_STORE_FAILED" }
             read(context)?.fingerprint == fingerprint
         }
 
@@ -41,6 +43,11 @@ internal class UltraLegacyCredential private constructor(val value: String, val 
             if (key.length !in 16..1023 || key.any { it.code !in 0x21..0x7e }) return null
             val fingerprint = fingerprint(key)
             if (prefs.getString("keyVerifiedFor", null) != fingerprint) return null
+            /* A legacy key is issued for one boot by the kernel boot SDK. A record
+             * from an earlier boot is stale and must never be replayed. */
+            val verifiedBoot = prefs.getString("keyVerifiedForBoot", null) ?: return null
+            val currentBoot = UltraEnvironmentAutoSetup.currentBootId() ?: return null
+            if (verifiedBoot != currentBoot) return null
             UltraLegacyCredential(key, fingerprint)
         } catch (_: ClassCastException) {
             null

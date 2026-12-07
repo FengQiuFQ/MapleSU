@@ -164,11 +164,23 @@ object HookEvidence {
      * Rule 3: child record missing while `unload.state == DONE` -> the child was
      *         probably killed before its write; only the log lines remain, so the
      *         restore is `RESTORED_UNCONFIRMED` and the verdict cannot be OK.
-     * Rule 4: `unload.state == PENDING` -> the caller may re-read for up to 2 s; what
-     *         this function reports meanwhile is DEGRADED (never success) - unless the
-     *         child's own record already proves the unload (`rc=0`, `failures=0`),
-     *         which is the R12 case where the child finishes after the parent's
-     *         bounded wait.
+     * Rule 4: `unload.state == PENDING` -> the caller may re-read (bounded, see
+     *         [HookEvidenceWait]); what this function reports meanwhile is DEGRADED
+     *         (never success) - unless the child's own record already proves the unload
+     *         (`rc=0`, `failures=0`), which is the R12 case where the child finishes
+     *         after the parent's bounded wait.
+     *
+     * <p><b>The pre-unload readback can never decide a verdict.</b> `bootstrap.c`
+     * takes `readbackPreUnload` *before* the only selinuxfs write (the forked unload
+     * child is the sole writer) and documents it as pure observation for exactly that
+     * reason. This function used to fall back to it as the final value and compare it
+     * with `wantFinal`, so a `PENDING` unload - the child still inside its 4 s retry
+     * window - merged as `FAILED` even though the helper wrote `failures=0`. That is
+     * the previous-version DirtyFrag Ultra failure (`verdict=FAILED restore=FAILED
+     * unload=PENDING` -> `MAPLESU_HOOK_RESTORE_UNVERIFIED`): the reported verdict was
+     * not even one of [VERDICT_FAILED]'s justified causes. A settled child record is
+     * still required to claim success; an unsettled one is `RESTORED_UNCONFIRMED` and
+     * still refuses the handover (fail-closed, never a false success).
      */
     fun merge(main: Main?, unload: UnloadRecord?): Merged? {
         if (main == null) return null
@@ -178,8 +190,16 @@ object HookEvidence {
         val childFailures = unload?.failures
         val parentFailures = restore?.failures ?: 0
         val failures = childFailures ?: parentFailures
-        val enforcing = unload?.readbackFinal ?: unload?.readbackPostUnload
-            ?: restore?.readbackPreUnload
+        /*
+         * The only final value is the unload child's own readback. The parent's
+         * `readbackPreUnload` stands in for the status field only on rule 3's settled
+         * shape (child record missing, parent saw DONE); it is never compared with
+         * `wantFinal`.
+         */
+        val pendingWithoutChild = unload == null && rawUnloadState == UNLOAD_PENDING
+        val finalEnforcing = unload?.readbackFinal ?: unload?.readbackPostUnload
+        val enforcing = finalEnforcing
+            ?: restore?.readbackPreUnload.takeIf { unload == null && rawUnloadState == UNLOAD_DONE }
         val origin = unload?.origin ?: restore?.origin
         val stage2 = main.stage2?.state
         val daemon = main.daemon?.state
@@ -221,11 +241,19 @@ object HookEvidence {
             // which keeps returning the helper's MA_HOOK_DAEMON_* token.
             stage2Failed -> VERDICT_FAILED
             failures > 0 -> VERDICT_FAILED
-            want != null && enforcing != null && want != enforcing.toString() ->
-                VERDICT_FAILED
-            want == null || enforcing == null -> VERDICT_FAILED
-            childMissing -> VERDICT_DEGRADED
+            // A helper that already called the run FAILED is never upgraded by a later
+            // observation, whatever the unload state says.
             main.verdict == VERDICT_FAILED -> VERDICT_FAILED
+            // Rule 4: a still-running unload is incomplete evidence, not a wrong
+            // value. It stays refused (DEGRADED is never success) but it must not be
+            // reported as a restore the evidence never disproved.
+            pendingWithoutChild -> VERDICT_DEGRADED
+            childMissing -> VERDICT_DEGRADED
+            // No settled final value from the child: unconfirmed, never success.
+            finalEnforcing == null -> VERDICT_DEGRADED
+            // From here on the comparison uses the child's verified final value only.
+            want == null -> VERDICT_FAILED
+            want != finalEnforcing.toString() -> VERDICT_FAILED
             daemonFailed -> VERDICT_DEGRADED
             unloadState != UNLOAD_DONE -> VERDICT_DEGRADED
             main.window != null && main.window.open.not() -> VERDICT_DEGRADED
@@ -236,6 +264,9 @@ object HookEvidence {
         }
         val restoreState = when {
             verdict == VERDICT_FAILED -> "FAILED"
+            // An unsettled unload has no verified restore state, whatever target
+            // provenance the record carries: never publish RESTORED_* for it.
+            unloadState != UNLOAD_DONE -> "RESTORED_UNCONFIRMED"
             childMissing -> "RESTORED_UNCONFIRMED"
             origin == "BASELINE" -> "RESTORED_BASELINE"
             origin == "KERNEL_CLEANUP" -> "RESTORED_KERNEL_CLEANUP"

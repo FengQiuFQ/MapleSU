@@ -62,6 +62,13 @@ object SuperuserControl {
         val detail: String = "",
         val sessionDrainPending: Boolean = false,
         internal val submissionPrevented: Boolean = false,
+        /**
+         * The selected mirror could not run because its environment storage is absent
+         * (-19964 / environment not installed). On the hook route the decision is still
+         * applied there; the mirror keeps its pending watermark. Never a success claim for
+         * the mirror itself.
+         */
+        val mirrorDeferred: Boolean = false,
     ) {
         val succeeded: Boolean get() = ok && !pendingApply && !sessionDrainPending
         internal val rejectedBeforeSubmission: Boolean get() =
@@ -412,13 +419,23 @@ object SuperuserControl {
             targetRevision = sdkTargetUid?.let { SuperuserTargetReceipt.revision(current, it) })
         val recordedCurrent = recorded.ok && recorded.code == null && recorded.rev == current.rev &&
             recorded.pendingApply == !outcome.globalApplied
-        val applied = recordedCurrent && outcome.ok
+        // A deferred mirror (-19964: environment storage absent) is still in force on the
+        // Hook route, whose HookSuEndpoint reads the Manager authority directly. Keep the
+        // pending watermark so the mirror is retried when storage exists, but do not report
+        // the committed decision as unapplied where the route enforces it.
+        val hookRoute = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
+        val applied = SuperuserAppliedDelivery.decisionApplied(
+            completed = outcome, recordedCurrent = recordedCurrent,
+            // recordedCurrent already binds the applied record to current.rev.
+            decisionRevMatches = true, hookRoute = hookRoute)
         if (!scopeCurrent(scope)) return@withPageDeadline recorded.copy(pendingApply = true,
             code = recorded.code ?: "SU_AUTH_SCOPE_CHANGED")
         if (recordedCurrent && outcome.globalApplied) clearPending(context) else markPending(context)
         recorded.copy(pendingApply = !applied,
             code = recorded.code ?: SuCodes.SU_AUTH_APPLY_PENDING.takeUnless { applied },
-            detail = listOf(outcome.detail, recorded.detail).filter { it.isNotEmpty() }.joinToString("; "))
+            detail = listOf(outcome.detail, recorded.detail,
+                SuperuserAppliedDelivery.detail(outcome, applied))
+                .filter { it.isNotEmpty() }.joinToString("; "))
     }
 
     /**
@@ -492,10 +509,14 @@ object SuperuserControl {
                 else Result.failure("SU_AUTH_SCOPE_CHANGED")
         DirectPolicy.invalidate()
         val snapshot = snapshot(context, transactionScope)
+        // The hook carrier is the route that enforces the Manager authority even when the
+        // Ultra environment (and thus the SDK's durable su_auth storage) is not installed;
+        // the SDK mirror is a copy for standard-su consumers, not the decision.
+        val hookRoute = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
         // Every committed Hook decision, including WebUI writes, refreshes live
         // entry readiness. SDK synchronization is a separate transport step.
         runCatching {
-            if (HookRootExecutor.production(context).available()) {
+            if (hookRoute) {
                 dev.maplesu.manager.runtime.RuntimeDeployment.start(context)
             }
         }.onFailure {
@@ -524,14 +545,24 @@ object SuperuserControl {
             targetRevision = sdkTargetUid?.let { SuperuserTargetReceipt.revision(snapshot, it) })
         val recordedCurrent = recorded.ok && recorded.code == null && recorded.rev == snapshot.rev &&
             recorded.pendingApply == !completed.globalApplied && scopeCurrent(transactionScope)
-        val applied = recordedCurrent && completed.ok && snapshot.rev == outcome.rev
+        // A deferred mirror (-19964: no durable su_auth storage, environment not installed)
+        // does not fail the decision on the hook route; the mirror watermark stays pending
+        // and the boot reconcile retries it when the environment is Running.
+        val applied = SuperuserAppliedDelivery.decisionApplied(
+            completed = completed,
+            recordedCurrent = recordedCurrent,
+            decisionRevMatches = snapshot.rev == outcome.rev,
+            hookRoute = hookRoute,
+        )
         if (recordedCurrent && completed.globalApplied) clearPending(context) else markPending(context)
         if (!recorded.ok) return@withPageDeadline recorded
         outcome.copy(
             pendingApply = !applied,
+            mirrorDeferred = completed.deferred,
             code = recorded.code ?: "SU_AUTH_SCOPE_CHANGED".takeUnless { scopeCurrent(transactionScope) }
                 ?: "SU_AUTH_REVISION_CHANGED".takeUnless { snapshot.rev == outcome.rev } ?: outcome.code,
             detail = listOf(outcome.detail, completed.detail,
+                SuperuserAppliedDelivery.detail(completed, applied),
                 recorded.detail.takeUnless { recorded.succeeded }.orEmpty())
                 .filter { it.isNotEmpty() }.joinToString("; "),
         )

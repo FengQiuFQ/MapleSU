@@ -53,6 +53,45 @@ object UltraEnvironmentAutoSetup {
         }
     }
 
+    /** Result of resolving the authorization scope immediately after a HotLoad pass. */
+    internal data class AuthorizationScopeResolution(
+        val scopeCaptured: Boolean,
+        val installed: Boolean,
+        val reason: String,
+    )
+
+    /**
+     * A scope-capture failure right after HotLoad must not mask a genuinely Running
+     * environment: re-capture once with fresh markers, and if the environment is
+     * verified Running report it installed with the explicit authorization-scope
+     * reason while import/reconcile stay honestly pending. Not-ready environments
+     * keep the original identity-scope refusal.
+     */
+    internal fun authorizationScopeResolution(environmentReady: Boolean, reCaptured: Boolean,
+                                              failure: String?): AuthorizationScopeResolution = when {
+        reCaptured -> AuthorizationScopeResolution(true, environmentReady, "")
+        environmentReady -> AuthorizationScopeResolution(false, true,
+            "AUTHORIZATION_SCOPE_UNAVAILABLE:${failure ?: "UNKNOWN"}")
+        else -> AuthorizationScopeResolution(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
+    }
+
+    /**
+     * A stored preparation failure is honored for the whole boot except when the
+     * temporary-jailbreak Hook channel is now armed and the failure was a pre-submit
+     * module-tools transport failure: that failure is retried through the Hook
+     * transport in this same boot (the preparation script never submitted work).
+     */
+    internal fun preparationFailureToHonor(hook: Boolean, stored: String?): String? =
+        stored?.takeUnless { hook && UltraEnvironmentUpgrade.isRetryableTransportPreparationFailure(it) }
+
+    /**
+     * Terminal reason for the Hook route when the boot-SDK session is not bound yet.
+     * This branch must never fall through to the native SDK installer: its
+     * preparation would be issued through the native transport and only record
+     * ERR_MODULE_NO_BOOT. The next pass binds the session and runs HotLoad instead.
+     */
+    internal fun hookWithoutSessionReason(): String = "HOTLOAD_SESSION_PENDING"
+
     /** Startup and foreground requests reconcile the current environment; idempotent. */
     fun ensure(context: Context): Result = ensure(context) { true }
 
@@ -135,9 +174,16 @@ object UltraEnvironmentAutoSetup {
             if (!bootstrap.bound) return Result(bootstrap.submitted, false, bootstrap.reason)
         }
         if (!current()) return Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
+        // A pre-submit module-tools transport failure recorded before the Hook root
+        // channel was armed (e.g. a startup pass that had no Host and got
+        // ERR_MODULE_NO_BOOT) is retried through the Hook transport in this same
+        // boot. Verification/committed preparation failures keep waiting for an
+        // explicit action.
+        val storedPreparationFailure = UltraEnvironmentUpgrade.failedPreparationThisBoot(appContext)
+        val preparationFailure = preparationFailureToHonor(hook, storedPreparationFailure)
         resumedInstallResult(UltraEnvironmentUpgrade.resumeFullInstall(appContext),
             UltraEnvironmentUpgrade.fullInstallPendingThisBoot(appContext),
-            UltraEnvironmentUpgrade.failedPreparationThisBoot(appContext))?.let { return it }
+            preparationFailure)?.let { return it }
         val session = UltraSdkSession.current(appContext)
         if (session != null) {
             val result = UltraSdkSession.ensure(appContext, session, current)
@@ -145,15 +191,33 @@ object UltraEnvironmentAutoSetup {
                          reconciled: Boolean? = null, installed: Boolean = false) =
                 Result(result.submitted, installed, reason, result.receipts, imported, reconciled)
             if (!current()) return observed("SDK_IDENTITY_SCOPE_CHANGED")
-            val scope = UltraAuthorization.captureScope(appContext, session, current)
-                ?: return observed("SDK_IDENTITY_SCOPE_CHANGED")
-            val imported = dev.maplesu.manager.runtime.authorization.SuperuserControl.migrate(appContext, scope)
-            if (!scope.current()) return observed(
+            var scope = UltraAuthorization.captureScope(appContext, session, current)
+            if (scope == null) {
+                val failure = UltraAuthorization.captureScopeFailure(appContext, session, current)
+                UltraSdkLogging.logSafely(Log.WARN,
+                    "auto-setup authorization scope unavailable: $failure")
+                // One bounded re-capture against a fresh marker snapshot: the HotLoad
+                // pass may have raced the first capture. The install itself is never
+                // retried here. A genuinely Running environment is not masked by an
+                // authorization-scope failure; import/reconcile stay honestly pending.
+                if (!Thread.currentThread().isInterrupted &&
+                    UltraEnvironmentAutoSetup.currentBootId() == session.bootId) {
+                    scope = UltraAuthorization.captureScope(appContext, session, current)
+                }
+                val resolution = authorizationScopeResolution(result.ready, scope != null, failure)
+                if (scope == null || resolution.installed) {
+                    return observed(resolution.reason, installed = resolution.installed)
+                }
+            }
+            // The block above returns whenever the scope is still unavailable.
+            val capturedScope = requireNotNull(scope) { "SDK_IDENTITY_SCOPE_CHANGED" }
+            val imported = dev.maplesu.manager.runtime.authorization.SuperuserControl.migrate(appContext, capturedScope)
+            if (!capturedScope.current()) return observed(
                 if (imported.ok && imported.pendingApply) "AUTHORIZATION_SYNC_PENDING" else "SDK_IDENTITY_SCOPE_CHANGED",
                 imported)
             val reconciled = dev.maplesu.manager.runtime.authorization.SuperuserControl
-                .reconcilePending(appContext, scope, force = true)
-            if (!scope.current()) return observed("SDK_IDENTITY_SCOPE_CHANGED", imported, reconciled)
+                .reconcilePending(appContext, capturedScope, force = true)
+            if (!capturedScope.current()) return observed("SDK_IDENTITY_SCOPE_CHANGED", imported, reconciled)
             val reason = when {
                 !result.ready -> result.reason
                 !imported.ok -> "AUTHORIZATION_IMPORT_PENDING"
@@ -161,6 +225,14 @@ object UltraEnvironmentAutoSetup {
                 else -> result.reason
             }
             return observed(reason, imported, reconciled, result.ready && imported.ok && reconciled)
+        }
+        if (hook) {
+            // The temporary-jailbreak/Hook route owns environment setup through the
+            // boot-SDK session (UltraSdkSession.ensure → HotLoad). It must never fall
+            // through to the native SDK installer, whose preparation would issue the
+            // module-tools script through the native transport and only record
+            // ERR_MODULE_NO_BOOT. Wait for the session to be bound instead.
+            return Result(false, false, hookWithoutSessionReason())
         }
         if (!current()) return Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
         if (bootId.isNullOrBlank()) return Result(false, false, "BOOT_ID_UNAVAILABLE")
@@ -262,7 +334,7 @@ object UltraEnvironmentAutoSetup {
                 !originalCurrent()) return false
             val modules = client.moduleList()
             if (!modules.succeeded || modules.array("modules") == null || !originalCurrent()) return false
-            if (UltraSuChannel().rootUid() != 0 || !originalCurrent()) return false
+            if (!UltraManagerRoot.isManagerRoot(context) || !originalCurrent()) return false
         }
         if (!current() ||
             !UltraInstalledIdentityProbe.persist(context, observation.identity) || !current()) return false

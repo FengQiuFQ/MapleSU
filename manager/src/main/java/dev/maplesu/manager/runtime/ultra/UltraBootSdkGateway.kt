@@ -8,8 +8,14 @@ internal object UltraBootSdkGateway {
     private val BOOT = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val BASE = Regex("0xffff[0-9a-f]{12}")
 
+    /** CHANNEL|KERNEL_BASE|ENVIRONMENT|SU_COMPAT; unknown bits stay a refusal. */
+    private const val KNOWN_CAPABILITIES = 0xF
+
+    /** 48 alphanumeric bytes issued by the READY boot SDK on the protected gateway pipe. */
+    private val KEY = Regex("[0-9A-Za-z]{48}")
+
     class Receipt(val bootId: String, val state: Int, val error: Int,
-                  val capabilities: Int, val kernelBase: String) {
+                  val capabilities: Int, val kernelBase: String, val key: String? = null) {
         val ready: Boolean get() = state == 1 && error == 0 && capabilities and 3 == 3
         val environment: Boolean get() = ready && capabilities and 4 != 0
         override fun toString() = "UltraBootSdkGateway(state=$state, error=$error, capabilities=$capabilities)"
@@ -25,11 +31,13 @@ internal object UltraBootSdkGateway {
         val error = json.getInt("error")
         val capabilities = json.getInt("capabilities")
         val base = json.getString("kernelBase")
-        if (state !in 0..3 || capabilities and 7.inv() != 0) return null
+        if (state !in 0..3 || capabilities and KNOWN_CAPABILITIES.inv() != 0) return null
         if (state == 1 && error == 0) {
             if (!BASE.matches(base) || capabilities and 3 != 3) return null
         } else if (base != "0x0000000000000000" || capabilities != 0) return null
-        Receipt(bootId, state, error, capabilities, base)
+        // Only a live READY receipt carries the boot credential; anything else stays null.
+        val key = json.optString("key", "").takeIf { state == 1 && error == 0 && KEY.matches(it) }
+        Receipt(bootId, state, error, capabilities, base, key)
     }.getOrNull()
 
     interface Port {

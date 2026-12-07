@@ -187,7 +187,12 @@ fun SettingPagerMiuix(
                 }
 
                 // 工作模式与隐藏：同组一张卡片。入口是否可见只看 policy / WorkModeEntryPolicy。
-                val showWorkMode = workModeEntry.showSettingsRow && modePolicy.shows(SettingsSection.WORK_MODE)
+                val workModeRow = dev.maplesu.manager.workmode.ui.workModeSettingsRowState(
+                    showSettingsRow = workModeEntry.showSettingsRow,
+                    showsWorkModeSection = modePolicy.shows(SettingsSection.WORK_MODE),
+                    jailbreakActive = uiState.isLateLoadMode,
+                )
+                val showWorkMode = workModeRow.visible
                 val showHidden = modePolicy.shows(SettingsSection.ULTRA_HIDDEN) && uiState.liteHiddenCard.showsRow
                 if (showWorkMode || showHidden) {
                     item(key = "work-mode") {
@@ -195,11 +200,15 @@ fun SettingPagerMiuix(
                             if (showWorkMode) {
                                 ArrowRowMiuix(
                                     title = stringResource(R.string.work_mode),
-                                    summary = modePolicy.mode?.let { mode ->
+                                    summary = if (!workModeRow.enabled) {
+                                        // 临时越狱：行保留但置灰，摘要就是真实阻断原因。
+                                        stringResource(R.string.work_mode_jailbreak_blocked)
+                                    } else modePolicy.mode?.let { mode ->
                                         stringResource(R.string.work_mode_entry_summary, stringResource(workModeNameRes(mode)))
                                     } ?: stringResource(R.string.work_mode_settings_row_summary),
                                     icon = Icons.Rounded.SwapHoriz,
                                     onClick = actions.onOpenWorkMode,
+                                    enabled = workModeRow.enabled,
                                 )
                             }
                             // H3/H7：Lite 隐藏「设置项」（独立页；仅 Ultra 且未隐藏时可见）。
@@ -373,20 +382,30 @@ fun SettingPagerMiuix(
                 }
 
                 // 卸载 + 日志 + 关于：与 KSU 一样放在最后。
-                val showNormalUninstall = modePolicy.shows(SettingsSection.KSU_UNINSTALL) &&
-                    uiState.managerValid && !uiState.hiddenMasked
+                // 临时越狱：卸载行保留但置灰不可点（真实原因显示在摘要），不隐藏、不伪造移除。
+                val normalUninstallRow = dev.maplesu.manager.workmode.ui.settingsUninstallRowState(
+                    visible = modePolicy.shows(SettingsSection.KSU_UNINSTALL) &&
+                        uiState.managerValid && !uiState.hiddenMasked,
+                    jailbreakActive = uiState.isLateLoadMode,
+                )
                 item(key = "last") {
-                    if (ultraPanel != null || showNormalUninstall || modePolicy.shows(SettingsSection.LOG_AND_ABOUT)) {
+                    if (ultraPanel != null || normalUninstallRow.visible || modePolicy.shows(SettingsSection.LOG_AND_ABOUT)) {
                         SettingsCardMiuix(Modifier.animateItem(fadeInSpec = tween(120), placementSpec = tween(160), fadeOutSpec = null)) {
                             ultraPanel?.let { panel -> UltraUninstallRowMiuix(panel) }
-                            if (showNormalUninstall) {
+                            if (normalUninstallRow.visible) {
                                 ArrowRowMiuix(
                                     title = stringResource(R.string.uninstall),
-                                    summary = null,
+                                    summary = if (!normalUninstallRow.enabled) {
+                                        stringResource(R.string.uninstall_jailbreak_blocked)
+                                    } else null,
                                     icon = Icons.Rounded.Delete,
-                                    onClick = { showUninstall = true },
+                                    onClick = { if (normalUninstallRow.enabled) showUninstall = true },
+                                    enabled = normalUninstallRow.enabled,
                                 )
-                                UninstallDialog(show = showUninstall, onDismissRequest = { showUninstall = false })
+                                UninstallDialog(
+                                    show = showUninstall && normalUninstallRow.enabled,
+                                    onDismissRequest = { showUninstall = false },
+                                )
                             }
                             if (modePolicy.shows(SettingsSection.LOG_AND_ABOUT)) {
                                 ArrowRowMiuix(
@@ -439,12 +458,19 @@ private fun RowIconMiuix(icon: ImageVector, description: String?) {
 }
 
 @Composable
-private fun ArrowRowMiuix(title: String, summary: String?, icon: ImageVector, onClick: () -> Unit) {
+private fun ArrowRowMiuix(
+    title: String,
+    summary: String?,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
     ArrowPreference(
         title = title,
         summary = summary,
         startAction = { RowIconMiuix(icon, title) },
         onClick = onClick,
+        enabled = enabled,
     )
 }
 

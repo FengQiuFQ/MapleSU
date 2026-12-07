@@ -165,6 +165,8 @@ jobs:
           path: |
             manager/build/outputs/apk/**/*.apk
             manager/build/outputs/mapping/release/mapping.txt
+            manager/build/generated/suShimJni/arm64-v8a/libmaplesu_l3_su.so
+            manager/build/reports/su-shim/*.json
             manager-version.json
       - name: Publish verified Beta archive and update channel
         if: github.event_name == 'workflow_dispatch' && inputs.variant == 'release'
@@ -174,7 +176,7 @@ jobs:
           $apks = @(Get-ChildItem -LiteralPath manager/build/outputs/apk/release -Filter '*.apk')
           if ($apks.Count -ne 1) { throw 'Expected exactly one signed Manager APK.' }
           $locked = Get-Content -LiteralPath .github/release-inputs.json -Raw | ConvertFrom-Json
-          python tools/publish_nightly.py publish --identity manager-version.json --apk $apks[0].FullName --inputs (Join-Path $env:RUNNER_TEMP $locked.asset) --build-tools "$env:ANDROID_HOME/build-tools/37.0.0" --output manager/build/nightly-publication
+          python tools/publish_nightly.py publish --identity manager-version.json --apk $apks[0].FullName --inputs (Join-Path $env:RUNNER_TEMP $locked.asset) --build-tools "$env:ANDROID_HOME/build-tools/37.0.0" --su-shim manager/build/generated/suShimJni/arm64-v8a/libmaplesu_l3_su.so --output manager/build/nightly-publication
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Upload native logs on build failure
         if: failure()
