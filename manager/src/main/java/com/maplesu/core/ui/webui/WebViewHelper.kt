@@ -31,6 +31,33 @@ internal fun webUIApps(): List<AppInfo> = runBlocking {
     SuperUserViewModel.loadApps(useCache = true).getOrNull()?.first.orEmpty()
 }
 
+/** Scoped to one WebView; a refreshed application list invalidates its index and encoded icons. */
+private class WebUiIconCache {
+    private var apps: List<AppInfo>? = null
+    private var byPackage = emptyMap<String, AppInfo>()
+    private val pngs = object : android.util.LruCache<String, ByteArray>(2 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    @Synchronized
+    fun load(context: Context, packageName: String): ByteArray? {
+        val current = webUIApps()
+        if (apps !== current) {
+            byPackage = buildMap {
+                current.forEach { app -> putIfAbsent(app.packageName, app) }
+            }
+            apps = current
+            pngs.evictAll()
+        }
+        val app = byPackage[packageName]?.packageInfo?.applicationInfo ?: return null
+        pngs.get(packageName)?.let { return it }
+        val icon = AppIconCache.loadIconSync(context, app.withMainUserUid(context), 256)
+        val stream = java.io.ByteArrayOutputStream()
+        icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+        return stream.toByteArray().also { pngs.put(packageName, it) }
+    }
+}
+
 fun Activity.setTaskDescription(label: String) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         @Suppress("DEPRECATION")
@@ -132,6 +159,8 @@ internal suspend fun prepareWebView(
                         )
                         .build()
 
+                    val icons = WebUiIconCache()
+
                     // WebViewClient
                     webView.webViewClient = object : ModuleWebViewClient(webViewAssetLoader, { uri ->
                         try {
@@ -150,17 +179,12 @@ internal suspend fun prepareWebView(
                             if (!request.isForMainFrame && url.scheme.equals("ksu", ignoreCase = true) && url.host.equals("icon", ignoreCase = true)) {
                                 val packageName = url.path?.substring(1)
                                 if (!packageName.isNullOrEmpty()) {
-                                    val appInfo = webUIApps()
-                                        .find { it.packageName == packageName }
-                                        ?.packageInfo?.applicationInfo
-                                    if (appInfo != null) {
-                                        val icon = AppIconCache.loadIconSync(activity, appInfo.withMainUserUid(activity), 512)
-                                        val stream = java.io.ByteArrayOutputStream()
-                                        icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+                                    val png = icons.load(activity, packageName)
+                                    if (png != null) {
                                         return WebResourceResponse(
                                             "image/png", null, 200, "OK",
                                             mapOf("Access-Control-Allow-Origin" to "*"),
-                                            java.io.ByteArrayInputStream(stream.toByteArray())
+                                            java.io.ByteArrayInputStream(png)
                                         )
                                     } else {
                                         val errorMsg = "No such package"

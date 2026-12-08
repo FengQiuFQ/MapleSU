@@ -227,7 +227,7 @@ python tools/check_architecture.py
 | [KernelSU](https://github.com/tiann/KernelSU) | Normal 模式的主要实现来源与模块生态基础 |
 | [7kimisu](https://github.com/hartgerinktarcila-design/7kimisu) | 管理器的直接派生基础，保留原作署名与许可 |
 | [KernelPatch](https://github.com/bmax121/KernelPatch) | 内核补丁方向的开源工作与技术参考 |
-| [MapleSU](https://github.com/abcz316/MapleSU-linuxKernelRoot) | Ultra 模块适配与 SU 底层方案参考；组件的集成范围见[致谢](CREDITS.md) |
+| [SKRoot](https://github.com/abcz316/SKRoot-linuxKernelRoot) | Ultra 模块适配与 SU 底层方案参考；组件的集成范围见[致谢](CREDITS.md) |
 
 ### 实现与来源
 

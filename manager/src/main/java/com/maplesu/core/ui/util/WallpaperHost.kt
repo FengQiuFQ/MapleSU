@@ -32,6 +32,12 @@ import com.maplesu.core.data.repository.SettingsRepositoryImpl
 
 private const val TAG = "maplesu-wallpaper"
 
+private data class WallpaperLoad(
+    val kind: String,
+    val primaryPath: String?,
+    val drawn: WallpaperStore.Drawn?,
+)
+
 /**
  * v2.8:壁纸"粘住"用的缓存槽 —— 记住**上一次真的画出"用户自己那份"**的结果
  * (文件路径 + 画出来的那份),这样下一次"退级"时能继续用它,壁纸不会闪。
@@ -73,7 +79,7 @@ internal fun LegacyWallpaperHost(content: @Composable () -> Unit) {
     // 壁纸设置一变就重组(靠 WallpaperPrefs 的 revision + WallpaperStore 的 version)
     val rev = WallpaperPrefs.observe()
     val storeVer = WallpaperStore.version
-    val repo = remember(rev, storeVer) { SettingsRepositoryImpl() }
+    val repo = remember { SettingsRepositoryImpl() }
 
     // 自愈:设置里写了有壁纸、但文件**真的没了** → 复原成"未设置"并告诉用户。
     // ⚠️ v2.1(审计 P2-7):这段以前是组合期里的 `remember(rev, storeVer) { healIfBroken() }`
@@ -95,8 +101,28 @@ internal fun LegacyWallpaperHost(content: @Composable () -> Unit) {
         }
     }
 
-    // 实际生效的槽位:横屏没单独设 → 回退竖屏那份
-    val kind = remember(rev, storeVer, slot) { WallpaperStore.effectiveKind(slot) }
+    // Preference-only changes (including theme imports) invalidate the source without touching files here.
+    val sourceKey = remember(rev, storeVer) {
+        listOf(repo.wallpaperKind, repo.wallpaperPath, repo.wallpaperLandKind, repo.wallpaperLandPath)
+    }
+    // File usability and fallback selection are IO work; slider-only revisions never reload them.
+    var videoFailed by remember(storeVer, slot, sourceKey) { mutableStateOf(false) }
+    var ready by remember(storeVer, slot, sourceKey, videoFailed) { mutableStateOf(false) }
+    val loaded by produceState<WallpaperLoad?>(null, storeVer, slot, sourceKey, videoFailed) {
+        value = withContext(Dispatchers.IO) {
+            val kind = WallpaperStore.effectiveKind(slot)
+            WallpaperLoad(
+                kind,
+                if (AppearancePrefsPolicy.hasWallpaper(kind)) WallpaperStore.effectiveFile(slot)?.absolutePath else null,
+                if (AppearancePrefsPolicy.hasWallpaper(kind)) WallpaperStore.resolveDrawn(slot, skipVideo = videoFailed) else null,
+            )
+        }
+        ready = true
+    }
+    com.maplesu.core.theme.ThemeStartupResource(ready)
+    val kind = loaded?.kind ?: "none"
+    val primaryPath = loaded?.primaryPath
+    val resolved = loaded?.drawn
     val dim = remember(rev, storeVer) { repo.wallpaperDim }
     val blurPx = remember(rev, storeVer) { repo.wallpaperBlur }
 
@@ -107,25 +133,6 @@ internal fun LegacyWallpaperHost(content: @Composable () -> Unit) {
         content()
         return
     }
-
-    // 视频播放失败 → 置 true,渲染链重新算一次(跳过视频,退到图/内置图)
-    var videoFailed by remember(storeVer, slot) { mutableStateOf(false) }
-
-    // 只拿【路径】当键,不用 rev ——
-    // rev 在拖"壁纸可见度"滑杆时每帧都变,否则会每拖一下都重新解码一遍大图。
-    // storeVer(v2.1,审计 P1-5)必须有:save/clear/heal 时 +1,换壁纸**立即生效**,不用转屏/重启。
-    val primaryPath = remember(rev, storeVer, slot) { WallpaperStore.effectiveFile(slot)?.absolutePath }
-
-    var loaded by remember(storeVer, slot, primaryPath, videoFailed) { mutableStateOf(false) }
-    // Decode before the startup barrier opens; later changes retain the last good image.
-    val resolved by produceState<WallpaperStore.Drawn?>(
-        initialValue = null,
-        storeVer, slot, primaryPath, videoFailed,
-    ) {
-        value = withContext(Dispatchers.IO) { WallpaperStore.resolveDrawn(slot, skipVideo = videoFailed) }
-        loaded = true
-    }
-    com.maplesu.core.theme.ThemeStartupResource(loaded)
 
     // ⚠️ v2.8:壁纸**粘住** —— 解码是异步的,解码中 / 这次没解出来,都**不许**把上一次
     //    成功画出来的那张换掉(用户 2026-09-21 的验收要求:全程不消失、不闪)。
@@ -141,8 +148,7 @@ internal fun LegacyWallpaperHost(content: @Composable () -> Unit) {
     // 用普通字段而不是 `mutableStateOf`:这是"上一帧的缓存",在组合期写入快照状态
     // 会多触发一轮重组;而它只在 `resolved` 变化时被读取,普通字段完全够用。
     val lastGood = remember { LastGoodDrawn() }
-    // ⚠️ 先取成局部变量:`resolved` 是 `by` 委托属性,**不能智能转换**
-    //    (Kotlin 对带自定义 getter 的属性不做 smart cast)。
+    // 绘制和粘滞判断共用同一次异步解析结果。
     val now = resolved
     if (now is WallpaperStore.Drawn.Img && kind == "image") {
         lastGood.pair = primaryPath to now
@@ -208,12 +214,13 @@ internal fun LegacyWallpaperHost(content: @Composable () -> Unit) {
 @Composable
 internal fun VideoLayer(path: String, volume: Float = 0f, onError: () -> Unit) {
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val playerHolder = remember { mutableStateOf<MediaPlayer?>(null) }
-    val preparedHolder = remember { mutableStateOf(false) }
+    val playerHolder = remember(path) { mutableStateOf<MediaPlayer?>(null) }
+    val preparedHolder = remember(path) { mutableStateOf(false) }
+    val volumeState = rememberUpdatedState(volume.coerceIn(0f, 1f))
     // factory 只会跑一次,回调必须取"最新那个":用 rememberUpdatedState 包一层
     val onErrorState = rememberUpdatedState(onError)
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, path) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             val p = playerHolder.value ?: return@LifecycleEventObserver
             if (!preparedHolder.value) return@LifecycleEventObserver
@@ -232,7 +239,7 @@ internal fun VideoLayer(path: String, volume: Float = 0f, onError: () -> Unit) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    DisposableEffect(path, volume) {
+    DisposableEffect(path) {
         onDispose {
             preparedHolder.value = false
             runCatching { playerHolder.value?.release() }
@@ -240,7 +247,13 @@ internal fun VideoLayer(path: String, volume: Float = 0f, onError: () -> Unit) {
         }
     }
 
-    key(path, volume) {
+    LaunchedEffect(path, volume) {
+        if (preparedHolder.value) runCatching {
+            playerHolder.value?.setVolume(volumeState.value, volumeState.value)
+        }
+    }
+
+    key(path) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -258,23 +271,30 @@ internal fun VideoLayer(path: String, volume: Float = 0f, onError: () -> Unit) {
                                     setSurface(requireNotNull(surface))
                                     setDataSource(path)
                                     isLooping = true
-                                    setVolume(volume.coerceIn(0f,1f), volume.coerceIn(0f,1f))
+                                    setVolume(volumeState.value, volumeState.value)
                                     setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
                                     setOnPreparedListener {
-                                        preparedHolder.value = true
-                                        if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) it.start()
+                                        if (playerHolder.value === it) {
+                                            preparedHolder.value = true
+                                            it.setVolume(volumeState.value, volumeState.value)
+                                            if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) it.start()
+                                        }
                                     }
                                     // v2.1:播放中/解码出错 → 交给宿主退级(返回 true = 已处理,
                                     // 免得系统再弹一个"无法播放此视频")
-                                    setOnErrorListener { _, what, extra ->
-                                        android.util.Log.w(TAG, "视频壁纸播放出错 what=$what extra=$extra path=$path")
-                                        onErrorState.value()
+                                    setOnErrorListener { failed, what, extra ->
+                                        if (playerHolder.value === failed) {
+                                            android.util.Log.w(TAG, "视频壁纸播放出错 what=$what extra=$extra path=$path")
+                                            onErrorState.value()
+                                        }
                                         true
                                     }
                                     prepareAsync()
                                 }
                             }.onFailure {
-                                candidate.release()
+                                runCatching { candidate.release() }
+                                runCatching { surface?.release() }
+                                surface = null
                                 // setDataSource 就炸(文件没了/读不出来)也要退级 —— 这条路上
                                 // MediaPlayer 不会回调 OnErrorListener,得自己报。
                                 android.util.Log.w(TAG, "视频壁纸起不来:${it.javaClass.simpleName} ${it.message}")
@@ -286,13 +306,15 @@ internal fun VideoLayer(path: String, volume: Float = 0f, onError: () -> Unit) {
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            preparedHolder.value = false
-                            runCatching { player?.release() }
+                            val released = player
+                            if (playerHolder.value === released) {
+                                preparedHolder.value = false
+                                playerHolder.value = null
+                            }
+                            runCatching { released?.release() }
                             player = null
                             runCatching { surface?.release() }
                             surface = null
-                            if (playerHolder.value === player) playerHolder.value = null
-                            playerHolder.value = null
                             return true
                         }
 

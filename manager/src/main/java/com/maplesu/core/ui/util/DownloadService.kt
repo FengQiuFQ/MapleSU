@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -73,6 +74,8 @@ class DownloadService : Service() {
 
         private const val COMPLETION_NOTIFICATION_ID_BASE = 100000
         private const val REGISTRY_DOWNLOAD_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        private const val INVALID_DOWNLOAD_NOTIFICATION_ID = Int.MAX_VALUE
+        private const val PROGRESS_NOTIFICATION_INTERVAL_MS = 500L
     }
 
     private val activeJobs = ConcurrentHashMap<Int, Job>()
@@ -91,16 +94,34 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DOWNLOAD -> {
-                val url = intent.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
-                val fileName = intent.getStringExtra(EXTRA_FILE_NAME) ?: return START_NOT_STICKY
+                val url = intent.getStringExtra(EXTRA_URL)
+                val fileName = intent.getStringExtra(EXTRA_FILE_NAME)
                 val downloadId = intent.getIntExtra(EXTRA_DOWNLOAD_ID, -1)
+                if (url == null || fileName == null || downloadId == -1) {
+                    // This action is started with startForegroundService even for malformed input.
+                    // Keep the existing foreground notification when another download is active.
+                    val activeId = activeJobs.keys.firstOrNull()
+                    val foregroundId = activeId ?: INVALID_DOWNLOAD_NOTIFICATION_ID
+                    val state = activeId?.let { DownloadManager.downloads.value[it] }
+                    val notification = buildProgressNotification(
+                        foregroundId, state?.fileName ?: fileName.orEmpty(), state?.progress ?: 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(foregroundId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(foregroundId, notification)
+                    }
+                    if (downloadId != -1 && !activeJobs.containsKey(downloadId)) {
+                        DownloadManager.markFailed(downloadId, "Invalid download request")
+                    }
+                    stopForegroundIfIdle()
+                    return START_NOT_STICKY
+                }
                 val mimeType = intent.getStringExtra(EXTRA_MIME_TYPE)
                 val cookie = intent.getStringExtra(EXTRA_COOKIE)
                 val userAgent = intent.getStringExtra(EXTRA_USER_AGENT)
                 val completionAction = intent.getStringExtra(EXTRA_COMPLETION_ACTION)
                     ?.let { runCatching { DownloadCompletionAction.valueOf(it) }.getOrNull() }
                     ?: DownloadCompletionAction.INSTALL_MODULE
-                if (downloadId == -1) return START_NOT_STICKY
 
                 val notification = buildProgressNotification(downloadId, fileName, 0)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -124,6 +145,7 @@ class DownloadService : Service() {
                     activeJobs[downloadId]?.cancel()
                     activeCalls[downloadId]?.cancel()
                 }
+                stopForegroundIfIdle()
             }
 
             ACTION_DISMISS_DOWNLOAD -> {
@@ -278,15 +300,22 @@ class DownloadService : Service() {
     }
 
     private inner class ProgressReporter(private val id: Int, private val displayName: String, private val total: Long) {
+        private var lastProgress = -1
         private var lastNotifiedProgress = -1
+        private var lastNotifiedAt = SystemClock.elapsedRealtime()
 
         fun report(soFar: Long) {
             if (total <= 0) return
             val percent = ((soFar * 100L) / total).toInt().coerceIn(0, 100)
+            if (percent == lastProgress) return
+            lastProgress = percent
             DownloadManager.updateProgress(id, percent)
-            if (percent - lastNotifiedProgress >= 2 || percent == 100) {
+            val now = SystemClock.elapsedRealtime()
+            if (percent == 100 ||
+                (percent - lastNotifiedProgress >= 2 && now - lastNotifiedAt >= PROGRESS_NOTIFICATION_INTERVAL_MS)) {
                 notificationManager.notify(id, buildProgressNotification(id, displayName, percent))
                 lastNotifiedProgress = percent
+                lastNotifiedAt = now
             }
         }
     }

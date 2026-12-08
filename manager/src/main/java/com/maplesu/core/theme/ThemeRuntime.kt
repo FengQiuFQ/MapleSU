@@ -10,7 +10,35 @@ import com.maplesu.core.ui.util.WallpaperPrefs
 import org.json.JSONObject
 import java.io.File
 
+internal data class ThemeSoundConfig(val enabled: Boolean, val scope: String, val path: String?)
+
 object ThemeRuntime {
+    private data class SoundSnapshot(
+        val raw: String, val dark: Boolean, val generation: String?, val config: ThemeSoundConfig,
+    )
+    @Volatile private var soundSnapshot: SoundSnapshot? = null
+
+    /** Cache immutable audio values only; document() stays independently mutable for editor calls. */
+    internal fun soundConfig(context: Context): ThemeSoundConfig {
+        val prefs = AppearancePreferences.prefs(context)
+        val raw = prefs.getString("theme_document", "{}") ?: "{}"
+        val dark = when (prefs.getInt("color_mode", 0)) {
+            1, 4 -> false; 2, 5, 6 -> true
+            else -> context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        val generation = prefs.getString("theme_generation", "")
+        soundSnapshot?.takeIf { it.raw == raw && it.dark == dark && it.generation == generation }?.let { return it.config }
+        val document = runCatching { SukisuThemeDocument.select(JSONObject(raw), dark) }.getOrElse { JSONObject() }
+        val filename = document.optString("soundEffectFilename")
+        val validGeneration = generation?.takeIf { runCatching { java.util.UUID.fromString(it) }.isSuccess }
+        val validName = filename.isNotEmpty() && filename !in setOf(".", "..") && '/' !in filename && '\\' !in filename
+        val path = if (validGeneration != null && validName)
+            File(context.filesDir, "themes/generations/$validGeneration/assets/$filename").absolutePath else null
+        val config = ThemeSoundConfig(document.optBoolean("isSoundEffectEnabled"), document.optString("soundEffectScope", "global"), path)
+        soundSnapshot = SoundSnapshot(raw, dark, generation, config)
+        return config
+    }
+
     fun document(context: Context, prefs: android.content.SharedPreferences = AppearancePreferences.prefs(context)): JSONObject = runCatching {
         val config = JSONObject(prefs.getString("theme_document", "{}") ?: "{}")
         val dark = when (prefs.getInt("color_mode", 0)) {

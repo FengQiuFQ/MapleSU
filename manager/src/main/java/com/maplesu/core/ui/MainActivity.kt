@@ -162,18 +162,21 @@ class MainActivity : ComponentActivity() {
     private var soundDownX = 0f
     private var soundDownY = 0f
     private var soundTap = false
+    private val soundTouchSlop by lazy { android.view.ViewConfiguration.get(this).scaledTouchSlop }
+    private var soundLongPressTimeout = 0
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val slop = soundTouchSlop
         when (event.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN -> { soundDownX = event.x; soundDownY = event.y; soundTap = true }
+            android.view.MotionEvent.ACTION_DOWN -> {
+                soundDownX = event.x; soundDownY = event.y; soundTap = true
+                soundLongPressTimeout = android.view.ViewConfiguration.getLongPressTimeout()
+            }
             android.view.MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(event.x-soundDownX) > slop || kotlin.math.abs(event.y-soundDownY) > slop) soundTap = false
             android.view.MotionEvent.ACTION_CANCEL, android.view.MotionEvent.ACTION_POINTER_DOWN -> soundTap = false
         }
         if (event.actionMasked == android.view.MotionEvent.ACTION_UP && soundTap &&
-            event.eventTime-event.downTime < android.view.ViewConfiguration.getLongPressTimeout()) {
-            val document = com.maplesu.core.theme.ThemeRuntime.document(this)
-            if (document.optString("soundEffectScope", "global") == "global")
-                com.maplesu.core.theme.ThemeSound.play(this, bottomBar = false)
+            event.eventTime-event.downTime < soundLongPressTimeout) {
+            com.maplesu.core.theme.ThemeSound.play(this, bottomBar = false)
         }
         return super.dispatchTouchEvent(event)
     }

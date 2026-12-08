@@ -163,20 +163,40 @@ fun ThemeMediaHost() {
 
 object ThemeSound {
     private var player: MediaPlayer? = null
+    private var source: String? = null
+    private var prepared = false
+
     fun play(context: android.content.Context, bottomBar: Boolean) {
-        val j = ThemeRuntime.document(context)
-        if (!j.optBoolean("isSoundEffectEnabled") || !bottomBar && j.optString("soundEffectScope", "global") == "bottom_bar") return
-        val file = ThemeRuntime.namedFile(context, j.optString("soundEffectFilename")) ?: return
-        player?.release()
+        val config = ThemeRuntime.soundConfig(context)
+        if (!config.enabled || config.scope != (if (bottomBar) "bottom_bar" else "global")) return
+        val path = config.path ?: return
+        val current = player
+        if (source == path && current != null) {
+            if (prepared) runCatching { current.seekTo(0); current.start() }.onFailure { stop() }
+            return // A preparing player starts once its original asynchronous prepare completes.
+        }
+        stop()
         val next = MediaPlayer()
         player = next
+        source = path
         runCatching {
-            next.setDataSource(file.absolutePath)
-            next.setOnPreparedListener { if (player === it) it.start() }
-            next.setOnCompletionListener { it.release(); if (player === it) player = null }
-            next.setOnErrorListener { p, _, _ -> p.release(); if (player === p) player = null; true }
+            next.setDataSource(path)
+            next.setOnPreparedListener {
+                if (player === it) {
+                    prepared = true
+                    it.start()
+                }
+            }
+            next.setOnErrorListener { p, _, _ -> if (player === p) stop(); true }
             next.prepareAsync()
-        }.onFailure { next.release(); if (player === next) player = null }
+        }.onFailure { if (player === next) stop() }
     }
-    fun stop() { player?.release(); player = null }
+
+    fun stop() {
+        val previous = player
+        player = null
+        source = null
+        prepared = false
+        previous?.release()
+    }
 }

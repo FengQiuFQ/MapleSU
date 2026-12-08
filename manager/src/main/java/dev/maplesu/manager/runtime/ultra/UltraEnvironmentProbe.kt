@@ -33,6 +33,7 @@ object UltraEnvironmentProbe {
         val sdkChannelAvailable: Boolean = false,
         val legacyCredentialFingerprint: String? = null,
         val rootProbeDetail: String? = null,
+        val ownerProbeDetail: String? = null,
         val managerSuFailureDetail: String? = null,
         internal val observedBootId: String? = null,
     ) {
@@ -100,9 +101,9 @@ object UltraEnvironmentProbe {
         owner != null && owner.fullUid == Process.myUid() && observation.managerOwnerIdentity == owner -> observation
         owner == null && observation.managerOwnerIdentity == null && legacyCredentialFingerprint != null &&
             observation.legacyCredentialFingerprint == legacyCredentialFingerprint -> observation
-        owner == null && observation.managerOwnerIdentity == null ->
-            observation.copy(state = State.Unknown, kernelRootVerified = false, sdkChannelAvailable = false,
-                legacyCredentialFingerprint = null)
+        owner == null && observation.managerOwnerIdentity == null && legacyCredentialFingerprint == null &&
+            observation.legacyCredentialFingerprint == null ->
+            observation.copy(kernelRootVerified = false)
         else -> Snapshot()
     }
 
@@ -142,8 +143,10 @@ object UltraEnvironmentProbe {
     internal fun refresh(context: Context, expectedCurrent: () -> Boolean): State =
         observe(context, force = true, fresh = false, expectedCurrent = expectedCurrent).state
 
-    internal fun observeFresh(context: Context, expectedCurrent: () -> Boolean = { true }): Snapshot =
-        observe(context, force = true, fresh = true, expectedCurrent = expectedCurrent)
+    internal fun observeFresh(context: Context, priorOwnerObservation: Snapshot? = null,
+                              expectedCurrent: () -> Boolean = { true }): Snapshot =
+        observe(context, force = true, fresh = true, expectedCurrent = expectedCurrent,
+            priorOwnerObservation = priorOwnerObservation)
 
     /** Identity discovery never waits for a health worker or starts a Root operation. */
     internal fun observeFreshIdentity(context: Context): Snapshot {
@@ -158,10 +161,12 @@ object UltraEnvironmentProbe {
                 (boot == null || observedBoot == null || observedBoot == boot) && removalCurrent()
         }
         val client = UltraRuntimeClient().scoped(::current)
-        return observeFreshIdentity(::current, client::queryManagerOwnerIdentity, activation,
+        val observed = observeFreshIdentity(::current, client::queryManagerOwnerIdentity, activation,
             installationKnown = { UltraEnvironmentUpgrade.installedKernelKnown(app) ||
                 UltraEnvironmentUpgrade.inProgress })
-            .copy(observedBootId = boot)
+        return observed.copy(observedBootId = boot, ownerProbeDetail = observed.ownerProbeDetail?.let {
+            ownerProbeDiagnostic(it, boot, activation, observed.observedAtElapsedMs)
+        })
     }
 
     internal fun observeFreshIdentity(
@@ -187,6 +192,7 @@ object UltraEnvironmentProbe {
                 observedAtElapsedMs = SystemClock.elapsedRealtime(),
                 observedAtWallClockMs = System.currentTimeMillis(),
                 detail = observationDetail(observed.receipt, invalidIdentity = owner == null && observed.receipt.succeeded),
+                ownerProbeDetail = observed.receipt.raw.takeIf { owner == null },
                 managerOwnerIdentity = owner,
                 modeActivation = activation,
             )
@@ -201,7 +207,8 @@ object UltraEnvironmentProbe {
     }
 
     private fun observe(context: Context, force: Boolean, fresh: Boolean,
-                        expectedCurrent: () -> Boolean = { true }): Snapshot {
+                        expectedCurrent: () -> Boolean = { true },
+                        priorOwnerObservation: Snapshot? = null): Snapshot {
         check(Looper.myLooper() != Looper.getMainLooper()) { "ULTRA_PROBE_BACKGROUND_THREAD_REQUIRED" }
         val app = context.applicationContext
         val activation = ModeRuntime.activation
@@ -220,9 +227,16 @@ object UltraEnvironmentProbe {
             revision
         }
         try {
+            val priorOwnerProbeDetail = priorOwnerObservation?.takeIf {
+                it.modeActivation === activation && boot != null && it.observedBootId == boot
+            }?.ownerProbeDetail
             val client = UltraRuntimeClient().scoped(::current)
             val ownerResult = client.queryManagerOwnerIdentity()
             val owner = ownerResult.identity
+            val ownerProbeDetail = listOfNotNull(priorOwnerProbeDetail,
+                ownerResult.receipt.raw.takeIf { owner == null }?.let {
+                    ownerProbeDiagnostic(it, boot, activation)
+                }).joinToString("\n").takeIf(String::isNotBlank)
             if (!current()) return unknown("ULTRA_PROBE_SCOPE_CHANGED")
             val legacy = if (owner == null) UltraLegacyCredential.read(app) else null
             if (legacy != null) {
@@ -234,7 +248,7 @@ object UltraEnvironmentProbe {
                 }
                 val measured = legacyHealthSnapshot(receipt, root, rootUid, legacy.fingerprint, activation,
                     installationKnown = UltraEnvironmentUpgrade.installedKernelKnown(app) || UltraEnvironmentUpgrade.inProgress)
-                    .copy(observedBootId = boot)
+                    .copy(observedBootId = boot, ownerProbeDetail = ownerProbeDetail)
                 return synchronized(lock) {
                     if (expectedRevision != revision || !current() || !legacy.isCurrent(app))
                         return@synchronized unknown("ULTRA_PROBE_SCOPE_CHANGED")
@@ -252,10 +266,15 @@ object UltraEnvironmentProbe {
                 cached.kernelRootVerified) return cached
             val receipt = client.environmentState()
             val root = if (current()) client.probeManagerOwnerRoot() else null
-            val confirmed = if (current()) client.queryManagerOwnerIdentity().identity else null
+            val confirmedResult = if (current()) client.queryManagerOwnerIdentity() else null
+            val confirmed = confirmedResult?.identity
             val measured = healthSnapshot(receipt, root, owner, confirmed, activation,
                 installationKnown = UltraEnvironmentUpgrade.installedKernelKnown(app) || UltraEnvironmentUpgrade.inProgress)
-                .copy(observedBootId = boot)
+                .copy(observedBootId = boot, ownerProbeDetail = listOfNotNull(ownerProbeDetail,
+                    confirmedResult?.receipt?.raw?.takeIf { confirmed == null }?.let {
+                        ownerProbeDiagnostic(it, boot, activation)
+                    })
+                    .joinToString("\n").takeIf(String::isNotBlank))
             return synchronized(lock) {
                 if (expectedRevision != revision || !current()) return@synchronized unknown("ULTRA_PROBE_SCOPE_CHANGED")
                 snapshotBootId = boot
@@ -279,6 +298,10 @@ object UltraEnvironmentProbe {
         (receiptSucceeded || state == State.Unknown) &&
             (state == State.Running || state == State.Unknown || state == State.NotInstalled) &&
             runCatching(rootUid).getOrNull() == 0
+
+    private fun ownerProbeDiagnostic(raw: String, boot: String?, activation: ModeActivation,
+                                     observedAtElapsedMs: Long = SystemClock.elapsedRealtime()): String =
+        "ownerProbe.boot=$boot;observedAtElapsedMs=$observedAtElapsedMs;activation=$activation\n$raw"
 
     internal fun observationDetail(receipt: NativeReceipt, invalidIdentity: Boolean = false): String =
         "operation=${receipt.operation};sdkError=${receipt.sdkError};sdkErrorCode=${receipt.sdkErrorCode}" +
@@ -327,14 +350,17 @@ object UltraEnvironmentProbe {
     ): Snapshot {
         val retained = confirmed ?: owner
         val sameOwner = owner != null && owner == confirmed
+        val ownerChanged = owner != null && confirmed != null && owner != confirmed
         val rootVerified = sameOwner && root?.proof?.owner == retained
         // Interpret the actual environment and Root replies together; retained local
         // credentials alone do not turn an absent kernel channel into pending work.
         val absent = owner == null && confirmed == null && isKernelChannelAbsent(receipt) &&
             isKernelChannelAbsent(root?.receipt) && !installationKnown
-        val state = if (absent) State.NotInstalled else if (!sameOwner || !receipt.succeeded) State.Unknown else when (receipt.string("state")) {
+        // The SDK authenticates this environment read. A separate Owner query failure
+        // does not invalidate its reply; an observed identity change still does.
+        val state = if (absent) State.NotInstalled else if (ownerChanged || !receipt.succeeded) State.Unknown else when (receipt.string("state")) {
             "Running" -> State.Running
-            "NotInstalled" -> State.NotInstalled
+            "NotInstalled" -> if (sameOwner) State.NotInstalled else State.Unknown
             "Fault" -> State.Fault
             else -> State.Unknown
         }
@@ -342,12 +368,12 @@ object UltraEnvironmentProbe {
             state = state,
             observedAtElapsedMs = SystemClock.elapsedRealtime(),
             observedAtWallClockMs = System.currentTimeMillis(),
-            detail = (if (confirmed != null && !sameOwner) "ULTRA_PROBE_OWNER_CHANGED:" else "") + observationDetail(receipt),
+            detail = (if (ownerChanged) "ULTRA_PROBE_OWNER_CHANGED:" else "") + observationDetail(receipt),
             kernelRootVerified = rootVerified,
             kernelChannelAbsent = isKernelChannelAbsent(receipt) || isKernelChannelAbsent(root?.receipt),
             managerOwnerIdentity = retained,
             modeActivation = activation,
-            sdkChannelAvailable = sameOwner && (receipt.succeeded || rootVerified),
+            sdkChannelAvailable = !ownerChanged && (receipt.succeeded || rootVerified),
             rootProbeDetail = root?.receipt?.raw?.takeUnless { rootVerified },
         )
     }
@@ -385,6 +411,12 @@ object UltraEnvironmentProbe {
         val previous = snapshot
         val sameDiagnosticScope = managerSuDiagnosticScopeCurrent(previous, observation, observation.observedBootId)
         snapshots.value = observation.copy(modeActivation = activation,
+            ownerProbeDetail = observation.ownerProbeDetail ?: previous.ownerProbeDetail.takeIf {
+                previous.modeActivation === activation && previous.observedBootId != null &&
+                    previous.observedBootId == observation.observedBootId &&
+                    previous.managerOwnerIdentity == observation.managerOwnerIdentity &&
+                    previous.legacyCredentialFingerprint == observation.legacyCredentialFingerprint
+            },
             managerSuFailureDetail = observation.managerSuFailureDetail ?:
                 previous.managerSuFailureDetail.takeIf { sameDiagnosticScope })
     }

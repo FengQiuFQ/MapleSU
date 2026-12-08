@@ -24,6 +24,17 @@ rustup target add --toolchain 1.99.1 aarch64-linux-android
 
 Windows GNU Rust hosts also need MinGW UCRT64. Pass `-PmaplesuRustToolchain=1.99.1-x86_64-pc-windows-gnu` and `-PmaplesuMingwBin=C:/msys64/ucrt64/bin` to Gradle when using that host. An MSVC Rust host needs the corresponding Visual Studio C++ Build Tools. Gradle uses `python` by default; select an interpreter with `MAPLESU_PYTHON` or `-PmaplesuPython`.
 
+### Windows checkout paths
+
+Retained native SDK sources contain long relative paths. Use a short checkout directory and enable Git for Windows long paths before the initial checkout:
+
+```powershell
+git -c core.longpaths=true clone https://github.com/FengQiuFQ/MapleSU.git
+git -C MapleSU config core.longpaths true
+```
+
+The first setting applies to the clone itself; the repository-local setting also covers subsequent checkouts. Other Windows tools can still impose their own path limits, so keep the checkout root short.
+
 ### Locating tools
 
 Scripts and tests do not hard-code anyone's local directories. They locate tools through environment variables and, when a tool is missing, stop with an error that names the variable to set. The shared lookup is in `tools/native_toolchain.py`.

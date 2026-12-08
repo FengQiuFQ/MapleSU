@@ -43,6 +43,12 @@ object AppIconCache {
         }
     }
 
+    // WebUI encoding must never evict UI/GPU icons or read a HARDWARE bitmap.
+    private val softwareCache = object : LruCache<String, Bitmap>(4 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
+
     @Volatile
     private var otherProfileGroupUserIds = setOf<Int>()
 
@@ -130,14 +136,14 @@ object AppIconCache {
     fun loadIconSync(context: Context, applicationInfo: ApplicationInfo, size: Int): Bitmap {
         val key = buildKey(applicationInfo, size)
 
-        lruCache.get(key)?.let {
-            if (!it.isRecycled) return it
-            lruCache.remove(key)
+        softwareCache.get(key)?.let {
+            if (!it.isRecycled && it.config != Bitmap.Config.HARDWARE) return it
+            softwareCache.remove(key)
         }
 
         val bitmap = loadIconBitmap(context, applicationInfo, size)
         bitmap.prepareToDraw()
-        lruCache.put(key, bitmap)
+        softwareCache.put(key, bitmap)
         return bitmap
     }
 

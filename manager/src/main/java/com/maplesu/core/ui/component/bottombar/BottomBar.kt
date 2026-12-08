@@ -45,8 +45,7 @@ class MainPagerState(
 
     fun animateToPage(targetIndex: Int) {
         if (targetIndex == selectedPage) return
-        if (com.maplesu.core.theme.ThemeRuntime.document(com.maplesu.core.ksuApp).optString("soundEffectScope") == "bottom_bar")
-            com.maplesu.core.theme.ThemeSound.play(com.maplesu.core.ksuApp, bottomBar = true)
+        com.maplesu.core.theme.ThemeSound.play(com.maplesu.core.ksuApp, bottomBar = true)
 
         navJob?.cancel()
 

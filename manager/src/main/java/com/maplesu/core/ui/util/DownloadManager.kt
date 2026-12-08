@@ -144,6 +144,7 @@ object DownloadManager {
     internal fun updateProgress(id: Int, progress: Int) {
         _downloads.update { map ->
             val state = map[id] ?: return@update map
+            if (state.progress == progress && state.status == Status.DOWNLOADING) return@update map
             map + (id to state.copy(progress = progress, status = Status.DOWNLOADING))
         }
     }

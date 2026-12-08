@@ -4,13 +4,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.FileObserver
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Parcel
-import android.os.SystemClock
-import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.WorkMode
@@ -18,9 +15,12 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * SOTER lane — app side, bind half.
@@ -32,9 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * registers the module's existing 13-code interceptor. The forge itself stays entirely in
  * the module dex/native.
  *
- * Hand-off: the marshalled binder is written to `files/soter_target.bin` (0600) right
- * after `onServiceConnected` and deleted on unbind/disable; [SoterTargetProvider] stays
- * as the (root-only) fallback leg the daemon reaches through AMS without an app record.
+ * Hand-off: [SoterTargetProvider] transfers the live Binder to the root daemon through
+ * AMS. Binder objects cannot be marshalled into a file.
  *
  * Toggle: the marker directory, then a state mirror the daemon writes into our files dir.
  * The module's own `get_soter_forge_toggle()` endpoint is read **only** after the user has
@@ -55,30 +54,30 @@ object SoterLane {
     private const val MODULE_ID32 = "teesimulator601skpro202607210000"
     private const val CURRENT_MODULE_ID32 = "maplesu0tee000000000000000000000"
 
-    private const val TOGGLE_POLL_MS = 10_000L
-    private const val RESOLVE_RETRY_MS = 30_000L
-    private const val RESOLVE_RETRY_MAX_MS = 300_000L
     private const val HTTP_TIMEOUT_MS = 2_000
+    private const val STATE_FILE = "soter.state"
 
-    /** Binder hand-off file: marshalled `writeStrongBinder(target)`, owner-only. */
+    /** Retired hand-off file, removed when a binding is released. */
     private const val TARGET_FILE = "soter_target.bin"
-    private const val TARGET_FILE_MODE = 384 // 0600
 
     private val started = AtomicBoolean(false)
     private val resolving = AtomicBoolean(false)
+    private val resolveRequested = AtomicBoolean(false)
+    private val startupScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
 
     @Volatile private var appContext: Context? = null
     @Volatile private var webUiPort = -1
-    @Volatile private var lastResolveAt = 0L
-    @Volatile private var resolveRetryMs = RESOLVE_RETRY_MS
     @Volatile private var targetBinder: IBinder? = null
 
-    private var handler: Handler? = null
+    @Volatile private var handler: Handler? = null
     private var laneThread: HandlerThread? = null
-    private val callbackExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "soter-lane-cb") }
-    private val ioExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "soter-lane-io") }
-    private val scheduler: ScheduledExecutorService =
-        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "soter-lane-poll") }
+    private var stateObserver: FileObserver? = null
+    private val callbackExecutor by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "soter-lane-cb").apply { isDaemon = true } }
+    }
+    private val ioExecutor by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "soter-lane-io").apply { isDaemon = true } }
+    }
 
     // State below is only touched on the lane handler thread.
     private var enabled = false
@@ -87,7 +86,11 @@ object SoterLane {
     @Volatile private var loggedSource = false
 
     /** The current ISoterService binder, or null while unbound/not connected. */
-    fun targetBinder(): IBinder? = targetBinder
+    fun targetBinder(): IBinder? {
+        // The root provider is also an on-demand retry when the module appears after startup.
+        if (targetBinder == null) resolveOnce()
+        return targetBinder
+    }
 
     /** Idempotent; safe from any thread and from process start. */
     fun start(context: Context) {
@@ -97,48 +100,53 @@ object SoterLane {
         if (processName != null && processName != context.packageName) return
         if (!started.compareAndSet(false, true)) return
         appContext = context.applicationContext
-        val thread = HandlerThread("soter-lane").also { it.start() }
+        if (ModeRuntime.active != null) {
+            if (ModeRuntime.active == WorkMode.LITE) startLane()
+        } else {
+            startupScope.launch {
+                ModeRuntime.detectionRevision.first { ModeRuntime.active != null }
+                if (ModeRuntime.active == WorkMode.LITE) {
+                    runCatching { startLane() }.onFailure { Log.w(TAG, "lane unavailable", it) }
+                }
+            }
+        }
+    }
+
+    private fun startLane() {
+        val context = appContext ?: return
+        val thread = HandlerThread("soter-lane").apply {
+            isDaemon = true
+            start()
+        }
         laneThread = thread
         handler = Handler(thread.looper)
-        scheduleWatchdog()
+        stateObserver = object : FileObserver(context.filesDir,
+            FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.MOVED_FROM or FileObserver.DELETE) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == STATE_FILE) resolveOnce()
+            }
+        }.also { it.startWatching() }
         resolveOnce()
-        scheduler.scheduleWithFixedDelay({ pollToggle() }, TOGGLE_POLL_MS, TOGGLE_POLL_MS, TimeUnit.MILLISECONDS)
         Log.d(TAG, "lane started")
     }
 
     // ---------------------------------------------------------------- toggle side
 
-    private fun pollToggle() {
-        runCatching {
-            val port = webUiPort
-            if (port > 0) {
-                val value = httpToggle(port)
-                if (value != null) handler?.post { apply(value) }
-            } else if (SystemClock.elapsedRealtime() - lastResolveAt >= resolveRetryMs) {
-                resolveOnce()
-            }
-        }
-    }
-
     private fun resolveOnce() {
+        if (handler == null) return
+        resolveRequested.set(true)
         if (!resolving.compareAndSet(false, true)) return
-        lastResolveAt = SystemClock.elapsedRealtime()
         ioExecutor.execute {
-            val value = try {
-                resolveToggle()
-            } catch (error: Throwable) {
-                Log.d(TAG, "toggle unresolved: ${error.javaClass.simpleName}")
-                null
+            try {
+                while (resolveRequested.getAndSet(false)) {
+                    val value = runCatching { resolveToggle() }.onFailure { error ->
+                        Log.d(TAG, "toggle unresolved: ${error.javaClass.simpleName}")
+                    }.getOrNull()
+                    handler?.post { apply(value ?: false) }
+                }
             } finally {
                 resolving.set(false)
-            }
-            if (value != null) {
-                resolveRetryMs = RESOLVE_RETRY_MS
-                handler?.post { apply(value) }
-            } else {
-                // Fail-closed: stay unbound, back off up to 5 minutes on a device where
-                // the module control plane is unavailable.
-                resolveRetryMs = (resolveRetryMs * 2).coerceAtMost(RESOLVE_RETRY_MAX_MS)
+                if (resolveRequested.get()) resolveOnce()
             }
         }
     }
@@ -161,7 +169,7 @@ object SoterLane {
         return true
     }
 
-    /** true = forge on, false = off, null = cannot tell (stay off, retry later). */
+    /** true = forge on, false = off, null = unresolved (stay off until the next event). */
     private fun resolveToggle(): Boolean? {
         val context = appContext ?: return null
         val mode = ModeRuntime.active
@@ -178,6 +186,7 @@ object SoterLane {
                 }
                 return value
             }
+            if (webUiPort == port) webUiPort = -1
         }
 
         // 2) Marker directory, only when this process can actually list it (root-only on
@@ -192,7 +201,7 @@ object SoterLane {
         }
 
         // 3) State mirror written by the module injector into our own files dir (no root).
-        readStateFile(File(context.filesDir, "soter.state").absolutePath)?.let {
+        readStateFile(File(context.filesDir, STATE_FILE).absolutePath)?.let {
             if (!loggedSource) {
                 loggedSource = true
                 Log.d(TAG, "toggle via daemon state file value=$it")
@@ -250,7 +259,10 @@ object SoterLane {
         }
         enabled = value
         Log.d(TAG, if (value) "enabled" else "disabled")
-        if (value) bind() else teardown()
+        if (value) {
+            bind()
+            scheduleWatchdog()
+        } else teardown()
     }
 
     private fun bind() {
@@ -258,19 +270,19 @@ object SoterLane {
         if (bound || !enabled) return
         val serviceConnection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                handler?.post { onConnected(service) }
+                handler?.post { if (connection === this) onConnected(service) }
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                handler?.post { onLost() }
+                handler?.post { if (connection === this) onLost() }
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                handler?.post { onLost() }
+                handler?.post { if (connection === this) onLost() }
             }
 
             override fun onNullBinding(name: ComponentName?) {
-                handler?.post { onLost() }
+                handler?.post { if (connection === this) onLost() }
             }
         }
         connection = serviceConnection
@@ -297,8 +309,9 @@ object SoterLane {
             return
         }
         targetBinder = service
+        rebindDelay = 1_000L
+        handler?.removeCallbacks(rebindTask)
         Log.d(TAG, "bound")
-        writeHandoff(service)
     }
 
     private fun onLost() {
@@ -311,6 +324,9 @@ object SoterLane {
     }
 
     private fun teardown() {
+        handler?.removeCallbacks(watchdogTask)
+        handler?.removeCallbacks(rebindTask)
+        rebindDelay = 1_000L
         targetBinder = null
         removeHandoff()
         connection?.let { existing -> runCatching { appContext?.unbindService(existing) } }
@@ -319,71 +335,17 @@ object SoterLane {
     }
 
     private var rebindDelay = 1_000L
+    private val rebindTask = Runnable { if (enabled && !bound) bind() }
 
     private fun scheduleRebind() {
         if (!enabled) return
         val delay = rebindDelay
         rebindDelay = (rebindDelay * 2).coerceAtMost(30_000L)
-        handler?.postDelayed({
-            if (enabled && !bound) bind()
-        }, delay)
+        handler?.removeCallbacks(rebindTask)
+        handler?.postDelayed(rebindTask, delay)
     }
 
     // ---------------------------------------------------------------- hand-off file
-
-    /**
-     * The requested "binder through a file" leg: marshal `writeStrongBinder(target)` and
-     * drop the bytes in our private files dir (0600).
-     *
-     * Measured on Android 16: this can never produce bytes. `Parcel.marshall()` - and the
-     * underlying nativeMarshall - refuse any parcel that contains binder objects with
-     * "Tried to marshall a Parcel that contains objects (binders or FDs)". The binding is
-     * still kept alive by [targetBinder] and handed to the daemon through
-     * [SoterTargetProvider] (root-only, reached by AMS without an app record), which is
-     * the leg that actually registers the 13 codes.
-     */
-    private fun writeHandoff(service: IBinder) {
-        val context = appContext ?: return
-        val path = File(context.filesDir, TARGET_FILE).absolutePath
-        ioExecutor.execute {
-            try {
-                val parcel = Parcel.obtain()
-                val bytes: ByteArray
-                try {
-                    parcel.writeStrongBinder(service)
-                    bytes = parcel.marshall()
-                } finally {
-                    parcel.recycle()
-                }
-                writePrivate(path, bytes)
-                Log.d(TAG, "handoff written ${bytes.size}B")
-            } catch (error: Throwable) {
-                // Expected on Android 16: see the KDoc above. Log the platform's own
-                // reason instead of pretending the file leg might work.
-                Log.d(TAG, "handoff not serialisable: ${error.message ?: error.javaClass.simpleName}")
-            }
-        }
-    }
-
-    private fun writePrivate(path: String, bytes: ByteArray) {
-        val fd = Os.open(
-            path,
-            OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_TRUNC,
-            TARGET_FILE_MODE,
-        )
-        try {
-            var offset = 0
-            while (offset < bytes.size) {
-                val written = Os.write(fd, bytes, offset, bytes.size - offset)
-                if (written <= 0) break
-                offset += written
-            }
-            Os.fsync(fd)
-        } finally {
-            runCatching { Os.close(fd) }
-        }
-        runCatching { Os.chmod(path, TARGET_FILE_MODE) }
-    }
 
     private fun removeHandoff() {
         val context = appContext ?: return
@@ -394,11 +356,18 @@ object SoterLane {
 
     // ---------------------------------------------------------------- watchdog
 
-    private fun scheduleWatchdog() {
-        handler?.postDelayed({
+    private val watchdogTask = object : Runnable {
+        override fun run() {
+            if (!enabled) return
+            resolveOnce()
             runCatching { watchdog() }
             scheduleWatchdog()
-        }, 15_000L)
+        }
+    }
+
+    private fun scheduleWatchdog() {
+        handler?.removeCallbacks(watchdogTask)
+        if (enabled) handler?.postDelayed(watchdogTask, 15_000L)
     }
 
     private fun watchdog() {

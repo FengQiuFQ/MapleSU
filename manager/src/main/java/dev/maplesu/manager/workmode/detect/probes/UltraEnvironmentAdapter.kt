@@ -13,14 +13,16 @@ import dev.maplesu.manager.workmode.detect.UltraState
  */
 class UltraEnvironmentAdapter internal constructor(
     private val readSnapshot: () -> UltraEnvironmentProbe.Snapshot,
-    private val refreshSnapshot: () -> UltraEnvironmentProbe.Snapshot,
+    private val refreshSnapshot: (UltraEnvironmentProbe.Snapshot?) -> UltraEnvironmentProbe.Snapshot,
     private val hookActive: () -> Boolean,
     private val readManagerOwnerIdentity: () -> UltraEnvironmentProbe.Snapshot = { UltraEnvironmentProbe.Snapshot() },
     private val readInstalledCarrier: () -> Boolean = { false },
 ) : UltraEnvironmentPort {
     constructor(context: Context) : this(
         readSnapshot = { UltraEnvironmentProbe.currentSnapshot(context.applicationContext) },
-        refreshSnapshot = { UltraEnvironmentProbe.observeFresh(context.applicationContext) },
+        refreshSnapshot = { identity ->
+            UltraEnvironmentProbe.observeFresh(context.applicationContext, priorOwnerObservation = identity)
+        },
         hookActive = { HookRootExecutor.production(context.applicationContext).available() },
         readManagerOwnerIdentity = { UltraEnvironmentProbe.observeFreshIdentity(context.applicationContext) },
         readInstalledCarrier = { UltraEnvironmentUpgrade.installedKernelKnown(context.applicationContext) },
@@ -33,7 +35,7 @@ class UltraEnvironmentAdapter internal constructor(
     override fun observe(allowRefresh: Boolean, allowOwnerQuery: Boolean): UltraEnvironmentObservation {
         if (hookActive()) return UltraEnvironmentObservation(UltraState.UNKNOWN)
         val identity = if (allowOwnerQuery) readManagerOwnerIdentity() else UltraEnvironmentProbe.Snapshot()
-        val observation = if (allowRefresh) refreshSnapshot() else UltraEnvironmentProbe.Snapshot()
+        val observation = if (allowRefresh) refreshSnapshot(identity) else UltraEnvironmentProbe.Snapshot()
         if (hookActive()) return UltraEnvironmentObservation(UltraState.UNKNOWN)
         val owner = identity.managerOwnerIdentity
         val healthOwner = observation.managerOwnerIdentity
@@ -47,6 +49,8 @@ class UltraEnvironmentAdapter internal constructor(
             (identity.state == UltraEnvironmentProbe.State.NotInstalled ||
                 observation.state == UltraEnvironmentProbe.State.NotInstalled)
         return UltraEnvironmentObservation(when {
+            !ownerChanged && observation.state in setOf(
+                UltraEnvironmentProbe.State.Running, UltraEnvironmentProbe.State.Fault) -> map(observation.state)
             rootVerified -> map(observation.state)
             absent -> UltraState.NOT_INSTALLED
             else -> UltraState.UNKNOWN

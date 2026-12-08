@@ -68,7 +68,12 @@ fun getBugreportFile(context: Context, includePrivileged: Boolean = true,
             appendLine("identityRecovery=${recovery.getString("result", "NOT_OBSERVED")}")
             appendLine("identityRecoveryBoot=${recovery.getString("boot", null)}")
             appendLine("identityRecoveryAtMs=${recovery.getLong("at", 0L)}")
-            appendLine("managerOwnerIdentity=${UltraEnvironmentProbe.currentSnapshot(context).managerOwnerIdentity}")
+            val observation = UltraEnvironmentProbe.currentSnapshot(context)
+            appendLine("managerOwnerIdentity=${observation.managerOwnerIdentity}")
+            observation.ownerProbeDetail?.let { detail ->
+                appendLine("ownerProbe.snapshotBoot=${observation.observedBootId} snapshotElapsedMs=${observation.observedAtElapsedMs}")
+                appendLine("ownerProbe.rawReceipt=${dev.maplesu.manager.runtime.ultra.UltraSdkLogging.redact(detail)}")
+            }
             appendLine("installedHelperPath=${dev.maplesu.manager.runtime.ultra.UltraInstalledIdentityProbe.installedHelperPath().orEmpty()}")
         })
     }.onFailure { android.util.Log.w("LogEvent", "App boot diagnostics failed", it) }

@@ -139,11 +139,11 @@ class EnvironmentProbesAdapter(
         check(current()) { "ULTRA_PROBE_SCOPE_CHANGED" }
         val identity = UltraEnvironmentProbe.observeFreshIdentity(app)
         check(current()) { "ULTRA_PROBE_SCOPE_CHANGED" }
-        // A retained legacy credential needs its own actual channel reply. It is
-        // historical input, so a missing modern Owner alone cannot settle this read.
+        // An inconclusive Owner read does not replace the actual SDK environment read.
+        // Keep its receipt separately; the SDK authenticates the existing observation.
         val observed = if (identity.state == UltraEnvironmentProbe.State.Unknown &&
-            identity.kernelChannelAbsent && identity.managerOwnerIdentity == null) {
-            UltraEnvironmentProbe.observeFresh(app)
+            identity.managerOwnerIdentity == null) {
+            UltraEnvironmentProbe.observeFresh(app, priorOwnerObservation = identity, expectedCurrent = ::current)
         } else identity
         check(current()) { "ULTRA_PROBE_SCOPE_CHANGED" }
         return UltraIdentityObservation(UltraEnvironmentProbe.recoveryFingerprint(observed.state,

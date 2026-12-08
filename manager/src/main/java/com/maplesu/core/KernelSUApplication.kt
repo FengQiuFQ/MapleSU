@@ -11,7 +11,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import com.maplesu.core.core.crash.CrashEvidenceClassifier
 import com.maplesu.core.data.repository.SettingsRepositoryImpl
-import dev.maplesu.manager.runtime.MapleSuRuntime
+import dev.maplesu.manager.runtime.NativeSessionProcess
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.WorkMode
 import dev.maplesu.manager.workmode.gating.ModeComponentIds
@@ -27,6 +27,8 @@ import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlinx.coroutines.ensureActive
 
@@ -58,6 +60,7 @@ private const val CRASH_FILE_NAME = "last_crash.txt"
 
 /** 报告文件上限：超过就先删旧再写，免得反复崩溃把文件撑爆。 */
 private const val CRASH_FILE_MAX_BYTES = 256L * 1024L
+private const val CRASH_COMMAND_MAX_CHARS = 256 * 1024
 
 /**
  * 崩溃证据的**分类器**已抽到 `core/crash/CrashEvidenceClassifier.kt`（v2.14）。
@@ -77,8 +80,7 @@ private val SAFE_FILE_NAME_REGEX = Regex("[A-Za-z0-9._-]{1,64}")
 /**
  * 跑 root 命令用的线程池。只在后台线程上调用。
  *
- * 用 cached pool 而不是单线程：万一某条命令真的卡住（例如 su 弹窗没人点），
- * 卡死的只是一个 daemon 线程，后面的命令不会被它堵住，也不会拖住进程退出。
+ * 独立命令使用 daemon 工作线程；超时撤销其原生 session，避免阻塞后续取证。
  */
 private val crashShellExecutor by lazy {
     Executors.newCachedThreadPool { r ->
@@ -102,17 +104,51 @@ private fun runCrashShellCommand(cmd: String, timeoutSeconds: Long = 20L): Strin
             return ""
         }
     }
-    return runCatching {
-        val task = crashShellExecutor.submit(
-            Callable {
-                // Diagnostics must not deploy clients, bind services or start module tasks.
-                MapleSuRuntime.openShell(ksuApp).use { shell ->
-                    shell.newJob().add(cmd).to(ArrayList<String>(), null).exec().out.joinToString("\n")
+    val cancelled = AtomicBoolean(false)
+    val running = AtomicReference<NativeSessionProcess?>()
+    val task = crashShellExecutor.submit(Callable {
+        // The native session owns a root command group; closing control cancels its descendants.
+        val runtime = File(ksuApp.applicationInfo.nativeLibraryDir, "libmaplesu_runtime.so")
+        val process = NativeSessionProcess.start(ksuApp,
+            listOf(runtime.absolutePath, "--ultra-session", "--", "/system/bin/sh", "-c", cmd))
+        running.set(process)
+        try {
+            if (cancelled.get()) return@Callable ""
+            process.control.timeout(TimeUnit.SECONDS.toMillis(timeoutSeconds).coerceIn(1, Int.MAX_VALUE.toLong()).toInt())
+            process.control.outputStream.write('A'.code)
+            process.control.outputStream.flush()
+            if (process.control.inputStream.read() != 'R'.code) return@Callable ""
+            process.control.timeout(0)
+            process.inputStream.bufferedReader().use { reader ->
+                buildString {
+                    val buffer = CharArray(4096)
+                    while (length < CRASH_COMMAND_MAX_CHARS) {
+                        val read = reader.read(buffer, 0, minOf(buffer.size, CRASH_COMMAND_MAX_CHARS - length))
+                        if (read == -1) break
+                        append(buffer, 0, read)
+                    }
                 }
             }
-        )
+        } finally {
+            running.compareAndSet(process, null)
+            closeCrashProcess(process)
+        }
+    })
+    return try {
         task.get(timeoutSeconds, TimeUnit.SECONDS)
-    }.getOrDefault("")
+    } catch (error: Exception) {
+        cancelled.set(true)
+        task.cancel(true)
+        running.getAndSet(null)?.let(::closeCrashProcess)
+        if (error is InterruptedException) Thread.currentThread().interrupt()
+        ""
+    }
+}
+
+private fun closeCrashProcess(process: NativeSessionProcess) {
+    // Retirement closes control immediately and closes stdio after the native group exits.
+    // It also covers cancellation while the SDK admission handshake is still running.
+    runCatching { process.retireAfterExit() }
 }
 
 private fun crashTimestamp(): String = runCatching {
