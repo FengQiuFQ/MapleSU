@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 # The packaging gate is the single implementation of "is this shim the source build?".
@@ -87,7 +88,16 @@ class GitHub:
     def create_tag(self, tag, sha):
         run('gh', 'api', f'repos/{REPOSITORY}/git/refs', '--method', 'POST',
             '-f', f'ref=refs/tags/{tag}', '-f', f'sha={sha}')
-        if self.tag_sha(tag) != sha:
+        # A successful tag POST can precede its ref read; only retry the read.
+        for attempt in range(3):
+            try:
+                actual = self.tag_sha(tag)
+                break
+            except RuntimeError as error:
+                if 'HTTP 404' not in str(error) or attempt == 2:
+                    raise
+                time.sleep(1)
+        if actual != sha:
             raise ValueError('Created archive tag readback mismatch')
 
     def tag_sha(self, tag, optional=False):

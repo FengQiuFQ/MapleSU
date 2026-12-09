@@ -1633,7 +1633,7 @@ internal data class UltraKernelManagerClaimPayload(
         }
 
         private fun verifyRuntimeProvenance(report: JsonObject, payload: JsonObject, elf: ByteArray,
-            reference: ReferenceAbi?, requiredSources: Set<String>, sectionFlags: Long = 3) {
+            reference: ReferenceAbi?, requiredSources: Set<String>, sectionFlags: Long = 3, schemaVersions: Set<Int> = setOf(1)) {
             fun identity(value: JsonElement?): JsonObject =
                 (value?.jsonObject ?: error("ULTRA_KERNEL_RUNTIME_LAYOUT_IDENTITY")).also {
                     val bytes = it["bytes"]?.jsonPrimitive?.longOrNull
@@ -1655,7 +1655,7 @@ internal data class UltraKernelManagerClaimPayload(
             }
             fun same(a: JsonObject, b: JsonObject) = a["bytes"] == b["bytes"] && a["sha256"] == b["sha256"]
             val digest = UltraKernelSpec.sha256(elf)
-            require(reference != null && report["schemaVersion"]?.jsonPrimitive?.intOrNull == 1 &&
+            require(reference != null && report["schemaVersion"]?.jsonPrimitive?.intOrNull in schemaVersions &&
                 report["sectionFlags"]?.jsonPrimitive?.longOrNull == sectionFlags &&
                 report["claimSha256"]?.jsonPrimitive?.content == digest &&
                 payload["sha256"]?.jsonPrimitive?.content == digest && payload["bytes"]?.jsonPrimitive?.intOrNull == elf.size) {
@@ -1902,7 +1902,7 @@ internal data class UltraKernelManagerClaimPayload(
         private fun parseBootEventsAbi(report: JsonObject, payload: JsonObject, elf: ByteArray,
             reference: ReferenceAbi?): BootEventsAbiFacts {
             verifyRuntimeProvenance(report, payload, elf, reference, setOf(
-                "runtime/ultra/boot/init-bridge/boot_events.c", "runtime/ultra/boot/init-bridge/boot_events.h"), sectionFlags = 2)
+                "runtime/ultra/boot/init-bridge/boot_events.c", "runtime/ultra/boot/init-bridge/boot_events.h"), sectionFlags = 2, schemaVersions = setOf(1, 2))
             return decodeBootEventsAbi(report)
         }
 
