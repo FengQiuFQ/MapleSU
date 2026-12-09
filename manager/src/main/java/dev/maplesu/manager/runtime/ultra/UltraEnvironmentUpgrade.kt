@@ -247,7 +247,7 @@ object UltraEnvironmentUpgrade {
             "NONE", "WAIT" -> null
             "FAILED" -> Result.FAILED
             "INSTALL" -> installBundled(context)
-            else -> verifyCompletedFullInstall(context)
+            else -> reconcileCompletedFullInstall(context)
         }
     }
 
@@ -352,6 +352,16 @@ object UltraEnvironmentUpgrade {
         fun current() = lifecycleCurrent() && client.queryManagerOwnerIdentity().identity == owner && lifecycleCurrent()
         val observation = UltraInstalledIdentityProbe.readAndVerify(context, client)
         if (!observation.verification.verified || !current()) return Result.FAILED
+        // Resume the installed helper through its existing boot-session guards.
+        val helper = observation.identity.helperPath ?: return Result.FAILED
+        val bootstrap = runInstalledHelper(context, client, helper, ::current) ?: return Result.FAILED
+        if (!bootstrap.succeeded) {
+            recordStatus(context, "verify", "BOOTSTRAP:${bootstrap.sdkError}:${bootstrap.sdkErrorCode}")
+            return Result.FAILED
+        }
+        if (!current()) return Result.FAILED
+        UltraEnvironmentProbe.refresh(context, force = true)
+        if (!current()) return Result.FAILED
         val scope = UltraAuthorization.Scope(client, ::lifecycleCurrent, ::lifecycleCurrent)
         val initialized = dev.maplesu.manager.runtime.authorization.SuperuserControl
             .initializeForInstallationIfAbsent(context, scope)
@@ -372,6 +382,44 @@ object UltraEnvironmentUpgrade {
     }.getOrElse { error ->
         recordStatus(context, "verify", "SDK_UPGRADE_PENDING:${error.javaClass.simpleName}")
         Result.FAILED
+    }
+
+    /** Resume deployed files without replaying installation or missed boot events. */
+    internal fun runInstalledHelper(context: Context, client: UltraRuntimeClient, helper: String,
+                                    current: () -> Boolean): NativeReceipt? {
+        if (!current()) return null
+        val receipt = client.runRootCommand("exec '$helper'")
+        runCatching {
+            // Fixed diagnostic scalars only: encoded shell output can contain private paths.
+            val diagnostic = org.json.JSONObject().put("ok", receipt.ok)
+                .put("sdkErrorCode", receipt.sdkErrorCode).put("operationCompleted", receipt.operationCompleted)
+            receipt.obj("rootCommand")?.let { root ->
+                val fields = listOf("error", "phase", "systemError", "workingDirectoryError",
+                    "shellCloseAttempted", "shellStatus", "shellError", "transportPhase", "transportError",
+                    "childStatus", "childStatusValid", "vendorChildStatus", "vendorChildStatusValid",
+                    "receiptComplete", "rootProcess", "rootInvocationKnown", "rootAttempted", "rootReturned",
+                    "rootReportReceived", "rootError", "rootSystemError", "ownerMode", "environmentCompleted",
+                    "attempted", "replyObserved", "status", "effects", "completed")
+                for ((prefix, values) in listOf("" to root, "credentials." to root.optJSONObject("credentials"),
+                        "taskState." to root.optJSONObject("taskState"))) {
+                    for (field in fields) {
+                        val value = values?.opt(field)
+                        if (value is Boolean || (value is Number || value is String) &&
+                            value.toString().toLongOrNull() != null)
+                            diagnostic.put("rootCommand.$prefix$field", value)
+                    }
+                }
+            }
+            val output = if (receipt.string("encoding") == "url") runCatching {
+                java.net.URLDecoder.decode(receipt.string("result").orEmpty(), "UTF-8")
+            }.getOrNull() else null
+            Regex("""(?m)^\[helper\] bootstrap-location rc=(-?\d+)\r?$""").find(output.orEmpty())
+                ?.groupValues?.get(1)?.toIntOrNull()?.let { diagnostic.put("helperLocationCode", it) }
+            context.ultraPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("lastBootstrapReceipt", diagnostic.toString())
+                .putString("lastBootstrapBoot", UltraEnvironmentAutoSetup.currentBootId()).commit()
+        }
+        return receipt
     }
 
     private fun publishUpgradedVersion(context: Context, transactionCurrent: () -> Boolean) {
@@ -770,6 +818,8 @@ object UltraEnvironmentUpgrade {
         return "phase=${saved["lastPhase"] as? String ?: "none"}\n" +
             "failure=${saved["lastFailure"] as? String ?: ""}\n" +
             "preparationReceipt=${saved["lastPreparationReceipt"] as? String ?: ""}\n" +
+            "bootstrapReceipt=${saved["lastBootstrapReceipt"] as? String ?: ""}\n" +
+            "bootstrapBoot=${saved["lastBootstrapBoot"] as? String ?: ""}\n" +
             "build=${saved["lastBuild"] as? String ?: ""}\n" +
             "boot=${saved["lastBoot"] as? String ?: ""}\n"
     }

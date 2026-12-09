@@ -24,10 +24,10 @@ internal object UltraAutoSetupAttempt {
         port.blockedReason()?.let { return skipped(it) }
         val state = runCatchingCancellable { port.state() }.getOrNull()
         val submitted = port.alreadySubmitted()
+        if (submitted && runCatchingCancellable { port.reconcileSubmitted() }.getOrDefault(false))
+            return UltraEnvironmentAutoSetup.Result(false, true, "INSTALL_RECONCILED")
         if (state == UltraEnvironmentProbe.State.Running) {
             port.blockedReason()?.let { return skipped(it) }
-            if (submitted && runCatchingCancellable { port.reconcileSubmitted() }.getOrDefault(false))
-                return UltraEnvironmentAutoSetup.Result(false, true, "INSTALL_RECONCILED")
             return skipped("ALREADY_RUNNING")
         }
         if (submitted) return skipped("INSTALL_RECONCILIATION_REQUIRED")

@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Looper
 import android.util.Log
 import dev.maplesu.manager.modules.UltraRootKeyStore
+import dev.maplesu.manager.runtime.withPageDeadline
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.service.ModeSwitchProgress
 import dev.maplesu.manager.workmode.WorkMode
@@ -306,44 +307,53 @@ object UltraEnvironmentAutoSetup {
     }
 
     private fun reconcileSubmitted(context: Context, bootId: String, client: UltraRuntimeClient,
-                                   current: () -> Boolean): Boolean {
-        val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
-        val pending = prefs.all[KEY_SUBMITTED_BOOT] as? String
-        val idle = UltraIdleEnvironmentRecovery.submittedBoot(context)
-        if (!submissionHeld(pending) && !submissionHeld(idle)) return false
-        // Automatic installation uses Boot: its retired runtime belongs to this
-        // original boot until the submitted reboot has actually happened.
-        if (pending == bootId) return false
-        if (!current()) return false
-        // This is readback of the original operation, never another installation.
-        val state = client.environmentState()
-        if (!current() || !state.succeeded || state.string("state") != "Running") return false
-        val observation = UltraInstalledIdentityProbe.readAndVerify(context, client)
-        if (!current() || !observation.verification.verified ||
-            observation.identity.source != Source.Readback || observation.identity.bootId != bootId) return false
-        if (submissionHeld(pending)) {
-            fun originalCurrent() = current() && prefs.all[KEY_SUBMITTED_BOOT] == pending &&
-                UltraIdleEnvironmentRecovery.submittedBoot(context) == idle
-            val scope = UltraAuthorization.Scope(client, ::originalCurrent, ::originalCurrent)
-            val initialized = dev.maplesu.manager.runtime.authorization.SuperuserControl
-                .initializeForInstallationIfAbsent(context, scope)
-            if (!initialized.succeeded || !originalCurrent()) return false
-            val migrated = dev.maplesu.manager.runtime.authorization.SuperuserControl.migrate(context, scope)
-            if (!migrated.succeeded || !originalCurrent()) return false
-            if (!UltraSelfWhitelist.onEnvironmentInstalled(context, client, ::originalCurrent).succeeded ||
-                !originalCurrent()) return false
-            val modules = client.moduleList()
-            if (!modules.succeeded || modules.array("modules") == null || !originalCurrent()) return false
-            if (!UltraManagerRoot.isManagerRoot(context) || !originalCurrent()) return false
+                                   current: () -> Boolean): Boolean =
+        environmentUpgradeTransactionLock.withPageDeadline(onUnavailable = { code ->
+            if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException(code)
+            false
+        }) {
+            val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
+            val pending = prefs.all[KEY_SUBMITTED_BOOT] as? String
+            val idle = UltraIdleEnvironmentRecovery.submittedBoot(context)
+            if (!submissionHeld(pending) && !submissionHeld(idle)) return@withPageDeadline false
+            // Automatic installation uses Boot: its retired runtime belongs to this
+            // original boot until the submitted reboot has actually happened.
+            if (pending == bootId) return@withPageDeadline false
+            fun originalCurrent() = current() && currentBootId() == bootId &&
+                prefs.all[KEY_SUBMITTED_BOOT] == pending && UltraIdleEnvironmentRecovery.submittedBoot(context) == idle
+            if (!originalCurrent()) return@withPageDeadline false
+            val observation = UltraInstalledIdentityProbe.readAndVerify(context, client)
+            if (!originalCurrent() || !observation.verification.verified ||
+                observation.identity.source != Source.Readback || observation.identity.bootId != bootId) return@withPageDeadline false
+            if (submissionHeld(pending)) {
+                val helper = observation.identity.helperPath ?: return@withPageDeadline false
+                val bootstrap = UltraEnvironmentUpgrade.runInstalledHelper(context, client, helper, ::originalCurrent)
+                    ?: return@withPageDeadline false
+                if (!bootstrap.succeeded || !originalCurrent()) return@withPageDeadline false
+            }
+            val state = client.environmentState()
+            if (!originalCurrent() || !state.succeeded || state.string("state") != "Running") return@withPageDeadline false
+            if (submissionHeld(pending)) {
+                val scope = UltraAuthorization.Scope(client, ::originalCurrent, ::originalCurrent)
+                val initialized = dev.maplesu.manager.runtime.authorization.SuperuserControl
+                    .initializeForInstallationIfAbsent(context, scope)
+                if (!initialized.succeeded || !originalCurrent()) return@withPageDeadline false
+                val migrated = dev.maplesu.manager.runtime.authorization.SuperuserControl.migrate(context, scope)
+                if (!migrated.succeeded || !originalCurrent()) return@withPageDeadline false
+                if (!UltraSelfWhitelist.onEnvironmentInstalled(context, client, ::originalCurrent).succeeded ||
+                    !originalCurrent()) return@withPageDeadline false
+                val modules = client.moduleList()
+                if (!modules.succeeded || modules.array("modules") == null || !originalCurrent()) return@withPageDeadline false
+                if (!UltraManagerRoot.isManagerRoot(context) || !originalCurrent()) return@withPageDeadline false
+            }
+            if (!originalCurrent() ||
+                !UltraInstalledIdentityProbe.persist(context, observation.identity) || !originalCurrent()) return@withPageDeadline false
+            val automaticComplete = !submissionHeld(pending) ||
+                originalCurrent() && completeSubmitted(context, pending!!, bootId)
+            val idleComplete = !submissionHeld(idle) ||
+                current() && UltraIdleEnvironmentRecovery.completeSubmitted(context, idle!!, bootId)
+            automaticComplete && idleComplete && current()
         }
-        if (!current() ||
-            !UltraInstalledIdentityProbe.persist(context, observation.identity) || !current()) return false
-        val automaticComplete = !submissionHeld(pending) ||
-            current() && completeSubmitted(context, pending!!, bootId)
-        val idleComplete = !submissionHeld(idle) ||
-            current() && UltraIdleEnvironmentRecovery.completeSubmitted(context, idle!!, bootId)
-        return automaticComplete && idleComplete && current()
-    }
 
     private fun completeSubmitted(context: Context, expected: String, bootId: String): Boolean {
         val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
