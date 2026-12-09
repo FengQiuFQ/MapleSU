@@ -111,14 +111,14 @@ static void publish_ready(void) {
 static int check_raw_stream(bool iter, const char *rc_output) {
     CHECK(reset_raw(iter) == 0);
     CHECK(msu_manager_resident_init((const void *)&config) == 0);
-    CHECK(registrations == 1 && events.started && host.initialized && init_task.refs == 2);
+    CHECK(registrations == 2 && events.started && host.initialized && init_task.refs == 2);
     CHECK(module_get_calls == 0 && bridge_module.refs == 0 && preinit_releases == 0);
     CHECK(bind_file() == 0 && rc_file.f_op == &native_ops); /* INITIALIZING cannot publish. */
     publish_ready(); CHECK(bind_file() == 0 && rc_file.f_op == &events.proxy && events.proxy.owner == NULL);
     CHECK(queued_work && !removals && work_schedules == 1);
     if (iter) run_queued_work();
     else run_work_during_cancel = true;
-    CHECK(msu_manager_resident_discard() == -EBUSY && removals == 1 && discard_calls == 0);
+    CHECK(msu_manager_resident_discard() == -EBUSY && removals == 2 && discard_calls == 0);
     CHECK(!queued_work && work_runs == 1 && !events.registered);
     char output[2048]; size_t used = 0;
     for (;;) {
@@ -138,7 +138,7 @@ static int check_raw_stream(bool iter, const char *rc_output) {
     }
     CHECK(rc_file.f_op->release(&rc_inode, &rc_file) == -EIO && release_calls == 1);
     CHECK(fs_module.refs == 0 && init_task.refs == 1 && events.state == EVENTS_CLOSED);
-    CHECK(msu_manager_resident_discard() == 0 && removals == 1 && discard_calls == 5 && !host.initialized);
+    CHECK(msu_manager_resident_discard() == 0 && removals == 2 && discard_calls == 5 && !host.initialized);
     /* READY Image owns the proxy/release return tail even before final fops_put. */
     CHECK(slot->state == MSU_RESIDENT_READY && rc_file.f_op->owner == NULL);
     fops_put(rc_file.f_op);
@@ -149,9 +149,9 @@ int main(int argc, char **argv) {
     CHECK(argc == 2); CHECK(check_raw_stream(false, argv[1]) == 0); CHECK(check_raw_stream(true, NULL) == 0);
     CHECK(reset_raw(false) == 0); CHECK(msu_manager_resident_init((const void *)&config) == 0);
     publish_ready(); CHECK(bind_file() == 0 && queued_work);
-    CHECK(msu_manager_resident_discard() == -EBUSY && removals == 1 && !queued_work && !work_runs);
+    CHECK(msu_manager_resident_discard() == -EBUSY && removals == 2 && !queued_work && !work_runs);
     CHECK(rc_file.f_op->release(&rc_inode, &rc_file) == -EIO); fops_put(rc_file.f_op);
-    CHECK(msu_manager_resident_discard() == 0 && removals == 1 && !queued_work && !module_get_calls);
+    CHECK(msu_manager_resident_discard() == 0 && removals == 2 && !queued_work && !module_get_calls);
     for (int failure = 1; failure <= 13; ++failure) {
         if (failure == 9) continue;
         CHECK(reset_raw(false) == 0); fault_stage = failure;
@@ -165,15 +165,15 @@ int main(int argc, char **argv) {
     CHECK(reset_raw(false) == 0); CHECK(msu_manager_resident_init((const void *)&config) == 0);
     slot->state = MSU_RESIDENT_QUARANTINED;
     CHECK(bind_file() == 0 && rc_file.f_op == &native_ops);
-    CHECK(msu_manager_resident_discard() == 0 && removals == 1 && init_task.refs == 1);
+    CHECK(msu_manager_resident_discard() == 0 && removals == 2 && init_task.refs == 1);
     CHECK(reset_raw(false) == 0); CHECK(msu_manager_resident_init((const void *)&config) == 0);
     publish_ready(); ++slot->allocation_bytes; CHECK(bind_file() == 0 && rc_file.f_op == &native_ops);
-    CHECK(msu_manager_resident_discard() == 0 && removals == 1);
+    CHECK(msu_manager_resident_discard() == 0 && removals == 2);
     for (int failure = 1; failure <= 5; ++failure) {
         CHECK(reset_raw(false) == 0); CHECK(msu_manager_resident_init((const void *)&config) == 0);
         discard_failure = failure; CHECK(msu_manager_resident_discard() == -EINPROGRESS);
-        CHECK(removals == 1 && !events.registered && !events.owner && !events.rc_bytes);
-        discard_failure = 0; CHECK(msu_manager_resident_discard() == 0 && removals == 1 && discard_calls == 6);
+        CHECK(removals == 2 && !events.registered && !events.owner && !events.rc_bytes);
+        discard_failure = 0; CHECK(msu_manager_resident_discard() == 0 && removals == 2 && discard_calls == 6);
     }
     CHECK(reset_raw(false) == 0); msu_resident_discard_mutex.held = 1;
     CHECK(msu_manager_resident_discard() == -EINPROGRESS && !removals && !discard_calls);
@@ -303,11 +303,13 @@ def main():
         p.write_text('/* explicit kernel boundary mock */\n')
     (out / 'asm').mkdir(exist_ok=True)
     (out / 'asm/ptrace.h').write_text('/* explicit ARM64 register boundary mock */\n')
+    (out / 'asm/stat.h').write_text('/* explicit ARM64 syscall stat boundary mock */\n')
     (out / 'manager_dynamic_layout.h').write_text('/* explicit dynamic field boundary mock */\n')
     source = host_path.read_text(encoding='utf-8-sig')
     owner = source[source.index('static struct {'):source.index('static bool msu_resident_sleepable')]
     bodies = '\n'.join(function(source, name) for name in ('msu_resident_sleepable', 'msu_manager_resident_init', 'msu_manager_resident_discard'))
     prefix = '#define __KERNEL__ 1\n#define MSU_BOOT_EVENTS_RAW_RESIDENT 1\n#define MSU_RAW_RESIDENT_LOOKUP 1\n'
+    prefix += '#define FIXTURE_HAS_STAT_PROBE ' + str(int('struct kprobe stat_probe;' in boot_path.read_text())) + '\n'
     definitions = common.DEFINITIONS.replace('typedef unsigned int u32;', 'typedef unsigned char u8;\ntypedef unsigned short u16;\ntypedef long long s64;\ntypedef unsigned int u32;')
     cases = common.CASES.split('static int close_file(')[0].replace('aB3dE6gH9jK2mN5p', 'fedcba9876543210')
     cases = cases.replace('static int arm(', 'static int __attribute__((unused)) arm(')

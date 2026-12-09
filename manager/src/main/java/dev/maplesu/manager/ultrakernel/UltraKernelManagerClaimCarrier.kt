@@ -938,7 +938,7 @@ internal object UltraKernelManagerClaimCarrier {
                             "msu_task_state_compiled_layout" -> 212 to ".msu.task_state.layout"
                             "msu_task_profile_compiled_layout" -> 104 to ".msu.task_profile.layout"
                             "msu_su_session_abi_words" -> 96 to ".msu.session.abi"
-                            "msu_boot_events_abi_words" -> 152 to ".msu.boot_events.abi"
+                            "msu_boot_events_abi_words" -> (if (size == 152) 152 else 176) to ".msu.boot_events.abi"
                             "msu_ksu_compat_layout" -> 56 to ".msu.ksu-compat.layout"
                             else -> 104 to ".msu.credential_domain.layout"
                         }
@@ -1133,7 +1133,7 @@ internal object UltraKernelManagerClaimCarrier {
             "ULTRA_KERNEL_BOOT_EVENTS_ABI_SECTION"
         }
         bootSections.singleOrNull()?.let { section ->
-            require(section.kind == 1 && section.flags == 2L && section.size == 152L &&
+            require(section.kind == 1 && section.flags == 2L && section.size in setOf(152L, 176L) &&
                 exports["msu_boot_events_abi_words"]?.toLong() == section.address &&
                 relocations.none { it.target.toLong() < section.address + section.size && it.target.toLong() + 8 > section.address }) {
                 "ULTRA_KERNEL_BOOT_EVENTS_ABI_READONLY"
@@ -1197,7 +1197,7 @@ internal object UltraKernelManagerClaimCarrier {
         if (words == null || facts == null) return
         val section = payload.sections.single { it.name == ".msu.boot_events.abi" }
         require(section.flags == 1 && section.offset == facts.offset && section.file.size == facts.bytes &&
-            facts.bytes == 152 && words.toList() == facts.words &&
+            facts.bytes in setOf(152, 176) && words.toList() == facts.words &&
             UltraKernelSpec.sha256(section.file) == facts.compiledSha256 &&
             section.file.indices.step(4).map { UltraKernelA64.le32Bits(section.file, it) } == facts.words) {
             "ULTRA_KERNEL_BOOT_EVENTS_ABI_COMPILED_IDENTITY"

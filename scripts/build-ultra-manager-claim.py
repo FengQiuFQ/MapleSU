@@ -114,7 +114,8 @@ BOOT_EVENTS_LAYOUTS = {
     "file_operations": (4, {"owner": 6, "read": 8, "read_iter": 10, "release": 12}),
     "kprobe": (14, {"symbol_name": 16, "pre_handler": 18}),
     "kiocb": (20, {"ki_filp": 22, "ki_pos": 24, "ki_complete": 26, "ki_flags": 28}),
-    "iov_iter": (30, {"count": 32}), "pt_regs": (34, {"regs": 36}),
+    "iov_iter": (30, {"count": 32}), "pt_regs": (34, {"regs": 36, "pc": 38}),
+    "stat": (40, {"st_size": 42}),
 }
 R09_FREEZE = ROOT / ".tmp/p3-p4-owner-20261117/r09/SOURCE-FREEZE.json"
 R09_FREEZE_SHA256 = "6866113e8135cd566d3d95a7a803841c17cdf61267763b75a2f5eef24c5fcf45"
@@ -7366,12 +7367,12 @@ def boot_events_abi_record(path, elf):
     name = "msu_boot_events_abi_words"
     item, section, at, size = symbol(elf, name, "STT_OBJECT")
     if section.name != ".msu.boot_events.abi" or section["sh_type"] != "SHT_PROGBITS" or \
-            section["sh_flags"] & 7 != 2 or at or size != 152 or section["sh_size"] != size or \
+            section["sh_flags"] & 7 != 2 or at or size != 176 or section["sh_size"] != size or \
             sum(entry.name == section.name for entry in elf.iter_sections()) != 1:
-        raise ValueError("Boot event ABI must have one immutable/NX 152-byte section")
+        raise ValueError("Boot event ABI must have one immutable/NX 176-byte section")
     raw = section.data()
     words = [int.from_bytes(raw[pos:pos + 4], "little") for pos in range(0, size, 4)]
-    if words[:4] != [0x4d534245, 1, size, 1] or object_words(obj, name) != words:
+    if words[:4] != [0x4d534245, 2, size, 1] or object_words(obj, name) != words:
         raise ValueError("Boot event ABI schema/final/same-object bytes differ")
     layouts = {}
     for owner, (base, members) in BOOT_EVENTS_LAYOUTS.items():
@@ -7421,7 +7422,7 @@ def boot_events_abi_record(path, elf):
     configs = [entry for entry in provenance["dependencies"] if Path(entry["path"]).name == ".config"]
     if len(configs) != 1:
         raise ValueError("Boot event ABI configuration dependency is missing/ambiguous")
-    return dict(schemaVersion=1, symbol=name, offset=item["st_value"], bytes=size,
+    return dict(schemaVersion=2, symbol=name, offset=item["st_value"], bytes=size,
         section=section.name, sectionFlags=section["sh_flags"], values=words,
         compiledSha256=hashlib.sha256(raw).hexdigest(), layouts=layouts, callbacks=callbacks,
         cfiPolicy=policy, claimSha256=sha(path), sourceSelectionIdentity=RUNTIME_LAYOUT_SELECTION["identity"],

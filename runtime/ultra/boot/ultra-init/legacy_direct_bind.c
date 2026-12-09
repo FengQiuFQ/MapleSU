@@ -14,6 +14,7 @@ static const char direct_prefix[] = "msu_direct_target_";
 static const char *const direct_targets_v2[] = {
     "__arm64_sys_close",
     "__arm64_sys_execve",
+    "__arm64_sys_newfstat",
     "__arm64_sys_setns",
     "__arm64_sys_unshare",
     "__d_path",

@@ -1907,16 +1907,17 @@ internal data class UltraKernelManagerClaimPayload(
         }
 
         internal fun decodeBootEventsAbi(report: JsonObject): BootEventsAbiFacts {
+            val schema = report["schemaVersion"]?.jsonPrimitive?.intOrNull
             require(report["symbol"]?.jsonPrimitive?.content == "msu_boot_events_abi_words" &&
                 report["section"]?.jsonPrimitive?.content == ".msu.boot_events.abi" &&
                 report["sectionFlags"]?.jsonPrimitive?.longOrNull == 2L &&
-                report["schemaVersion"]?.jsonPrimitive?.intOrNull == 1) { "ULTRA_KERNEL_BOOT_EVENTS_ABI_MANIFEST" }
+                schema in setOf(1, 2)) { "ULTRA_KERNEL_BOOT_EVENTS_ABI_MANIFEST" }
             val offset = report.getValue("offset").jsonPrimitive.int
             val bytes = report.getValue("bytes").jsonPrimitive.int
             val digest = report.getValue("compiledSha256").jsonPrimitive.content
             val words = report.getValue("values").jsonArray.map(::runtimeWord)
-            require(offset >= 0 && offset % 4 == 0 && bytes == 152 && words.size == 38 &&
-                words.take(4) == listOf(0x4d534245, 1, bytes, 1) && digest.matches(Regex("[0-9a-f]{64}"))) {
+            require(offset >= 0 && offset % 4 == 0 && bytes == (if (schema == 1) 152 else 176) && words.size == bytes / 4 &&
+                words.take(4) == listOf(0x4d534245, schema, bytes, 1) && digest.matches(Regex("[0-9a-f]{64}"))) {
                 "ULTRA_KERNEL_BOOT_EVENTS_ABI_HEADER"
             }
             val definitions = linkedMapOf(
@@ -1924,6 +1925,10 @@ internal data class UltraKernelManagerClaimPayload(
                 "kprobe" to (14 to linkedMapOf("symbol_name" to 16, "pre_handler" to 18)),
                 "kiocb" to (20 to linkedMapOf("ki_filp" to 22, "ki_pos" to 24, "ki_complete" to 26, "ki_flags" to 28)),
                 "iov_iter" to (30 to linkedMapOf("count" to 32)), "pt_regs" to (34 to linkedMapOf("regs" to 36)))
+            if (schema == 2) {
+                definitions.getValue("pt_regs").second["pc"] = 38
+                definitions["stat"] = 40 to linkedMapOf("st_size" to 42)
+            }
             val layouts = report.getValue("layouts").jsonObject.mapValues { (type, element) ->
                 val definition = definitions[type] ?: error("ULTRA_KERNEL_BOOT_EVENTS_ABI_TYPE:$type")
                 val item = element.jsonObject

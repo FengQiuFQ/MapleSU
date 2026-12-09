@@ -134,6 +134,8 @@ extern struct rw_semaphore *msu_native_namespace_sem;
 extern typeof(&fsnotify_get_group) msu_native_fsnotify_get_group;
 extern typeof(&fsnotify_destroy_group) msu_native_fsnotify_destroy_group;
 extern typeof(&fsnotify_wait_marks_destroyed) msu_native_fsnotify_wait_marks_destroyed;
+asmlinkage long __arm64_sys_newfstat(const struct pt_regs *regs);
+extern typeof(&__arm64_sys_newfstat) msu_native___arm64_sys_newfstat;
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
 asmlinkage long __arm64_sys_setns(const struct pt_regs *regs);
 asmlinkage long __arm64_sys_unshare(const struct pt_regs *regs);
@@ -254,6 +256,7 @@ static inline void msu_init_bridge_put_nsproxy(struct nsproxy *ns)
 #define fsnotify_get_group (*msu_native_fsnotify_get_group)
 #define fsnotify_destroy_group (*msu_native_fsnotify_destroy_group)
 #define fsnotify_wait_marks_destroyed (*msu_native_fsnotify_wait_marks_destroyed)
+#define __arm64_sys_newfstat (*msu_native___arm64_sys_newfstat)
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
 #define __arm64_sys_setns (*msu_native___arm64_sys_setns)
 #define __arm64_sys_unshare (*msu_native___arm64_sys_unshare)

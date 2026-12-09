@@ -21,6 +21,7 @@
 #include <linux/uio.h>
 #include <linux/workqueue.h>
 #include <asm/ptrace.h>
+#include <asm/stat.h>
 #include "manager_dynamic_layout.h"
 #include "boot_events.h"
 #ifndef MSU_BOOT_EVENTS_RAW_RESIDENT
@@ -34,7 +35,7 @@
 #define MSU_BOOT_ABI_MEMBER(type, member) \
     offsetof(struct type, member), sizeof(((struct type *)0)->member)
 const u32 msu_boot_events_abi_words[] __used __section(".msu.boot_events.abi") = {
-    0x4d534245U, 1, 152, 1,
+    0x4d534245U, 2, 176, 1,
     sizeof(struct file_operations), __alignof__(struct file_operations),
     MSU_BOOT_ABI_MEMBER(file_operations, owner), MSU_BOOT_ABI_MEMBER(file_operations, read),
     MSU_BOOT_ABI_MEMBER(file_operations, read_iter), MSU_BOOT_ABI_MEMBER(file_operations, release),
@@ -45,9 +46,11 @@ const u32 msu_boot_events_abi_words[] __used __section(".msu.boot_events.abi") =
     MSU_BOOT_ABI_MEMBER(kiocb, ki_complete), MSU_BOOT_ABI_MEMBER(kiocb, ki_flags),
     sizeof(struct iov_iter), __alignof__(struct iov_iter), MSU_BOOT_ABI_MEMBER(iov_iter, count),
     sizeof(struct pt_regs), __alignof__(struct pt_regs), MSU_BOOT_ABI_MEMBER(pt_regs, regs),
+    MSU_BOOT_ABI_MEMBER(pt_regs, pc),
+    sizeof(struct stat), __alignof__(struct stat), MSU_BOOT_ABI_MEMBER(stat, st_size),
 };
 #undef MSU_BOOT_ABI_MEMBER
-_Static_assert(sizeof(msu_boot_events_abi_words) == 152, "boot events native ABI words");
+_Static_assert(sizeof(msu_boot_events_abi_words) == 176, "boot events native ABI words");
 /* A typed native import also binds the vfs_read argument contract used below;
  * the symbol-name string alone would not carry that proof. */
 static typeof(&vfs_read) msu_boot_native_vfs_read __used = vfs_read;
@@ -68,9 +71,12 @@ static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs);
 static ssize_t boot_read(struct file *file, char __user *buffer, size_t count, loff_t *position);
 static ssize_t boot_read_iter(struct kiocb *request, struct iov_iter *to);
 static int boot_release(struct inode *inode, struct file *file);
+static long boot_fstat(const struct pt_regs *regs);
+extern asmlinkage long __arm64_sys_newfstat(const struct pt_regs *regs);
 
 static struct {
     struct kprobe probe;
+    struct kprobe stat_probe;
     struct file_operations proxy;
     const struct file_operations *original;
     struct task_struct *owner;
@@ -82,8 +88,11 @@ static struct {
     bool module_rc_loaded;
     char rc[MSU_BOOT_RC_BYTES];
     int state;
-    bool linear, registered, registration_ref, started;
-} events = { .probe = { .symbol_name = "vfs_read", .pre_handler = boot_read_pre } };
+    bool linear, registered, stat_registered, stat_passthrough, registration_ref, started;
+} events = {
+    .probe = { .symbol_name = "vfs_read", .pre_handler = boot_read_pre },
+    .stat_probe = { .symbol_name = "__arm64_sys_newfstat", .pre_handler = boot_read_pre },
+};
 static DEFINE_MUTEX(event_lifecycle);
 static DEFINE_MUTEX(event_io);
 
@@ -94,6 +103,10 @@ static void boot_remove_probe(struct work_struct *work)
     if (events.registered) {
         unregister_kprobe(&events.probe);
         events.registered = false;
+    }
+    if (events.stat_registered && smp_load_acquire(&events.state) == EVENTS_CLOSED) {
+        unregister_kprobe(&events.stat_probe);
+        events.stat_registered = false;
     }
     mutex_unlock(&event_lifecycle);
 }
@@ -153,7 +166,7 @@ _Static_assert(__builtin_types_compatible_p(typeof(&boot_read_pre),
     typeof(((struct kprobe *)0)->pre_handler)), "native kprobe pre-handler");
 
 /* The trusted root-only producer publishes one complete next-boot snapshot.
- * Read it only in the sleepable native read path, never in the kprobe. The
+ * Read it only in the sleepable native read/stat path, never in the kprobe. The
  * preferred metadata parent is shared with module-tools module-initrc; a new
  * parent does not resurrect a stale file from a lower-priority location. */
 static struct file *module_rc_open(const char *path, bool directory)
@@ -373,36 +386,26 @@ static int boot_release(struct inode *inode, struct file *file)
     events.file = NULL;
     smp_store_release(&events.state, EVENTS_CLOSED);
     mutex_unlock(&event_io);
+    schedule_work(&boot_remove_work);
     return result;
 }
 
-static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
+static bool bind_boot_file(struct file *file)
 {
-    struct file *file;
     struct inode *inode;
-    loff_t *position, size;
+    loff_t size;
     char path[128], *resolved;
     const struct file_operations *original;
 
-    (void)probe;
-    if (current != events.owner || READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1 ||
-        smp_load_acquire(&events.state) != EVENTS_ARMED) return 0;
-#if MSU_BOOT_EVENTS_RAW_RESIDENT
-    /* Registration precedes userspace init. Only the permanently boot-owned
-     * READY allocation may publish fops: a failed constructor remains fully
-     * drainable by unregister_kprobe before its Image retirement frees it. */
-    if (!boot_resident_ready()) return 0;
-#endif
-    file = (struct file *)regs_get_kernel_argument(regs, 0);
-    position = (loff_t *)regs_get_kernel_argument(regs, 3);
-    if (!file || !position || *position ||
-        !(MSU_DYN_FIELD(file, file, f_mode) & FMODE_READ) || (MSU_DYN_FIELD(file, file, f_mode) & FMODE_WRITE)) return 0;
+    if (smp_load_acquire(&events.state) == EVENTS_BOUND) return file == events.file;
+    if (smp_load_acquire(&events.state) != EVENTS_ARMED || !file ||
+        !(MSU_DYN_FIELD(file, file, f_mode) & FMODE_READ) || (MSU_DYN_FIELD(file, file, f_mode) & FMODE_WRITE)) return false;
     inode = msu_dynamic_file_inode(file);
     if (!S_ISREG(MSU_DYN_FIELD(inode, inode, i_mode)) || !uid_eq(MSU_DYN_FIELD(inode, inode, i_uid), GLOBAL_ROOT_UID) ||
         (MSU_DYN_FIELD(inode, inode, i_mode) & (S_IWGRP | S_IWOTH)) ||
-        !uid_eq(MSU_DYN_FIELD(MSU_DYN_FIELD(file, file, f_cred), cred, euid), GLOBAL_ROOT_UID)) return 0;
+        !uid_eq(MSU_DYN_FIELD(MSU_DYN_FIELD(file, file, f_cred), cred, euid), GLOBAL_ROOT_UID)) return false;
     resolved = d_path(&MSU_DYN_FIELD(file, file, f_path), path, sizeof(path));
-    if (IS_ERR(resolved) || strcmp(resolved, "/system/etc/init/hw/init.rc")) return 0;
+    if (IS_ERR(resolved) || strcmp(resolved, "/system/etc/init/hw/init.rc")) return false;
     /* Init has reached rc parsing: no later exec may consume an unused blob. */
 #if !MSU_BOOT_EVENTS_RAW_RESIDENT
     msu_preinit_release();
@@ -410,8 +413,8 @@ static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
     size = READ_ONCE(MSU_DYN_FIELD(inode, inode, i_size));
     original = READ_ONCE(MSU_DYN_FIELD(file, file, f_op));
     if (size < 0 || size > S64_MAX - MSU_BOOT_RC_BYTES - MSU_MODULE_RC_BYTES || !original ||
-        (!original->read && !original->read_iter)) return 0;
-    if (cmpxchg(&events.state, EVENTS_ARMED, EVENTS_BINDING) != EVENTS_ARMED) return 0;
+        (!original->read && !original->read_iter)) return false;
+    if (cmpxchg(&events.state, EVENTS_ARMED, EVENTS_BINDING) != EVENTS_ARMED) return false;
 
     /* fdget() may hold a transient file reference for init's shared fd table.
      * The syscall owns that reference; proxy publication neither gets nor puts
@@ -431,7 +434,7 @@ static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
     events.proxy.release = boot_release;
     if (!fops_get(&events.proxy)) {
         smp_store_release(&events.state, EVENTS_ARMED);
-        return 0;
+        return false;
     }
     events.original = original;
     events.file = file;
@@ -448,6 +451,76 @@ static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
     /* unregister_kprobe sleeps: retire this one-shot probe outside its handler.
      * The file's fops owner and registration_ref retain separate lifetimes. */
     schedule_work(&boot_remove_work);
+    return true;
+}
+
+static long boot_fstat(const struct pt_regs *regs)
+{
+    struct file *file = fget((unsigned int)regs->regs[0]);
+    struct stat __user *stat = (struct stat __user *)regs->regs[1];
+    typeof(stat->st_size) size, projected;
+    size_t extra;
+    long result, error;
+
+    /* Only this owner task is redirected. Its original syscall, including any
+     * nested native call, must run once without re-entering this wrapper. */
+    WRITE_ONCE(events.stat_passthrough, true);
+    result = __arm64_sys_newfstat(regs);
+    WRITE_ONCE(events.stat_passthrough, false);
+    if (result || !file) goto out;
+
+    mutex_lock(&event_io);
+    if (smp_load_acquire(&events.state) == EVENTS_ARMED &&
+        READ_ONCE(MSU_DYN_FIELD(file, file, f_pos))) goto unlock;
+    if (!bind_boot_file(file) || !READ_ONCE(events.linear)) goto unlock;
+    error = copy_from_user_nofault(&size, &stat->st_size, sizeof(size));
+    if (error) goto copy_error;
+    /* fget pins the captured file, not a concurrently shared fd slot. Never
+     * project an original result which disagrees with that file's native size. */
+    if (size != events.native_size ||
+        READ_ONCE(MSU_DYN_FIELD(msu_dynamic_file_inode(file), inode, i_size)) != events.native_size) goto unlock;
+    prepare_module_rc();
+    extra = events.rc_bytes + events.module_rc_bytes;
+    if (size < 0 || size > S64_MAX - (loff_t)extra) {
+        pr_warn("[MSU-BOOT] stage=size-overflow native_bytes=%lld extra=%zu\n", (long long)size, extra);
+        goto unlock;
+    }
+    projected = size + extra;
+    error = copy_to_user_nofault(&stat->st_size, &projected, sizeof(projected));
+    if (error) goto copy_error;
+    pr_info("[MSU-BOOT] stage=size-projected native_bytes=%lld rc_bytes=%zu module_rc_bytes=%zu\n",
+        (long long)size, events.rc_bytes, events.module_rc_bytes);
+    goto unlock;
+copy_error:
+    pr_warn("[MSU-BOOT] stage=size-copy error=%ld\n", error);
+unlock:
+    mutex_unlock(&event_io);
+out:
+    if (file) fput(file);
+    return result;
+}
+
+static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
+{
+    int state;
+    loff_t *position;
+    if (current != events.owner || READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1) return 0;
+    state = smp_load_acquire(&events.state);
+    if (state != EVENTS_ARMED && state != EVENTS_BOUND) return 0;
+#if MSU_BOOT_EVENTS_RAW_RESIDENT
+    /* Only the permanently boot-owned READY allocation may publish callbacks
+     * or redirect a syscall beyond the probe handler's lifetime. */
+    if (!boot_resident_ready()) return 0;
+#endif
+    if (probe == &events.stat_probe) {
+        if (READ_ONCE(events.stat_passthrough)) return 0;
+        regs->pc = (unsigned long)boot_fstat;
+        return 1;
+    }
+    if (state != EVENTS_ARMED) return 0;
+    position = (loff_t *)regs_get_kernel_argument(regs, 3);
+    if (position && !*position)
+        bind_boot_file((struct file *)regs_get_kernel_argument(regs, 0));
     return 0;
 }
 
@@ -500,6 +573,18 @@ int msu_boot_events_start(const struct msu_deployment_namespace_record *deployme
         goto owner;
     }
     events.registered = true;
+    error = register_kprobe(&events.stat_probe);
+    if (error) {
+        unregister_kprobe(&events.probe);
+        events.registered = false;
+        smp_store_release(&events.state, EVENTS_OFF);
+#if !MSU_BOOT_EVENTS_RAW_RESIDENT
+        events.registration_ref = false;
+        module_put(THIS_MODULE);
+#endif
+        goto owner;
+    }
+    events.stat_registered = true;
     pr_info("[MSU-BOOT] stage=armed rc_bytes=%zu\n", events.rc_bytes);
     goto out;
 owner:
@@ -526,6 +611,10 @@ int msu_boot_events_stop(void)
     if (events.registered) {
         unregister_kprobe(&events.probe);
         events.registered = false;
+    }
+    if (events.stat_registered) {
+        unregister_kprobe(&events.stat_probe);
+        events.stat_registered = false;
     }
     mutex_unlock(&event_lifecycle);
     /* unregister drains handlers before cancellation, so no producer can queue
