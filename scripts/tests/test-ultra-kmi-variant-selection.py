@@ -37,7 +37,8 @@ def main():
     classes.mkdir()
     tests = ROOT / "manager/src/test/java/dev/maplesu/manager/ultrakernel"
     sources = [ROOT / "image-core/src/test/java/dev/maplesu/image/UltraInitBootProducerTest.java",
-               tests / "UltraInitBootVariantSelectionTest.kt", tests / "UltraKernelKallsymsLayoutTest.kt"]
+               tests / "UltraInitBootVariantSelectionTest.kt", tests / "UltraKernelKallsymsLayoutTest.kt",
+               tests / "UltraKernelEmptyRamdiskTest.kt"]
     before = [identity(path) for path in sources]
     stdlib, annotations, coroutines, junit, hamcrest, compiler = [cached_jar(*entry) for entry in (
         ("org.jetbrains.kotlin", "kotlin-stdlib", "2.4.20"), ("org.jetbrains", "annotations", "13.0"),
@@ -55,7 +56,8 @@ def main():
          "-Xfriend-paths=" + runtime["jar"]["path"], "-classpath", cp, "-d", str(jar),
          *map(str, sources[1:])],
         [str(java), "-Xmx512m", "-cp", str(jar) + os.pathsep + cp, "org.junit.runner.JUnitCore",
-         "dev.maplesu.manager.ultrakernel.UltraInitBootVariantSelectionTest"],
+         "dev.maplesu.manager.ultrakernel.UltraInitBootVariantSelectionTest",
+         "dev.maplesu.manager.ultrakernel.UltraKernelEmptyRamdiskTest"],
     ]
     receipt = dict(runtimeReceipt=identity(args.runtime_receipt), sources=before, commands=[],
                    scope="Production Flow/catalog with synthetic image fixtures", deviceExecuted=False)
