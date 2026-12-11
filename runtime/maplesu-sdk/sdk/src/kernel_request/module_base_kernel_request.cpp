@@ -1418,8 +1418,10 @@ KModErr management_session() {
         if (owner_management.uncertain ||
             !(maplesu_request_auth_legacy(owner_management.binding.auth_state)
                 ? owner_identity_matches(owner_management.binding)
-                : maplesu_request_owner_binding_matches(owner_management.binding)))
+                : maplesu_request_owner_binding_matches(owner_management.binding))) {
+            errno = ESTALE;
             return KModErr::ERR_MODULE_ROOT_KEY;
+        }
         return KModErr::OK;
     }
     if (maplesu_request_auth_legacy(maplesu_request_auth_state())) {
@@ -1593,6 +1595,12 @@ RequestManagementReply maplesu_request_management_reply() {
 RequestUidReadbackDiagnostic maplesu_request_uid_readback_diagnostic() {
     management_reset_after_fork();
     return uid_readback_diagnostic;
+}
+void maplesu_request_uid_readback_diagnostic_reset() noexcept {
+    const int saved_errno = errno;
+    management_reset_after_fork();
+    uid_readback_diagnostic = {};
+    errno = saved_errno;
 }
 KModErr maplesu_request_helper_open() {
     management_reset_after_fork();

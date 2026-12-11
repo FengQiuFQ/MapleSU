@@ -321,20 +321,23 @@ int msu_su_runtime_sync_held(u32 full_uid, maplesu_response_owner_v3 *response,
     struct msu_su_observed_sync_receipt local;
     struct msu_su_runtime_readback view;
     u64 unchanged_revision = 0;
-    int error, post_error;
+    const char *stage = "factory-sync-view";
+    int error, post_error = 0;
     if (!response) return -EINVAL;
     memset(response, 0, sizeof(*response));
     if (!detail) detail = &local;
     memset(detail, 0, sizeof(*detail)); detail->full_uid = full_uid;
     error = view_begin(&view, validate, context);
     if (error) goto out;
+    stage = "factory-sync-observed";
     error = msu_su_observed_sync(runtime.provider, full_uid, view_validate, &view, detail);
     response->metadata_length = detail->effects;
     response->result = detail->committed_revision;
     if (!error && !detail->committed_revision) {
         struct msu_uid_snapshot_metadata metadata;
-        struct msu_uid_snapshot *snapshot =
-            msu_uid_gateway_acquire(&runtime.host, runtime.controller);
+        struct msu_uid_snapshot *snapshot;
+        stage = "factory-sync-snapshot";
+        snapshot = msu_uid_gateway_acquire(&runtime.host, runtime.controller);
         error = snapshot ? msu_uid_snapshot_metadata(snapshot, &metadata) : -ESTALE;
         if (!error && (!host_equal(&metadata.host) || !metadata.content_revision ||
             metadata.record_bytes != sizeof(maplesu_uid_record_v3) ||
@@ -343,13 +346,18 @@ int msu_su_runtime_sync_held(u32 full_uid, maplesu_response_owner_v3 *response,
         msu_uid_snapshot_put(snapshot);
     }
     post_error = view_validate(&view);
-    if (!error) error = post_error;
+    if (!error) { error = post_error; stage = "factory-sync-post"; }
     if (!error && !detail->committed_revision) response->result = unchanged_revision;
     view_drop(&view);
 out:
     detail->status = response->status = error;
     if (error == -EINPROGRESS) response->metadata_length |= MAPLESU_EFFECT_PENDING;
     detail->effects = response->metadata_length;
+    if (error)
+        pr_warn("MapleSU native UID stage=%s pid=%d command=%u uid=%u error=%d effects=0x%x post_error=%d scanned=%u failed_uid=%u\n",
+            stage,msu_runtime_layout_ready() ? (int)MSU_DYN_FIELD(current,task_struct,pid) : -1,
+            MAPLESU_REQUEST_UID_COMMIT,full_uid,error,response->metadata_length,post_error,
+            detail->scanned_uids,detail->failed_uid);
     return error;
 }
 struct standalone_manager { u32 full_uid, epoch; };
@@ -380,17 +388,23 @@ int msu_su_runtime_readback_acquire(int (*validate)(void *), void *context,
     struct msu_su_runtime_readback *view;
     struct msu_uid_snapshot_metadata native;
     maplesu_uid_metadata_v3 projected = {0};
+    const char *stage = "factory-readback-arguments";
     int error;
     if (!response) return -EINVAL;
     memset(response, 0, sizeof(*response));
-    if (!output || !metadata) return response->status = -EINVAL;
+    if (!output || !metadata) { error = -EINVAL; goto report; }
     *output = NULL;
-    if (!sleepable()) return response->status = -EWOULDBLOCK;
+    stage = "factory-readback-context";
+    if (!sleepable()) { error = -EWOULDBLOCK; goto report; }
+    stage = "factory-readback-allocation";
     view = kzalloc(sizeof(*view), GFP_KERNEL);
-    if (!view) return response->status = -ENOMEM;
+    if (!view) { error = -ENOMEM; goto report; }
+    stage = "factory-readback-view";
     error = view_begin(view, validate, context);
     if (error) goto free;
+    stage = "factory-readback-snapshot";
     view->snapshot = msu_uid_gateway_acquire(&runtime.host, runtime.controller);
+    if (view->snapshot) stage = "factory-readback-metadata";
     error = view->snapshot ? msu_uid_snapshot_metadata(view->snapshot, &native) : -ESTALE;
     if (error) goto drop;
     if (!host_equal(&native.host) || native.record_bytes != sizeof(maplesu_uid_record_v3) ||
@@ -398,6 +412,7 @@ int msu_su_runtime_readback_acquire(int (*validate)(void *), void *context,
     projected.schema = native.schema; projected.count = native.count;
     projected.record_bytes = native.record_bytes; projected.reserved = native.reserved;
     projected.content_revision = native.content_revision; projected.host = native.host;
+    stage = "factory-readback-validate";
     error = view_validate(view);
     if (error) goto drop;
     *metadata = projected; *output = view;
@@ -407,8 +422,12 @@ drop:
     view_drop(view);
 free:
     kfree(view);
+report:
     response->status = error;
     if (error == -EINPROGRESS) response->metadata_length |= MAPLESU_EFFECT_PENDING;
+    pr_warn("MapleSU native UID stage=%s pid=%d command=%u uid=0 error=%d effects=0x%x\n",
+        stage,msu_runtime_layout_ready() ? (int)MSU_DYN_FIELD(current,task_struct,pid) : -1,
+        MAPLESU_REQUEST_UID_READBACK,error,response->metadata_length);
     return error;
 }
 int msu_su_runtime_readback_record(struct msu_su_runtime_readback *view,

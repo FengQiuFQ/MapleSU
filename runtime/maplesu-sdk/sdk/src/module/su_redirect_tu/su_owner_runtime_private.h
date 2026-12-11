@@ -9,9 +9,27 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <exception>
 #include <new>
 
 namespace maplesu::su_auth::detail {
+struct OwnerRuntimeTrace {
+    const ResultV1& result;
+    UidSyncTraceStage stage = UidSyncTraceStage::Lock;
+    int exceptions = std::uncaught_exceptions();
+    explicit OwnerRuntimeTrace(const ResultV1& value) : result(value) {
+        observe_uid_sync(stage, false, 0);
+    }
+    void next(UidSyncTraceStage value) {
+        observe_uid_sync(stage, true, 0);
+        stage = value;
+        observe_uid_sync(stage, false, 0);
+    }
+    ~OwnerRuntimeTrace() {
+        if (std::uncaught_exceptions() == exceptions)
+            observe_uid_sync(stage, true, result.resultCode);
+    }
+};
 inline bool owner_runtime_package_valid(const char* package) {
     if (!package || !*package) return false;
     for (size_t i = 0; i < sizeof(UidProfileV1::package); ++i) {
@@ -44,8 +62,10 @@ inline KModErr owner_runtime_sync(uint32_t uid, const char* package, bool allow,
     // This call has no receipt for the preceding durable transaction. A mirror
     // COMMITTED effect must never manufacture a durable ResultV1 commit fact.
     result.commitState = static_cast<uint32_t>(Commit::Unknown);
+    OwnerRuntimeTrace trace(result);
     SuAuthLock lock;
     if (!lock.acquire()) return fail(result, KModErr::ERR_MODULE_OPEN_FILE, Phase::TransactionLock);
+    trace.next(UidSyncTraceStage::Publish);
     kernel_module::RequestOwnerLifetimeToken lifetime;
     bool captured_lifetime = false;
     auto error = kernel_module::maplesu_request_owner_runtime_uid_sync(uid);
@@ -92,6 +112,7 @@ inline KModErr owner_runtime_sync(uint32_t uid, const char* package, bool allow,
         maplesu_uid_metadata_v3 metadata{};
         std::vector<maplesu_uid_record_v3> rows;
         // Successful unchanged sync also supplies its actual held revision.
+        trace.next(UidSyncTraceStage::ReadBefore);
         observed = owner_runtime_rows(sync.result, metadata, rows);
         if (is_ok(observed) && package) {
             const auto row = std::find_if(rows.begin(), rows.end(), [uid](const auto& value) {
@@ -119,6 +140,7 @@ inline KModErr owner_runtime_sync(uint32_t uid, const char* package, bool allow,
             }
         }
         if (is_ok(observed)) {
+            trace.next(UidSyncTraceStage::Copies);
             std::vector<uint32_t> delivery_uids;
             observed_phase = Phase::WriterCopySync;
             try {
@@ -132,6 +154,7 @@ inline KModErr owner_runtime_sync(uint32_t uid, const char* package, bool allow,
             if (is_ok(observed)) observed = uid ? maplesu_sync_su_copy(delivery_uids, uid)
                 : maplesu_sync_su_copies(delivery_uids);
             if (is_ok(observed)) {
+                trace.next(UidSyncTraceStage::ReadAfter);
                 observed_phase = Phase::WriterTableVerify;
                 observed = owner_runtime_rows(sync.result, metadata, rows);
             }

@@ -3,8 +3,35 @@
 #include "su_auth_result_private.h"
 #include "maplesu_request_private.h"
 #include <cerrno>
+#include <unistd.h>
 
 namespace maplesu::su_auth {
+enum class UidSyncTraceStage : uint32_t { Lock = 1, Publish, ReadBefore, Copies, ReadAfter };
+using UidSyncObserver = void (*)(void*, UidSyncTraceStage, bool, int64_t, int) noexcept;
+struct UidSyncObserverBinding {
+    UidSyncObserver callback = nullptr;
+    void* context = nullptr;
+    pid_t process = 0;
+};
+inline UidSyncObserverBinding& uid_sync_observer_binding() {
+    static thread_local UidSyncObserverBinding value;
+    return value;
+}
+// Only the boot Refresh binds an observer; ordinary SDK calls perform no log I/O.
+struct UidSyncObserverScope {
+    UidSyncObserverBinding previous = uid_sync_observer_binding();
+    UidSyncObserverScope(UidSyncObserver callback, void* context) {
+        uid_sync_observer_binding() = {callback, context, getpid()};
+    }
+    ~UidSyncObserverScope() { uid_sync_observer_binding() = previous; }
+};
+inline void observe_uid_sync(UidSyncTraceStage stage, bool ended, int64_t code) noexcept {
+    const auto binding = uid_sync_observer_binding();
+    if (!binding.callback || binding.process != getpid()) return;
+    const int saved_errno = errno;
+    kernel_module::CleanupReceiptScope preserve;
+    binding.callback(binding.context, stage, ended, code, saved_errno);
+}
 constexpr size_t kUidWriteDiagnosticBytes = 96;
 struct UidWriteDiagnosticV1 {
     uint32_t available = 0, actionStage = 0, authMode = 0;

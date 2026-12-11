@@ -14,9 +14,14 @@ SDK = ROOT / 'runtime/maplesu-sdk/sdk'
 SCENARIOS = ['pending', 'committed-pending', 'repeated-pending', 'binding-change-wait',
     'session-reopened-wait',
     'unknown', 'pending-then-unknown', 'identity-after-completion',
-    'readback-revision-mismatch', 'readback-error']
+    'readback-revision-mismatch', 'readback-error',
+    'boot-empty', 'boot-existing', 'boot-pending-empty', 'boot-denied',
+    'copy-root-key', 'copy-identity-change', 'second-readback-error']
 SIGNATURES = ['static int64_t dispatch_kernel_request(',
-    'bool owner_identity_matches(', 'bool maplesu_request_owner_binding_matches(',
+    'RequestUidReadbackDiagnostic maplesu_request_uid_readback_diagnostic(',
+    'void maplesu_request_uid_readback_diagnostic_reset(',
+    'bool owner_identity_matches(', 'KModErr remember_owner_failure(',
+    'bool maplesu_request_owner_binding_matches(',
     'bool maplesu_request_owner_lifetime_capture(', 'bool maplesu_request_owner_lifetime_matches(',
     'KModErr owner_raw_exchange(', 'KModErr management_status(',
     'bool management_error_shape(', 'bool runtime_uid_sync_receipt_valid(',
@@ -24,7 +29,7 @@ SIGNATURES = ['static int64_t dispatch_kernel_request(',
     'KModErr maplesu_request_owner_close(',
     'RequestManagementReply maplesu_request_management_reply(',
     'CleanupReceiptScope::CleanupReceiptScope()', 'CleanupReceiptScope::~CleanupReceiptScope()',
-    'KModErr owner_require_capability(', 'bool uid_records_valid(',
+    'KModErr owner_session_capabilities(', 'KModErr owner_require_capability(', 'bool uid_records_valid(',
     'bool uid_readback_output_valid(', 'KModErr uid_readback_finish(',
     'KModErr uid_readback_capability(', 'KModErr uid_readback_current(',
     'KModErr maplesu_request_owner_runtime_uid_sync(',
@@ -63,6 +68,7 @@ def main():
         SDK / 'src/module/su_redirect_tu/su_uid_profile_private.h',
         SDK / 'src/module/su_redirect_tu/su_auth_result_private.h',
         SDK / 'src/module/su_redirect_tu/su_uid_read_result_private.h',
+        SDK / 'src/module/su_redirect_tu/su_uid_write_result_private.h',
         SDK / 'src/module/su_redirect_tu/su_uid_copies.h',
         ROOT / 'runtime/maplesu-sdk/include/module_err_def.h',
         ROOT / 'runtime/ultra/authorization/request_protocol.h',
@@ -73,7 +79,14 @@ def main():
 
     before = hashes()
     text = source.read_text(encoding='utf-8-sig')
-    bodies = {signature: body(text, signature) for signature in SIGNATURES}
+    bodies = {}
+    for signature in SIGNATURES:
+        implementation = body(text, signature)
+        if signature == 'KModErr maplesu_request_owner_close(' and re.search(
+                r'\bclose_management_session\s*\(', implementation):
+            dependency = 'static KModErr close_management_session('
+            bodies[dependency] = body(text, dependency)
+        bodies[signature] = implementation
     (out / 'gateway-production.inc').write_text('\n\n'.join(bodies.values()) + '\n', encoding='utf-8')
     owner_text = owner.read_text(encoding='utf-8-sig')
     owner_text = re.sub(r'^#(?:include|pragma) [^\n]*\n', '', owner_text, flags=re.M)
@@ -119,7 +132,10 @@ def main():
             'owner_raw_exchange, packet dispatch, identity/binding validation and receipt scope. '
             'All wire commands use one syscall fixture, including SESSION_OPEN. '
             'Metadata discovery, current auth/getuid/getpid, no-fork reset, legacy/helper protocols, '
-            'unreached owner_failed cleanup, clock and ppoll are explicit boundary fixtures. '
+            'unreached owner_failed cleanup, authorization lock, file delivery, clock '
+            'and ppoll are explicit boundary fixtures. Zero-UID boot refresh covers '
+            'empty and existing tables; delivery failure and post-delivery identity '
+            'changes preserve the original sync receipt. '
             'No kernel, SDK artifact, APK or device effect.')
     (out / 'RESULT.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print('compile', compiled.returncode, compiled.stderr, flush=True)

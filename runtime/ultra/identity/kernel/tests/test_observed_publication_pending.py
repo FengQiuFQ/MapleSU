@@ -51,6 +51,10 @@ struct msu_su_observed_publication_receipt {
  u64 candidate_before,candidate_after; int status,cleanup_error;
  bool prepare_attempted,commit_attempted,cancel_attempted,uncertain;
 };
+struct msu_su_observed_sync_receipt {
+ bool unchanged;
+ struct msu_su_observed_publication_receipt publication;
+};
 struct work_struct { int unused; };
 struct delayed_work { struct work_struct work; };
 struct mutex { bool held; };
@@ -59,7 +63,7 @@ struct msu_su_observed_provider {
  struct { u32 uid; bool dirty; } uids[2]; u32 count;
  struct delayed_work work; int authority_dirty,last_error;
  u64 candidate; struct msu_su_observed_publication_receipt publication;
- bool closed,started,uncertain; void *registry;
+ bool closed,started,uncertain,unpublished; void *registry;
 };
 static unsigned scheduled,prepare_calls,commit_calls,cancel_calls,scan_calls,watch_calls,reload_calls;
 static unsigned leases,queue_rearms,event_serial,last_scan_event,last_cancel_event;
@@ -182,6 +186,7 @@ SCAN_FIXTURE = r'''#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <stdarg.h>
 #ifndef EINPROGRESS
 #define EINPROGRESS 115
 #endif
@@ -199,11 +204,23 @@ SCAN_FIXTURE = r'''#include <assert.h>
 #define MAPLESU_EFFECT_QUARANTINED 32u
 #define MAPLESU_EFFECT_PENDING 4096u
 #define MAPLESU_EFFECT_REFERENCE_DROPPED 8192u
+#define MSU_SU_REGISTRY_MAX_UIDS 2u
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x,v) ((x)=(v))
 #define container_of(p,t,m) ((t *)((char *)(p)-offsetof(t,m)))
 typedef uint32_t u32;
 typedef uint64_t u64;
+#define MSU_DYN_FIELD(object,type,member) ((object)->member)
+static struct { int pid; } task={731};
+#define current (&task)
+static bool msu_runtime_layout_ready(void) {return true;}
+static char diagnostics[32768];
+static void fixture_log(const char *format,...) {
+ va_list ap;va_start(ap,format);size_t used=strlen(diagnostics);
+ vsnprintf(diagnostics+used,sizeof(diagnostics)-used,format,ap);va_end(ap);
+}
+#define pr_warn(...) fixture_log(__VA_ARGS__)
+@@DIAGNOSTICS@@
 typedef struct { int status; u32 metadata_length; u64 result,metadata_address; } maplesu_response_owner_v3;
 struct msu_su_observed_publication_receipt {
  maplesu_response_owner_v3 prepare,commit,cancel;
@@ -228,17 +245,17 @@ struct delayed_work { struct work_struct work; };
 struct mutex { bool held; };
 struct msu_su_observed_provider {
  struct mutex operation,scan;
- struct {u32 uid;bool dirty;int error;struct msu_observed_pin *pin;struct msu_su_saved_grant *grant;} uids[2];u32 count;
+ struct {u32 uid;bool dirty;int error,last_error;struct msu_observed_pin *pin;struct msu_su_saved_grant *grant;} uids[2];u32 count;
  struct {const void *owner;int (*read_grant)(const void *,const struct msu_su_verified_install *,struct msu_su_saved_grant *);} authority;
  struct delayed_work work; int authority_dirty,last_error;
  u64 candidate; struct msu_su_observed_publication_receipt publication;
- bool closed,started,uncertain; void *registry;
+ bool closed,started,uncertain,unpublished; void *registry;
 };
 static unsigned scheduled,prepare_calls,commit_calls,cancel_calls,scan_calls,watch_calls,reload_calls;
-static int revoke_mode,mixed_scan_error,mixed_watch_error;
+static int revoke_mode,mixed_scan_error,mixed_watch_error,grant_error;
 static u32 revoke_uid;
 static struct msu_su_observed_provider *active_provider;
-static bool close_on_scan;
+static bool close_on_scan,absent_capture;
 static unsigned revoke_calls,refresh_calls,grant_reads;
 static unsigned leases,queue_rearms,event_serial,last_scan_event,last_cancel_event;
 static bool queue_pending;
@@ -303,12 +320,12 @@ static int msu_observed_capture(u32 uid,struct msu_observed_pin **out) {
  ++scan_calls;last_scan_event=++event_serial;
  if(mixed_scan_error&&uid==10123) {int error=mixed_scan_error;mixed_scan_error=0;*out=NULL;return error;}
  assert(pin_count<128);struct msu_observed_pin *pin=&pins[pin_count++];memset(pin,0,sizeof(*pin));
- pin->uid=uid;pin->refs.count=1;pin->id[0]=current_authority;*out=pin;return 0;
+ pin->uid=uid;pin->count=absent_capture?0:1;pin->refs.count=1;pin->id[0]=current_authority;*out=pin;return 0;
 }
 static void msu_observed_put(struct msu_observed_pin *p) {if(p){assert(p->refs.count);--p->refs.count;}}
 static void kref_get(struct kref *ref) {assert(ref->count);++ref->count;}
 static bool msu_observed_same(const struct msu_observed_pin *a,const struct msu_observed_pin *b) {return a&&b&&a->uid==b->uid&&!memcmp(a->id,b->id,16);}
-static int fixture_grant(const void *owner,const struct msu_su_verified_install *install,struct msu_su_saved_grant *grant) {(void)owner;(void)install;(void)grant;assert(active_provider&&!active_provider->operation.held);++grant_reads;return -ENOENT;}
+static int fixture_grant(const void *owner,const struct msu_su_verified_install *install,struct msu_su_saved_grant *grant) {(void)owner;(void)grant;assert(install->member_count==1&&active_provider&&!active_provider->operation.held);++grant_reads;return grant_error;}
 static int msu_su_registry_revoke(void *registry,u32 uid,struct msu_su_revoke_receipt *receipt) {
  (void)registry;++revoke_calls;memset(receipt,0,sizeof(*receipt));receipt->full_uid=uid;
  if(close_on_scan)active_provider->closed=true;
@@ -327,7 +344,9 @@ static struct msu_su_observed_provider reset(void) {
  scheduled=prepare_calls=commit_calls=cancel_calls=scan_calls=watch_calls=reload_calls=leases=0;
  current_authority=scan_authority=11;first_prepared_authority=last_prepared_authority=0;
  revoke_calls=refresh_calls=grant_reads=0;
- revoke_mode=mixed_scan_error=mixed_watch_error=0;revoke_uid=0;close_on_scan=false;pin_count=0;
+ revoke_mode=mixed_scan_error=mixed_watch_error=0;revoke_uid=0;close_on_scan=absent_capture=false;pin_count=0;
+ grant_error=-ENOENT;memset(diagnostics,0,sizeof(diagnostics));
+ (void)current;(void)msu_runtime_layout_ready;
  queue_pending=false;queue_rearms=event_serial=last_scan_event=last_cancel_event=0;
  next_handle=100;first_handle=last_commit=last_cancel=0;cancel_error=commit_error=0;cancel_effects=0;
  struct msu_su_observed_provider p={0};p.count=1;p.uids[0].uid=10123;p.started=true;p.authority.read_grant=fixture_grant;return p;
@@ -376,6 +395,26 @@ int main(void) {
  revoke_mode=1;leases=1;CHECK(msu_su_observed_refresh(&p,10123)==-EINPROGRESS);CHECK(p.uids[0].dirty&&grant_reads==1);
  leases=0;run_worker(&p);CHECK(!p.uids[0].dirty&&grant_reads==2&&refresh_calls==2&&p.last_error==0);
  p=reset();active_provider=&p;start_pending(&p);leases=0;run_worker(&p);CHECK(p.candidate==0&&queue_pending);run_worker(&p);CHECK(p.last_error==0&&!queue_pending);
+ p=reset();active_provider=&p;absent_capture=true;
+ CHECK(msu_su_observed_refresh(&p,10123)==0);CHECK(revoke_calls==1&&!refresh_calls&&commit_calls==1&&p.uids[0].pin->count==0);
+ p=reset();active_provider=&p;mixed_scan_error=-EPERM;u32 start_uid=10123;
+ CHECK(msu_su_observed_start(&p,&start_uid,1)==0);
+ CHECK(p.last_error==-EPERM&&p.uids[0].last_error==-EPERM&&revoke_calls==1&&!refresh_calls&&commit_calls==1);
+ CHECK(strstr(diagnostics,"stage=source-capture")&&strstr(diagnostics,"stage=start-uid-errors")&&strstr(diagnostics,"final_error=0"));
+ CHECK(strstr(diagnostics,"uid=10123")&&strstr(diagnostics,"source_error=-1")&&!p.unpublished);
+ memset(diagnostics,0,sizeof(diagnostics));mixed_scan_error=-EPERM;
+ CHECK(msu_su_observed_sync(&p,0,fixture_validate,NULL,&receipt)==-EPERM);
+ CHECK(receipt.failed_uid==10123&&receipt.scanned_uids==1&&receipt.revoke_attempted&&!receipt.refresh_attempted);
+ CHECK(receipt.status==-EPERM&&(receipt.effects&MAPLESU_EFFECT_PENDING)&&commit_calls==1&&revoke_calls==2);
+ CHECK(strstr(diagnostics,"stage=source-capture")&&strstr(diagnostics,"stage=observed-sync-all"));
+ p=reset();active_provider=&p;CHECK(msu_su_observed_refresh(&p,10123)==0);memset(diagnostics,0,sizeof(diagnostics));grant_error=-EPERM;
+ CHECK(msu_su_observed_sync(&p,10123,fixture_validate,NULL,&receipt)==-EPERM);
+ CHECK(receipt.revoke_attempted&&!receipt.refresh_attempted&&receipt.revoke_status==0&&grant_reads==1&&commit_calls==1);
+ CHECK(strstr(diagnostics,"stage=authority-grant")&&strstr(diagnostics,"stage=source-revoke-detail")&&strstr(diagnostics,"source_error=-1"));
+ p=reset();active_provider=&p;mixed_watch_error=-EACCES;
+ CHECK(msu_su_observed_refresh(&p,10123)==-EACCES);CHECK(!scan_calls&&revoke_calls==1&&!refresh_calls);
+ CHECK(strstr(diagnostics,"stage=source-watch")&&strstr(diagnostics,"source_error=-13"));
+ CHECK(!strstr(diagnostics,"installation_id")&&!strstr(diagnostics,"candidate=")&&!strstr(diagnostics,"token="));
  printf("checks=%d failures=%d\n",checks,failures);return failures?1:0;
 }
 '''
@@ -398,15 +437,18 @@ def extract_function(text, name):
 def render_fixture(source, gateway, suite):
     fixture = PUBLICATION_FIXTURE if suite == 'publication' else SCAN_FIXTURE
     fixture = (fixture.replace('@@MUTATIONS@@', '\n'.join(extract_function(source, name)
-            for name in ('msu_observed_cancel', 'msu_observed_publish')))
+            for name in ('msu_observed_cancel', 'msu_observed_publish', 'msu_observed_publish_pending')))
         .replace('@@WORK@@', extract_function(source, 'msu_observed_scan_work'))
         .replace('@@GATEWAY@@', '\n'.join(extract_function(gateway, name)
             for name in ('msu_uid_kernel_result', 'msu_uid_gateway_cancel_kernel'))))
     if suite == 'scan':
-        fixture = (fixture.replace('@@SCAN@@', extract_function(source, 'msu_observed_scan'))
+        diagnostic = extract_function(source, 'msu_observed_uid_error') if 'msu_observed_uid_error(' in source else ''
+        fixture = (fixture.replace('@@DIAGNOSTICS@@', diagnostic)
+            .replace('@@SCAN@@', '\n'.join(extract_function(source, name) for name in
+                ('msu_observed_scan_one', 'msu_observed_scan')))
             .replace('@@SYNC@@', '\n'.join(extract_function(source, name) for name in
                 ('msu_observed_publication_effects', 'msu_observed_sync_all',
-                 'msu_su_observed_sync', 'msu_su_observed_refresh'))))
+                 'msu_su_observed_sync', 'msu_su_observed_refresh', 'msu_su_observed_start'))))
     return fixture
 
 
@@ -426,9 +468,10 @@ def run():
     source_bytes, gateway_bytes = source.read_bytes(), gateway.read_bytes()
     result = dict(source=str(source), sourceSha256=hashlib.sha256(source_bytes).hexdigest(),
                   gatewaySource=str(gateway), gatewaySha256=hashlib.sha256(gateway_bytes).hexdigest(),
+                  runnerSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   prepareOnly=args.prepare_only, suites=[],
                   scope='Complete production publication/cancel/worker/gateway-cancel in both suites; '
-                        'scan suite additionally executes complete scan/refresh/sync_all/sync/effects. '
+                        'scan suite additionally executes complete scan_one/scan/refresh/sync_all/sync/start/effects. '
                         'Protected authority, registry commit fences and workqueue use fixtures; no device acceptance.')
     exit_code = 0
     suites = ('publication', 'scan') if args.suite == 'all' else (args.suite,)

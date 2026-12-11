@@ -17,6 +17,7 @@ IMAGE = 'sha256:272ada1e61c525116032246df2a790d1ccec1804b7a9e0b09203c5e650dcb78e
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--image', default=IMAGE)
     parser.add_argument('--boot-source', type=Path, help='Compare a focused helper_boot candidate inside the repository')
     args = parser.parse_args()
     out = args.out.resolve()
@@ -45,7 +46,7 @@ def main():
               '--tmpfs', '/system:rw,exec,size=4m',
               '--mount', f'type=bind,source={ROOT},target=/repo,readonly',
               '--mount', f'type=bind,source={out},target=/work', '-w', '/work',
-              '--entrypoint', '/bin/sh', IMAGE]
+              '--entrypoint', '/bin/sh', args.image]
     prefix = '/repo/runtime/maplesu-sdk/sdk/'
     tests = prefix + 'tools/tests/p6_boot/'
     base = ['g++', '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror',

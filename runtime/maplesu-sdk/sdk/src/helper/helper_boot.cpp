@@ -6,8 +6,12 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
+#include <new>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <sys/klog.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -203,6 +207,139 @@ int capability_result(helper_context& context, int result) {
 }
 int dispatch_boot_event(helper_context& context, const char* event, char* const envp[]);
 
+bool kernel_contains(std::string_view text, std::string_view needle) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+    for (size_t i = 0; i + needle.size() <= text.size(); ++i) {
+        size_t n = 0;
+        while (n < needle.size() && lower(text[i + n]) == needle[n]) ++n;
+        if (n == needle.size()) return true;
+    }
+    return false;
+}
+size_t kernel_line(std::string_view text, char* out, size_t capacity, bool& truncated) {
+    size_t used = 0;
+    bool redact_next = false, path_continuation = false;
+    const auto append = [&](std::string_view value) {
+        for (const char c : value) {
+            if (used + 1 >= capacity) { truncated = true; return; }
+            out[used++] = c >= ' ' && static_cast<unsigned char>(c) < 127 ? c : '?';
+        }
+    };
+    for (size_t start = 0; start < text.size();) {
+        if (text[start] <= ' ') { append(" "); ++start; continue; }
+        size_t end = start;
+        char quote = 0;
+        while (end < text.size()) {
+            const char c = text[end];
+            if (!quote && c <= ' ') break;
+            if (c == '\'' || c == '"') {
+                if (!quote) quote = c;
+                else if (quote == c) quote = 0;
+            }
+            ++end;
+        }
+        const auto token = text.substr(start, end - start);
+        const auto separator = token.find_first_of("=:");
+        const auto label = token.substr(0, separator);
+        bool tag = separator != std::string_view::npos && !label.empty();
+        for (const char c : label)
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-')) tag = false;
+        const bool sensitive = kernel_contains(label, "key") || kernel_contains(label, "token") ||
+            kernel_contains(label, "handle") || kernel_contains(label, "credential") ||
+            kernel_contains(label, "secret") || kernel_contains(label, "session");
+        // A new tag after an empty sensitive value is a separate field.
+        if (tag) { redact_next = false; path_continuation = false; }
+        if (redact_next && (token == "=" || token == ":")) append(token);
+        else if (redact_next) { append("<redacted>"); redact_next = false; }
+        else if (path_continuation) append("<path-part>");
+        else if (sensitive) {
+            append(label);
+            if (separator != std::string_view::npos) {
+                append(token.substr(separator, 1));
+                if (separator + 1 < token.size()) append("<redacted>");
+                else redact_next = true;
+            } else redact_next = true;
+        } else {
+            const auto path = token.find('/');
+            if (path != std::string_view::npos) {
+                append(token.substr(0, path)); append("<path>");
+                path_continuation = token.find_first_of("\"'") == std::string_view::npos || quote;
+            } else {
+                size_t atom = 0;
+                bool opaque = false;
+                for (const char c : token) {
+                    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                        if (++atom >= 32) opaque = true;
+                    } else atom = 0;
+                }
+                append(opaque ? std::string_view("<redacted>") : token);
+            }
+        }
+        start = end;
+    }
+    out[used++] = '\n';
+    return used;
+}
+void capture_boot_kernel(helper_context& context, helper_i64 error) noexcept {
+    kernel_module::CleanupReceiptScope preserve;
+    const int failure_errno = errno;
+    constexpr size_t read_capacity = 256 * 1024, output_capacity = 64 * 1024, header_capacity = 512;
+    std::unique_ptr<char[]> storage(new (std::nothrow) char[read_capacity + output_capacity]);
+    int source_rc = -1, source_errno = ENOMEM;
+    size_t used = 0, kept = 0;
+    bool truncated = false;
+    if (storage) {
+        errno = 0;
+        source_rc = klogctl(3 /* READ_ALL: no consume or clear */, storage.get(), read_capacity);
+        source_errno = source_rc < 0 ? errno : 0;
+        if (source_rc > 0 && source_rc <= static_cast<int>(read_capacity)) {
+            char* const output = storage.get() + read_capacity;
+            size_t end = source_rc;
+            while (end) {
+                if (storage[end - 1] == '\n') --end;
+                size_t start = end;
+                while (start && storage[start - 1] != '\n') --start;
+                const std::string_view line(storage.get() + start, end - start);
+                if (kernel_contains(line, "maplesu") || kernel_contains(line, "earlyinit") ||
+                    kernel_contains(line, "secureguard") || kernel_contains(line, "secure_guard") ||
+                    kernel_contains(line, "oplus")) {
+                    char sanitized[2048];
+                    const size_t length = kernel_line(line, sanitized, sizeof(sanitized), truncated);
+                    if (used + length > output_capacity - header_capacity) { truncated = true; break; }
+                    used += length;
+                    std::memcpy(output + output_capacity - used, sanitized, length);
+                    ++kept;
+                }
+                end = start;
+            }
+        }
+    }
+    char header[header_capacity];
+    const int length = std::snprintf(header, sizeof(header),
+        "MSUKERNEL3 boot=%s pid=%d code=%lld errno=%d source_attempted=%u source_rc=%d source_errno=%d "
+        "read_cap=%zu source_capped=%u output_truncated=%u kept_lines=%zu\n",
+        context.boot_id, static_cast<int>(getpid()), static_cast<long long>(error), failure_errno,
+        storage ? 1U : 0U, source_rc, source_errno, read_capacity,
+        source_rc == static_cast<int>(read_capacity), truncated, kept);
+    if (length <= 0 || length >= static_cast<int>(sizeof(header))) return;
+    const char* bytes = header;
+    if (storage) {
+        char* const output = storage.get() + read_capacity;
+        std::memmove(output + length, output + output_capacity - used, used);
+        std::memcpy(output, header, length);
+        bytes = output;
+    }
+    helper_log(&context, header);
+    const int written = helper_session_publish(&context, HELPER_SUFFIX_BOOT_KERNEL, bytes,
+        static_cast<helper_u32>(length + used));
+    if (written) helper_log_error(&context, "bootstrap-kernel-write rc=", written);
+}
+int fail_initialization(helper_context& context, helper_i64 error) {
+    capture_boot_kernel(context, error);
+    return helper_session_fail(&context, error);
+}
+
 int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerScope>& worker,
                const char* before_modules = nullptr, char* const envp[] = nullptr) {
     helper_u32 length = 0;
@@ -234,18 +371,18 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
     try {
         if (before_modules) {
             const KModErr core = maplesu::bootstrap::initialize_core(context, worker);
-            if (is_failed(core)) return helper_session_fail(&context, static_cast<int64_t>(core));
+            if (is_failed(core)) return fail_initialization(context, static_cast<int64_t>(core));
             // The actual post-fs-data consumer finishes common scripts, module
             // policy, properties and mounts before a native Zygisk host loads.
             event_result = dispatch_boot_event(context, before_modules, envp);
             if (event_result) helper_log_error(&context, "boot-event rc=", event_result);
             const KModErr modules = maplesu::bootstrap::initialize_modules(context);
-            if (is_failed(modules)) return helper_session_fail(&context, static_cast<int64_t>(modules));
+            if (is_failed(modules)) return fail_initialization(context, static_cast<int64_t>(modules));
         } else {
             const KModErr initialized = maplesu::bootstrap::initialize(context, worker);
-            if (is_failed(initialized)) return helper_session_fail(&context, static_cast<int64_t>(initialized));
+            if (is_failed(initialized)) return fail_initialization(context, static_cast<int64_t>(initialized));
         }
-    } catch (...) { return helper_session_fail(&context, HELPER_E_UNKNOWN); }
+    } catch (...) { return fail_initialization(context, HELPER_E_UNKNOWN); }
     if (worker) {
         try {
             const KModErr rooted = acquire_worker_root(context, *worker);

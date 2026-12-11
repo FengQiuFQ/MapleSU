@@ -36,6 +36,8 @@ enum {
 #define HELPER_SUFFIX_WORK ".boot_session.work"
 #define HELPER_SUFFIX_FAIL_PROTECT ".boot_fail_protect"
 #define HELPER_SUFFIX_LOCK ".running.lock"
+#define HELPER_SUFFIX_BOOT_STAGE ".boot_stage"
+#define HELPER_SUFFIX_BOOT_KERNEL ".boot_kernel"
 
 // Directory holding the paired environment-policy backend, opened one level at
 // a time from "/data" without following symlinks.

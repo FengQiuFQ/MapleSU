@@ -7,6 +7,7 @@
 #include <iostream>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/klog.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -14,6 +15,41 @@
 namespace fs = std::filesystem;
 static const char* self = "/data/fedcba9876543210/init";
 static int checks;
+static KModErr core_failure = KModErr::OK, module_failure = KModErr::OK;
+static int kernel_mode;
+static bool fail_kernel_publish;
+extern "C" int klogctl(int action, char* out, int capacity) noexcept {
+    std::ofstream("/tmp/kernel-reads", std::ios::app) << action << '\n';
+    if (action != 3 || capacity != 256 * 1024) std::abort();
+    if (kernel_mode == 1) { errno = EPERM; return -1; }
+    if (kernel_mode == 3) {
+        std::string text =
+            "MapleSU native UID SESSION=RAW_SESSION session : RAW_SESSION_2 key = RAW_KEY_2 token= RAW_TOKEN_2\n"
+            "MapleSU OEM key= phase=40 token= errno=116 handle= effects=0\n"
+            "earlyinit path=\"/data/private directory/native\" status=-1\n"
+            "secureguard path=/data/private directory/native errno=13 phase=40\n"
+            "MapleSU native UID nonascii=\xe4\xb8\xad\xe6\x96\x87\x80 errno=116\n"
+            "MapleSU OEM opaque ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 phase=40\n"
+            "MapleSU native UID key=RAW_LONG_KEY ";
+        for (int i = 0; i < 1000; ++i) text += "word ";
+        text += " errno=116\n";
+        std::memcpy(out, text.data(), text.size());
+        return text.size();
+    }
+    const std::string text =
+        "[1.0] unrelated secret=UNRELATED_PRIVATE_BYTES\n"
+        "[1.1] MapleSU OEM earlyinit guard code=-19971 errno=2\n"
+        "[1.2] oplus secureguard task=init path=/data/private/kernel key=RAW_ROOT_KEY token: RAW_TOKEN handle = RAW_HANDLE\n"
+        "[1.3] MapleSU native UID readback phase=40 errno=116 status=-116 effects=0\n";
+    if (kernel_mode == 2) {
+        const std::string repeated = "[1.1] MapleSU OEM earlyinit guard code=-19971 errno=2\n";
+        for (int i = 0; i < capacity; ++i) out[i] = repeated[i % repeated.size()];
+        std::memcpy(out + capacity - text.size(), text.data(), text.size());
+        return capacity;
+    }
+    std::memcpy(out, text.data(), text.size());
+    return text.size();
+}
 static void check(bool ok, const char* name) {
     ++checks;
     if (!ok) {
@@ -25,6 +61,7 @@ static void check(bool ok, const char* name) {
 }
 static int open_path(const char* path, helper_u32 flags, helper_u32 mode) {
     if (!boot_fixture::root_held()) return HELPER_E_ACCES;
+    if (fail_kernel_publish && strstr(path, HELPER_SUFFIX_BOOT_KERNEL)) return HELPER_E_NOSPC;
     if (strstr(path, HELPER_SUFFIX_LOCK)) boot_fixture::event("lock-open");
     int native = (flags & HELPER_OPEN_WRITE) ? ((flags & HELPER_OPEN_READ) ? O_RDWR : O_WRONLY) : O_RDONLY;
     if (flags & HELPER_OPEN_CREATE) native |= O_CREAT;
@@ -94,16 +131,22 @@ module::SdkVersion sdk_version() { return {5, 2, 1}; }
 KModErr initialize_core(helper_context&, std::optional<storage::WorkerScope>&) {
     boot_fixture::event("core");
     std::ofstream("/tmp/native-init", std::ios::app) << "core\n";
+    if (core_failure == KModErr::ERR_NO_MEM) throw std::bad_alloc();
+    if (is_failed(core_failure)) errno = ESTALE;
+    if (is_failed(core_failure)) return core_failure;
     return KModErr::OK;
 }
 KModErr initialize_modules(helper_context& context) {
     boot_fixture::event("modules");
     context.capability_stage = 'C'; context.capability_error = 0;
     std::ofstream("/tmp/native-init", std::ios::app) << "modules\n";
+    if (is_failed(module_failure)) errno = EACCES;
+    if (is_failed(module_failure)) return module_failure;
     return KModErr::OK;
 }
 KModErr initialize(helper_context& context, std::optional<storage::WorkerScope>& worker) {
-    initialize_core(context, worker); return initialize_modules(context);
+    const auto error = initialize_core(context, worker);
+    return is_failed(error) ? error : initialize_modules(context);
 }
 int load_single(helper_context&, const char*) { return 0; }
 }
@@ -144,6 +187,7 @@ int main() {
     fs::remove(dispatcher); fs::create_symlink("/bin/true", dispatcher);
     check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_ENVIRONMENT, "symlink dispatcher is not executed");
     check(get(std::string(self) + HELPER_SUFFIX_SAFE_FLAG) == "2", "publication failure preserves successful SDK session");
+    check(!fs::exists("/tmp/kernel-reads"), "successful initialization never reads kernel ring");
 
     // Exercise production WorkerScope on the forked helper and shell processes.
     // The held-executable READ seam supplies the installed namespace and
@@ -211,6 +255,96 @@ int main() {
           "original target runs after helper resources are retired");
     check(get("/tmp/original-vector") == std::string(original) + "\n2\n--boot-event\npost-fs-data\nkept\n",
           "original argv and env survive actual fork exec wait");
+
+    const auto reset_boot = [&] {
+        boot_fixture::reset();
+        for (const char* suffix : {HELPER_SUFFIX_SAFE_FLAG, HELPER_SUFFIX_DUPLICATE,
+             HELPER_SUFFIX_COMPLETED, HELPER_SUFFIX_WORK, HELPER_SUFFIX_FAIL_PROTECT,
+             HELPER_SUFFIX_BOOT_KERNEL}) fs::remove(std::string(self) + suffix);
+        fs::remove("/tmp/kernel-reads");
+    };
+    args[0] = const_cast<char*>(self);
+    args[2] = const_cast<char*>("post-fs-data");
+    reset_boot();
+    core_failure = KModErr::ERR_MODULE_ROOT_KEY;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED,
+          "real failed initialization retains protection result");
+    auto snapshot = get(std::string(self) + HELPER_SUFFIX_BOOT_KERNEL);
+    check(get("/tmp/kernel-reads") == "3\n", "failed core reads kernel ring once with READ_ALL");
+    check(snapshot.find("MSUKERNEL3 boot=") == 0 && snapshot.find("code=-19997 errno=") != std::string::npos &&
+          snapshot.find("source_attempted=1 source_rc=") != std::string::npos &&
+          snapshot.find("source_errno=0") != std::string::npos, "snapshot attributes exact failure and raw source receipt");
+    check(snapshot.find("MapleSU native UID readback phase=40 errno=116 status=-116 effects=0") != std::string::npos &&
+          snapshot.find("MapleSU OEM") != std::string::npos && snapshot.find("oplus secureguard") != std::string::npos,
+          "native and OEM evidence retains errno phase and effects");
+    check(snapshot.find("RAW_ROOT_KEY") == std::string::npos && snapshot.find("RAW_TOKEN") == std::string::npos &&
+          snapshot.find("RAW_HANDLE") == std::string::npos && snapshot.find("/data/private") == std::string::npos &&
+          snapshot.find("UNRELATED_PRIVATE_BYTES") == std::string::npos,
+          "kernel snapshot filters unrelated lines and redacts paths and credentials");
+    struct stat snapshot_info{};
+    check(stat((std::string(self) + HELPER_SUFFIX_BOOT_KERNEL).c_str(), &snapshot_info) == 0 &&
+          snapshot_info.st_uid == 0 && (snapshot_info.st_mode & 0777) == 0600,
+          "failure snapshot uses actual private atomic publisher");
+    put("kernel-snapshot-sample.txt", snapshot);
+    put(std::string(self) + HELPER_SUFFIX_FAIL_PROTECT, "");
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED && get("/tmp/kernel-reads") == "3\n",
+          "protected repeated boot event never reinitializes or rereads the ring");
+    reset_boot();
+    kernel_mode = 1;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED,
+          "kernel denial preserves original bootstrap failure");
+    snapshot = get(std::string(self) + HELPER_SUFFIX_BOOT_KERNEL);
+    put("kernel-denied-sample.txt", snapshot);
+    check(snapshot.find("source_rc=-1 source_errno=1") != std::string::npos &&
+          snapshot.find("kept_lines=0") != std::string::npos && get("/tmp/kernel-reads") == "3\n",
+          "kernel denial is persisted with its original errno and no read retry");
+    reset_boot();
+    kernel_mode = 2;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED,
+          "full kernel source preserves bootstrap failure");
+    snapshot = get(std::string(self) + HELPER_SUFFIX_BOOT_KERNEL);
+    put("kernel-capped-sample.txt", snapshot);
+    check(snapshot.size() <= 64 * 1024 && snapshot.find("source_rc=262144") != std::string::npos &&
+          snapshot.find("source_capped=1 output_truncated=1") != std::string::npos &&
+          snapshot.find("MapleSU native UID readback phase=40") != std::string::npos,
+          "bounded snapshot keeps latest native evidence and explicitly marks both limits");
+    reset_boot();
+    kernel_mode = 0;
+    fail_kernel_publish = true;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED &&
+          get(std::string(self) + HELPER_SUFFIX_SAFE_FLAG) == "3" && get("/tmp/kernel-reads") == "3\n",
+          "snapshot write ENOSPC never changes failure protection or retries initialization");
+    check(get(std::string(self) + ".log").find("bootstrap-kernel-write rc=-28") != std::string::npos,
+          "failed snapshot publication keeps its real error in helper log");
+    fail_kernel_publish = false;
+    reset_boot();
+    kernel_mode = 3;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED && get("/tmp/kernel-reads") == "3\n",
+          "malformed and long log lines preserve one-read failure behavior");
+    snapshot = get(std::string(self) + HELPER_SUFFIX_BOOT_KERNEL);
+    put("kernel-redaction-sample.txt", snapshot);
+    for (const char* secret : {"RAW_SESSION", "RAW_KEY_2", "RAW_TOKEN_2", "RAW_LONG_KEY", "/data/private",
+         "directory/native", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
+        check(snapshot.find(secret) == std::string::npos, "sensitive token and spaced path are redacted");
+    check(snapshot.find("key= phase=40 token= errno=116 handle= effects=0") != std::string::npos &&
+          snapshot.find("errno=13 phase=40") != std::string::npos && snapshot.find("status=-1") != std::string::npos,
+          "empty sensitive values do not consume following numeric diagnostic fields");
+    check(snapshot.find("output_truncated=1") != std::string::npos && snapshot.size() <= 64 * 1024,
+          "long and non-ASCII lines remain bounded with explicit truncation");
+    reset_boot();
+    kernel_mode = 0;
+    core_failure = KModErr::ERR_NO_MEM;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED && get("/tmp/kernel-reads") == "3\n",
+          "exception exit captures kernel once before original unknown failure protection");
+    check(get(std::string(self) + HELPER_SUFFIX_BOOT_KERNEL).find("code=-999 ") != std::string::npos,
+          "exception snapshot retains original helper error code");
+    reset_boot();
+    core_failure = KModErr::OK;
+    module_failure = KModErr::ERR_MODULE_ROOT_KEY;
+    check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_PROTECTED && get("/tmp/kernel-reads") == "3\n",
+          "module bootstrap failure captures once after actual event and before protection");
+    module_failure = KModErr::OK;
+    reset_boot();
 
     self = "/data/fedcba9876543210/init";
     boot_fixture::reset();

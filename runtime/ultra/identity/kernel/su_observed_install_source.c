@@ -79,6 +79,13 @@ struct msu_su_observed_provider {
     atomic_t authority_dirty;
 };
 static void msu_observed_scan_work(struct work_struct *work);
+static int msu_observed_uid_error(const char *stage,u32 uid,int error)
+{
+    if (error)
+        pr_warn("MapleSU native UID stage=%s pid=%d uid=%u error=%d\n",
+            stage,msu_runtime_layout_ready() ? (int)MSU_DYN_FIELD(current,task_struct,pid) : -1,uid,error);
+    return error;
+}
 static bool msu_observed_name_is(const struct qstr *name,const char *expected)
 {
     return MSU_DYN_FIELD(name, qstr, len) == strlen(expected) &&
@@ -688,6 +695,7 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
     struct msu_su_revoke_receipt receipt = {0};
     maplesu_uid_record_v3 record = {0};
     u32 i;
+    const char *stage = "source-watch",*read_stage = "source-watch";
     int error,read_error,publication_error;
     bool absent;
     /* A retained publication must not block an installation revocation. */
@@ -697,16 +705,19 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
     read_error = provider->closed ? -ESHUTDOWN :
         msu_observed_watch(provider,uid / 100000U,0);
     mutex_unlock(&provider->operation);
-    if (!read_error) read_error = msu_observed_capture(uid,&fresh);
+    if (!read_error) { read_stage = "source-capture"; read_error = msu_observed_capture(uid,&fresh); }
     error = msu_observed_validate(validate,context);
-    if (error) { msu_observed_put(fresh); return error; }
+    if (error) { msu_observed_put(fresh); return msu_observed_uid_error("source-after-capture",uid,error); }
     mutex_lock(&provider->operation);
+    stage = "source-closed";
     if (provider->closed) { error = -ESHUTDOWN; goto unlock; }
+    stage = "source-untracked";
     for (i = 0; i < provider->count; ++i) if (provider->uids[i].uid == uid) break;
     if (i == provider->count) { error = -ENOENT; goto unlock; }
     if (!read_error && !fresh->count && !provider->uids[i].error &&
         !provider->uids[i].dirty && msu_observed_same(provider->uids[i].pin,fresh)) {
         if (detail) detail->unchanged = true;
+        stage = "source-retained-publication";
         error = publication_error; goto unchanged;
     }
     if (!read_error && fresh->count && !provider->uids[i].error && msu_observed_same(provider->uids[i].pin,fresh)) {
@@ -715,8 +726,10 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
         struct msu_su_verified_install install = {0};
         if (!force && !provider->uids[i].dirty) {
             if (detail) detail->unchanged = true;
+            stage = "source-retained-publication";
             error = publication_error; goto unchanged;
         }
+        stage = "authority-grant-allocation";
         observed_grant = kzalloc(sizeof(*observed_grant),GFP_KERNEL);
         if (!observed_grant) { error = -ENOMEM; goto unlock; }
         previous = provider->uids[i].grant ? kmemdup(provider->uids[i].grant,
@@ -732,26 +745,31 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
             memcpy(observed_grant->installation_id,install.installation_id,sizeof(observed_grant->installation_id)); error = 0;
         }
         mutex_lock(&provider->operation);
+        stage = "source-grant-closed";
         if (provider->closed) {
             kfree(previous); kfree(observed_grant); error = -ESHUTDOWN; goto unlock;
         }
         if (!error && !provider->uids[i].dirty && previous && !memcmp(previous,observed_grant,sizeof(*observed_grant))) {
             if (detail) detail->unchanged = true;
+            stage = "source-retained-publication";
             kfree(previous); kfree(observed_grant); error = publication_error; goto unchanged;
         }
         kfree(previous); kfree(observed_grant);
-        if (error) read_error = error;
+        if (error) { read_error = error; read_stage = "authority-grant"; }
         /* Keep the same installation object for a policy-only change. */
         msu_observed_put(fresh); fresh = provider->uids[i].pin; kref_get(&fresh->refs);
     }
     mutex_unlock(&provider->operation);
     error = msu_observed_validate(validate,context);
-    if (error) { msu_observed_put(fresh); return error; }
+    if (error) { msu_observed_put(fresh); return msu_observed_uid_error("source-before-revoke",uid,error); }
     error = msu_su_registry_revoke(provider->registry,uid,&receipt);
     if (detail) {
         detail->revoke_attempted = true; detail->revoke_status = error;
         detail->revoke = receipt;
     }
+    if (error || read_error)
+        pr_warn("MapleSU native UID stage=source-revoke-detail pid=%d uid=%u error=%d inflight=%u source_error=%d\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),uid,error,receipt.inflight,read_error);
     if (!error || receipt.inflight) provider->unpublished = true;
     if (error) {
         mutex_lock(&provider->operation); provider->uids[i].dirty = true;
@@ -759,9 +777,10 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
         if (error == -EINPROGRESS && receipt.inflight &&
             !READ_ONCE(provider->closed) && !provider->uncertain)
             schedule_delayed_work(&provider->work,msecs_to_jiffies(100));
-        msu_observed_put(fresh); return error;
+        msu_observed_put(fresh); return msu_observed_uid_error("source-revoke",uid,error);
     }
     mutex_lock(&provider->operation);
+    stage = "source-revoked-closed";
     if (provider->closed) { error = -ESHUTDOWN; goto unlock; }
     old = provider->uids[i].pin;
     absent = !read_error && fresh && !fresh->count;
@@ -771,13 +790,16 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
     if (absent) { kfree(provider->uids[i].grant); provider->uids[i].grant = NULL; }
     mutex_unlock(&provider->operation);
     msu_observed_put(old);
-    if (read_error) return read_error;
+    if (read_error) return msu_observed_uid_error(read_stage,uid,read_error);
+    stage = "source-retained-publication";
     if (publication_error) { error = publication_error; goto dirty; }
+    stage = "source-before-refresh";
     error = msu_observed_validate(validate,context);
     if (error) goto dirty;
     /* Only a complete stable capture with no members proves this UID absent.
      * Its old entry is already revoked; do not create an unbound refresh row. */
     if (!absent) {
+        stage = "source-refresh";
         error = msu_su_registry_refresh(provider->registry,uid,&record);
         if (detail) {
             detail->refresh_attempted = true; detail->refresh_status = error;
@@ -789,18 +811,20 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
     mutex_unlock(&provider->operation);
     /* Refresh is complete even if publication must wait. Retrying that
      * publication must not revoke and regenerate this unchanged UID again. */
-    return msu_observed_publish_pending(provider,validate,context,detail);
+    error = msu_observed_publish_pending(provider,validate,context,detail);
+    return msu_observed_uid_error("source-publication",uid,error);
 dirty:
     if (error) {
         mutex_lock(&provider->operation); provider->uids[i].dirty = true;
         mutex_unlock(&provider->operation);
     }
-    return error;
+    return msu_observed_uid_error(stage,uid,error);
 unchanged:
     mutex_unlock(&provider->operation); msu_observed_put(fresh);
-    return error ? error : msu_observed_publish_pending(provider,validate,context,detail);
+    if (!error) { stage = "source-publication"; error = msu_observed_publish_pending(provider,validate,context,detail); }
+    return msu_observed_uid_error(stage,uid,error);
 unlock:
-    mutex_unlock(&provider->operation); msu_observed_put(fresh); return error;
+    mutex_unlock(&provider->operation); msu_observed_put(fresh); return msu_observed_uid_error(stage,uid,error);
 }
 static int msu_observed_scan(struct msu_su_observed_provider *provider,u32 uid,bool force,
     int (*validate)(void *),void *context,struct msu_su_observed_sync_receipt *detail)
@@ -815,7 +839,7 @@ static int msu_observed_scan(struct msu_su_observed_provider *provider,u32 uid,b
     }
     mutex_unlock(&provider->operation);
     if (error && error != previous)
-        pr_warn("MapleSU native SU uid=%u source failed: %d\n",uid,error);
+        msu_observed_uid_error("source-scan",uid,error);
     return error;
 }
 static int msu_observed_track(struct msu_su_observed_provider *provider,u32 uid)
@@ -836,15 +860,18 @@ out:
 }
 static int msu_observed_reload(struct msu_su_observed_provider *provider)
 {
-    u32 *uids,count = 0,i;
+    u32 *uids,count = 0,i,failed_uid = 0;
+    const char *stage = "authority-list";
     int error;
     uids = kvcalloc(MSU_SU_REGISTRY_MAX_UIDS,sizeof(*uids),GFP_KERNEL);
-    if (!uids) return -ENOMEM;
+    if (!uids) return msu_observed_uid_error("authority-allocation",0,-ENOMEM);
     error = provider->authority.list_uids(provider->authority.owner,uids,MSU_SU_REGISTRY_MAX_UIDS,&count);
     if (error == -ENOENT) { count = 0; error = 0; }
-    if (!error && count > MSU_SU_REGISTRY_MAX_UIDS) error = -EOVERFLOW;
-    for (i = 0; !error && i < count; ++i) error = msu_observed_track(provider,uids[i]);
-    kvfree(uids); return error;
+    if (!error && count > MSU_SU_REGISTRY_MAX_UIDS) { error = -EOVERFLOW; stage = "authority-count"; }
+    for (i = 0; !error && i < count; ++i) {
+        stage = "authority-track"; failed_uid = uids[i]; error = msu_observed_track(provider,uids[i]);
+    }
+    kvfree(uids); return msu_observed_uid_error(stage,failed_uid,error);
 }
 static void msu_observed_scan_work(struct work_struct *work)
 {
@@ -965,47 +992,58 @@ int msu_su_observed_sync(struct msu_su_observed_provider *provider,u32 uid,
 {
     int error,post_error;
     bool canceled = false;
+    const char *stage = "observed-sync-arguments";
     if (!receipt) return -EINVAL;
     memset(receipt,0,sizeof(*receipt)); receipt->full_uid = uid;
     if (!provider || !validate || uid > 0x7fffffffU || (uid && uid != 1000U && uid < 2000U)) {
         error = -EINVAL; goto out;
     }
+    stage = "observed-sync-validation";
     error = msu_observed_validate(validate,context);
     if (error) goto out;
+    stage = "observed-sync-scan-lock";
     if (!mutex_trylock(&provider->scan)) { error = -EINPROGRESS; goto out; }
     mutex_lock(&provider->operation);
+    stage = "observed-sync-state";
     error = provider->closed ? -ESHUTDOWN : provider->started ? 0 : -EAGAIN;
     mutex_unlock(&provider->operation);
     if (error) goto unlock;
     if (provider->uncertain) {
+        stage = "observed-sync-uncertain";
         receipt->previous = provider->publication;
         receipt->previous.uncertain = true;
         error = -EUCLEAN; goto unlock;
     }
     if (provider->candidate) {
         receipt->previous = provider->publication;
+        stage = "observed-sync-cancel-validation";
         error = msu_observed_validate(validate,context);
         if (error) goto unlock;
         canceled = true;
+        stage = "observed-sync-cancel";
         error = msu_observed_cancel(provider,&receipt->previous);
         provider->publication = receipt->previous;
         if (error) goto unlock;
     }
+    stage = "observed-sync-rescan-validation";
     error = msu_observed_validate(validate,context);
     if (error) goto unlock;
     if (!uid) {
+        stage = "observed-sync-all";
         error = msu_observed_sync_all(provider,validate,context,receipt);
     } else {
+        stage = "observed-sync-track";
         error = msu_observed_track(provider,uid);
         if (!error) {
             receipt->scanned_uids = 1;
+            stage = "observed-sync-scan";
             error = msu_observed_scan(provider,uid,true,validate,context,receipt);
         }
     }
     post_error = msu_observed_validate(validate,context);
-    if (!error) error = post_error;
+    if (!error) { error = post_error; stage = "observed-sync-post"; }
 unlock:
-    if (provider->unpublished && !error) error = -EINPROGRESS;
+    if (provider->unpublished && !error) { error = -EINPROGRESS; stage = "observed-sync-publication-pending"; }
     if (provider->candidate || provider->uncertain || provider->unpublished)
         receipt->effects |= MAPLESU_EFFECT_PENDING;
     if (provider->uncertain) receipt->effects |= MAPLESU_EFFECT_QUARANTINED;
@@ -1025,25 +1063,29 @@ out:
     if (error == -EINPROGRESS || receipt->revoke.inflight)
         receipt->effects |= MAPLESU_EFFECT_PENDING;
     receipt->status = error;
-    return error;
+    return msu_observed_uid_error(stage,uid,error);
 }
 int msu_su_observed_start(struct msu_su_observed_provider *provider,const u32 *uids,u32 count)
 {
-    u32 i;
+    u32 i,failed_uid = 0;
     int error,first_error = 0;
     bool retry = false;
+    const char *stage = "start-state";
     if (!provider || (!uids && count) || count > MSU_SU_REGISTRY_MAX_UIDS) return -EINVAL;
-    if (!mutex_trylock(&provider->scan)) return -EINPROGRESS;
+    if (!mutex_trylock(&provider->scan)) return msu_observed_uid_error("start-scan-lock",0,-EINPROGRESS);
     mutex_lock(&provider->operation);
     if (provider->closed) { error = -ESHUTDOWN; goto out; }
+    stage = "start-watch-packages";
     error = msu_observed_watch(provider,0,1);
-    if (!error) error = msu_observed_watch(provider,0,2);
-    if (!error) error = msu_observed_watch_authorities(provider);
+    if (!error) { stage = "start-watch-data"; error = msu_observed_watch(provider,0,2); }
+    if (!error) { stage = "start-watch-authority"; error = msu_observed_watch_authorities(provider); }
     if (error) goto out;
     provider->started = true;
     mutex_unlock(&provider->operation);
+    stage = "start-publication-uncertain";
     if (provider->uncertain) { error = -EUCLEAN; goto unlock; }
     if (provider->candidate) {
+        stage = "start-cancel-previous";
         error = msu_observed_cancel(provider,&provider->publication);
         if (error) goto unlock;
     }
@@ -1051,30 +1093,42 @@ int msu_su_observed_start(struct msu_su_observed_provider *provider,const u32 *u
      * all of them; an individual capture/Profile error keeps only that UID denied. */
     for (i = 0; i < count; ++i) {
         error = msu_observed_track(provider,uids[i]);
-        if (error && !first_error) first_error = error;
+        if (error) {
+            msu_observed_uid_error("start-track",uids[i],error);
+            if (!first_error) { first_error = error; failed_uid = uids[i]; }
+        }
     }
     for (i = 0; i < provider->count && !READ_ONCE(provider->closed); ++i) {
         error = msu_observed_scan(provider,provider->uids[i].uid,true,NULL,NULL,NULL);
-        if (error && !first_error) first_error = error;
+        if (error && !first_error) { first_error = error; failed_uid = provider->uids[i].uid; }
         if (error == -EAGAIN || error == -EINPROGRESS) retry = true;
+        stage = "start-scan-uncertain";
         if (provider->uncertain) { error = -EUCLEAN; goto unlock; }
     }
+    stage = "start-closed";
     if (READ_ONCE(provider->closed)) { error = -ESHUTDOWN; goto unlock; }
     /* A known pending candidate is cancelled, never replayed. Publish the real
      * final registry, including revocations for failed/absent UIDs, before ready. */
     if (provider->candidate) {
+        stage = "start-cancel-staged";
         error = msu_observed_cancel(provider,&provider->publication);
         if (error) goto unlock;
     }
+    stage = "start-publication";
     error = msu_observed_publish(provider,NULL,NULL,NULL);
 unlock:
     WRITE_ONCE(provider->last_error,error ? error : first_error);
+    if (first_error)
+        pr_warn("MapleSU native UID stage=start-uid-errors pid=%d uid=%u error=%d final_error=%d requested=%u tracked=%u\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),failed_uid,first_error,error,count,provider->count);
+    msu_observed_uid_error(stage,0,error);
     if (!READ_ONCE(provider->closed) && !provider->uncertain && retry)
         schedule_delayed_work(&provider->work,msecs_to_jiffies(100));
     mutex_unlock(&provider->scan); return error;
 out:
     mutex_unlock(&provider->operation);
     WRITE_ONCE(provider->last_error,error);
+    msu_observed_uid_error(stage,0,error);
     mutex_unlock(&provider->scan); return error;
 }
 int msu_su_observed_create(const maplesu_host_instance *host,u64 controller,

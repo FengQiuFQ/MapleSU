@@ -2,6 +2,7 @@
 """Run the complete helper default-core TU with explicit vendor/native seams."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,8 @@ def source_inputs(seeds, include_dirs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="New evidence directory; it must not exist")
+    parser.add_argument("--image", default=IMAGE, help="Local Linux C++ compiler image")
+    parser.add_argument("--bootstrap-source", type=Path, help="Captured production TU for a baseline replay")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.is_relative_to(ROOT):
@@ -56,12 +59,13 @@ def main():
         environment[name] = str(temporary)
     inputs, commands, generated, failure = [], [], [], None
     completed = False
-    bootstrap = SDK / "src/helper/bootstrap_runtime.cpp"
+    bootstrap = args.bootstrap_source.resolve() if args.bootstrap_source else SDK / "src/helper/bootstrap_runtime.cpp"
     lifecycle = SDK / "src/maplesu/install/lifecycle.h"
     include_dirs = [SDK / "src/helper", SDK / "include",
                     ROOT / "runtime/maplesu-sdk/include", HERE]
     seeds = [Path(__file__).resolve(), bootstrap, lifecycle,
              SDK / "src/helper/helper_text.cpp", SDK / "src/helper/helper_policy.cpp",
+             SDK / "src/helper/helper_session.cpp", ROOT / "scripts/tests/test-su-runtime-sync-gateway.py",
              HERE / "worker_boundary.cpp", HERE / "worker_boundary.h",
              HERE / "test_default_core.cpp", HERE / "default_core_vendor.h",
              SDK / "include/maplesu_storage_worker_private.h"]
@@ -110,7 +114,15 @@ def main():
             mirror = mirror.replace(old, new, 1)
         mirror_path = out / "bootstrap_runtime.cpp"
         mirror_path.write_text(mirror, encoding="utf-8")
-        generated = [identity(version_header), identity(mirror_path)]
+        extractor_spec = importlib.util.spec_from_file_location("gateway_body_extractor",
+            ROOT / "scripts/tests/test-su-runtime-sync-gateway.py")
+        extractor = importlib.util.module_from_spec(extractor_spec)
+        extractor_spec.loader.exec_module(extractor)
+        publisher = out / "helper_stage_publish.cpp"
+        publisher.write_text('#include "private/helper_core.h"\n' + extractor.body(
+            (SDK / "src/helper/helper_session.cpp").read_text(encoding="utf-8-sig"),
+            'int helper_session_publish(') + '\n', encoding="utf-8")
+        generated = [identity(version_header), identity(mirror_path), identity(publisher)]
         container = ["docker", "--context", "default", "run", "--rm", "--pull", "never",
                      "--network", "none", "--read-only",
                      "--tmpfs", "/tmp:rw,exec,size=32m", "--tmpfs", "/data:rw,exec,size=32m",
@@ -118,7 +130,7 @@ def main():
                      "-e", "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1",
                      "--mount", f"type=bind,source={ROOT},target=/repo,readonly",
                      "--mount", f"type=bind,source={out},target=/work",
-                     "-w", "/work", "--entrypoint", "/bin/sh", IMAGE]
+                     "-w", "/work", "--entrypoint", "/bin/sh", args.image]
         prefix = "/repo/runtime/maplesu-sdk/sdk/"
         tests = prefix + "tools/tests/p6_boot/"
         compile_args = ["g++", "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror",
@@ -129,6 +141,7 @@ def main():
                         "-I/repo/runtime/maplesu-sdk/include", "-I" + tests,
                         tests + "test_default_core.cpp", tests + "worker_boundary.cpp",
                         "/work/bootstrap_runtime.cpp", prefix + "src/helper/helper_text.cpp",
+                        "/work/helper_stage_publish.cpp",
                         prefix + "src/helper/helper_policy.cpp",
                         "-Wl,--gc-sections", "-o", "/work/default-core"]
         host_compiled = run("host-compile", [*container, "-c", 'exec "$@"', "sh", *compile_args])
@@ -157,8 +170,9 @@ def main():
             "scope": (
                 "Complete production bootstrap_runtime.cpp logic with only VendorAttempt/Result/ErrnoGuard "
                 "header seam and the module/runtime.h include mapped to the same production header. "
-                "Actual WorkerScope header, helper_text.cpp and helper_policy.cpp; injected "
-                "kernel/storage/module/vendor/native policy C ABI boundaries. ASan/UBSan Linux host "
+                "Actual WorkerScope header, helper_text.cpp, helper_policy.cpp, exact helper_session_publish body "
+                "and real file/rename/fsync operations; injected "
+                "kernel/storage/module/vendor/native policy and C++ SU transaction/receipt boundaries. ASan/UBSan Linux host "
                 "cases and separate original production TU Android API21 compile. No complete SDK/helper "
                 "link, device execution, boot, native policy effect or full kernel/session qualification."
             ),

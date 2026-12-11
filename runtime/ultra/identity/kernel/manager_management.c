@@ -4010,6 +4010,14 @@ static int msu_management_installation(const maplesu_management_v3 *operation,
     return 0;
 }
 
+static void msu_management_uid_failure(const char *stage,u32 command,u32 full_uid,
+    int error,u32 effects)
+{
+    if (!error) return;
+    pr_warn("MapleSU native UID stage=%s pid=%d command=%u uid=%u error=%d effects=0x%x\n",
+        stage,READ_ONCE(management.ready) ? (int)MSU_DYN_FIELD(current,task_struct,pid) : -1,
+        command,full_uid,error,effects);
+}
 static int msu_management_runtime_uid_sync(struct msu_management_session *session,
     u32 full_uid, maplesu_response_owner_v3 *response)
 {
@@ -4022,8 +4030,34 @@ static int msu_management_runtime_uid_sync(struct msu_management_session *sessio
     response->result = receipt.result;
     response->metadata_address = receipt.metadata_address;
     response->metadata_length = receipt.metadata_length;
-    if (error > 0 || error < -4095 || receipt.status != error || receipt.metadata_version)
+    if (error) {
+        msu_management_uid_failure("sync-detail",MAPLESU_REQUEST_UID_COMMIT,full_uid,
+            error,response->metadata_length);
+        pr_warn("MapleSU native UID stage=sync-observed-detail pid=%d uid=%u native_status=%d detail_status=%d effects=0x%x scanned=%u failed_uid=%u revoke_attempted=%u revoke_error=%d inflight=%u refresh_attempted=%u refresh_error=%d unchanged=%u\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,receipt.status,detail.status,
+            detail.effects,detail.scanned_uids,detail.failed_uid,detail.revoke_attempted,
+            detail.revoke_status,detail.revoke.inflight,detail.refresh_attempted,
+            detail.refresh_status,detail.unchanged);
+        pr_warn("MapleSU native UID stage=sync-previous pid=%d uid=%u error=%d prepare_attempted=%u prepare_error=%d prepare_effects=0x%x commit_attempted=%u commit_error=%d commit_effects=0x%x cancel_attempted=%u cancel_error=%d cancel_effects=0x%x cleanup=%d uncertain=%u\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,detail.previous.status,
+            detail.previous.prepare_attempted,detail.previous.prepare.status,detail.previous.prepare.metadata_length,
+            detail.previous.commit_attempted,detail.previous.commit.status,detail.previous.commit.metadata_length,
+            detail.previous.cancel_attempted,detail.previous.cancel.status,detail.previous.cancel.metadata_length,
+            detail.previous.cleanup_error,detail.previous.uncertain);
+        pr_warn("MapleSU native UID stage=sync-publication pid=%d uid=%u error=%d prepare_attempted=%u prepare_error=%d prepare_effects=0x%x commit_attempted=%u commit_error=%d commit_effects=0x%x cancel_attempted=%u cancel_error=%d cancel_effects=0x%x cleanup=%d uncertain=%u\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,detail.publication.status,
+            detail.publication.prepare_attempted,detail.publication.prepare.status,detail.publication.prepare.metadata_length,
+            detail.publication.commit_attempted,detail.publication.commit.status,detail.publication.commit.metadata_length,
+            detail.publication.cancel_attempted,detail.publication.cancel.status,detail.publication.cancel.metadata_length,
+            detail.publication.cleanup_error,detail.publication.uncertain);
+    }
+    if (error > 0 || error < -4095 || receipt.status != error || receipt.metadata_version) {
+        msu_management_uid_failure("sync-receipt",MAPLESU_REQUEST_UID_COMMIT,full_uid,
+            -EIO,response->metadata_length);
+        pr_warn("MapleSU native UID stage=sync-receipt-detail pid=%d uid=%u native_error=%d native_status=%d metadata_version=%u\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,error,receipt.status,receipt.metadata_version);
         return -EIO;
+    }
     return error;
 }
 
@@ -4039,12 +4073,16 @@ static int msu_management_runtime_uid_readback(struct msu_management_session *se
     void *buffer = NULL;
     size_t bytes;
     u32 i;
+    const char *stage = "readback-descriptor";
     int error;
     if (copy_from_user_nofault(&descriptor,
-        msu_management_user_pointer(operation->data_user), sizeof(descriptor))) return -EFAULT;
-    if (descriptor.reserved || descriptor.capacity > MAPLESU_UID_SNAPSHOT_MAX_RECORDS) return -EINVAL;
+        msu_management_user_pointer(operation->data_user), sizeof(descriptor))) { error = -EFAULT; goto out; }
+    stage = "readback-shape";
+    if (descriptor.reserved || descriptor.capacity > MAPLESU_UID_SNAPSHOT_MAX_RECORDS) { error = -EINVAL; goto out; }
     bytes = sizeof(metadata) + (size_t)descriptor.capacity * sizeof(*records);
-    if (!msu_management_user_range(descriptor.destination_user, bytes)) return -EINVAL;
+    stage = "readback-range";
+    if (!msu_management_user_range(descriptor.destination_user, bytes)) { error = -EINVAL; goto out; }
+    stage = "readback-acquire";
     error = msu_su_runtime_readback_acquire(msu_management_validate_credentials,
         session, &view, &metadata, &receipt);
     response->metadata_address = receipt.metadata_address;
@@ -4052,28 +4090,42 @@ static int msu_management_runtime_uid_readback(struct msu_management_session *se
     if (error) {
         if (receipt.status != error || receipt.metadata_address || receipt.metadata_version ||
             (error == -EINPROGRESS ? receipt.metadata_length != MAPLESU_EFFECT_PENDING :
-                receipt.metadata_length != 0)) error = -EIO;
+                receipt.metadata_length != 0)) {
+            pr_warn("MapleSU native UID stage=readback-receipt-detail pid=%d native_error=%d native_status=%d metadata_version=%u address_present=%u effects=0x%x\n",
+                (int)MSU_DYN_FIELD(current,task_struct,pid),error,receipt.status,
+                receipt.metadata_version,!!receipt.metadata_address,receipt.metadata_length);
+            error = -EIO; stage = "readback-receipt";
+        }
         goto out;
     }
+    stage = "readback-receipt";
     if (receipt.status || receipt.metadata_version || receipt.metadata_address ||
         receipt.metadata_length) {
+        pr_warn("MapleSU native UID stage=readback-receipt-detail pid=%d native_error=%d native_status=%d metadata_version=%u address_present=%u effects=0x%x\n",
+            (int)MSU_DYN_FIELD(current,task_struct,pid),error,receipt.status,
+            receipt.metadata_version,!!receipt.metadata_address,receipt.metadata_length);
         error = -EIO;
         goto out;
     }
+    stage = "readback-metadata";
     if (!view || metadata.schema != MAPLESU_UID_SNAPSHOT_SCHEMA || metadata.reserved ||
         metadata.record_bytes != sizeof(*records) || metadata.count > MAPLESU_UID_SNAPSHOT_MAX_RECORDS ||
         !metadata.content_revision || metadata.host.low != operation->host.low ||
         metadata.host.high != operation->host.high) { error = -EIO; goto out; }
+    stage = "readback-revision";
     if (descriptor.expected_revision && metadata.content_revision != descriptor.expected_revision) {
         error = -ESTALE;
         goto out;
     }
+    stage = "readback-capacity";
     if (metadata.count > descriptor.capacity) { error = -ENOSPC; goto out; }
     bytes = sizeof(metadata) + (size_t)metadata.count * sizeof(*records);
+    stage = "readback-allocation";
     buffer = kvmalloc(bytes, GFP_KERNEL);
     if (!buffer) { error = -ENOMEM; goto out; }
     memcpy(buffer, &metadata, sizeof(metadata));
     records = (maplesu_uid_record_v3 *)((char *)buffer + sizeof(metadata));
+    stage = "readback-record";
     for (i = 0; i < metadata.count; ++i) {
         error = msu_su_runtime_readback_record(view, i, &records[i]);
         if (error) {
@@ -4081,8 +4133,10 @@ static int msu_management_runtime_uid_readback(struct msu_management_session *se
             goto out;
         }
     }
+    stage = "readback-session";
     error = msu_management_check(session);
     if (error) goto out;
+    stage = "readback-delivery";
     if (copy_to_user_nofault(msu_management_user_pointer(descriptor.destination_user),
         buffer, bytes)) {
         error = -EFAULT;
@@ -4090,6 +4144,7 @@ static int msu_management_runtime_uid_readback(struct msu_management_session *se
     }
     response->result = metadata.content_revision;
 out:
+    msu_management_uid_failure(stage,MAPLESU_REQUEST_UID_READBACK,0,error,response->metadata_length);
     kvfree(buffer);
     if (view) msu_su_runtime_readback_put(view);
     return error;
@@ -4238,12 +4293,21 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
     unsigned long flags;
     u64 capabilities = msu_management_capabilities();
     bool helper_open, helper_close;
+    bool runtime_uid = request && operation && !operation->handle &&
+        (request->command == MAPLESU_REQUEST_UID_COMMIT || request->command == MAPLESU_REQUEST_UID_READBACK);
+    u32 full_uid = runtime_uid && request->command == MAPLESU_REQUEST_UID_COMMIT ? (u32)operation->address : 0;
+    const char *uid_stage = "dispatch-shape";
     int error, post_error;
     if (!response) return;
     response->result = response->metadata_address = 0;
     response->metadata_length = response->metadata_version = 0;
     response->status = -EINVAL;
-    if (!msu_management_sleepable()) { response->status = -EWOULDBLOCK; return; }
+    if (!msu_management_sleepable()) {
+        response->status = -EWOULDBLOCK;
+        if (runtime_uid) msu_management_uid_failure("dispatch-context",request->command,full_uid,
+            response->status,response->metadata_length);
+        return;
+    }
     helper_open = msu_management_helper_open_shape(request, operation);
     helper_close = msu_management_helper_close_shape(request, operation);
     if (!READ_ONCE(management.ready) || !request || !operation ||
@@ -4251,7 +4315,12 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
         request->length != sizeof(*request) || request->arg0 || !request->arg1 ||
         (!(helper_open || helper_close) && (!request->expected_epoch ||
             !msu_management_host_matches(operation->host) ||
-            !msu_management_shape(request->command, operation)))) return;
+            !msu_management_shape(request->command, operation)))) {
+        if (runtime_uid) msu_management_uid_failure(READ_ONCE(management.ready) ?
+            "dispatch-shape" : "dispatch-not-ready",request->command,full_uid,
+            response->status,response->metadata_length);
+        return;
+    }
     if (request->command == MAPLESU_REQUEST_SHARED_BOOL_STORE ||
         request->command == MAPLESU_REQUEST_SHARED_BOOL_RELEASE)
         response->metadata_address = operation->handle;
@@ -4268,6 +4337,8 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
         (request->command == MAPLESU_REQUEST_CRED_PROCATTR && !(capabilities & MAPLESU_CAP_PROCATTR)) ||
         (request->command == MAPLESU_REQUEST_TASK_STATE && !(capabilities & MAPLESU_CAP_TASK_STATE))) {
         response->status = -EOPNOTSUPP;
+        if (runtime_uid) msu_management_uid_failure("dispatch-capability",request->command,full_uid,
+            response->status,response->metadata_length);
         return;
     }
     if (request->command == MAPLESU_REQUEST_SESSION_OPEN) {
@@ -4280,9 +4351,12 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
             response->metadata_length = MAPLESU_EFFECT_SESSION_CLOSED;
             response->status = 0;
         } else response->status = -ESTALE;
+        if (runtime_uid) msu_management_uid_failure("dispatch-session",request->command,full_uid,
+            response->status,response->metadata_length);
         return;
     }
     mutex_lock(&session->operation);
+    uid_stage = "dispatch-legacy-gateway";
     if (session->legacy_gateway) { error = -EPERM; goto out; }
     if (request->command == MAPLESU_REQUEST_SESSION_CLOSE) {
         if (helper_close && !session->helper) { error = -EPERM; goto out; }
@@ -4296,13 +4370,17 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
         response->metadata_length |= MAPLESU_EFFECT_SESSION_CLOSED;
         goto out;
     }
+    uid_stage = "dispatch-epoch";
     if (request->expected_epoch != session->epoch) { error = -ESTALE; goto out; }
+    uid_stage = "dispatch-credentials";
     error = msu_management_check(session);
     if (error) goto out;
+    uid_stage = "dispatch-root-operation";
     if (session->root && !msu_management_root_operation(request->command, operation)) {
         error = -EPERM;
         goto out;
     }
+    uid_stage = "dispatch-helper-operation";
     if (session->helper && request->command != MAPLESU_REQUEST_CRED_ROOT &&
         request->command != MAPLESU_REQUEST_TASK_STATE &&
         request->command != MAPLESU_REQUEST_CRED_PROCATTR &&
@@ -4312,6 +4390,7 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
         error = -EPERM;
         goto out;
     }
+    uid_stage = "dispatch-provider";
     switch (request->command) {
     case MAPLESU_REQUEST_ALLOC:
         error = msu_management_alloc(session, operation, response);
@@ -4422,7 +4501,7 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
         error = -EOPNOTSUPP;
     }
     post_error = msu_management_check(session);
-    if (!error) error = post_error;
+    if (!error) { error = post_error; if (post_error) uid_stage = "dispatch-post-check"; }
     if (error && request->command == MAPLESU_REQUEST_SHARED_BOOL_CREATE && response->metadata_address) {
         raw_spin_lock_irqsave(&msu_management_lock, flags);
         shared = msu_shared_bool_find(response->metadata_address);
@@ -4464,6 +4543,8 @@ void msu_management_dispatch(const maplesu_request_owner_v3 *request,
 out:
     if (!READ_ONCE(session->attached)) response->metadata_length |= MAPLESU_EFFECT_SESSION_CLOSED;
     response->status = error;
+    if (runtime_uid) msu_management_uid_failure(uid_stage,request->command,full_uid,
+        error,response->metadata_length);
     mutex_unlock(&session->operation);
     msu_management_put(session);
 }

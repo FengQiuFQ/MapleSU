@@ -139,6 +139,11 @@ struct RequestUidReadbackDiagnostic {
     RequestManagementReply reply{};
 };
 RequestUidReadbackDiagnostic maplesu_request_uid_readback_diagnostic();
+// Start a distinct diagnostic request without opening or changing its session.
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+void maplesu_request_uid_readback_diagnostic_reset() noexcept;
 // Authenticated immutable image path fact. This is neither an installation
 // generation nor vendor/Root/SU readiness. The wire name has no trailing NUL.
 struct RequestDeploymentNamespace {

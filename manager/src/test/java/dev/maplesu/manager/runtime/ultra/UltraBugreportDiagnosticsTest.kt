@@ -34,7 +34,10 @@ class UltraBugreportDiagnosticsTest {
         var busyDmesgReads = 0
         var recoveryOutput: String? = null
         var policyOutput: String? = null
+        var oemOutput: String? = null
+        var oemReceipt: NativeReceipt? = null
         var rootReceipt: NativeReceipt? = null
+        val commandReceipts = linkedMapOf<String, NativeReceipt>()
         override fun installedHelperPath() = helperPath
         override fun sdkBuildIdentity() = NativeReceipt.parse(
             JSONObject().put("backend", "maplesu_ultra").put("ok", sdkAvailable).put("sdkError", if (sdkAvailable) "OK" else "EIO")
@@ -50,8 +53,13 @@ class UltraBugreportDiagnosticsTest {
         override fun authorizations() = UltraRuntimeClient.SuAuthSnapshot(receipt(ok = sdkAvailable), listOf("dev.maplesu.manager"))
         override fun rootCommand(command: String): NativeReceipt {
             commands += command
+            commandReceipts.entries.firstOrNull { command.contains(it.key) }?.let { return it.value }
             rootReceipt?.let { return it }
-            if (command.startsWith("dmesg") && busyDmesgReads-- > 0) {
+            if (command.contains("MapleSU OEM")) {
+                oemReceipt?.let { return it }
+                oemOutput?.let { return receipt(it) }
+            }
+            if ((command.startsWith("dmesg") || command.contains("diagnostic_source=dmesg")) && busyDmesgReads-- > 0) {
                 return NativeReceipt.parse("""{"backend":"maplesu_ultra","ok":false,"sdkError":"MAPLESU_SDK_BUSY"}""")!!
             }
             if (command.contains("recovery_state:") && recoveryOutput != null) return receipt(recoveryOutput!!)
@@ -74,7 +82,7 @@ class UltraBugreportDiagnosticsTest {
             rootReceipt = NativeReceipt.parse("""{"backend":"maplesu_ultra","operation":"run_root_cmd","ok":false,"sdkError":"MAPLESU_SDK_DEADLINE_EXCEEDED","sdkErrorCode":-1007,"reason":"Current request expired before submission."}""")!!
         }
         UltraBugreportDiagnostics.collect(directory, true) { port }
-        assertEquals(6, port.commands.size)
+        assertEquals(1, port.commands.count { it == "id; getenforce" })
         assertEquals(port.commands.size, port.commands.distinct().size)
         val report = File(directory, "ultra-authorization.txt").readText()
         assertTrue(report.contains("sdkError=MAPLESU_SDK_DEADLINE_EXCEEDED sdkErrorCode=-1007"))
@@ -92,7 +100,8 @@ class UltraBugreportDiagnosticsTest {
         assertTrue(report.contains("sdkSha256=sdk-digest"))
         assertTrue(report.contains("manager_no_key_su: uid=null failure=SU_NOT_ROOT"))
         assertTrue(report.contains("not a target-app execution proof"))
-        assertEquals(6, port.commands.size)
+        assertEquals(1, port.commands.count { it == "id; getenforce" })
+        assertEquals(port.commands.size, port.commands.distinct().size)
     }
 
     @Test fun bootReceiptAndProtectionEvidenceUseTheWorkingSdkChannel() {
@@ -144,7 +153,8 @@ class UltraBugreportDiagnosticsTest {
             val directory = temporary.newFolder()
             val port = Port().apply { helperPath = path }
             UltraBugreportDiagnostics.collect(directory, true) { port }
-            assertEquals(6, port.commands.size)
+            assertEquals(1, port.commands.count { it == "id; getenforce" })
+            assertEquals(port.commands.size, port.commands.distinct().size)
             assertFalse(File(directory, "ultra-environment-boot.txt").exists())
         }
     }
@@ -155,7 +165,103 @@ class UltraBugreportDiagnosticsTest {
         val port = Port()
         UltraBugreportDiagnostics.collect(directory, true) { port }
         assertEquals("original", File(directory, "logcat.txt").readText())
-        assertFalse(port.commands.any { it.startsWith("logcat") })
+        assertFalse(port.commands.any { it.contains("diagnostic_source=logcat") })
+    }
+
+    @Test fun oemKernelEvidenceUsesItsOwnBoundedCommandAndArchiveFile() {
+        val directory = temporary.newFolder()
+        val evidence = "[0.125] MapleSU OEM: family=oplus result=-19971\n"
+        val port = Port().apply { oemOutput = evidence; state = "Fault" }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        val oem = File(directory, "ultra-oem-kernel.txt")
+        assertTrue("OEM boot evidence needs a separate export even when standard su is broken", oem.isFile)
+        assertEquals(evidence, oem.readText())
+        val command = port.commands.single { it.contains("MapleSU OEM") }
+        assertTrue(command.contains("secureguard_new|root_check|execve_block"))
+        assertTrue(command.contains("MapleSU native UID"))
+        assertTrue(command.contains("TRUNCATED_MIDDLE"))
+        assertTrue("dmesg failure must survive the filtering pipeline", command.contains("source_rc="))
+        assertEquals(1, port.commands.count { it.contains("diagnostic_source=dmesg") })
+        assertTrue(File(directory, "dmesg.txt").isFile)
+        val archive = BugreportArchive.pack(directory, File(temporary.root, "oem.tar.gz"))
+        var exported = false
+        GZIPInputStream(archive.inputStream()).use { gzip ->
+            TarArchiveInputStream(gzip).use { tar ->
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    if (entry.name == "ultra-oem-kernel.txt") {
+                        assertEquals(evidence, tar.readBytes().toString(Charsets.UTF_8))
+                        exported = true
+                    }
+                }
+            }
+        }
+        assertTrue("OEM evidence must be included by the existing archive", exported)
+    }
+
+    @Test fun failedOemKernelReadKeepsItsNativeErrorAndDoesNotReplay() {
+        val directory = temporary.newFolder()
+        val port = Port().apply {
+            oemReceipt = NativeReceipt.parse("""{"backend":"maplesu_ultra","ok":false,"sdkError":"ERR_MODULE_OPEN_FILE","sdkErrorCode":-19934,"data":{"rootCommand":{"phase":7,"systemError":13}}}""")!!
+        }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertEquals(1, port.commands.count { it.contains("MapleSU OEM") })
+        assertFalse(File(directory, "ultra-oem-kernel.txt").exists())
+        val report = File(directory, "ultra-authorization.txt").readText()
+        assertTrue(report.contains("ultra-oem-kernel.txt: ok=false sdkError=ERR_MODULE_OPEN_FILE sdkErrorCode=-19934\n"))
+        assertTrue(report.contains("ultra-oem-kernel.txt.rootCommand.phase=7\n"))
+        assertTrue(report.contains("ultra-oem-kernel.txt.rootCommand.systemError=13\n"))
+        assertTrue(File(directory, "dmesg.txt").isFile)
+        assertTrue(File(directory, "logcat.txt").isFile)
+    }
+
+    @Test fun existingOemKernelEvidenceIsNotOverwrittenOrRecollected() {
+        val directory = temporary.newFolder()
+        val oem = File(directory, "ultra-oem-kernel.txt").apply { writeText("original OEM evidence\n") }
+        val port = Port().apply { oemOutput = "replacement\n" }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertEquals("original OEM evidence\n", oem.readText())
+        assertFalse(port.commands.any { it.contains("MapleSU OEM") })
+    }
+
+    @Test fun emptyOemKernelMatchKeepsTheSuccessfulReceiptWithoutInventingContent() {
+        val directory = temporary.newFolder()
+        val port = Port().apply { oemOutput = "" }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        val oem = File(directory, "ultra-oem-kernel.txt")
+        assertFalse(oem.exists())
+        assertTrue(File(directory, "ultra-authorization.txt").readText()
+            .contains("ultra-oem-kernel.txt: ok=true sdkError=OK sdkErrorCode=0\n"))
+    }
+
+    @Test fun oemKernelEvidenceIsRedactedBeforeStagingAndDuringArchive() {
+        val directory = temporary.newFolder()
+        val historicalKey = "OldKey19".repeat(6)
+        val privateDirectory = "/data/Abcd0123456789ef/init"
+        UltraBugreportDiagnostics.collect(directory, true) { Port().apply {
+            oemOutput = "MapleSU OEM: rootKey=$historicalKey helper=$privateDirectory\n"
+        } }
+        val oem = File(directory, "ultra-oem-kernel.txt")
+        assertTrue(oem.isFile)
+        assertFalse(oem.readText().contains(historicalKey))
+        assertTrue(oem.readText().contains("<REDACTED-KEY>"))
+        val archive = BugreportArchive.pack(directory, File(temporary.root, "oem-redacted.tar.gz"))
+        var exported = false
+        GZIPInputStream(archive.inputStream()).use { gzip ->
+            TarArchiveInputStream(gzip).use { tar ->
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    if (entry.name == "ultra-oem-kernel.txt") {
+                        val text = tar.readBytes().toString(Charsets.UTF_8)
+                        assertFalse(text.contains(historicalKey))
+                        assertFalse(text.contains(privateDirectory))
+                        assertTrue(text.contains("/data/<private>/init"))
+                        exported = true
+                    }
+                }
+            }
+        }
+        assertTrue(exported)
     }
 
     @Test fun oneFailedCommandDoesNotSuppressOtherEvidence() {
@@ -181,7 +287,7 @@ class UltraBugreportDiagnosticsTest {
         }
         UltraBugreportDiagnostics.collect(directory, true) { Port().apply { rootReceipt = failed } }
         val report = File(directory, "ultra-authorization.txt").readText()
-        for (label in listOf("sdk_root_identity", "ultra-recovery.txt", "ultra-module-policy.txt", "packages.txt", "dmesg.txt", "logcat.txt")) {
+        for (label in listOf("sdk_root_identity", "ultra-recovery.txt", "ultra-module-policy.txt", "packages.txt", "dmesg.txt", "ultra-oem-kernel.txt", "logcat.txt")) {
             assertTrue(report.contains("$label: ok=false sdkError=ERR_MODULE_OPEN_FILE sdkErrorCode=-19934\n"))
             assertTrue(report.contains("$label.rootCommand.phase=7\n"))
             assertTrue(report.contains("$label.rootCommand.systemError=13\n"))
@@ -260,7 +366,7 @@ class UltraBugreportDiagnosticsTest {
         val port = Port().apply { busyDmesgReads = 1 }
         UltraBugreportDiagnostics.collect(directory, true) { port }
         assertFalse(File(directory, "dmesg.txt").exists())
-        assertEquals(1, port.commands.count { it.startsWith("dmesg") })
+        assertEquals(1, port.commands.count { (it.startsWith("dmesg") || it.contains("diagnostic_source=dmesg")) })
         assertTrue(File(directory, "ultra-authorization.txt").readText().contains("sdkError=MAPLESU_SDK_BUSY"))
     }
 
@@ -268,7 +374,7 @@ class UltraBugreportDiagnosticsTest {
         val directory = temporary.newFolder()
         val port = Port().apply { busyDmesgReads = 100; failPackages = true }
         UltraBugreportDiagnostics.collect(directory, true) { port }
-        assertEquals(1, port.commands.count { it.startsWith("dmesg") })
+        assertEquals(1, port.commands.count { (it.startsWith("dmesg") || it.contains("diagnostic_source=dmesg")) })
         assertEquals(1, port.commands.count { it.contains("packages.list") })
         assertFalse(File(directory, "dmesg.txt").exists())
         assertTrue(File(directory, "ultra-authorization.txt").readText().contains("sdkError=MAPLESU_SDK_BUSY"))
@@ -319,5 +425,115 @@ class UltraBugreportDiagnosticsTest {
         assertFalse(script.contains("cat \"\$R/rootkey\""))
         assertFalse(script.contains("cat \"\$R/identity.json\""))
         assertFalse(script.contains("cat \"\$R/webui.conf\""))
+    }
+
+    @Test fun completeBootSourcesUseTheRealCollectorAndKeepPhysicalIdentitySeparate() {
+        val directory = temporary.newFolder()
+        val port = Port().apply { helperPath = "/data/Abcd0123456789ef/init"; state = "Fault" }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        for (name in listOf("dmesg.txt", "logcat.txt", "ultra-oem-kernel.txt", "ultra-previous-boot.txt",
+            "ultra-vendor-boot.txt", "ultra-runtime-identity.txt", "ultra-environment-boot.txt")) {
+            assertTrue("Missing actual-entry evidence: $name", File(directory, name).isFile)
+        }
+        val kernel = port.commands.single { it.contains("diagnostic_source=dmesg") }
+        val logcat = port.commands.single { it.contains("diagnostic_source=logcat") }
+        for (command in listOf(kernel, logcat)) {
+            assertTrue(command.contains("collection_boot_id="))
+            assertTrue(command.contains("source_rc="))
+            assertTrue(command.contains("TRUNCATED_MIDDLE"))
+            assertTrue(command.contains("head -c"))
+            assertTrue(command.contains("tail -c"))
+        }
+        assertFalse(kernel.contains("tail -n 500"))
+        assertFalse(logcat.contains("-t 2000"))
+        assertTrue(logcat.contains("-b all"))
+        val boot = port.commands.single { it.contains(".boot_session.work") }
+        assertTrue(boot.contains("helper_sha256:"))
+        assertTrue(boot.contains("sha256sum"))
+        assertTrue(boot.contains(".boot_stage"))
+        assertTrue(boot.contains(".boot_kernel"))
+        assertTrue(boot.contains("stage_current_boot_match="))
+        assertTrue(boot.contains("boot_scope=PERSISTED_UNVERIFIED"))
+        assertFalse(boot.contains(".key"))
+    }
+
+    @Test fun sdkBuildFailureDoesNotBlockIndependentLogReads() {
+        val directory = temporary.newFolder()
+        val port = Port()
+        UltraBugreportDiagnostics.collect(directory, true) { object : UltraBugreportDiagnostics.Port by port {
+            override fun sdkBuildIdentity() = receipt(ok = false)
+        } }
+        assertTrue(File(directory, "ultra-previous-boot.txt").isFile)
+        assertTrue(File(directory, "ultra-runtime-identity.txt").isFile)
+        assertTrue(File(directory, "ultra-authorization.txt").readText().contains("sdk_build: ok=false"))
+    }
+
+    @Test fun partialSourceFailureKeepsNativeFailureAndDoesNotSuppressNextSource() {
+        val directory = temporary.newFolder()
+        val partial = "diagnostic_source=dmesg\nsource_rc=13\npermission denied\n"
+        val port = Port().apply { commandReceipts["diagnostic_source=dmesg"] = receipt(partial, ok = false) }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertEquals(partial, File(directory, "dmesg.txt").readText())
+        assertEquals(1, port.commands.count { it.contains("diagnostic_source=dmesg") })
+        assertTrue(File(directory, "logcat.txt").isFile)
+        assertTrue(File(directory, "ultra-authorization.txt").readText().contains("dmesg.txt: ok=false sdkError=EIO"))
+    }
+
+    @Test fun newEvidenceAndSummaryNeverOverwriteExistingOutputs() {
+        val directory = temporary.newFolder()
+        val oldReport = File(directory, "ultra-authorization.txt").apply { writeText("prior receipt\n") }
+        val oldSource = File(directory, "ultra-previous-boot.txt").apply { writeText("prior pstore\n") }
+        val port = Port()
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertEquals("prior receipt\n", oldReport.readText())
+        assertEquals("prior pstore\n", oldSource.readText())
+        assertFalse(port.commands.any { it.contains("diagnostic_source=previous_boot") })
+        assertTrue(directory.listFiles()!!.filter { it.name.startsWith("ultra-authorization-") }.any {
+            it.readText().contains("sdk_build:")
+        })
+    }
+
+    @Test fun encodedReceiptBudgetIsCheckedBeforeDecodingOrWriting() {
+        val directory = temporary.newFolder()
+        val port = Port().apply { commandReceipts["diagnostic_source=dmesg"] = receipt("x".repeat(5 * 1024 * 1024)) }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertFalse(File(directory, "dmesg.txt").exists())
+        assertTrue(File(directory, "logcat.txt").isFile)
+        assertTrue(File(directory, "ultra-authorization.txt").readText().contains("dmesg.txt: ENCODED_OUTPUT_LIMIT"))
+    }
+
+    @Test fun credentialsAndHandlesAreRedactedBeforeAnyNewStagingWrite() {
+        val directory = temporary.newFolder()
+        val key = "OldKey19".repeat(6)
+        val token = "a1b2c3d4e5f60718"
+        val handle = "1122334455667788"
+        val namespace = "Abcd0123456789ef"
+        val port = Port().apply { secret = "rootKey=$key token=$token handle=$handle /data/$namespace/init" }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        directory.listFiles()!!.filter { it.isFile }.forEach { file ->
+            val text = file.readText()
+            for (value in listOf(key, token, handle, namespace)) assertFalse("Leaked in ${file.name}", text.contains(value))
+        }
+    }
+
+    @Test fun aPortFactoryFailureStillLeavesACollectionReceipt() {
+        val directory = temporary.newFolder()
+        UltraBugreportDiagnostics.collect(directory, true) { error("fixture SDK entry failure") }
+        assertTrue(File(directory, "ultra-authorization.txt").readText().contains("port: EXCEPTION:IllegalStateException"))
+    }
+
+    @Test fun largeAuthorizationSummaryRetainsBothEndsWithinAnExplicitBudget() {
+        val directory = temporary.newFolder()
+        val port = Port()
+        UltraBugreportDiagnostics.collect(directory, true) { object : UltraBugreportDiagnostics.Port by port {
+            override fun authorizations() = UltraRuntimeClient.SuAuthSnapshot(receipt(),
+                List(4000) { "dev.fixture.app_$it" + "a".repeat(64) })
+        } }
+        val report = File(directory, "ultra-authorization.txt").readText()
+        assertTrue(report.length < 132000)
+        assertTrue(report.contains("TRUNCATED_REPORT_MIDDLE char_limit=131072"))
+        assertTrue(report.contains("sdk_build:"))
+        assertTrue(report.contains("manager_no_key_su:"))
+        assertTrue(File(directory, "dmesg.txt").isFile)
     }
 }
