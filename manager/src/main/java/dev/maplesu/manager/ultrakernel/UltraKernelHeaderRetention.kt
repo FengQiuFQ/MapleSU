@@ -35,6 +35,7 @@ internal object UltraKernelHeaderRetention {
             }.singleOrNull()
         }
 
+        val mappingCopies = hashMapOf<Int, Int>()
         val mappingStarts = if (symbols.offsetOf("map_kernel_segment") == null &&
             symbols.offsetOf("__pi_map_kernel") != null) {
             val mapping = body("__pi_map_kernel")
@@ -104,6 +105,16 @@ internal object UltraKernelHeaderRetention {
             reference(mapping, mapCall, 2, setOf(symbol("_etext"))) ?: fail("map_end")
             if ((mapStart.at + mapStart.bytes until mapCall step 4).any { branches(word(it)) })
                 fail("map_control_flow")
+            if (mapStart.value != text && mapStart.register != 1) {
+                // The cached _stext can also feed an inlined map_mem. Widen only
+                // this call's argument; changing the cache corrupts later aliases.
+                val copy = (mapStart.at + mapStart.bytes until mapCall step 4).filter { at ->
+                    word(at) == UltraKernelA64.movReg(1, mapStart.register) &&
+                        held(kernel, mapStart.register, mapStart.at + mapStart.bytes, at) &&
+                        held(kernel, 1, at + 4, mapCall)
+                }.singleOrNull() ?: fail("map_argument_copy")
+                mappingCopies[mapStart.at] = copy
+            }
             listOf("mapping" to mapStart)
         }
 
@@ -138,16 +149,26 @@ internal object UltraKernelHeaderRetention {
         val reserveStart = reserveStarts.singleOrNull() ?: fail("kernel_reservation")
         return (mappingStarts + ("reservation" to reserveStart)).mapNotNull { (role, old) ->
             if (old.value == text) return@mapNotNull null
-            if (occupied.any { it.offset < old.at + old.bytes && old.at < it.offset + it.length })
+            val at = mappingCopies[old.at] ?: old.at
+            val bytes = if (at == old.at) old.bytes else 4
+            if (occupied.any { it.offset < at + bytes && at < it.offset + it.length })
                 fail("occupied=$role")
-            val replacement = kernel.copyOfRange(old.at, old.at + old.bytes)
-            UltraKernelA64.writeLe32(replacement, 0, (if (old.bytes == 8)
+            val replacement = kernel.copyOfRange(at, at + bytes)
+            val instruction = if (at != old.at) {
+                val delta = old.value - text
+                val shifted = delta > 4095 && delta % 4096 == 0
+                val immediate = if (shifted) delta / 4096 else delta
+                if (immediate !in 0..4095) fail("map_argument_delta")
+                UltraKernelA64.addImm(1, old.register, immediate, sub = true) or
+                    (if (shifted) 1 shl 22 else 0)
+            } else if (old.bytes == 8)
                 UltraKernelA64.encodeAdrp(old.at.toLong(), text.toLong(), old.register)
-            else UltraKernelA64.encodeAdr(old.at.toLong(), text.toLong(), old.register)).toLong())
-            if (old.bytes == 8) UltraKernelA64.writeLe32(replacement, 4,
+            else UltraKernelA64.encodeAdr(old.at.toLong(), text.toLong(), old.register)
+            UltraKernelA64.writeLe32(replacement, 0, instruction.toLong())
+            if (at == old.at && old.bytes == 8) UltraKernelA64.writeLe32(replacement, 4,
                 UltraKernelA64.addImm(old.register, old.register, text and 4095).toLong())
-            UltraKernelPlan.PatchRecord("manager_claim:header_$role", old.at.toLong(),
-                kernel.copyOfRange(old.at, old.at + old.bytes), replacement)
+            UltraKernelPlan.PatchRecord("manager_claim:header_$role", at.toLong(),
+                kernel.copyOfRange(at, at + bytes), replacement)
         }
     }
 

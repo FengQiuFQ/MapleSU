@@ -8,6 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UltraKernelCaveAllocatorTest {
+    @Test fun `hypervisor pages are excluded including padding before the linker boundary`() {
+        for (prefix in listOf("__hyp_text", "__hyp_idmap_text")) {
+            val symbols = Symbols(mapOf("_stext" to 32, "die" to 64,
+                "next_function" to 160, "_etext" to 1024,
+                "${prefix}_start" to 400, "${prefix}_end" to 768))
+            val error = assertThrows(UltraKernelGenerateException::class.java) {
+                UltraKernelCaveAllocator.allocate(recipe(212), symbols, ByteArray(1024))
+            }
+            assertEquals(UltraKernelGenerateCodes.CAVE_UNAVAILABLE, error.code)
+        }
+    }
+
     @Test
     fun `a movable metadata slot does not require its historical host function`() {
         val kernel = ByteArray(1024)

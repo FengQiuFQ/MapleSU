@@ -340,8 +340,9 @@ def main():
     sources = [base / name for name in (
         'UltraKernelKallsyms.kt', 'UltraKernelA64.kt', 'UltraKernelCaveAllocator.kt',
         'UltraKernelGenerateException.kt', 'UltraKernelManagerClaimPayload.kt',
-        'UltraKernelManagerClaimCarrier.kt', 'UltraKernelSpecGenerator.kt')]
-    sources += [ROOT / 'manager/src/test/java/dev/maplesu/manager/ultrakernel/UltraKernelManagerClaimCarrierTest.kt']
+        'UltraKernelManagerClaimCarrier.kt', 'UltraKernelHeaderRetention.kt', 'UltraKernelSpecGenerator.kt')]
+    tests = ['UltraKernelManagerClaimCarrierTest', 'UltraKernelHeaderRetentionTest']
+    sources += [ROOT / ('manager/src/test/java/dev/maplesu/manager/ultrakernel/' + name + '.kt') for name in tests]
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     before = {path.relative_to(ROOT).as_posix(): digest(path) for path in sources}
     cp = os.pathsep.join(map(str, [classes, product, java_product, *deps]))
@@ -350,7 +351,7 @@ def main():
          'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-jvm-target', '21',
          '-Xfriend-paths=' + str(product), '-classpath', cp, '-d', str(classes), *map(str, sources)],
         [shutil.which('java'), '-cp', cp, 'org.junit.runner.JUnitCore',
-         'dev.maplesu.manager.ultrakernel.UltraKernelManagerClaimCarrierTest'],
+         *['dev.maplesu.manager.ultrakernel.' + name for name in tests]],
     ]
     code = 1
     for index, command in enumerate(commands):

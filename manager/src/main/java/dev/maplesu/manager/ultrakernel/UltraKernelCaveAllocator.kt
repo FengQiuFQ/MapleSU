@@ -364,6 +364,23 @@ internal object UltraKernelCaveAllocator {
             val end = symbols.offsetOf(endName) ?: continue
             add(start.toLong(), end - start)
         }
+        // Protected KVM removes host access to these entire pages after init.
+        // Zero/NOP bytes inside them are not storage for host code or metadata.
+        val page = when (kernel.getOrNull(24)?.toInt()?.ushr(1)?.and(3)) {
+            2 -> 16384
+            3 -> 65536
+            else -> 4096
+        }
+        for ((startName, endName) in listOf(
+            "__hyp_idmap_text_start" to "__hyp_idmap_text_end",
+            "__hyp_text_start" to "__hyp_text_end",
+        )) {
+            val start = symbols.offsetOf(startName) ?: continue
+            val end = symbols.offsetOf(endName) ?: continue
+            val first = start and -page
+            val last = minOf(kernel.size.toLong(), (end.toLong() + page - 1) and -page.toLong())
+            add(first.toLong(), (last - first).toInt())
+        }
         // arm64 jump_entry: signed PREL32 code, PREL32 target, PREL64 key.
         table("__start___jump_table", "__stop___jump_table", 16) { at ->
             add(at.toLong() + UltraKernelA64.le32Bits(kernel, at), 4)

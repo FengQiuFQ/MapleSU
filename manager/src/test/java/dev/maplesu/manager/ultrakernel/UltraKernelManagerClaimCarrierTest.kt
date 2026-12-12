@@ -134,6 +134,18 @@ class UltraKernelManagerClaimCarrierTest {
         }
     }
 
+    @Test fun hypervisorOwnedPagesNeverCarryHostCodeOrMetadata() {
+        val image = kernel()
+        val result = plan(image, symbolTable = symbols(extra = mapOf(
+            "__hyp_text_start" to 1028, "__hyp_text_end" to 3000)))
+        for (record in result.records) assertFalse(record.role,
+            record.offset < 4096 && record.offset + record.length > 0)
+        val idmap = symbols(extra = mapOf("__hyp_idmap_text_start" to 1028,
+            "__hyp_idmap_text_end" to 3000))
+        for (record in plan(image, symbolTable = idmap).records) assertFalse(record.role,
+            record.offset < 4096 && record.offset + record.length > 0)
+    }
+
     @Test fun relativeAndEachSupportedImportRelocationUseTheBoundKernelSymbols() {
         for (kind in listOf(257, 1025, 1026)) {
             val binary = elf()
