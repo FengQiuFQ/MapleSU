@@ -304,7 +304,7 @@ def publish(github, version, apk, directory):
     github.create_tag(tag, sha)
     write_json(Path(directory, 'TAG-READBACK.json'), dict(tag=tag, sha=github.tag_sha(tag)))
     write_json(Path(directory, 'ARCHIVE-CREATED.json'), github.create_release(tag, sha, version['versionName'],
-        'Manager Beta; device and kernel acceptance remain separately recorded.', draft=True))
+        'MapleSU Manager Beta 更新。', draft=True))
     github.command('upload', tag, target, update)
     if github.tag_sha(tag) != sha:
         raise ValueError('Draft archive tag does not resolve to the source commit')
