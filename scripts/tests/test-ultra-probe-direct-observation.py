@@ -107,11 +107,15 @@ class UltraProbeDirectObservationTest {
   assertTrue(error?.message.orEmpty(), error?.message?.startsWith("ULTRA_RECOVERY_PROBE_UNKNOWN") == true)
   assertEquals(listOf("owner", "owner", "environment", "legacy-root"), Fixture.calls)
  }
- @Test fun freshHomeReadDoesNotRetryAnUnknownOwnerQueryAsRoot() {
+ @Test fun freshHomeReadRetainsBusyOwnerWhileReconcilingTheActualNoBootReplies() {
   noBoot(true); Fixture.initialOwnerError = "MAPLESU_SDK_BUSY"
-  val error = runCatching { FreshIdentityBoundary(context).observe() }.exceptionOrNull()
-  assertTrue(error?.message.orEmpty(), error?.message?.contains("MAPLESU_SDK_BUSY") == true)
-  assertEquals(listOf("owner"), Fixture.calls)
+  assertNull(FreshIdentityBoundary(context).observe().fingerprint)
+  assertEquals(listOf("owner", "owner", "environment", "legacy-root"), Fixture.calls)
+  val observed = UltraEnvironmentProbe.currentSnapshot()
+  assertEquals(UltraEnvironmentProbe.State.NotInstalled, observed.state)
+  assertTrue(observed.ownerProbeDetail.orEmpty().contains("MAPLESU_SDK_BUSY"))
+  assertEquals(-19998, checkNotNull(NativeReceipt.parse(observed.rootProbeDetail)).sdkErrorCode)
+  noRoot(observed)
  }
  @Test fun freshHomeReadStopsReconciliationWhenItsScopeChanges() {
   for (kind in listOf("boot", "activation", "removal")) {
@@ -157,21 +161,23 @@ class UltraProbeDirectObservationTest {
  @Test fun absentOwnerWithoutLegacyStillRunsEnvironmentRootAndConfirmation() {
   Fixture.initialOwner = null; Fixture.confirmedOwner = null; Fixture.rootProof = false
   val observed = observe(); submittedAll(); noRoot(observed)
-  assertEquals(UltraEnvironmentProbe.State.Unknown, observed.state)
-  assertFalse(observed.sdkChannelAvailable); assertNotNull(observed.rootProbeDetail)
+  assertEquals(UltraEnvironmentProbe.State.Running, observed.state)
+  assertTrue(observed.sdkChannelAvailable); assertNotNull(observed.rootProbeDetail)
+  assertNull(observed.managerOwnerIdentity)
  }
  @Test fun failedOwnerQueryWithoutLegacyStillRunsEnvironmentRootAndConfirmation() {
   Fixture.initialOwnerError = "FIXTURE_OWNER_QUERY_FAILED"; Fixture.initialOwner = null
   Fixture.confirmedOwner = null; Fixture.rootProof = false
   val observed = observe(); submittedAll(); noRoot(observed)
-  assertEquals(UltraEnvironmentProbe.State.Unknown, observed.state)
-  assertFalse(observed.sdkChannelAvailable)
+  assertEquals(UltraEnvironmentProbe.State.Running, observed.state)
+  assertTrue(observed.sdkChannelAvailable)
+  assertTrue(observed.ownerProbeDetail.orEmpty().contains("FIXTURE_OWNER_QUERY_FAILED"))
  }
  @Test fun missingInitialOwnerNeverClaimsRootFromAProofOrLaterConfirmation() {
   Fixture.initialOwner = null
   val observed = observe(); submittedAll(); noRoot(observed)
   assertEquals(Fixture.owner, observed.managerOwnerIdentity)
-  assertFalse(observed.sdkChannelAvailable); assertEquals(UltraEnvironmentProbe.State.Unknown, observed.state)
+  assertTrue(observed.sdkChannelAvailable); assertEquals(UltraEnvironmentProbe.State.Running, observed.state)
  }
  @Test fun softwareHookSuspensionAndRecoveryPredictionsDoNotSuppressFreshReads() {
   for (kind in listOf("hook", "suspended", "blocked")) {
@@ -201,10 +207,12 @@ class UltraProbeDirectObservationTest {
   assertEquals(Fixture.confirmedOwner, observed.managerOwnerIdentity)
   assertFalse(observed.sdkChannelAvailable); assertEquals(UltraEnvironmentProbe.State.Unknown, observed.state)
  }
- @Test fun failedConfirmationNeverGrantsReadiness() {
+ @Test fun failedConfirmationRetainsTheSuccessfulEnvironmentWithoutGrantingRoot() {
   Fixture.confirmationError = "FIXTURE_CONFIRM_FAILED"; Fixture.confirmedOwner = null
   val observed = observe(); submittedAll(); noRoot(observed)
-  assertFalse(observed.sdkChannelAvailable); assertEquals(UltraEnvironmentProbe.State.Unknown, observed.state)
+  assertTrue(observed.sdkChannelAvailable); assertEquals(UltraEnvironmentProbe.State.Running, observed.state)
+  assertEquals(Fixture.owner, observed.managerOwnerIdentity)
+  assertTrue(observed.ownerProbeDetail.orEmpty().contains("FIXTURE_CONFIRM_FAILED"))
  }
  @Test fun runtime19999IsRetainedAfterActualEnvironmentAndRootCalls() {
   Fixture.rootError = "FIXTURE_RUNTIME_NOT_STARTED"; Fixture.rootCode = -19999; Fixture.rootProof = false
@@ -212,6 +220,17 @@ class UltraProbeDirectObservationTest {
   val receipt = checkNotNull(NativeReceipt.parse(observed.rootProbeDetail))
   assertEquals(-19999, receipt.sdkErrorCode); assertEquals("FIXTURE_RUNTIME_NOT_STARTED", receipt.sdkError)
   assertEquals("fixture-root-reason", receipt.reason)
+ }
+ @Test fun diagnosticsRedactsTheExistingReceiptWithoutDispatchingSdkWork() {
+  val key = "A".repeat(48)
+  Fixture.environmentError = key; Fixture.environmentCode = -17
+  val observed = observe()
+  val calls = Fixture.calls.toList()
+  val diagnostic = UltraEnvironmentProbe.diagnostics(observed)
+  assertEquals(calls, Fixture.calls)
+  assertTrue(diagnostic.contains("environment.rawReceipt="))
+  assertTrue(diagnostic.contains("<REDACTED-KEY>"))
+  assertFalse(diagnostic.contains(key))
  }
  @Test fun changesAfterOwnerReadStopLaterOperationsAndDoNotPublish() {
   for (kind in listOf("boot", "activation", "removal")) {
@@ -390,6 +409,8 @@ class UltraRuntimeClient(private val sourceCurrent: () -> Boolean = { true }) {
   return Fixture.receipt("run_root_cmd", Fixture.rootError, Fixture.rootCode, JSONObject().put("result", "0%0A"))
  }
  fun decodeText(value: String?): String? = value?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+ fun logPolicyScope(): String? = error("Unexpected SDK logging policy query")
+ fun setLogEnabled(enabled: Boolean): NativeReceipt = error("Unexpected SDK logging write")
 }
 object UltraEnvironmentAutoSetup { fun currentBootId() = Fixture.boot }
 object UltraEnvironmentUpgrade {
@@ -397,6 +418,7 @@ object UltraEnvironmentUpgrade {
  val inProgress get() = Fixture.installing
 }
 object UltraSdkCredentials {
+ fun client(context: Context): UltraRuntimeClient = error("Unexpected SDK logging client")
  fun suspended(context: Context) = Fixture.suspended
  fun hookWithoutSdk(context: Context) = Fixture.hook
 }
@@ -421,14 +443,14 @@ def main():
     probe = args.source_root / "UltraEnvironmentProbe.kt" if args.source_root else ultra / "UltraEnvironmentProbe.kt"
     admission = ROOT / "manager/src/test/java/dev/maplesu/manager/runtime/ultra/UltraProbeAdmissionTest.kt"
     adapter = args.identity_source or ROOT / "manager/src/main/java/dev/maplesu/manager/workmode/detect/probes/EnvironmentProbesAdapter.kt"
-    inputs = [probe, adapter, ultra / "UltraReceipt.kt", ultra / "ManagerOwnerRootResult.kt", ultra / "UltraSuChannel.kt", admission]
+    inputs = [probe, adapter, ultra / "UltraReceipt.kt", ultra / "ManagerOwnerRootResult.kt", ultra / "UltraSuChannel.kt", ultra / "UltraSdkLogging.kt", admission]
     digests = {str(p.resolve()): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     receipt = (ultra / "UltraReceipt.kt").read_text(encoding="utf-8-sig")
     channel = (ultra / "UltraSuChannel.kt").read_text(encoding="utf-8-sig")
     fixtures = {
         "Context.kt": "package android.content\nopen class Context { val applicationContext get() = this }\n",
         "Android.kt": "package android.os\nobject Process { fun myUid() = 10001 }\nobject SystemClock { fun elapsedRealtime() = System.nanoTime() / 1_000_000L }\nclass Looper { companion object { private val main = Looper(); fun myLooper(): Looper? = null; fun getMainLooper() = main } }\n",
-        "Log.kt": "package android.util\nobject Log { fun w(tag: String, message: String, error: Throwable?): Int = 0 }\n",
+        "Log.kt": "package android.util\nobject Log { fun w(tag: String, message: String, error: Throwable?): Int = 0; fun println(priority: Int, tag: String, message: String): Int = 0 }\n",
         "Mode.kt": "package dev.maplesu.manager.workmode\nimport kotlinx.coroutines.flow.MutableStateFlow\nenum class WorkMode { LITE, KSU }\nclass ModeActivation\nobject ModeRuntime { var active: WorkMode? = WorkMode.LITE; var activation = ModeActivation(); val detectionRevision = MutableStateFlow(0L) }\n",
         "WebUi.kt": "package dev.maplesu.manager.modules.webui\nobject ModuleWebUiSessions { data class OwnerScope(val fullUid: Int, val epoch: Long, val hostInstance: String); fun observedOwner(owner: OwnerScope) {} }\n",
         "Key.kt": "package dev.maplesu.manager.modules\nimport android.content.Context\nobject UltraRootKeyStore { var current = true; fun captureOwnerMarker(context: Context): () -> Boolean = { current } }\n",
@@ -468,7 +490,7 @@ class FreshIdentityBoundary(private val context: Context) {
     cp = os.pathsep.join(map(str, [classes, *dependencies]))
     commands = [[jdk_tool(), "-Xmx192m", "-XX:+UseSerialGC", "-Xint", "-cp", os.pathsep.join(map(str, [compiler, *dependencies])),
         "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect", "-nowarn", "-jvm-target", "17",
-        "-classpath", cp, "-d", classes, probe, ultra / "ManagerOwnerRootResult.kt", admission, *generated],
+        "-classpath", cp, "-d", classes, probe, ultra / "ManagerOwnerRootResult.kt", ultra / "UltraSdkLogging.kt", admission, *generated],
         [jdk_tool(), "-Xmx128m", "-XX:+UseSerialGC", "-Xint", "-Dfile.encoding=UTF-8", "-cp", cp, "org.junit.runner.JUnitCore",
         "dev.maplesu.manager.runtime.ultra.UltraProbeAdmissionTest", "dev.maplesu.manager.runtime.ultra.UltraProbeDirectObservationTest"]]
     logs = []

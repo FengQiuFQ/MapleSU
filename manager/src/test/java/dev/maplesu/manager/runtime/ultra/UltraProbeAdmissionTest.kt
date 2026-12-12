@@ -145,15 +145,16 @@ class UltraProbeAdmissionTest {
         assertEquals(failed.raw, observed.rootProbeDetail)
     }
 
-    @Test fun nullConfirmationNeverRetainsRootOrSdkCapabilityEvenWithAMatchingProof() {
+    @Test fun nullConfirmationRetainsTheActualEnvironmentReplyWithoutGrantingRoot() {
         val environment = receipt("get_env_state", data = """{"state":"Running"}""")
         val root = ManagerOwnerRootResult(receipt("probe_manager_owner_root"),
             ManagerOwnerRootProof(owner, "0000000000000001", 1), true)
         val observed = UltraEnvironmentProbe.healthSnapshot(environment, root, owner, confirmed = null)
         assertEquals(owner, observed.managerOwnerIdentity)
-        assertEquals(UltraEnvironmentProbe.State.Unknown, observed.state)
+        assertEquals(UltraEnvironmentProbe.State.Running, observed.state)
         assertFalse(observed.rootAvailable)
-        assertFalse(observed.sdkChannelAvailable)
+        assertTrue(observed.sdkChannelAvailable)
+        assertEquals(environment.raw, observed.environmentProbeDetail)
         assertEquals(root.receipt.raw, observed.rootProbeDetail)
     }
 
