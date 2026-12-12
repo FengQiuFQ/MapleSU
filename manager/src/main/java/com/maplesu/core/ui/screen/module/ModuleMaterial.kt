@@ -272,7 +272,7 @@ fun ModulePagerMaterial(
     ObserveAsEvents(moduleEvent) { event ->
         when (event) {
             is ModuleEffect.Toast -> {
-                Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, com.maplesu.core.ui.util.OperationErrorText.localize(event.message), Toast.LENGTH_SHORT).show()
             }
 
             is ModuleEffect.SnackBar -> {
@@ -283,7 +283,7 @@ fun ModulePagerMaterial(
                 val softReboot = isSoftRebootPreferred()
                 snackbarJob.value = scope.launch {
                     val result = snackBarHost.showSnackbar(
-                        message = event.message,
+                        message = com.maplesu.core.ui.util.OperationErrorText.localize(event.message),
                         actionLabel = resource.getString(if (softReboot) R.string.reboot_soft else R.string.reboot),
                         duration = SnackbarDuration.Long
                     )

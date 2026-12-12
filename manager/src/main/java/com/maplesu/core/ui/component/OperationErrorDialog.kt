@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.res.stringResource
 import com.maplesu.core.R
+import com.maplesu.core.ui.util.OperationErrorText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -35,7 +36,7 @@ internal fun OperationErrorHost(error: OperationError?) {
     key(error.id) {
         T3NoticeDialog(
             title = stringResource(R.string.operation_error_title),
-            content = stringResource(R.string.operation_error_content, error.operation, error.detail),
+            content = stringResource(R.string.operation_error_content, error.operation, OperationErrorText.localize(error.detail)),
             onDismiss = { OperationErrors.dismiss(error) },
         )
     }

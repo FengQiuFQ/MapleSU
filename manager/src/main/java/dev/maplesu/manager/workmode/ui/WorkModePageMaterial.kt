@@ -66,7 +66,7 @@ internal fun WorkModeTechnicalInfoMaterial(lines: List<String>) {
         AnimatedVisibility(expanded) {
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
+                    lines.forEach { Text(com.maplesu.core.ui.util.OperationErrorText.localize(it), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }

@@ -70,7 +70,7 @@ internal fun WorkModeTechnicalInfoMiuix(lines: List<String>) {
         AnimatedVisibility(expanded) {
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    lines.forEach { Text(it, fontSize = 12.sp, color = colorScheme.onSurfaceVariantSummary) }
+                    lines.forEach { Text(com.maplesu.core.ui.util.OperationErrorText.localize(it), fontSize = 12.sp, color = colorScheme.onSurfaceVariantSummary) }
                 }
             }
         }

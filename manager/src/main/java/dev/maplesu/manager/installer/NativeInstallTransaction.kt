@@ -59,7 +59,8 @@ internal object NativeInstallTransaction {
         Os.chmod(directory.path, 0x1c0)
         try {
             val snapshot = InstallerServiceClient.decodeSnapshot(InstallerPartitionReader.observe())
-            val live = capture(snapshot, File(directory, "pre"))
+            val live = capture(withSigning(snapshot, snapshot.signingPartitions +
+                listOf("vbmeta").filter { it in snapshot.partitions }), File(directory, "pre"))
             val resolution = runCatching {
                 resolveOriginals(snapshot, live, File(directory, "original"), selectedManager, userId,
                     assets, receipts, retainedOriginals)
@@ -178,8 +179,7 @@ internal object NativeInstallTransaction {
                 record.put("requireSignedOwnedRestore", requireSignedOwnedRestore)
                 val restoreTargets = carrierRestore?.let(::setOf)
                     ?: stockSelection?.takeIf { it.sourceProofs.isNotEmpty() }?.targets
-                val sources = if (operation == "RESTORE_STOCK" || carrierRestore != null)
-                    pre + captured.filterKeys { it == "vbmeta" } else pre
+                val sources = pre + captured.filterKeys { it == "vbmeta" }
                 val resolution = resolveOriginals(observed, sources, destination, selectedManager, userId,
                     assets, receipts, retainedOriginals, restoreTargets,
                     forRemoval = operation == "RESTORE_STOCK" || carrierRestore != null,

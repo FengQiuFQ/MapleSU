@@ -266,9 +266,9 @@ fun InstallScreen(
     fun showMessage(message: String) {
         scope.launch {
             if (uiMode == UiMode.Material) {
-                snackbarHost.showSnackbar(message)
+                snackbarHost.showSnackbar(com.maplesu.core.ui.util.OperationErrorText.localize(message))
             } else {
-                miuixSnackbarHost.showSnackbar(message)
+                miuixSnackbarHost.showSnackbar(com.maplesu.core.ui.util.OperationErrorText.localize(message))
             }
         }
     }

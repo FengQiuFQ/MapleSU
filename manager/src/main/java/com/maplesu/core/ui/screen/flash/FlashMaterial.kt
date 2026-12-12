@@ -121,7 +121,7 @@ fun FlashScreenMaterial(
                 if (state.showLog) {
                     Text(
                         modifier = Modifier.padding(8.dp),
-                        text = state.text,
+                        text = com.maplesu.core.ui.util.OperationErrorText.localize(state.text),
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -187,7 +187,7 @@ private fun FlashResultActions(state: FlashUiState, actions: FlashScreenActions)
     if (state.flashingStatus == FlashingStatus.FLASHING) return
     if (state.directInstall && state.flashingStatus == FlashingStatus.SUCCESS) return
     state.recoveryMessage?.let {
-        Text(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Text(com.maplesu.core.ui.util.OperationErrorText.localize(it), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
     if (state.canQuery) {
         OutlinedButton(

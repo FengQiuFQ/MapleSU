@@ -14,6 +14,7 @@ import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
 import com.maplesu.core.ui.util.FlashOutcome
 import com.maplesu.core.ui.util.InstallStage
+import com.maplesu.core.ui.util.OperationErrorText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -48,7 +49,11 @@ internal fun FlashStatusBanner(state: FlashUiState, modifier: Modifier = Modifie
         FlashOutcome.FAILED, null -> null
     }
     // 失败原因与结果行可能重复（RESTORED / RECOVERY_REQUIRED 的 err 就是同一句），只说一次。
-    val messageText: String? = state.message?.takeIf { it.isNotBlank() && it != outcomeText }
+    val messageText: String? = state.message?.takeIf { it.isNotBlank() && it != outcomeText }?.let {
+        if (state.flashingStatus == FlashingStatus.FAILED && !state.errorCode.isNullOrBlank() &&
+            state.errorCode.toIntOrNull() == null)
+            OperationErrorText.description(state.errorCode) else OperationErrorText.localize(it)
+    }
     val codeText: String? = state.errorCode?.takeIf { it.isNotBlank() }
         ?.let { stringResource(R.string.install_boot_error_code, it) }
     val positive = state.outcome == FlashOutcome.WRITTEN || state.outcome == FlashOutcome.ALREADY_PATCHED ||

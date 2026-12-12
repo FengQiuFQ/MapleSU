@@ -57,6 +57,29 @@ class StockOriginalAvbTest {
         assertEquals(UltraKernelSpec.sha256(stock), UltraKernelSpec.sha256(result.originals.getValue("boot")))
     }
 
+    @Test fun aSignedCurrentSlotDoesNotReadAnUnrelatedInactiveSlot() {
+        val (stock, main, _, previous) = signedSource()
+        val snapshot = InstallerSnapshot(previous.kernelRelease, previous.firmware, previous.slotSuffix,
+            previous.selinux, previous.partitions + ("boot" to previous.partitions.getValue("boot").copy(
+                sha256 = UltraKernelSpec.sha256(stock))))
+        val result = StockOriginalResolver(null, null, alternate = {
+            error("inactive slot must not be read")
+        }).resolve(snapshot, mapOf("boot" to stock, "vbmeta" to main), temporary.newFolder())
+        assertEquals("current-slot", result.family)
+        assertEquals("_a", result.sourceSlot)
+        assertEquals(setOf("boot"), result.originals.keys)
+        assertArrayEquals(stock.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun aCurrentSignedImageChangedSinceObservationIsRejected() {
+        val (stock, main, _, snapshot) = signedSource()
+        val error = assertThrows(IllegalStateException::class.java) {
+            StockOriginalResolver(null, null).resolve(snapshot,
+                mapOf("boot" to stock, "vbmeta" to main), temporary.newFolder())
+        }
+        assertEquals("INSTALLER_IMAGE_CHANGED", error.message)
+    }
+
     @Test fun signedSameReleaseFromDifferentMainMetadataDoesNotBecomeACurrentOriginal() {
         val (stock, main, live, snapshot) = signedSource()
         main.appendBytes(byteArrayOf(0))

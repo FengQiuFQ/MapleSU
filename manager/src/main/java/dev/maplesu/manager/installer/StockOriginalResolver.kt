@@ -119,7 +119,7 @@ internal class StockOriginalResolver(
             it in setOf("boot", "init_boot") && it in snapshot.partitions
         }) { "INSTALLER_STOCK_TARGETS_INVALID" }
         val sizes = snapshot.partitions.filterKeys { it in (restoreTargets ?: setOf("boot", "init_boot")) }.mapValues { it.value.size }
-        val selectedLive = if (restoreTargets == null) live else live.filterKeys { it in restoreTargets }
+        val selectedLive = live.filterKeys { it in sizes }
         if (restoreTargets != null) check(selectedLive.keys == restoreTargets) { "INSTALLER_STOCK_BACKUP_UNAVAILABLE" }
         val backup = StockBackupResolver(managerPackage = selectedManager.takeIf { it.isNotBlank() }, userId = userId)
         val boot = selectedLive["boot"]
@@ -157,6 +157,32 @@ internal class StockOriginalResolver(
                     if (restored != null) setOf("boot") else emptySet()) == restoreTargets) { "INSTALLER_STOCK_BACKUP_UNAVAILABLE" }
                 return publish(result.originals, sizes, output,
                     if (restored != null) "maplesu-receipt" else result.family, snapshot.slotSuffix)
+            }
+            if (restoreTargets == null) {
+                val source = result.originals
+                val clean = RamdiskBaselineCleanliness().verify(source, sizes,
+                    BaselinePatchEvidence(true, false, null, "current-slot"))
+                val pinned = clean.clean && clean.patchMarkers.allAbsent && assets?.let { sourceAssets ->
+                    val flow = UltraKernelFlow(File(output, "current-pinned-proof"), sourceAssets)
+                    flow.selectForRelease(snapshot.kernelRelease)?.usable?.any { asset ->
+                        runCatching { flow.inspect(source.getValue("boot"), asset).let {
+                            it.pristine && it.baseKernelPinned
+                        } }.getOrDefault(false)
+                    }
+                } == true
+                val authenticated = clean.clean && clean.patchMarkers.allAbsent && !pinned && runCatching {
+                    val vbmeta = live["vbmeta"] ?: return@runCatching false
+                    check(UltraKernelSpec.sha256(vbmeta) == snapshot.partitions["vbmeta"]?.sha256)
+                    LenovoAvbSigner.verifyOriginals(source + ("vbmeta" to vbmeta))
+                    true
+                }.getOrDefault(false)
+                if (pinned || authenticated) {
+                    check(selectedLive.all { (name, image) ->
+                        image.length() == sizes.getValue(name) &&
+                            UltraKernelSpec.sha256(image) == snapshot.partitions.getValue(name).sha256
+                    }) { "INSTALLER_IMAGE_CHANGED" }
+                    return publish(source, sizes, output, "current-slot", snapshot.slotSuffix)
+                }
             }
         }
         // A subset requires per-target proof; alternate-slot authentication remains a full-image path.

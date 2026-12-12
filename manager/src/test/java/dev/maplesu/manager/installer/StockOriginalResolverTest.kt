@@ -87,6 +87,36 @@ class StockOriginalResolverTest {
         assertEquals(UltraKernelSpec.sha256(f.stock), UltraKernelSpec.sha256(result.originals.getValue("boot")))
     }
 
+    @Test fun provenCurrentSlotOriginalDoesNotDependOnTheInactiveSlot() {
+        val f = fixture()
+        f.receipts.listFiles()!!.filter { it.extension == "json" }.forEach { it.delete() }
+        val snapshot = InstallerSnapshot(release, "firmware", "_a", "Enforcing", mapOf(
+            "boot" to f.snapshot.partitions.getValue("boot").copy(sha256 = UltraKernelSpec.sha256(f.stock))))
+        var calls = 0
+        val result = StockOriginalResolver(f.assets, f.receipts, alternate = {
+            calls++; error("INSTALLER_STOCK_SLOT_MISMATCH")
+        }).resolve(snapshot, mapOf("boot" to f.stock), temporary.newFolder())
+        assertEquals(0, calls)
+        assertEquals("current-slot", result.family)
+        assertEquals("_a", result.sourceSlot)
+        assertArrayEquals(f.stock.readBytes(), result.originals.getValue("boot").readBytes())
+        assertEquals(snapshot.partitions.getValue("boot").sha256, UltraKernelSpec.sha256(f.stock))
+    }
+
+    @Test fun aMarkerlessCurrentKernelStillNeedsAnOriginalProof() {
+        val f = fixture()
+        f.receipts.listFiles()!!.filter { it.extension == "json" }.forEach { it.delete() }
+        val changed = File(temporary.newFolder(), "boot.img").apply {
+            writeBytes(f.stock.readBytes().also { it[4096 + 2048] = 1 })
+        }
+        val snapshot = InstallerSnapshot(release, "firmware", "_a", "Enforcing", mapOf(
+            "boot" to f.snapshot.partitions.getValue("boot").copy(sha256 = UltraKernelSpec.sha256(changed))))
+        assertError("INSTALLER_STOCK_BACKUP_UNAVAILABLE") {
+            StockOriginalResolver(f.assets, f.receipts).resolve(snapshot,
+                mapOf("boot" to changed), temporary.newFolder())
+        }
+    }
+
     @Test fun anExactlyProvenCompactOriginalIsZeroPaddedToTheActualPartitionSize() {
         val f = fixture(sourceSize = 12_288, partitionSize = 16_384)
         val result = StockOriginalResolver(f.assets, f.receipts).resolve(f.snapshot,

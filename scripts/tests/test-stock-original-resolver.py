@@ -42,6 +42,7 @@ def main():
         ("org.jetbrains.kotlinx", "kotlinx-coroutines-core-jvm", "1.11.0"),
         ("org.jetbrains.kotlinx", "kotlinx-serialization-core-jvm", "1.11.0"),
         ("org.jetbrains.kotlinx", "kotlinx-serialization-json-jvm", "1.11.0"),
+        ("org.tukaani", "xz", "1.12"),
         ("junit", "junit", "4.13.2"), ("org.hamcrest", "hamcrest-core", "1.3"),
         ("org.json", "json", "20240303")]]
     classes = args.manager_classes or ROOT / "manager/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes"
@@ -50,14 +51,15 @@ def main():
         native_toolchain.android_jar()]
     if args.typecheck_service:
         import zipfile
-        cache = Path.home() / ".gradle/caches/modules-2/files-2.1/com.github.topjohnwu.libsu"
-        for name in ["core", "service", "io", "nio"]:
+        cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1/com.github.topjohnwu.libsu"
+        for name in ["core", "io", "nio"]:
             aar = next((cache / name / "6.0.0").glob("*/*.aar"))
             destination = out / ("libsu-" + name + ".jar")
             with zipfile.ZipFile(aar) as archive:
                 destination.write_bytes(archive.read("classes.jar"))
             dependencies.append(destination)
-        dependencies += [ROOT / "installer-core/build/libs/installer-core.jar",
+        dependencies += [ROOT / "third_party/libsu-service/build/intermediates/compile_library_classes_jar/debug/bundleLibCompileToJarDebug/classes.jar",
+            ROOT / "installer-core/build/libs/installer-core.jar",
             java_classes]
     compiler = cached_jar("org.jetbrains.kotlin", "kotlin-compiler-embeddable", "2.4.20")
     sources = sorted((ROOT / "manager/src/main/java/dev/maplesu/manager/ultrakernel").glob("*.kt"))

@@ -102,9 +102,9 @@ fun FlashScreen(flashIt: FlashIt, onBackEnabledChange: (Boolean) -> Unit) {
     fun showMessage(message: String) {
         scope.launch {
             if (uiMode == UiMode.Material) {
-                snackbarHost.showSnackbar(message)
+                snackbarHost.showSnackbar(com.maplesu.core.ui.util.OperationErrorText.localize(message))
             } else {
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, com.maplesu.core.ui.util.OperationErrorText.localize(message), Toast.LENGTH_SHORT).show()
             }
         }
     }
