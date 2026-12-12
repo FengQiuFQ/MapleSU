@@ -15,7 +15,7 @@ import dev.maplesu.manager.workmode.WorkMode
  * - 本轮 [EnvironmentVerdict.KSU_NORMAL] → `MODE_B_KERNEL_ONLY`（激活 KSU）。
  * - 本轮 [EnvironmentVerdict.NOT_INSTALLED] → `NOT_INSTALLED`（无 activeMode，
  *   立即终态，不再跑任何 root 探测）。
- * - 当前完整 Ultra owner 只投影为已安装未绑定，不授予 activeMode 或 Root 通道。
+ * - 当前完整 Ultra owner 选择 Ultra SDK 路由，Root 与运行健康仍按实际操作回执处理。
  * - 历史 [EnvironmentVerdict.INHERITED]、缺少本次 owner 的 [EnvironmentVerdict.ULTRA] /
  *   [EnvironmentVerdict.UNKNOWN] → 不覆盖（照常全量判定；
  *   UNKNOWN 尤其不得被写成任何结论）。
@@ -31,7 +31,7 @@ object EnvironmentDetectionProjection {
             EnvironmentVerdict.NOT_INSTALLED -> ModeState.NOT_INSTALLED
             EnvironmentVerdict.INHERITED -> return null
             EnvironmentVerdict.ULTRA -> if (outcome.mode == WorkMode.LITE && outcome.ultraOwnerIdentity != null)
-                ModeState.MODE_A_INSTALLED_UNBOUND else return null
+                ModeState.MODE_A_ACTIVE else return null
             EnvironmentVerdict.UNKNOWN -> return null
         }
         return DetectionResult(
@@ -40,7 +40,7 @@ object EnvironmentDetectionProjection {
             rule = when (state) {
                 ModeState.MODE_B_KERNEL_ONLY -> DetectionRules.Rule.R2_KSU_KERNEL_ONLY
                 ModeState.NOT_INSTALLED -> DetectionRules.Rule.R11_FRESH_INSTALL
-                ModeState.MODE_A_INSTALLED_UNBOUND -> DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY
+                ModeState.MODE_A_ACTIVE -> DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY
                 else -> DetectionRules.Rule.R12_INDETERMINATE
             },
             bootId = outcome.bootId,

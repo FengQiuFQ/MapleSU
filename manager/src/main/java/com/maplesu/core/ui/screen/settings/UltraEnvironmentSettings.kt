@@ -369,9 +369,16 @@ class UltraEnvironmentPanel internal constructor(
     }
     private val diagnosticScope = initialSnapshot.takeIf { diagnosticsOnly }
     private val factReads = BoundedPageRead<Facts>()
+    private val panelActivation = ModeRuntime.activation
 
     var state by mutableStateOf(seed?.state ?: initialSnapshot.state)
         private set
+    internal val installationKnown: Boolean
+        get() = panelActivation === ModeRuntime.activation &&
+            ModeRuntime.active != WorkMode.KSU && !UltraSdkCredentials.suspended(context) &&
+            !UltraSdkCredentials.hookWithoutSdk(context) &&
+            (ModeRuntime.active == WorkMode.LITE ||
+                UltraEnvironmentProbe.currentSnapshot(context).managerOwnerIdentity?.fullUid == android.os.Process.myUid())
     private var observationDetail by mutableStateOf(environmentDiagnosticDetail(
         if (seed != null) seed.detail else environmentDiagnosticDetail(initialSnapshot.rootProbeDetail,
             initialSnapshot.detail, componentFailureDetail = initialSnapshot.managerSuFailureDetail),
@@ -717,7 +724,7 @@ internal fun environmentVersionForDisplay(previous: String?, observed: String?, 
     observed ?: previous.takeUnless { readCompleted }
 
 /** 工作环境状态胶囊的语义（纯枚举，便于主机单测；皮肤只做 resource 映射）。 */
-internal enum class EnvironmentStateLabel { RUNNING, NOT_INSTALLED, FAULT, UNKNOWN, JAILBREAK }
+internal enum class EnvironmentStateLabel { RUNNING, INSTALLED, NOT_INSTALLED, FAULT, UNKNOWN, JAILBREAK }
 
 /**
  * 未被真实观测到的环境状态：Unknown/NoKey 只是"没读到/连不上"，不是真实收据。
@@ -746,9 +753,12 @@ internal fun environmentStateLabel(
     state: UltraEnvironmentProbe.State,
     jailbreakRuntime: Boolean,
     versionObserved: Boolean,
+    installationKnown: Boolean = false,
 ): EnvironmentStateLabel =
     if (jailbreakEnvironmentDisplay(state, jailbreakRuntime, versionObserved)) {
         EnvironmentStateLabel.JAILBREAK
+    } else if (installationKnown && state != UltraEnvironmentProbe.State.Running && state != UltraEnvironmentProbe.State.Fault) {
+        EnvironmentStateLabel.INSTALLED
     } else when (state) {
         UltraEnvironmentProbe.State.Running -> EnvironmentStateLabel.RUNNING
         UltraEnvironmentProbe.State.NotInstalled -> EnvironmentStateLabel.NOT_INSTALLED
@@ -763,9 +773,10 @@ internal fun environmentSummaryIsJailbreak(
 ): Boolean = hookEnvironment || showsJailbreakMode
 
 private fun envStateLabelRes(panel: UltraEnvironmentPanel): Int =
-    when (environmentStateLabel(panel.state, panel.jailbreakRuntime, panel.versionObservedNow)) {
+    when (environmentStateLabel(panel.state, panel.jailbreakRuntime, panel.versionObservedNow, panel.installationKnown)) {
         EnvironmentStateLabel.JAILBREAK -> R.string.jailbreak_mode
         EnvironmentStateLabel.RUNNING -> R.string.ui_d_env_state_running
+        EnvironmentStateLabel.INSTALLED -> R.string.home_environment_cached_title
         EnvironmentStateLabel.NOT_INSTALLED -> R.string.ui_d_env_state_not_installed
         EnvironmentStateLabel.FAULT -> R.string.ui_d_env_state_fault
         EnvironmentStateLabel.UNKNOWN -> R.string.ui_d_env_state_unknown

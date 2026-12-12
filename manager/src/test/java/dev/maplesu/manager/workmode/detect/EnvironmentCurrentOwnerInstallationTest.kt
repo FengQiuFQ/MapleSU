@@ -60,8 +60,8 @@ class EnvironmentCurrentOwnerInstallationTest {
         assertFalse(observed.sdkChannelAvailable)
         assertEquals(owner, outcome.ultraOwnerIdentity)
         val projected = EnvironmentDetectionProjection.override(outcome)
-        assertEquals(ModeState.MODE_A_INSTALLED_UNBOUND, projected?.state)
-        assertNull(projected?.state?.activeMode)
+        assertEquals(ModeState.MODE_A_ACTIVE, projected?.state)
+        assertEquals(WorkMode.LITE, projected?.state?.activeMode)
         assertNull(projected?.rootChannel)
     }
 
@@ -75,6 +75,36 @@ class EnvironmentCurrentOwnerInstallationTest {
         assertEquals(UltraEnvironmentProbe.State.NotInstalled, observed.state)
     }
 
+    @Test fun failedFirstOwnerQueryDoesNotGateTheLaterConfirmedOwnerOrReplaceItsReceipt() = runBlocking {
+        val receipt = requireNotNull(NativeReceipt.parse("""{"backend":"maplesu_ultra","operation":"get_maplesu_environment_state","ok":true,"sdkError":"OK","sdkErrorCode":0,"data":{"state":"NotInstalled"}}"""))
+        val history = "ownerProbe.boot=$boot;observedAtElapsedMs=125197;activation=Unresolved\n" +
+            """{"ok":false,"sdkErrorCode":-19999,"sdkOwnerRequestDiagnostic":{"phase":4,"systemErrno":71}}"""
+        val recovered = UltraEnvironmentProbe.healthSnapshot(receipt, null, null, owner).copy(
+            observedBootId = boot, observedAtElapsedMs = 125253, ownerProbeDetail = history)
+        val adapter = UltraEnvironmentAdapter(
+            readSnapshot = { error("No cached health required") },
+            readManagerOwnerIdentity = { UltraEnvironmentProbe.Snapshot() },
+            refreshSnapshot = { recovered }, hookActive = { false },
+        )
+        val result = DefaultModeDetector(ultraPort = adapter, bootIdSource = BootIdSource { boot },
+            rootEvidenceReader = object : RootEvidenceReader {
+                override fun open(channel: RootChannelKind): RootEvidenceSession? = error("No Root preflight")
+            }).detect(DetectionRequest(DetectionOrigin.STARTUP, true, true))
+        assertEquals(WorkMode.LITE, result.state.activeMode)
+        assertFalse(recovered.rootAvailable)
+        assertEquals(receipt.raw, recovered.environmentProbeDetail)
+        val diagnostic = UltraEnvironmentProbe.diagnostics(recovered)
+        assertTrue(diagnostic.contains("environment.snapshotElapsedMs=125253"))
+        assertEquals(UltraEnvironmentProbe.State.Unknown, recovered.state)
+        assertTrue(diagnostic.contains("environment.state=Unknown"))
+        assertTrue(diagnostic.contains("environment.rawReceipt=${receipt.raw}"))
+        assertTrue(diagnostic.contains("ownerProbe.role=retained_failed_queries"))
+        assertTrue(diagnostic.contains(history))
+        val revoked = UltraEnvironmentProbe.scopeOwnerSnapshot(recovered, owner, "next-boot", boot, false)
+        assertNull(revoked.environmentProbeDetail)
+        assertNull(revoked.ownerProbeDetail)
+    }
+
     @Test fun recoveryRetainsTheOwnerWhenTheRootProbeHasNotSucceeded() {
         for (state in listOf(UltraEnvironmentProbe.State.Unknown, UltraEnvironmentProbe.State.NotInstalled)) {
             val (outcome, store) = resolve(observation(state), current = false)
@@ -82,7 +112,10 @@ class EnvironmentCurrentOwnerInstallationTest {
             assertEquals("ultra:owner", store.snapshot()?.ultraEnvFingerprint)
             assertFalse(store.snapshot()!!.suAvailable)
             assertEquals(owner, outcome.ultraOwnerIdentity)
-            assertEquals(ModeState.MODE_A_INSTALLED_UNBOUND, EnvironmentDetectionProjection.override(outcome)?.state)
+            val projected = EnvironmentDetectionProjection.override(outcome)
+            assertEquals(ModeState.MODE_A_ACTIVE, projected?.state)
+            assertEquals(WorkMode.LITE, projected?.state?.activeMode)
+            assertNull(projected?.rootChannel)
         }
     }
 
@@ -136,9 +169,9 @@ class EnvironmentCurrentOwnerInstallationTest {
                     override fun open(channel: RootChannelKind): RootEvidenceSession? = error("Owner is not Root")
                 })
             val result = detector.detect(DetectionRequest(DetectionOrigin.AFTER_ROOT_GRANTED, true, true))
-            assertEquals(ModeState.MODE_A_INSTALLED_UNBOUND, result.state)
+            assertEquals(ModeState.MODE_A_ACTIVE, result.state)
             assertEquals(DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY, result.rule)
-            assertNull(result.state.activeMode)
+            assertEquals(WorkMode.LITE, result.state.activeMode)
             assertNull(result.rootChannel)
             assertEquals(1, ownerReads)
             assertEquals(1, healthReads)
@@ -216,7 +249,7 @@ class EnvironmentCurrentOwnerInstallationTest {
         assertEquals(UltraState.UNKNOWN, observed.state)
     }
 
-    @Test fun failedHealthRetainsThisReadOwnerWithoutPromotingRunningToReady() {
+    @Test fun failedRootReceiptRetainsThisReadOwnerAndRawRunningState() {
         val adapter = UltraEnvironmentAdapter(
             readSnapshot = { error("Health must use its direct return") },
             refreshSnapshot = { UltraEnvironmentProbe.Snapshot(UltraEnvironmentProbe.State.Running,
@@ -227,7 +260,7 @@ class EnvironmentCurrentOwnerInstallationTest {
         val observed = adapter.observe(allowRefresh = true, allowOwnerQuery = true)
         assertTrue(observed.managerOwnerBound)
         assertFalse(observed.kernelRootVerified)
-        assertEquals(UltraState.UNKNOWN, observed.state)
+        assertEquals(UltraState.RUNNING, observed.state)
     }
 
     @Test fun anotherHealthOwnerRevokesTheEarlierOwnersRootProof() {

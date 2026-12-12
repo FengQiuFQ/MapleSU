@@ -36,6 +36,7 @@ object UltraEnvironmentProbe {
         val ownerProbeDetail: String? = null,
         val managerSuFailureDetail: String? = null,
         internal val observedBootId: String? = null,
+        val environmentProbeDetail: String? = null,
     ) {
         val rootAvailable: Boolean get() = kernelRootVerified &&
             state in setOf(State.Running, State.Unknown, State.NotInstalled)
@@ -69,6 +70,28 @@ object UltraEnvironmentProbe {
             UltraEnvironmentAutoSetup.currentBootId(), snapshotBootId,
             UltraSdkCredentials.suspended(context), UltraSdkCredentials.hookWithoutSdk(context),
             if (owner == null) UltraLegacyCredential.read(context)?.fingerprint else null)
+    }
+
+    /** Export the existing observation before diagnostic collection makes any SDK calls. */
+    internal fun diagnostics(observation: Snapshot): String = buildString {
+        appendLine("environment.snapshotBoot=${observation.observedBootId}")
+        appendLine("environment.snapshotElapsedMs=${observation.observedAtElapsedMs}")
+        appendLine("environment.snapshotWallClockMs=${observation.observedAtWallClockMs}")
+        appendLine("environment.state=${observation.state}")
+        appendLine("environment.sdkChannelAvailable=${observation.sdkChannelAvailable}")
+        appendLine("environment.kernelRootVerified=${observation.kernelRootVerified}")
+        appendLine("environment.kernelChannelAbsent=${observation.kernelChannelAbsent}")
+        appendLine("environment.detail=${UltraSdkLogging.redact(observation.detail)}")
+        appendLine("managerOwnerIdentity=${observation.managerOwnerIdentity}")
+        for ((label, detail) in listOf("environment" to observation.environmentProbeDetail,
+            "rootProbe" to observation.rootProbeDetail, "managerSu" to observation.managerSuFailureDetail)) {
+            detail?.let { appendLine("$label.rawReceipt=${UltraSdkLogging.redact(it)}") }
+        }
+        observation.ownerProbeDetail?.let {
+            appendLine("ownerProbe.role=retained_failed_queries; current_snapshot_is_separate")
+            appendLine("ownerProbe.snapshotBoot=${observation.observedBootId} snapshotElapsedMs=${observation.observedAtElapsedMs}")
+            appendLine("ownerProbe.rawReceipt=${UltraSdkLogging.redact(it)}")
+        }
     }
 
     internal fun publishManagerSuDiagnostic(context: Context, expected: Snapshot, detail: String?): Boolean = synchronized(lock) {
@@ -337,6 +360,7 @@ object UltraEnvironmentProbe {
             sdkChannelAvailable = receipt.succeeded || rootVerified,
             legacyCredentialFingerprint = credentialFingerprint,
             rootProbeDetail = root?.raw?.takeUnless { rootVerified },
+            environmentProbeDetail = receipt.raw,
         )
     }
 
@@ -375,6 +399,7 @@ object UltraEnvironmentProbe {
             modeActivation = activation,
             sdkChannelAvailable = !ownerChanged && (receipt.succeeded || rootVerified),
             rootProbeDetail = root?.receipt?.raw?.takeUnless { rootVerified },
+            environmentProbeDetail = receipt.raw,
         )
     }
 

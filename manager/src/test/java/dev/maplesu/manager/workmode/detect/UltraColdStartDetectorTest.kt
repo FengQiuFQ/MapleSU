@@ -33,7 +33,7 @@ class UltraColdStartDetectorTest {
         ).detect(request.copy(allowJailbreakProbe = true))
         assertEquals(listOf("currentOwner"), calls)
         assertEquals(DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY, result.rule)
-        assertEquals(ModeState.MODE_A_INSTALLED_UNBOUND, result.state)
+        assertEquals(ModeState.MODE_A_ACTIVE, result.state)
         assertEquals(RecoveryReadiness.NONE, result.recovery)
         assertNull(result.rootChannel)
         assertEquals(true, result.trace.single { it.id == "S1" }.ok)

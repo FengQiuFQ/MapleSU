@@ -116,7 +116,8 @@ object DetectionRules {
             }
 
             lite.managerOwnerBound -> {
-                state = ModeState.MODE_A_INSTALLED_UNBOUND
+                // The current signed Owner selects SDK routing; Root is an operation result.
+                state = ModeState.MODE_A_ACTIVE
                 rule = Rule.R6_A_ULTRA_OWNER_ONLY
                 reasons = listOf("ULTRA_SIGNED_OWNER_ROOT_NOT_VERIFIED")
             }

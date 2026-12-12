@@ -13,7 +13,7 @@ import org.junit.Test
 /**
  * T14：环境结论 → 启动判定覆盖（纯映射）。
  *
- * 当前完整 Ultra owner 仅投影已安装未绑定；历史 LITE 和 UNKNOWN 保持未授能力。
+ * 当前完整 Ultra owner 选择 SDK 路由；历史 LITE 和 UNKNOWN 保持未授能力。
  */
 class EnvironmentDetectionProjectionTest {
 
@@ -83,14 +83,14 @@ class EnvironmentDetectionProjectionTest {
     }
 
     @Test
-    fun currentUltraOwnerOnlyProjectsInstallationWithoutAnActiveModeOrRoot() {
+    fun currentUltraOwnerSelectsSdkWithoutProvingRoot() {
         val owner = UltraRuntimeClient.ManagerOwnerIdentity(Process.myUid(), 7, "ab".repeat(16))
         val detection = EnvironmentDetectionProjection.override(
             outcome(EnvironmentVerdict.ULTRA, WorkMode.LITE, owner = owner),
         )
-        assertEquals(ModeState.MODE_A_INSTALLED_UNBOUND, detection?.state)
+        assertEquals(ModeState.MODE_A_ACTIVE, detection?.state)
         assertEquals(DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY, detection?.rule)
-        assertNull(detection?.state?.activeMode)
+        assertEquals(WorkMode.LITE, detection?.state?.activeMode)
         assertNull(detection?.rootChannel)
         assertEquals(RecoveryReadiness.NONE, detection?.recovery)
     }

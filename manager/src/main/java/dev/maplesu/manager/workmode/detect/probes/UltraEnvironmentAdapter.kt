@@ -43,7 +43,7 @@ class UltraEnvironmentAdapter internal constructor(
         val rootVerified = observation.kernelRootVerified && !ownerChanged &&
             (if (owner != null) healthOwner == owner else
                 healthOwner != null || observation.legacyCredentialFingerprint != null)
-        val ownerBound = allowOwnerQuery && (healthOwner != null || owner != null)
+        val ownerBound = allowOwnerQuery && !ownerChanged && (healthOwner != null || owner != null)
         val installedCarrier = readInstalledCarrier()
         val absent = !ownerBound && !installedCarrier && !ownerChanged &&
             (identity.state == UltraEnvironmentProbe.State.NotInstalled ||
