@@ -29,10 +29,8 @@ internal object UltraPolicyBackendDeployment {
             UltraEnvironmentUpgrade.recordPreparationReceipt(context, preparationDiagnostic(receipt, client::decodeText))
         }
         if (toolsFailure != null) return toolsFailure
-        // A fresh boot has no running environment, so there are no existing module
-        // scripts to gate; the environment publishes its own backend while installing.
-        // Only an already-provisioned SDK needs the pre-submit copy here.
-        if (!UltraEnvironmentProbe.isRunning()) return null
+        // First installs need the same paired backend as upgrades. Cached probe
+        // state neither publishes it nor decides whether this request can run.
         val expected = BuildConfig.ULTRA_POLICY_BACKEND_SHA256
         val size = BuildConfig.ULTRA_POLICY_BACKEND_BYTES
         if (expected.isEmpty() && size == 0L) return null

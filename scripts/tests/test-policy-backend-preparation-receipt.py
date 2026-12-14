@@ -58,6 +58,10 @@ import com.maplesu.core.BuildConfig
 import java.net.URLDecoder
 import org.json.JSONObject
 
+internal object UltraEnvironmentProbe {
+    var running = true
+    fun isRunning() = running
+}
 internal object UltraSdkLogging {
     // No private values are present; redaction behavior is outside this test.
     fun redact(value: String?): String = value.orEmpty()
@@ -76,9 +80,11 @@ internal class UltraRuntimeClient(val publisherReceipt: NativeReceipt, val asset
     var rootCalls = 0
     var publishCalls = 0
     var helperSubmissions = 0
+    var rootReceipt: NativeReceipt? = null
     fun runRootCommand(command: String): NativeReceipt {
         rootCalls++
         check(command.contains("host-module-tools-script"))
+        rootReceipt?.let { return it }
         val nonce = Regex("MAPLESU_ROOT_EXIT:([a-zA-Z0-9-]{1,64}):%s")
             .find(command)!!.groupValues[1]
         val output = "MAPLESU_TOOL_SEPOLICY:updated fixture\\n" +
@@ -122,7 +128,7 @@ private fun publisher(error: String, code: Int, reason: String, digest: String? 
         .put("reason", reason).put("operationCompleted", code == 0).put("data", data).toString()))
 }
 private fun runCase(error: String, code: Int, reason: String, digestMode: String = "none",
-                    storageThrows: Boolean = false, expectRecorded: Boolean = true) {
+                    storageThrows: Boolean = false, expectRecorded: Boolean = true, running: Boolean = true) {
     val directory = Files.createTempDirectory("policy-preparation-").toFile()
     val asset = ByteArray(96) { (it * 7 + 11).toByte() }
     val sha = MessageDigest.getInstance("SHA-256").digest(asset)
@@ -132,6 +138,7 @@ private fun runCase(error: String, code: Int, reason: String, digestMode: String
     val digest = when (digestMode) { "correct" -> sha; "wrong" -> "0".repeat(64); else -> null }
     val receipt = publisher(error, code, reason, digest)
     val client = UltraRuntimeClient(receipt, asset)
+    UltraEnvironmentProbe.running = running
     UltraEnvironmentUpgrade.attempts = 0
     UltraEnvironmentUpgrade.stored = null
     UltraEnvironmentUpgrade.failStorage = storageThrows
@@ -164,8 +171,37 @@ private fun runCase(error: String, code: Int, reason: String, digestMode: String
         check(directory.delete())
     }
 }
+private fun originalRootFailure() {
+    val facts = JSONObject().put("error", -19999).put("phase", 7).put("systemError", 95)
+        .put("rootPhase", "task_state").put("rootAttempted", true)
+    val original = checkNotNull(NativeReceipt.parse(JSONObject()
+        .put("schemaVersion", 1).put("backend", UltraRuntimeClient.BACKEND)
+        .put("operation", "run_root_cmd").put("ok", false)
+        .put("sdkError", "ERR_MODULE_TEST_CHANNEL").put("sdkErrorCode", -19999)
+        .put("reason", "task-state capability failed").put("operationCompleted", false)
+        .put("data", JSONObject().put("rootCommand", facts)).toString()))
+    val client = UltraRuntimeClient(publisher("OK", 0, "not-called"), byteArrayOf())
+    client.rootReceipt = original
+    UltraEnvironmentProbe.running = false
+    UltraEnvironmentUpgrade.failStorage = false
+    UltraEnvironmentUpgrade.stored = null
+    ModuleToolDeployment.parseCalls = 0
+    val outcome = checkNotNull(UltraPolicyBackendDeployment.prepare(Context(ApplicationInfo("not-read")), client))
+    check(outcome.startsWith("MODULE_TOOLS_TRANSPORT:ERR_MODULE_TEST_CHANNEL:"))
+    check(outcome.contains("sdkCode=-19999") && outcome.contains("systemError=95") &&
+        outcome.contains("rootPhase=task_state"))
+    eq(1, client.rootCalls, "failed Root is called once")
+    eq(0, client.publishCalls, "failed Root stops backend publication")
+    eq(0, client.helperSubmissions, "failed Root stops helper submission")
+    eq(0, ModuleToolDeployment.parseCalls, "failed Root does not claim tool publication")
+    val saved = JSONObject(checkNotNull(UltraEnvironmentUpgrade.stored))
+    eq(-19999, saved.getInt("sdkErrorCode"), "native Root failure kept")
+    eq(95, saved.getJSONObject("rootCommand").getInt("systemError"), "native errno kept")
+    eq(false, saved.getBoolean("operationCompleted"), "unknown completion kept")
+}
 fun main() {
     val tests: List<Pair<String, () -> Unit>> = listOf(
+        "original task-state Root failure stops install without replay" to { originalRootFailure() },
         "publisher deadline retains typed receipt" to {
             runCase("MAPLESU_SDK_DEADLINE_EXCEEDED", -1007, "deadline-at-publisher")
         },
@@ -177,6 +213,12 @@ fun main() {
         },
         "publisher success is silent" to {
             runCase("OK", 0, "publisher-completed", "correct", expectRecorded = false)
+        },
+        "first install publishes without a cached Running environment" to {
+            runCase("OK", 0, "publisher-completed", "correct", expectRecorded = false, running = false)
+        },
+        "nonrunning cache preserves real publisher failure" to {
+            runCase("ERR_SET_FILE_SELINUX", -19915, "native-label-first-install", running = false)
         },
         "publisher wrong digest records original success receipt" to {
             runCase("OK", 0, "publisher-completed", "wrong")

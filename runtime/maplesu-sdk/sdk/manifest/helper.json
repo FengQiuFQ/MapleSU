@@ -28,6 +28,8 @@
   "repoSources": [
     "runtime/ultra/boot/su-isolation/helper_su_backend.cpp",
     "runtime/ultra/policy/environment_loader.c",
+    "runtime/ultra/policy/environment_backend_publish.cpp",
+    "runtime/ultra/upgrade/executable_publish.cpp",
     "runtime/ultra/identity/environment_start.c",
     "runtime/ultra/modules/helper_module_gate.c",
     "runtime/ultra/boot/bootstrap_finish.c"

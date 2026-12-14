@@ -54,11 +54,21 @@ static int backend_matches(int fd) {
                   sizeof(maplesu_policy_backend_note)) == 0;
 }
 
+#ifdef MAPLESU_SOURCE_HELPER
+int maplesu_environment_policy_publish(void);
+#endif
+
 int maplesu_environment_policy_load(void) {
     if (getuid() != 0 || geteuid() != 0) return 1;
+#ifdef MAPLESU_SOURCE_HELPER
+    // Offline boot carries the backend in its Helper. Publish before loading,
+    // not after the Manager is opened or only when a cached probe says Running.
+    const int published = maplesu_environment_policy_publish();
+    if (published != 0) return published;
+#endif
     int fd = open_backend();
     if (fd < 0) return 2;
-    // Publication verifies the complete SHA-256 before rename. Check the paired
+    // Publication verifies the complete paired bytes. Check the paired
     // inode's build identity here before any DSO constructor can call the SDK.
     if (!backend_matches(fd)) { close(fd); return 7; }
     char path[48];
