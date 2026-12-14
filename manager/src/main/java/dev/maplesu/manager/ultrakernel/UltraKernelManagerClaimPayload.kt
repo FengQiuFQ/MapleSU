@@ -969,9 +969,36 @@ internal data class UltraKernelManagerClaimPayload(
                     item.getValue("signature").jsonPrimitive.content, parameterIndex = expected.third)
             }
             val fence = report.getValue("readerFenceAbi").jsonObject.mapValues { it.value.jsonPrimitive.content }
+            val taskStateEnabled = facts["taskStateVerified"] == 1
+            val management = reference.getValue("managementAbi").jsonObject
+            require(taskStateEnabled == ("task_state" in management.getValue("enabledFeatures").jsonArray.map { it.jsonPrimitive.content }) &&
+                taskStateEnabled == (management.getValue("constants").jsonObject["MSU_MANAGEMENT_TASK_STATE_VERIFIED"]?.jsonPrimitive?.intOrNull == 1)) {
+                "ULTRA_KERNEL_CORE_TASK_STATE_FEATURE"
+            }
+            if (taskStateEnabled) {
+                val native = management["taskStateAbi"]?.jsonObject ?: error("ULTRA_KERNEL_CORE_TASK_STATE_REFERENCE")
+                val task = report.getValue("taskState").jsonObject
+                require(currentSources && complete && flag(native, "metadataComplete") && !flag(native, "targetQualified") &&
+                    report.getValue("sourceQualification").jsonObject["metadataComplete"]?.jsonPrimitive?.booleanOrNull == true &&
+                    native["compiledLayoutSha256"] == task["compiledLayoutSha256"] &&
+                    listOf("sourceIdentity", "headerIdentity", "objectIdentity", "commandIdentity", "dependencyReceiptIdentity").all {
+                        same(identity(native[it]), identity(task[it]))
+                    }) { "ULTRA_KERNEL_CORE_TASK_STATE_REFERENCE" }
+                val proof = native.getValue("internalCallbackProof").jsonObject
+                require(same(identity(proof["callerObjectIdentity"]), objectIds.getValue("manager_task_state.o")) &&
+                    same(identity(proof["definitionObjectIdentity"]), objectIds.getValue("manager_management.o")) &&
+                    proof["parameterSignature"]?.jsonPrimitive?.content == callbackSignatures.getValue("task.validate").signature) {
+                    "ULTRA_KERNEL_CORE_TASK_STATE_CALLBACK"
+                }
+                val references = proof.getValue("dispatchRelocations").jsonObject
+                require(references.keys == setOf("msu_task_state_release_current", "msu_management_validate_credentials") &&
+                    references.values.all { rows -> rows.jsonArray.any { row ->
+                        "msu_management_dispatch" in row.jsonObject.getValue("callers").jsonArray.map { it.jsonPrimitive.content }
+                    } }) { "ULTRA_KERNEL_CORE_TASK_STATE_DISPATCH" }
+            }
             UltraKernelResidentAbi.verifyCoreLifecycleMetadata(facts, uidFacts, compiled, functions, callbackSignatures, fence, complete,
                 lifecycleRevision, currentSources || runtimeSuccessor != null, currentSources || runtimeEvolution != null,
-                currentSourceSelection = currentSources)
+                currentSourceSelection = currentSources, taskStateSourceQualified = taskStateEnabled)
             val functionObjects = mapOf(
                 "manager_management" to setOf("msu_runtime_service_register", "msu_runtime_service_bind", "msu_runtime_service_bind_held",
                     "msu_runtime_service_revoke", "msu_runtime_service_alloc", "msu_runtime_service_write", "msu_runtime_service_shared_bool_create",
@@ -2151,21 +2178,25 @@ internal data class UltraKernelManagerClaimPayload(
             })
         }
 
-        fun load(source: UltraKernelAssetSource, release: String): UltraKernelManagerClaimPayload {
-            val family = families[KernelSeries.of(release)]
+        fun load(source: UltraKernelAssetSource, release: String, kernel: ByteArray? = null,
+            symbols: UltraKernelSymbols? = null): UltraKernelManagerClaimPayload {
+            val baseFamily = families[KernelSeries.of(release)]
                 ?: error("ULTRA_KERNEL_MANAGER_CLAIM_FAMILY:$release")
             fun read(path: String, limit: Int): ByteArray = source.read("$DIRECTORY/$path").also {
                 require(it.isNotEmpty() && it.size <= limit) {
                     "ULTRA_KERNEL_MANAGER_CLAIM_ASSET_SIZE:$path"
                 }
             }
+            val selection = if ("manifest.json" in source.list(DIRECTORY))
+                UltraKernelClaimLayoutVariant.select(Json.parseToJsonElement(
+                    String(read("manifest.json", 1048576), Charsets.UTF_8)).jsonObject, baseFamily, kernel, symbols) else null
+            val family = selection?.family ?: baseFamily
             val elf = read("$family/claim.so", 1048576)
-            val manifest = if ("manifest.json" in source.list(DIRECTORY))
-                runtimeManifest(Json.parseToJsonElement(String(read("manifest.json", 1048576), Charsets.UTF_8)).jsonObject,
-                    family, elf, ::read) else null
+            val manifest = selection?.let { runtimeManifest(it.manifest, family, elf, ::read) }
             val reference = if (manifest != null) {
                 val payload = manifest["payloads"]?.jsonObject?.get(family)?.jsonObject
                 payload?.get("referenceAbi")?.jsonObject?.let { abi ->
+                    UltraKernelClaimLayoutVariant.verify(selection?.candidate, abi, elf)
                     require(payload["sha256"]?.jsonPrimitive?.content == UltraKernelSpec.sha256(elf) &&
                         abi["claimSha256"]?.jsonPrimitive?.content == UltraKernelSpec.sha256(elf)) {
                         "ULTRA_KERNEL_RESIDENT_REFERENCE_IDENTITY"

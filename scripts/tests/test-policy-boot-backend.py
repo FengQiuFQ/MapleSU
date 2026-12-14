@@ -20,7 +20,7 @@ import build_helper as H
 
 SCENARIOS = ['fresh', 'idempotent', 'truncated', 'same_note_changed_bytes', 'short_write',
              'write_failure', 'label_failure', 'file_sync_failure', 'directory_sync_failure',
-             'rename_failure', 'readback_corruption', 'power_loss', 'symlink_parent',
+             'rename_failure', 'readback_corruption', 'readback_access_failure', 'power_loss', 'symlink_parent',
              'unsafe_parent', 'symlink_file', 'hardlink', 'nonroot']
 
 
@@ -33,6 +33,8 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--loader-source', type=Path,
                         default=ROOT / 'runtime/ultra/policy/environment_loader.c')
+    parser.add_argument('--publisher-source', type=Path,
+                        default=ROOT / 'runtime/ultra/policy/environment_backend_publish.cpp')
     parser.add_argument('--scenario', action='append', choices=SCENARIOS)
     args = parser.parse_args()
     if os.name != 'posix' or os.geteuid() != 0:
@@ -45,8 +47,9 @@ def main():
     backend = pairing / 'fixture.so'
     commands, tests, errors = [], [], []
     loader = args.loader_source.resolve()
+    publisher = args.publisher_source.resolve()
     seeds = [Path(__file__).resolve(), Path(H.__file__), loader,
-             ROOT / 'runtime/ultra/policy/environment_backend_publish.cpp',
+             publisher,
              ROOT / 'runtime/ultra/upgrade/executable_publish.cpp',
              ROOT / 'runtime/ultra/upgrade/executable_publish.h',
              ROOT / 'runtime/tests/policy_boot_backend_test.cpp',
@@ -87,7 +90,8 @@ def main():
             + 'static const unsigned char maplesu_policy_backend_note[] = {' + ','.join(map(str, note)) + '};\n', encoding='utf-8')
         assembly = out / 'paired_backend.S'
         H.write_paired_backend_source(assembly, backend)
-        includes = ['-I' + str(pairing), '-I' + str(ROOT / 'runtime/maplesu-sdk/include')]
+        includes = ['-I' + str(pairing), '-I' + str(ROOT / 'runtime/maplesu-sdk/include'),
+                    '-I' + str(ROOT / 'runtime/ultra/policy')]
         instrument = ['-UNDEBUG', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
                       '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-fno-pie']
         define = '-DMAPLESU_POLICY_DIRECTORY=' + json.dumps(str(policy))
@@ -96,7 +100,7 @@ def main():
              *instrument, *includes, define, '-c', loader, '-o', loader_object])
         binary = out / 'boot-backend-test'
         run('entry-compile', ['c++', '-std=c++20', *instrument, *includes, define,
-             ROOT / 'runtime/ultra/policy/environment_backend_publish.cpp',
+             publisher,
              ROOT / 'runtime/ultra/upgrade/executable_publish.cpp',
              ROOT / 'runtime/tests/policy_boot_backend_test.cpp', assembly, loader_object,
              '-Wl,--wrap=write,--wrap=fsync,--wrap=fsetxattr,--wrap=fgetxattr,--wrap=renameat',

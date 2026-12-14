@@ -29,6 +29,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=HERE.parents[3])
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--compiler", type=Path)
     args = parser.parse_args()
     root = args.repo_root.resolve()
     out = args.out.resolve()
@@ -67,9 +68,9 @@ def main() -> int:
     compilers = sorted((root / ".research/toolchains").glob(
         "llvm-mingw-*/bin/x86_64-w64-mingw32-clang++.exe"
     ))
-    if not compilers:
+    if not compilers and args.compiler is None:
         raise SystemExit("missing llvm-mingw host compiler under repo root")
-    compiler = compilers[-1]
+    compiler = args.compiler.resolve() if args.compiler is not None else compilers[-1]
     configurations = (
         ("syscall_work_filter", 1, 1, 1, 0),
         ("thread_flag_filter", 1, 1, 0, 0),

@@ -10,13 +10,13 @@ import shutil
 import subprocess
 import sys
 import claim_current_sources as current_sources
+import claim_work_layout as work_layout
 import time
 import uuid
 
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 from policy_btf_abi import Btf
-from policy_reference_abi import ReferenceAbi
 from policy_claim_routes import RAW_FAMILIES, inspect_selected_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +24,7 @@ SOURCE = ROOT / "runtime/ultra/identity/kernel"
 KERNELS = ["android12-5.10", "android13-5.15", "android14-6.1",
            "android15-6.6", "android16-6.12", "android17-6.18"]
 CURRENT_SOURCE_SELECTION = None
+WORK_LAYOUT_VARIANT = None
 MODULE_ROUTE_BINDING = None
 MODULE_ROUTE_INPUTS = None
 KERNEL_618_SOURCE = None
@@ -135,7 +136,7 @@ P2_ROUTE_DELTA = ROOT / "docs/parallel/2026-11-17/evidence/mainline-integration/
 P2_ROUTE_DELTA_SHA256 = "887e2deb4661286aad759620f496300e4d13c7b922bc159f03dd4825440a72a5"
 SOURCE_MIGRATION = ROOT / ".tmp/mainline-source-integration/current-intake-preparation-20261118/naming-migration/FINAL-SOURCE-MAP.json"
 SOURCE_MIGRATION_SHA256 = "d766da5fc7c5e6ad3687735fcaf7604fadfc51562c7dc0d9de6b6afc44add496"
-BUILD_TOOLS = [Path(__file__), ROOT / "scripts/claim_current_sources.py", ROOT / "scripts/policy_claim_routes.py", ROOT / "scripts/policy_object_debug.py", ROOT / "scripts/apply-ultra-kprobe-text-owner.py", ROOT / "scripts/policy_btf_abi.py",
+BUILD_TOOLS = [Path(__file__), ROOT / "scripts/claim_work_layout.py", ROOT / "scripts/claim_current_sources.py", ROOT / "scripts/policy_claim_routes.py", ROOT / "scripts/policy_object_debug.py", ROOT / "scripts/apply-ultra-kprobe-text-owner.py", ROOT / "scripts/policy_btf_abi.py",
                ROOT / "scripts/policy-kernel-clang.py", ROOT / "scripts/policy_reference_abi.py",
                ROOT / "scripts/policy_payload_publish.py", ROOT / "scripts/policy_path_mount.py",
                ROOT / "native-inputs/policy/android17-6.18/source/seccomp.c",
@@ -2179,7 +2180,60 @@ def management_build_tool_provenance(target, selection):
             "nativeRuntimeArtifacts": artifacts, "runtimeCompilationExecuted": False}
 
 
-def collect_management_abi(target, payload, reference):
+def collect_task_state_abi(target, payload, core):
+    """Publish the compiled operation only with its same-generation CORE proof."""
+    record = {"schemaVersion": 1, "metadataComplete": False, "targetQualified": False,
+              "missing": []}
+    try:
+        if CURRENT_SOURCE_SELECTION is None or not core or not core["kernelMetadataComplete"] or \
+                not core["sourceQualification"]["metadataComplete"] or \
+                core["compiledFacts"]["taskStateVerified"] != 1:
+            raise ValueError("Current task-state operation lacks complete compiled/source qualification")
+        record.update(core["taskState"])
+        words = record["layoutValues"]
+        if words != payload["compiledLayouts"]["msu_task_state_compiled_layout"]["values"]:
+            raise ValueError("Task-state management/CORE payload layouts differ")
+        tokens = (target / ".manager_management.o.cmd").read_text(encoding="utf-8").splitlines()[0].split()
+        definitions = [token for token in tokens if token.startswith("-DMSU_MANAGEMENT_TASK_STATE_VERIFIED")]
+        if definitions != ["-DMSU_MANAGEMENT_TASK_STATE_VERIFIED=1"]:
+            raise ValueError("Task-state dispatch was not compiled into the actual management object")
+        caller = core["callbackParameters"]["task.validate"]
+        signature = caller["signature"]
+        definition = object_btf(target / "manager_management.o").function("msu_management_validate_credentials")
+        if (caller["object"], caller["source"], caller["parameterIndex"]) != \
+                ("manager_task_state", "msu_task_state_release_current", 0) or signature != "*" + definition:
+            raise ValueError("Task-state caller/actual management validator ABI differs")
+        references = qualification_object_references(target / "manager_management.o",
+            ("msu_task_state_release_current", "msu_management_validate_credentials"))
+        if any(not any("msu_management_dispatch" in row["callers"] for row in rows)
+               for rows in references.values()):
+            raise ValueError("Task-state/validator is not called by the actual management dispatcher")
+        if words[3] and not core["nativeFunctionAbi"].get("seccomp_filter_release", {}).get("verified"):
+            raise ValueError("Task-state native filter release ABI/body/CFI is unqualified")
+        config = json.loads((target / "msu_resolver_build_config.json").read_text(encoding="utf-8"))
+        record["config"] = {name: config["managementConfig"].get(name, "n") for name in (
+            "CONFIG_SECCOMP", "CONFIG_SECCOMP_FILTER", "CONFIG_GENERIC_ENTRY", "CONFIG_THREAD_INFO_IN_TASK",
+            "CONFIG_PREEMPT_RT", "CONFIG_DEBUG_SPINLOCK", "CONFIG_DEBUG_LOCK_ALLOC")}
+        record["constants"] = {"MSU_MANAGEMENT_TASK_STATE_VERIFIED": 1,
+            "SECCOMP_MODE_DISABLED": words[50], "SECCOMP_MODE_STRICT": words[51], "SECCOMP_MODE_FILTER": words[52]}
+        if words[2]:
+            record["constants"]["SYSCALL_WORK_BIT_SECCOMP" if words[4] else "TIF_SECCOMP"] = words[33]
+        record["typeAlignments"] = {name: words[at] for name, at in (
+            ("task_struct", 8), ("seccomp", 18), ("sighand_struct", 26),
+            ("thread_info", 30), ("spinlock_t", 35), ("raw_spinlock_t", 39)) if words[at - 1] != 0xffffffff}
+        record["callbackOrigins"] = {"msu_task_state_release_current.validate": {
+            "kind": "internal", "source": caller["source"], "parameterIndex": 0, "signature": signature}}
+        record["internalCallbackProof"] = {"caller": caller["source"], "parameterIndex": 0,
+            "parameterSignature": signature, "definition": "msu_management_validate_credentials",
+            "definitionSignature": definition, "callerObjectIdentity": record["objectIdentity"],
+            "definitionObjectIdentity": identity(target / "manager_management.o"), "dispatchRelocations": references}
+        record["metadataComplete"] = True
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        record["missing"].append(type(error).__name__ + ": " + str(error))
+    return record
+
+
+def collect_management_abi(target, payload, reference, core=None):
     layout = payload["compiledLayouts"]["msu_management_compiled_layout"]["values"]
     record = {"schemaVersion": 1, "claimSha256": payload["sha256"], "complete": False,
               "metadataComplete": False, "targetQualified": False,
@@ -2266,6 +2320,12 @@ def collect_management_abi(target, payload, reference):
         record["targetHeaderFeatures"] = {"credUcounts": ucounts,
             "credHeader": build_config["credHeader"], "credHeaderSha256": build_config["credHeaderSha256"]}
         record["constants"] = {name: facts[name] for name in MANAGEMENT_FACT_NAMES[1:7]}
+        if CURRENT_SOURCE_SELECTION is not None:
+            record["taskStateAbi"] = collect_task_state_abi(target, payload, core)
+            record["missing"].extend(record["taskStateAbi"]["missing"])
+            if record["taskStateAbi"]["metadataComplete"]:
+                record["enabledFeatures"].append("task_state")
+                record["constants"]["MSU_MANAGEMENT_TASK_STATE_VERIFIED"] = 1
         record["typeAlignments"] = {name: facts[name] for name in MANAGEMENT_FACT_NAMES[8:16]}
         record["controlAbi"] = {name: facts[name] for name in MANAGEMENT_FACT_NAMES[16:]}
         record["factsObjectIdentity"] = identity(target / "manager_management_facts.o")
@@ -3171,7 +3231,8 @@ def collect_core_lifecycle_abi(target, payload, reference):
             if len(values) != len(expected) or values[0] != 1:
                 raise ValueError("CORE actual C facts count/schema mismatch: " + name)
             record[facts_key] = dict(zip(expected, values))
-        if any(record["compiledFacts"][key] for key in ("taskStateVerified", "profileDomainVerified")):
+        if record["compiledFacts"]["profileDomainVerified"] or \
+                record["compiledFacts"]["taskStateVerified"] != int(CURRENT_SOURCE_SELECTION is not None):
             raise ValueError("CORE task/domain qualification enabled without selected target proof")
         objects = {name: object_btf(target / (name + ".o")) for name in (*CORE_OBJECTS, *CORE_PROBES)}
         for prefix, (structure, probe, members) in CORE_LAYOUT_TYPES.items():
@@ -4137,8 +4198,10 @@ def collect_reference_abi(kernel, out):
                 if len(fields) >= 8 and fields[0].endswith(":") and fields[0][:-1].isdigit() and \
                         fields[6] != "UND":
                     symbols.setdefault(fields[7], set()).add(fields[3])
-            btf = ReferenceAbi(btf, target, record["source"], symbols,
-                               object_provenance, object_btf, identity)
+            btf, layout_variant = work_layout.reference_abi(btf, target, record["source"], symbols,
+                object_provenance, object_btf, identity, WORK_LAYOUT_VARIANT, payload["sha256"])
+            if layout_variant is not None:
+                record["layoutVariant"] = layout_variant
             record["declarationAbi"] = btf.evidence
             for imported in payload["imports"]:
                 kinds = symbols.get(imported, set())
@@ -4185,7 +4248,9 @@ def collect_reference_abi(kernel, out):
                 if function not in record["bootstrapFunctionAbi"]:
                     record["missing"].append({"kind": "bootstrap-function", "name": function,
                         "reason": record["bootstrapUnavailable"].get(function, "Missing actual reference ABI")})
-            record["managementAbi"] = collect_management_abi(target, payload, btf)
+            if CORE_SELECTION is not None:
+                record["coreLifecycleAbi"] = collect_core_lifecycle_abi(target, payload, btf)
+            record["managementAbi"] = collect_management_abi(target, payload, btf, record.get("coreLifecycleAbi"))
             for callback, origin in record["managementAbi"]["callbackOrigins"].items():
                 record["callbackAbi"][callback] = origin["signature"]
             uid = record["managementAbi"].get("uidSnapshotAbi", {})
@@ -4197,8 +4262,6 @@ def collect_reference_abi(kernel, out):
                 record["missing"].append({"kind": "procattr", "name": "procattrAbi", "reason": reason})
             if SU_SELECTION is not None:
                 record["suProviderAbi"] = collect_su_component_abi(target, payload, btf) if SU_COMPONENT_SELECTION else collect_su_provider_abi(target, payload, btf)
-            if CORE_SELECTION is not None:
-                record["coreLifecycleAbi"] = collect_core_lifecycle_abi(target, payload, btf)
             if task_profile_sources() is not None:
                 record["taskProfileAbi"] = collect_task_profile_abi(target, payload, record)
             if "hostRuntimeAbi" in record:
@@ -4462,7 +4525,8 @@ def reference_data_probe_source(imports):
         "".join("#include <linux/" + name + ".h>\n" for name in headers) +
         "#include <asm/cpufeature.h>\nextern struct rw_semaphore namespace_sem;\n" +
         "".join("static typeof(&" + name + ") msu_reference_decl_" + name +
-                " __used = &" + name + ";\n" for name in names))
+                " __used = &" + name + ";\n" for name in names) +
+        (work_layout.probe_source() if WORK_LAYOUT_VARIANT else ""))
 
 
 def rebuild_reference_data_probes(kernel, out, payload, command):
@@ -4487,6 +4551,7 @@ def rebuild_reference_data_probes(kernel, out, payload, command):
         "shutil.copyfile(s/'compiler-objects/manager_management_facts.o',t/'compiler-objects/manager_management_facts.o')\n" + \
         "(t/'debug-transformations.json').write_text(json.dumps(d,indent=2)+'\\n')\nPYREFERENCE"
     lines = ["set -eu", *[line for line in script.splitlines() if line.startswith("export LD_LIBRARY_PATH=")],
+        *([work_layout.overlay_command(kernel, kernel_environment(kernel, out)[3]).rstrip()] if WORK_LAYOUT_VARIANT else []),
         make + " -j2 manager_management_facts.o", pahole[0], "mkdir " + staging,
         "cp /output/" + kernel + "/manager_management_facts.o " + staging + "/",
         "cp /output/" + kernel + "/.manager_management_facts.o.cmd " + staging + "/",
@@ -4638,7 +4703,8 @@ def build(kernel, out):
         with (target / "Makefile").open("a", encoding="utf-8", newline="\n") as makefile:
             makefile.write("targets += " + " ".join(name + ".o" for name in CORE_PROBES) + "\n")
             makefile.write("msu_manager_claim-y += manager_task_state.o manager_credential_domain.o\n"
-                "ccflags-y += -DMSU_MANAGEMENT_TASK_STATE_VERIFIED=0 -DMSU_MANAGEMENT_PROFILE_DOMAIN_VERIFIED=0\n")
+                f"ccflags-y += -DMSU_MANAGEMENT_TASK_STATE_VERIFIED={int(CURRENT_SOURCE_SELECTION is not None)} "
+                "-DMSU_MANAGEMENT_PROFILE_DOMAIN_VERIFIED=0\n")
             for name in ("manager_task_state", "manager_credential_domain", *CORE_PROBES):
                 makefile.write("CFLAGS_" + name + ".o += -g\n")
             makefile.write("ifneq ($(filter -fsanitize=kcfi,$(KBUILD_CFLAGS)),)\n")
@@ -4940,8 +5006,9 @@ destination.with_suffix(".json").write_text(json.dumps({
     compiler_environment = ("export LD_LIBRARY_PATH=/kernel-toolchain/lib/x86_64-linux-gnu:/kernel-toolchain/lib/llvm-22/lib\n"
         if kernel == "android17-6.18" and KERNEL_618_TOOLCHAIN is not None else "")
     path_mount_btf = "/source/native-inputs/policy/android17-6.18/vmlinux.btf" if kernel == "android17-6.18" else "/dev/null"
+    layout_overlay = work_layout.overlay_command(kernel, fs_header) if WORK_LAYOUT_VARIANT else ""
     script = f"""set -eu
-{compiler_environment}python3 /output/{kernel}/configure-layout.py {fs_header} /output/{kernel}/msu_resolver_build_config.h {kernel_config} /source/native-inputs/policy/android17-6.18/source/seccomp.c /source/native-inputs/policy/android17-6.18/source/source-receipt.json {path_mount_btf}
+{layout_overlay}{compiler_environment}python3 /output/{kernel}/configure-layout.py {fs_header} /output/{kernel}/msu_resolver_build_config.h {kernel_config} /source/native-inputs/policy/android17-6.18/source/seccomp.c /source/native-inputs/policy/android17-6.18/source/source-receipt.json {path_mount_btf}
 {make} -j2 msu_manager_claim.o
 {make} -j2 manager_management_facts.o manager_uid_facts.o
 {core_build_steps}{su_build_steps}pahole -J /output/{kernel}/manager_management.o
@@ -7647,6 +7714,10 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / (
         "work/ultra-native-manager-claim-20261113/claim-entry/build"))
     parser.add_argument("--kernels", nargs="+", choices=KERNELS, default=KERNELS)
+    parser.add_argument("--work-layout-variant", choices=(work_layout.VARIANT,),
+                        help="Compile an explicit android14-6.1 OEM workqueue candidate; publish separately")
+    parser.add_argument("--publish-work-layout-variant", type=Path,
+                        help="Verify this candidate build and attach it to an existing same-generation asset tree")
     parser.add_argument("--assets", type=Path, help="Publish all six payloads and support code to this assets directory")
     parser.add_argument("--module-route-catalog", type=Path)
     parser.add_argument("--module-route-plan", type=Path)
@@ -7708,6 +7779,13 @@ def main():
     parser.add_argument("--kernel-objtree-618", type=Path)
     parser.add_argument("--kernel-toolchain-618", type=Path)
     args = parser.parse_args()
+    global WORK_LAYOUT_VARIANT
+    if args.work_layout_variant:
+        if args.kernels != ["android14-6.1"] or args.assets or args.publish_existing or not args.current_source_selection:
+            parser.error("OEM work layout requires current sources, only android14-6.1 and a separate candidate publication")
+        WORK_LAYOUT_VARIANT = args.work_layout_variant
+    if args.publish_work_layout_variant and (not args.work_layout_variant or args.reference_abi_only or args.freeze_current_sources):
+        parser.error("Candidate publication requires its explicit variant and a completed build")
     if args.legacy_raw_target_image:
         if args.assets or args.publish_existing or args.reference_abi_only or args.freeze_current_sources:
             parser.error("Legacy raw target input generation is a separate operation")
@@ -7844,6 +7922,8 @@ def main():
     if args.publish_existing:
         from policy_payload_publish import publish_existing
         return publish_existing(globals(), out, args.assets.resolve(), before)
+    if args.publish_work_layout_variant:
+        return work_layout.publish_variant(sys.modules[__name__], out, args.publish_work_layout_variant.resolve(), before)
     support = build_support(out)
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = [(kernel, pool.submit(build, kernel, out)) for kernel in args.kernels]

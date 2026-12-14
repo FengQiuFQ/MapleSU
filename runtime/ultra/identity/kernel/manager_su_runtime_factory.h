@@ -50,6 +50,8 @@ struct msu_su_runtime_hook {
     bool syscall_frame, optional;
 };
 int msu_su_runtime_target_hooks(struct msu_su_runtime_hook *hooks, u32 *count);
+/* The actual selected resolver symbol for read-only kernel failure logs. */
+const char *msu_su_runtime_target_name(u32 index);
 /* Read-only KSU daemon interface. The opaque fence comes only from this real
  * installation runtime. Every query reacquires its current registry and drains
  * its user reference before returning; no descriptor retains a grant. */

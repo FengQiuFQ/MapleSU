@@ -42,6 +42,7 @@ const u32 msu_su_runtime_filename_alignment
     __alignof__(((struct filename *)0)->name);
 static DEFINE_MUTEX(msu_su_target_lock);
 static struct msu_su_runtime_hook msu_su_targets[MSU_SU_RUNTIME_MAX_HOOKS];
+static const char *msu_su_target_names[MSU_SU_RUNTIME_MAX_HOOKS];
 
 #if defined(CONFIG_ARM64) && defined(CONFIG_ARCH_HAS_SYSCALL_WRAPPER)
 #include "manager_su_runtime_target_profile.h"
@@ -352,7 +353,7 @@ _Static_assert(ARRAY_SIZE(msu_su_target_profiles) + ARRAY_SIZE(msu_su_compat_tar
     MSU_SU_RUNTIME_MAX_HOOKS, "SU target capacity includes compat, UID and KSU discovery hooks");
 static int msu_su_bind_compat(unsigned long (*lookup)(const char *),
     int (*resolve_cfi)(const char *, const void *, unsigned long *),
-    struct msu_su_runtime_hook *targets, u32 *count)
+    struct msu_su_runtime_hook *targets, const char **names, u32 *count)
 {
     unsigned long table = lookup("compat_sys_call_table");
     unsigned long absent = lookup("__arm64_sys_ni_syscall");
@@ -400,6 +401,7 @@ static int msu_su_bind_compat(unsigned long (*lookup)(const char *),
         targets[*count].result_register = source->result;
         targets[*count].syscall_frame = true;
         targets[*count].optional = true;
+        names[*count] = source->name;
         ++*count;
     }
     return 0;
@@ -412,6 +414,7 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
 {
 #if defined(CONFIG_ARM64) && defined(CONFIG_ARCH_HAS_SYSCALL_WRAPPER)
     struct msu_su_runtime_hook targets[MSU_SU_RUNTIME_MAX_HOOKS] = {0};
+    const char *names[MSU_SU_RUNTIME_MAX_HOOKS] = {0};
     unsigned long address;
     u32 words[6], prefix, i, j, count;
     int error = 0;
@@ -478,11 +481,12 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
             MSU_SU_EXEC_FLAGS_REGISTER : 0;
         targets[i].syscall_frame = i != 0;
         targets[i].optional = i >= 3;
+        names[i] = profile->name;
     }
     count = 0;
     for (i = 0; i < ARRAY_SIZE(msu_su_target_profiles); ++i) {
         if (!targets[i].entry) continue;
-        if (count != i) targets[count] = targets[i];
+        if (count != i) { targets[count] = targets[i]; names[count] = names[i]; }
         ++count;
     }
     for (i = 0; i < count; ++i) for (j = 0; j < i; ++j) {
@@ -495,12 +499,14 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
             goto out;
         }
         memmove(&targets[i], &targets[i + 1], (count - i - 1) * sizeof(targets[0]));
+        memmove(&names[i], &names[i + 1], (count - i - 1) * sizeof(names[0]));
         memset(&targets[--count], 0, sizeof(targets[0]));
+        names[count] = NULL;
         --i;
         break;
     }
 #ifdef CONFIG_COMPAT
-    error = msu_su_bind_compat(lookup, resolve_cfi, targets, &count);
+    error = msu_su_bind_compat(lookup, resolve_cfi, targets, names, &count);
     if (error) goto out;
 #endif
     /* Both native setresuid and compat setresuid32 use the same ARM64 wrapper.
@@ -534,6 +540,7 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
         targets[count].kind = i ? MSU_SU_SETRESUID16 : MSU_SU_SETRESUID;
         targets[count].syscall_frame = true;
         targets[count].optional = i != 0;
+        names[count] = name;
         ++count;
     }
     if (count >= ARRAY_SIZE(targets)) { error = -EOVERFLOW; goto out; }
@@ -555,8 +562,10 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
     targets[count].entry = address;
     targets[count].kind = MSU_SU_KSU_REBOOT;
     targets[count].syscall_frame = true;
+    names[count] = "__arm64_sys_reboot";
     ++count;
     memcpy(msu_su_targets, targets, sizeof(targets));
+    memcpy(msu_su_target_names, names, sizeof(names));
     WRITE_ONCE(msu_su_runtime_target_facts[7], count);
     smp_store_release(&msu_su_runtime_target_facts[8], 1);
     /* Hook-site binding is separate from Profile target qualification. Retain
@@ -580,4 +589,11 @@ int msu_su_runtime_target_hooks(struct msu_su_runtime_hook *hooks, u32 *count)
     memcpy(hooks, msu_su_targets, sizeof(msu_su_targets));
     *count = READ_ONCE(msu_su_runtime_target_facts[7]);
     return 0;
+}
+
+const char *msu_su_runtime_target_name(u32 index)
+{
+    if (!smp_load_acquire(&msu_su_runtime_target_facts[8]) ||
+        index >= READ_ONCE(msu_su_runtime_target_facts[7])) return "unresolved";
+    return msu_su_target_names[index] ? msu_su_target_names[index] : "unresolved";
 }

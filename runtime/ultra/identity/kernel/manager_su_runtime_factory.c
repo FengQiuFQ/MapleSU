@@ -727,18 +727,30 @@ out:
     return skip;
 }
 
+static int entry_failure(u32 index, u64 original_entry, u32 original_instruction,
+    u32 prefix, u32 instruction, int error)
+{
+    pr_err("MapleSU su gate failure: index=%u symbol=%s entry=0x%llx original=0x%08x prefix=0x%08x opcode=0x%08x errno=%d\n",
+        index, msu_su_runtime_target_name(index), original_entry,
+        original_instruction, prefix, instruction, error);
+    return error;
+}
+
 static int create_entries(void)
 {
     struct msu_su_runtime_hook targets[MSU_SU_RUNTIME_MAX_HOOKS];
     struct msu_runtime_service_descriptor descriptor = {0};
     u64 entries[MSU_SU_RUNTIME_MAX_HOOKS];
-    u32 i, instruction;
+    u32 i, instruction, original_instruction;
     int error = msu_su_runtime_target_hooks(targets, &runtime.count);
-    if (error) return error;
-    if (!runtime.count || runtime.count > MSU_SU_RUNTIME_MAX_HOOKS) return -EINVAL;
+    if (error) return entry_failure(~0U, 0, 0, 0, 0, error);
+    if (!runtime.count || runtime.count > MSU_SU_RUNTIME_MAX_HOOKS)
+        return entry_failure(~0U, 0, 0, 0, 0, -EINVAL);
     for (i = 0; i < runtime.count; ++i) {
         struct msu_su_runtime_entry *entry = &runtime.entries[i];
         entry->target = targets[i];
+        entry->prefix = 0;
+        instruction = 0;
         if (!entry->target.entry || (entry->target.entry & 3U) ||
             entry->target.argument_register > 7 || entry->target.result_register > 7 ||
             (entry->target.kind == MSU_SU_EXEC &&
@@ -747,16 +759,20 @@ static int create_entries(void)
               entry->target.flags_register == entry->target.argument_register ||
               entry->target.flags_register == entry->target.fd_register)) ||
             copy_from_kernel_nofault(&instruction,
-                (void *)(unsigned long)entry->target.entry, sizeof(instruction))) return -EFAULT;
+                (void *)(unsigned long)entry->target.entry, sizeof(instruction)))
+            return entry_failure(i, targets[i].entry, instruction, 0, instruction, -EFAULT);
+        original_instruction = instruction;
         if ((instruction & 0xffffff3fU) == 0xd503241fU ||
             instruction == 0xd503233fU || instruction == 0xd503237fU ||
             instruction == 0xd503231fU || instruction == 0xd503235fU) {
             entry->prefix = instruction;
             entry->target.entry += 4;
             if (copy_from_kernel_nofault(&instruction,
-                (void *)(unsigned long)entry->target.entry, sizeof(instruction))) return -EFAULT;
+                (void *)(unsigned long)entry->target.entry, sizeof(instruction)))
+                return entry_failure(i, targets[i].entry, original_instruction, entry->prefix, 0, -EFAULT);
         }
-        if (!msu_su_gate_instruction(instruction)) return -EOPNOTSUPP;
+        if (!msu_su_gate_instruction(instruction))
+            return entry_failure(i, targets[i].entry, original_instruction, entry->prefix, instruction, -EOPNOTSUPP);
         entry->original = instruction;
         entries[i] = entry->target.entry;
     }
@@ -765,7 +781,8 @@ static int create_entries(void)
     descriptor.lifecycle_owner = &runtime;
     descriptor.entries = entries;
     descriptor.entry_count = runtime.count;
-    return msu_runtime_service_register(&descriptor, &runtime.service);
+    error = msu_runtime_service_register(&descriptor, &runtime.service);
+    return error ? entry_failure(~0U, 0, 0, 0, 0, error) : 0;
 }
 static int upload_entries(void)
 {

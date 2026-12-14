@@ -604,9 +604,10 @@ internal object UltraKernelResidentAbi {
         compiledLayouts: Map<String, CompiledLayout>, localFunctionAbi: Map<String, String>,
         callbackParameters: Map<String, CallbackOrigin>, readerFenceAbi: Map<String, String>, complete: Boolean,
         lifecycleRevision: Int, runtimeSuccessor: Boolean = false, runtimeLayoutSuccessor: Boolean = false,
-        currentSourceSelection: Boolean = false) {
+        currentSourceSelection: Boolean = false, taskStateSourceQualified: Boolean = false) {
         require(lifecycleRevision in setOf(1, 2) && (!runtimeSuccessor || lifecycleRevision == 2) &&
-            (!currentSourceSelection || lifecycleRevision == 2 && runtimeSuccessor && runtimeLayoutSuccessor)) {
+            (!currentSourceSelection || lifecycleRevision == 2 && runtimeSuccessor && runtimeLayoutSuccessor) &&
+            (!taskStateSourceQualified || currentSourceSelection && complete)) {
             "ULTRA_KERNEL_CORE_LIFECYCLE_REVISION"
         }
         val revisionTypes = if (lifecycleRevision == 1) coreLayoutTypes else coreLayoutTypes + mapOf(
@@ -649,7 +650,8 @@ internal object UltraKernelResidentAbi {
             "ULTRA_KERNEL_CORE_LAYOUT_FIELDS"
         }
         val constants = mapOf("schema" to 1, "runtimeMaxEntries" to 64, "profileMaxGroups" to 32,
-            "profileDomainBytes" to 64, "capAll" to 31, "taskStateVerified" to 0, "profileDomainVerified" to 0)
+            "profileDomainBytes" to 64, "capAll" to 31,
+            "taskStateVerified" to if (taskStateSourceQualified) 1 else 0, "profileDomainVerified" to 0)
         val uidTypes = setOf("readerFence", "controller", "candidate")
         for (uid in listOf(false, true)) {
             val facts = if (uid) uidCompiledFacts else compiledFacts

@@ -32,17 +32,20 @@ bool matches(int directory, const unsigned char* bytes, size_t size) {
     Fd file{openat(directory, MAPLESU_POLICY_BACKEND_FILE,
                    O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
     struct stat st{};
-    if (file.value < 0 || fstat(file.value, &st) || !S_ISREG(st.st_mode) || st.st_uid ||
-        st.st_nlink != 1 || (st.st_mode & 07777) != 0700 || st.st_size != static_cast<off_t>(size)) return false;
+    if (file.value < 0 || fstat(file.value, &st)) return false;
+    if (!S_ISREG(st.st_mode) || st.st_uid || st.st_nlink != 1 ||
+        (st.st_mode & 07777) != 0700 || st.st_size != static_cast<off_t>(size)) { errno = EIO; return false; }
     char label[64];
-    if (fgetxattr(file.value, "security.selinux", label, sizeof(label)) != sizeof(context) ||
-        memcmp(label, context, sizeof(context))) return false;
+    const ssize_t label_size = fgetxattr(file.value, "security.selinux", label, sizeof(label));
+    if (label_size < 0) return false;
+    if (label_size != sizeof(context) || memcmp(label, context, sizeof(context))) { errno = EIO; return false; }
     unsigned char buffer[16384];
     size_t offset = 0;
     while (offset < size) {
         const ssize_t count = read(file.value, buffer, std::min(size - offset, sizeof(buffer)));
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0 || memcmp(buffer, bytes + offset, static_cast<size_t>(count))) return false;
+        if (count < 0) return false;
+        if (!count || memcmp(buffer, bytes + offset, static_cast<size_t>(count))) { errno = EIO; return false; }
         offset += static_cast<size_t>(count);
     }
     return file.close_checked();
@@ -78,6 +81,6 @@ extern "C" int maplesu_environment_policy_publish(void) {
     const auto published = maplesu_publish_private_backend_at(directory.value,
         MAPLESU_POLICY_BACKEND_FILE, bytes, size, context);
     if (is_failed(published)) return static_cast<int>(published);
-    if (!matches(directory.value, bytes, size)) return failed(KModErr::ERR_MODULE_WRITE_FILE, EIO);
+    if (!matches(directory.value, bytes, size)) return failed(KModErr::ERR_MODULE_WRITE_FILE, errno);
     return 0;
 }
