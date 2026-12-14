@@ -1,4 +1,5 @@
 #include "module_err_def.h"
+#include "maplesu_storage_worker_private.h"
 #include <android/log.h>
 #include <cerrno>
 #include <chrono>
@@ -56,7 +57,13 @@ KModErr bounded_uninstall_callback(const std::string& id) {
         close(fds[0]);
         if (setpgid(0, 0) != 0) _exit(125);
         try {
-            const KModErr result = original_uninstall_callback(id);
+            // The callback resolves paths through a process-bound SDK scope.
+            // The parent's scope/session is not transferable across this fork.
+            maplesu::storage::WorkerScope worker(id.c_str());
+            KModErr result = worker.root();
+            if (is_ok(result)) result = original_uninstall_callback(id);
+            const auto closed = worker.close_checked();
+            if (is_ok(result)) result = closed;
             ssize_t count;
             do { count = write(fds[1], &result, sizeof(result)); } while (count < 0 && errno == EINTR);
             _exit(count == sizeof(result) ? 0 : 125);
