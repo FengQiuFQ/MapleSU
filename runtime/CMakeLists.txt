@@ -183,12 +183,20 @@ target_link_libraries(maplesu_ultra_bridge PRIVATE maplesu_ultra_sdk z log dl)
 add_executable(maplesu-ultra-uninstall-test EXCLUDE_FROM_ALL
     tests/ultra_uninstall_watchdog_test.cpp
     tests/ultra_uninstall_callback_fixture.cpp
+    maplesu-sdk/sdk/tools/tests/module_state/boundaries.cpp
+    maplesu-sdk/sdk/src/module_base/module_base_disk_storage.cpp
     ultra/bridge/uninstall_callback_watchdog.cpp)
-target_include_directories(maplesu-ultra-uninstall-test PRIVATE "${MAPLESU_ULTRA_SDK_DIRECTORY}/include")
+target_include_directories(maplesu-ultra-uninstall-test PRIVATE
+    maplesu-sdk/sdk/tools/tests/module_state/include
+    maplesu-sdk/sdk/tools/tests/module_state
+    maplesu-sdk/sdk/include
+    "${MAPLESU_ULTRA_SDK_DIRECTORY}/include")
 target_compile_features(maplesu-ultra-uninstall-test PRIVATE cxx_std_20)
-target_compile_options(maplesu-ultra-uninstall-test PRIVATE -Wall -Wextra -Werror -fexceptions)
+target_compile_options(maplesu-ultra-uninstall-test PRIVATE -Wall -Wextra -Werror -Wno-packed -fexceptions
+    -ffunction-sections -fdata-sections)
 target_compile_definitions(maplesu-ultra-uninstall-test PRIVATE MAPLESU_UNINSTALL_CALLBACK_TIMEOUT_MS=100)
-target_link_options(maplesu-ultra-uninstall-test PRIVATE -Wl,--wrap=${MAPLESU_UNINSTALL_CALLBACK_SYMBOL})
+target_link_options(maplesu-ultra-uninstall-test PRIVATE -Wl,--wrap=${MAPLESU_UNINSTALL_CALLBACK_SYMBOL}
+    -Wl,--gc-sections,--wrap=getuid,--wrap=fork,--wrap=chmod,--wrap=fchmod,--wrap=setxattr,--wrap=fsetxattr)
 target_link_libraries(maplesu-ultra-uninstall-test PRIVATE log)
 
 add_executable(maplesu-ultra-webui-test EXCLUDE_FROM_ALL

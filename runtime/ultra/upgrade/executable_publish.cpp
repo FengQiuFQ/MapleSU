@@ -11,12 +11,12 @@
 namespace {
 struct Fd {
     int value;
-    ~Fd() { if (value >= 0) close(value); }
+    ~Fd() { const int saved = errno; if (value >= 0) close(value); errno = saved; }
 };
 struct Staging {
     int directory;
     std::string name;
-    ~Staging() { if (!name.empty()) unlinkat(directory, name.c_str(), 0); }
+    ~Staging() { const int saved = errno; if (!name.empty()) unlinkat(directory, name.c_str(), 0); errno = saved; }
 };
 }
 

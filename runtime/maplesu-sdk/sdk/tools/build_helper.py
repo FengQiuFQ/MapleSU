@@ -166,6 +166,14 @@ def _dynamic_surface(tc: S.Toolchain, binary: Path) -> dict[str, Any]:
     }
 
 
+def write_paired_backend_source(source: Path, backend: Path) -> None:
+    source.write_text('.section .maplesu.policy_backend,"a"\n.balign 16\n'
+        '.global maplesu_paired_backend_start\n.hidden maplesu_paired_backend_start\n'
+        'maplesu_paired_backend_start:\n.incbin ' + json.dumps(backend.as_posix(), ensure_ascii=False) + '\n'
+        '.global maplesu_paired_backend_end\n.hidden maplesu_paired_backend_end\n'
+        'maplesu_paired_backend_end:\n.section .note.GNU-stack,"",%progbits\n', encoding="utf-8")
+
+
 def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None = None,
                  report_path: Path | None = None,
                  log_dir: Path | None = None, *, sdk_archive: Path | None = None,
@@ -231,6 +239,13 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
     version_header.write_text("#pragma once\n#define MAPLESU_HELPER_SDK_VERSION "
         "maplesu::sdk::MapleSUSdkVersion{" + ",".join(version_match.groups()) + "}\n"
         f"#define MAPLESU_HELPER_SDK_VERSION_CODE {version_code}\n", encoding="utf-8")
+    # The Helper is already delivered through every install path, including
+    # offline image patching. Carry the verified paired DSO in a read-only ELF
+    # section rather than depending on a later Manager root command.
+    payload_source = work / "paired_backend.S"
+    write_paired_backend_source(payload_source, backend)
+    input_snapshots += P.snapshot_inputs([(payload_source, "generated_source")], S.REPO_ROOT)
+    sources = [*record["_resolved_sources"], payload_source]
     log_dir = Path(log_dir) if log_dir is not None else LOG_DIR
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -241,12 +256,15 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
     objects: list[Path] = []
     compile_logs: list[str] = []
     translation_units: list[dict] = []
-    for source in record["_resolved_sources"]:
+    for source in sources:
         obj = work / (source.stem + ".o")
         is_c = source.suffix == ".c"
         source_flags = S.profile_flags(record["flagsProfile"], "c" if is_c else "cxx", record.get("extraFlags") or ())
-        if source == (S.REPO_ROOT / 'runtime/ultra/modules/helper_module_gate.c').resolve():
+        if source in ((S.REPO_ROOT / 'runtime/ultra/modules/helper_module_gate.c').resolve(),
+                      (S.REPO_ROOT / 'runtime/ultra/policy/environment_loader.c').resolve()):
             source_flags += ['-DMAPLESU_SOURCE_HELPER=1']
+        if source == (S.REPO_ROOT / 'runtime/ultra/upgrade/executable_publish.cpp').resolve():
+            source_flags += ['-DMAPLESU_BACKEND_PUBLISH_ONLY=1']
         argv = [str(tc.tool("clang" if is_c else "clang++")), *source_flags, *include_dirs,
                 *P.dependency_flags(source, obj), "-c", str(source), "-o", str(obj)]
         precompile = P.precompile_snapshot(argv, source, obj, Path.cwd(), S.REPO_ROOT)
@@ -319,6 +337,15 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
                 for segment in elf.iter_segments())):
         raise HelperBuildError('source helper module capability missing or not read-only', EXIT_VERIFY)
 
+    payload_section = elf.get_section_by_name('.maplesu.policy_backend')
+    if (payload_section is None or payload_section.data() != backend_bytes or
+            payload_section['sh_flags'] & 5 or not any(
+                segment['p_type'] == 'PT_LOAD' and segment['p_flags'] == 4 and
+                segment['p_offset'] <= payload_section['sh_offset'] and
+                payload_section['sh_offset'] + payload_section['sh_size'] <= segment['p_offset'] + segment['p_filesz']
+                for segment in elf.iter_segments())):
+        raise HelperBuildError('paired backend payload missing, changed or not read-only', EXIT_VERIFY)
+
     report = {
         "schema": "maplesu-sdk-helper-build/1",
         "schemaVersion": 1,
@@ -326,7 +353,11 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
         "readiness": "source-candidate-unvalidated-device",
         "backend": {"source": str(backend), "bytes": len(backend_bytes), "sha256": identity["sha256"],
                     "filename": backend.name, "identityHeader": str(identity_header),
-                    "noteOffset": offset, "noteHex": identity["noteHex"]},
+                    "noteOffset": offset, "noteHex": identity["noteHex"],
+                    "embedded": {"section": '.maplesu.policy_backend',
+                                 "offset": payload_section['sh_offset'],
+                                 "bytes": payload_section['sh_size'], "sha256": identity["sha256"],
+                                 "readOnly": True}},
         "sdkArchive": {"source": str(sdk_archive), "bytes": sdk_archive.stat().st_size,
                        "sha256": S.sha256_file(sdk_archive)},
         "keyless": True,
@@ -336,7 +367,7 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
         "flagsProfile": record.get("flagsProfile"),
         "compileFlags": flags,
         "objects": [S.rel(obj) for obj in objects],
-        "sources": [S.rel(source) for source in record["_resolved_sources"]],
+        "sources": [S.rel(source) for source in sources],
         "linkCommand": argv,
         "stripped": stripped,
         "surface": surface,
@@ -357,6 +388,7 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
          (Path(record.get("_manifest_path", MANIFEST)), "manifest"),
          (dynamic_list, "build_rule"), (version_script, "build_rule"),
          (version_source, "sdk_version_source"), (version_header, "generated_header"),
+         (payload_source, "generated_source"),
          (identity_header, "backend_identity"), (identity_json, "backend_identity"),
          (backend, "paired_backend"), (sdk_archive, "sdk_archive")],
         S.REPO_ROOT, P.toolchain_record(tc, S.REPO_ROOT), input_snapshots=input_snapshots)
