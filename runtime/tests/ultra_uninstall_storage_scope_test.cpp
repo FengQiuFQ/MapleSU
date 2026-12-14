@@ -8,6 +8,8 @@ extern KModErr bounded_callback(const std::string&)
     asm("__wrap_maplesu_module_uninstall_callback");
 extern KModErr original_callback(const std::string&)
     asm("maplesu_module_uninstall_callback");
+extern "C" const char* __get_current_module_root_key_hd04aBTnbSZlTRP7S4mQpIeVvr2ssGjW() { return ""; }
+extern "C" const char* __get_current_module_id32_1b0494ae8a788541db46b82cc1f0577c() { return ""; }
 
 namespace {
 KModErr callback_context(const std::string& id) {
