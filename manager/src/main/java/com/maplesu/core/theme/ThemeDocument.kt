@@ -69,11 +69,18 @@ internal object ThemeDocument {
         j.put("backgroundBlur", j.optDouble("backgroundBlur", 0.0).takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0)
         // A string "NaN"/"Infinity" survives JSON round-trip and optDouble parses
         // it back to a non-finite offset, which crashes Modifier.offset on Home.
-        if (j.has("titleImageOffsetX")) {
-            val offset = j.optDouble("titleImageOffsetX", Double.NaN)
-            if (!offset.isFinite()) { j.remove("titleImageOffsetX"); warnings += "titleImageOffsetX: invalid number" }
-            else j.put("titleImageOffsetX", offset.coerceIn(-2.0, 2.0))
+        // select() later layers sukisu.light/dark and sukisu.overrides over the
+        // top-level value, so every copy needs the same check and clamp.
+        fun clampTitleOffset(target: JSONObject, label: String) {
+            if (!target.has("titleImageOffsetX")) return
+            val offset = target.optDouble("titleImageOffsetX", Double.NaN)
+            if (!offset.isFinite()) { target.remove("titleImageOffsetX"); warnings += "$label: invalid number" }
+            else target.put("titleImageOffsetX", offset.coerceIn(-2.0, 2.0))
         }
+        clampTitleOffset(j, "titleImageOffsetX")
+        j.optJSONObject("sukisu.overrides")?.let { clampTitleOffset(it, "sukisu.overrides.titleImageOffsetX") }
+        j.optJSONObject("sukisu.light")?.let { clampTitleOffset(it, "sukisu.light.titleImageOffsetX") }
+        j.optJSONObject("sukisu.dark")?.let { clampTitleOffset(it, "sukisu.dark.titleImageOffsetX") }
         if (j.optString("homeLayoutStyle") in listOf("default", "sign")) {
             warnings += "${j.optString("homeLayoutStyle")} → circle"
             j.put("homeLayoutStyle", "circle")
