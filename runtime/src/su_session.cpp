@@ -155,6 +155,12 @@ bool await_commit(int descriptor) {
 }
 }
 int su_session(int control, bool gated) {
+    // A cancelling owner closes control, so PREPARED/STARTED writes must fail
+    // with EPIPE and take the cancellation path that terminates the child
+    // group. With the default disposition SIGPIPE would kill this supervisor
+    // first, orphaning a child the gate may already have released. The child
+    // restores SIG_DFL before exec, so command signal semantics are unchanged.
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 71;
     SuRequest request;
     std::array<int, 3> descriptors{-1, -1, -1};
     if (!request.read_from(STDIN_FILENO) || !receive_fds(control, 'F', descriptors.data(), 3)) return 65;

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import socket
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -124,6 +125,45 @@ if args.inside:
     output, error = process.communicate(timeout=5)
     control.close()
     assert process.returncode == 24, (process.returncode, error)
+
+    # Cancelling a gated su session right after the commit byte releases the
+    # child but closes control before STARTED is written. The supervisor must
+    # take its EPIPE cancellation path (137, child group terminated), not die
+    # from SIGPIPE (-13) and orphan the released command.
+    def su_frame(arguments):
+        def text(value):
+            encoded = value.encode()
+            return struct.pack('>I', len(encoded)) + encoded
+        frame = struct.pack('>IIII', 0x4d535531, 0, 0, 0) + struct.pack('>IIII', 0, 0, 0, 0)
+        frame += text(arguments[0]) + text('/tmp') + struct.pack('>I', len(arguments))
+        for value in arguments:
+            frame += text(value)
+        return frame + struct.pack('>I', 0)
+
+    for _ in range(5):
+        parent, child = socket.socketpair()
+        def setup_su():
+            os.dup2(child.fileno(), 3)
+        process = subprocess.Popen([exe, '--root-su', '--', '/bin/sh'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            pass_fds=(parent.fileno(), child.fileno()), preexec_fn=setup_su)
+        child.close()
+        parent.settimeout(5)
+        parent.sendall(b'A')
+        process.stdin.write(su_frame(['/bin/sh', '-c', 'sleep 20']))
+        process.stdin.close()
+        process.stdin = None
+        sink = os.open('/dev/null', os.O_RDWR)
+        socket.send_fds(parent, [b'F'], [sink, sink, sink])
+        os.close(sink)
+        assert parent.recv(1) == b'P'
+        # Half-close our read side so the supervisor's STARTED write fails with
+        # EPIPE deterministically, rather than racing parent.close().
+        parent.shutdown(socket.SHUT_RD)
+        parent.sendall(b'G')
+        parent.close()
+        output, error = process.communicate(timeout=5)
+        assert process.returncode == 137, (process.returncode, error)
     print('PASS Ultra executor: stdin/exit/control/cancel, explicit Root, denied namespace gate, retired modes and keyless tools/fullUID')
     sys.exit(0)
 
