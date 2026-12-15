@@ -1,5 +1,6 @@
 package dev.maplesu.client
 
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.system.OsConstants
 import dev.maplesu.manager.runtime.INativeSuSession
@@ -15,6 +16,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Binder object only carries control (signal, resize, cancel) and the exit status,
  * so a chatty child cannot starve the control channel.
  *
+ * <p>The [owner] Binder is retained for the session's whole lifetime: the Root side
+ * links to its death to detect a vanished client, so letting it be garbage-collected
+ * while the session is live would falsely report the client dead and kill the child.
+ *
  * <p>Local state is authoritative for "this session is finished": after [close] the
  * session rejects further data calls with `SU_SESSION_CLOSED` without an IPC round
  * trip, so a caller cannot mistake a transport failure for a live session.
@@ -24,6 +29,7 @@ class SuSession internal constructor(
     val stdout: InputStream,
     val stderr: InputStream,
     private val remote: INativeSuSession,
+    @Suppress("unused") private val owner: IBinder,
 ) : AutoCloseable {
 
     private val closed = AtomicBoolean(false)
