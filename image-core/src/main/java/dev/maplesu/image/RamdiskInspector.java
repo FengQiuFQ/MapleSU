@@ -995,7 +995,7 @@ public final class RamdiskInspector {
             }
             builder.entries.add(new Entry(path, (int) mode, fileSize, dataOffset, digest(data, dataOffset, size),
                     position, (int) align4((long) dataOffset + size), fields[2], fields[3], fields[4], magic == 1));
-            if (!names.add(path)) {
+            if (!names.add(normalize(path))) {
                 // AOSP mkbootfs legitimately repeats plain directory entries (for example
                 // "dev" in real init_boot ramdisks), but a repeated security-relevant entry
                 // makes ownership assertions ambiguous and must reject the archive.

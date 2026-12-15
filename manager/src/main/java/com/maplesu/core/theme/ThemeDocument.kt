@@ -67,6 +67,13 @@ internal object ThemeDocument {
             }
         }
         j.put("backgroundBlur", j.optDouble("backgroundBlur", 0.0).takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0)
+        // A string "NaN"/"Infinity" survives JSON round-trip and optDouble parses
+        // it back to a non-finite offset, which crashes Modifier.offset on Home.
+        if (j.has("titleImageOffsetX")) {
+            val offset = j.optDouble("titleImageOffsetX", Double.NaN)
+            if (!offset.isFinite()) { j.remove("titleImageOffsetX"); warnings += "titleImageOffsetX: invalid number" }
+            else j.put("titleImageOffsetX", offset.coerceIn(-2.0, 2.0))
+        }
         if (j.optString("homeLayoutStyle") in listOf("default", "sign")) {
             warnings += "${j.optString("homeLayoutStyle")} → circle"
             j.put("homeLayoutStyle", "circle")

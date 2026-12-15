@@ -15,9 +15,12 @@ SUITES = {
     "image": ["BootImageEquivalenceTest", "BootImageInspectorTest", "BootImageRebuilderTest",
               "CodecCancellationTest", "ImagePipelineTest", "InitBootRoundTripTest", "LenovoAvbSignerTest",
               "RamdiskInspectorTest", "RamdiskRebuilderTest", "RamdiskEntryEditorTest",
-              "RamdiskComponentWriterTest", "VendorBootInspectorTest"],
+              "RamdiskComponentWriterTest", "VendorBootInspectorTest",
+              "InitBootRecoveryDeltaTest", "RamdiskCodecCompatibilityTest",
+              "ZstdIntegrityTest"],
     "installer": ["BlockDeviceTransactionTest", "FileInstallTransactionTest", "MultiPartitionTransactionTest",
-                  "SwitchPlanValidationTest", "SwitchVerifyTest", "WritePathGuardTest"],
+                  "SwitchPlanValidationTest", "SwitchVerifyTest", "WritePathGuardTest",
+                  "InitBootCarrierTransactionTest"],
 }
 
 

@@ -18,7 +18,7 @@ android {
     namespace = "dev.maplesu.client"
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     buildToolsVersion = "37.0.0"
-    defaultConfig { minSdk = 31 }
+    defaultConfig { minSdk = 31; consumerProguardFiles("consumer-rules.pro") }
     buildFeatures { aidl = true; buildConfig = false }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

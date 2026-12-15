@@ -164,6 +164,7 @@ class CooperativeSuClient(
                 stdout = ParcelFileDescriptor.AutoCloseInputStream(stdout[0]),
                 stderr = ParcelFileDescriptor.AutoCloseInputStream(stderr[0]),
                 remote = remote,
+                owner = owner,
             )
             // The Root side duplicated these into its own process during start().
             runCatching { stdin[0].close() }

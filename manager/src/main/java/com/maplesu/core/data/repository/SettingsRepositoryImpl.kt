@@ -251,8 +251,11 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = appearance.getInt("gravity_mode", 0)
         set(value) = appearance.edit { putInt("gravity_mode", value) }
 
-    override var stealthCode: String
-        get() = prefs.getString("stealth_code", "70707") ?: "70707"
+    override var stealthCode: String?
+        // No default here: StealthCodeStore must distinguish "not configured"
+        // from an explicitly configured code, or the public default 70707 would
+        // always be accepted alongside a custom on-disk code after reinstall.
+        get() = prefs.getString("stealth_code", null)
         set(value) = prefs.edit { putString("stealth_code", value) }
 
     // 网页管理器开关（只是界面状态；服务与口令都在 ksud 侧）
