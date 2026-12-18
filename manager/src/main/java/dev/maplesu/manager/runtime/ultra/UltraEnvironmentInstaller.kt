@@ -138,8 +138,11 @@ object UltraEnvironmentInstaller {
         override val requiresReboot: Boolean = intent != Intent.RefreshToBundledBuild
         override fun environmentState(): NativeReceipt = client.environmentState()
 
-        override fun submitInstall(): NativeReceipt = client.installEnvironment(
-            if (intent == Intent.RefreshToBundledBuild) "Refresh" else "Boot", "")
+        override fun submitInstall(): NativeReceipt {
+            val receipt = client.installEnvironment(
+                if (intent == Intent.RefreshToBundledBuild) "Refresh" else "Boot", "")
+            return receipt
+        }
     }
 
     /**
@@ -185,7 +188,9 @@ object UltraEnvironmentInstaller {
         val legacyUpgrade = intent == Intent.UpgradeToBundledBuild && client.legacyCredentialFingerprint != null
         val readbackClient = if (legacyUpgrade) UltraSdkCredentials.client(context).scoped { checkScope() == null }
             else scopedClient
-        return install(
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "installer:start",
+            "intent=$intent bootId=${UltraEnvironmentAutoSetup.currentBootId()}")
+        val outcome = install(
             port = portOf(scopedClient, intent),
             intent = intent,
             attachments = Attachments(
@@ -222,6 +227,10 @@ object UltraEnvironmentInstaller {
                 },
             ),
         )
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "installer:done",
+            "intent=$intent ok=${outcome.ok} awaitingReboot=${outcome.awaitingReboot} " +
+                "reason=${outcome.reason} sdkError=${outcome.sdkError}")
+        return outcome
     }
 
     private fun scopeFailure(attachments: Attachments): String? =

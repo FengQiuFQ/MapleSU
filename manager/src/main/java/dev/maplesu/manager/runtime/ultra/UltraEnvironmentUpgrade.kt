@@ -264,6 +264,10 @@ object UltraEnvironmentUpgrade {
 
     /** Resume only the user's selected operation; a lost reply never replays a submitted install. */
     internal fun resumeFullInstall(context: Context): Result? {
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            UltraHookAutoSetupGate.note(context, "upgrade:resume-full-install")
+            return Result.REFUSED
+        }
         return environmentUpgradeTransactionLock.withPageDeadline(onUnavailable = { code ->
             if (Thread.currentThread().isInterrupted) throw CancellationException(code)
             Result.REFUSED
@@ -309,6 +313,10 @@ object UltraEnvironmentUpgrade {
     /** Healthy startup continues a persisted user selection; all other states stay read-only. */
     internal fun reconcileStartupFullInstall(context: Context): Result? {
         requireBackground()
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            UltraHookAutoSetupGate.note(context, "upgrade:reconcile-startup-full-install")
+            return Result.REFUSED
+        }
         val activation = ModeRuntime.activation
         return environmentUpgradeTransactionLock.withPageDeadline(onUnavailable = { code ->
             if (Thread.currentThread().isInterrupted) throw CancellationException(code)
@@ -325,6 +333,10 @@ object UltraEnvironmentUpgrade {
     /** Verify an existing post-boot submission without installing. */
     internal fun reconcileCompletedFullInstall(context: Context): Result? {
         requireBackground()
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            UltraHookAutoSetupGate.note(context, "upgrade:reconcile-completed-full-install")
+            return null
+        }
         val activation = ModeRuntime.activation
         return environmentUpgradeTransactionLock.withPageDeadline(onUnavailable = { code ->
             if (Thread.currentThread().isInterrupted) throw CancellationException(code)
@@ -676,6 +688,8 @@ object UltraEnvironmentUpgrade {
             context.ultraPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("lastPhase", phase).putString("lastFailure", diagnostic).commit()
         }
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "upgrade:refused",
+            "phase=$phase reason=$diagnostic")
         notePreflightRefusal(phase, diagnostic)
         return Result.REFUSED
     }
@@ -721,6 +735,8 @@ object UltraEnvironmentUpgrade {
         val taskId = java.util.UUID.randomUUID().toString()
         var selectedTask = taskId
         recordStatus(context, "kernel")
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "upgrade:kernel:start",
+            "taskId=$taskId bootId=$bootId")
         var scopeRefusal: String? = null
         val result = try {
             com.maplesu.core.ui.util.installUltraKernelUpdate(taskId, onTaskSelected = { selectedTask = it },
@@ -750,9 +766,13 @@ object UltraEnvironmentUpgrade {
         }
         onVerified()
         recordStatus(context, "kernel_verified")
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "upgrade:kernel:reboot-request",
+            "taskId=$selectedTask bootId=$bootId")
         val rebootRequested = runCatching {
             dev.maplesu.manager.installer.InstallerServiceClient.rebootAfterInstallation(context, selectedTask)
         }.getOrDefault(false)
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "upgrade:kernel:reboot-result",
+            "taskId=$selectedTask rebootRequested=$rebootRequested bootId=$bootId")
         if (!rebootRequested) {
             recordStatus(context, "kernel_awaiting_reboot")
         }
@@ -889,6 +909,8 @@ object UltraEnvironmentUpgrade {
             .putString("lastPhase", phase).putString("lastFailure", diagnostic)
             .putString("lastBuild", UltraSdkBuild.BUILD_ID)
             .putString("lastBoot", UltraEnvironmentAutoSetup.currentBootId()).commit()
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "upgrade:phase",
+            "phase=$phase" + (diagnostic?.let { " reason=$it" } ?: ""))
     }
 
     internal fun diagnosticReasonOf(outcome: UltraEnvironmentInstaller.Outcome?): String =

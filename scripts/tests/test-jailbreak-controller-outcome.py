@@ -40,6 +40,12 @@ class ParcelFileDescriptor {
 object Log { fun w(tag: String, message: String, error: Throwable) = 0
     fun i(tag: String, message: String) = 0 }
 """,
+    "durable.kt": """package dev.maplesu.manager.runtime
+object DurableLog {
+    fun journal(context: android.content.Context, step: String, message: String, attemptId: String? = null) {}
+    fun syncDirectory(directory: java.io.File?) {}
+}
+""",
     "boundary.kt": """package dev.maplesu.manager.jailbreak
 import android.content.Context
 import java.io.File

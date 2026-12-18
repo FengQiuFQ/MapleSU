@@ -178,6 +178,8 @@ internal object NativeSuDaemon {
             putString("rootBackend", request.rootBackend)
         }
         StageMark.mark(context, "daemon:prepareHook:" + request.origin)
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "hook:prepare:start",
+            "stage=${JailbreakStatus.read(context)?.stage} origin=${request.origin}", request.attemptId)
         val outcome = runCatching {
             withWallClockBudget(hookPrepareBudgetMillis(request), HOOK_PREPARE_TIMEOUT) {
                 com.maplesu.core.ui.util.ProviderCall.call(context.contentResolver,
@@ -212,14 +214,22 @@ internal object NativeSuDaemon {
             }
         }
         StageMark.mark(context, "daemon:prepareHook:returned:" + (current?.stage ?: "missing"))
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "hook:prepare:returned",
+            "stage=${current?.stage} failure=${current?.failure} token=$token", request.attemptId)
         // No binder is expected (and none is adopted): the hook route has no management
         // endpoint before L3. What the caller needs is the record the provider wrote.
         val status = current ?: failureStatusWithoutRecord(context, request)
         if (status.stage == JailbreakStatus.STAGE_DAEMON_READY && status.failure == null) {
             try {
+                dev.maplesu.manager.runtime.DurableLog.journal(context, "hook:prepare:ready",
+                    "retaining keeper and starting deployment", status.attemptId)
                 HookSuKeeperService.retain(context, status.attemptId)
                 RuntimeDeployment.start(context)
+                dev.maplesu.manager.runtime.DurableLog.journal(context, "hook:prepare:deployment-started",
+                    "RuntimeDeployment.start scheduled", status.attemptId)
             } catch (error: Exception) {
+                dev.maplesu.manager.runtime.DurableLog.journal(context, "hook:prepare:keeper-failed",
+                    "error=${error.message}", status.attemptId)
                 return status.copy(failure = "HOOK_PUBLICATION_KEEPER_FAILED",
                     message = "Hook publication lifetime was not acknowledged")
             }

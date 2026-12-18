@@ -74,6 +74,8 @@ internal object BugreportDiagnostics {
                 File(filesDirectory, "installer-io-failures.log") to "installer-io-failures.log",
                 File(filesDirectory, "installer-service-failure.json") to "installer-service-failure.json",
                 File(filesDirectory, "jailbreak/status.json") to "jailbreak-status.json",
+                // Diagnostic boot timeline: fsynced across processes and boots.
+                File(filesDirectory, "jailbreak/boot-journal.jsonl") to "jailbreak/boot-journal.jsonl",
                 // T13 / §6.6: degraded events are append-only evidence, never a stage.
                 File(filesDirectory, "jailbreak/degraded.jsonl") to "degraded.jsonl",
             )

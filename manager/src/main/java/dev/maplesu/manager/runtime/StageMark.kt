@@ -2,7 +2,6 @@ package dev.maplesu.manager.runtime
 
 import android.content.Context
 import java.io.File
-import java.io.FileOutputStream
 
 /**
  * Per-attempt stage marks for the preparation path.
@@ -15,21 +14,32 @@ import java.io.FileOutputStream
  */
 object StageMark {
     private const val FILE = "stage-marks"
-    private const val LIMIT = 16 * 1024
+    private const val LIMIT = 256 * 1024
 
     fun reset(context: Context) {
-        runCatching { File(directory(context), FILE).delete() }
+        runCatching {
+            val file = File(directory(context), FILE)
+            file.delete()
+            DurableLog.syncDirectory(file.parentFile)
+        }
     }
 
     fun mark(context: Context, stage: String) {
         runCatching {
             val file = File(directory(context), FILE)
-            if (file.length() > LIMIT) file.delete()
-            FileOutputStream(file, true).use { output ->
-                output.write((System.currentTimeMillis().toString() + " " + stage + "\n").toByteArray())
+            if (file.length() > LIMIT) {
+                file.delete()
+                DurableLog.syncDirectory(file.parentFile)
             }
-            file.setReadable(true, false)
+            val line = System.currentTimeMillis().toString() + " " + stage +
+                " bootId=" + (DurableLog.bootId() ?: "?") +
+                " uptimeSec=" + (DurableLog.uptimeSeconds() ?: -1) +
+                " elapsedRealtime=" + DurableLog.elapsedRealtime() +
+                " pid=" + DurableLog.pid() + "\n"
+            DurableLog.append(file, line)
+            runCatching { file.setReadable(true, false) }
         }
+        DurableLog.journal(context, "stage-mark", stage)
     }
 
     /**
@@ -41,8 +51,8 @@ object StageMark {
         runCatching {
             val file = File(directory(context), "launcher-output")
             if (file.length() > LIMIT) return
-            FileOutputStream(file, true).use { output -> output.write(text.toByteArray()) }
-            file.setReadable(true, false)
+            DurableLog.append(file, text)
+            runCatching { file.setReadable(true, false) }
         }
     }
 

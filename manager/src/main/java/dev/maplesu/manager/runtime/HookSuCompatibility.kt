@@ -16,6 +16,8 @@ internal object HookSuCompatibility {
         val app = context.applicationContext
         var sdkSession: UltraBootSdkSession? = null
         var sessionCurrent: (() -> Boolean)? = null
+        dev.maplesu.manager.runtime.DurableLog.journal(app, "hook-compat:publish:start",
+            "mode=${mode.wire} prepareEnvironment=$prepareEnvironment")
         check(HookRootExecutor.production(app).available()) { "SU_GATE_NOT_ARMED" }
         ensurePublication(
             cleanup = {
@@ -41,6 +43,8 @@ internal object HookSuCompatibility {
                 HookSuCompat.publish(app)?.let { failure -> check(false) { failure } }
                 if (mode == SuEntryMode.Mode.COOPERATIVE_MINIMAL) null else {
                     val result = if (prepareEnvironment) UltraEnvironmentAutoSetup.ensure(app) else null
+                    dev.maplesu.manager.runtime.DurableLog.journal(app, "hook-compat:publish:ensure",
+                        "result=$result")
                     sdkSession = UltraSdkSession.current(app)
                     val bootCurrent = UltraSdkSession.captureOwnerMarker(app)
                     val ownerCurrent = UltraSdkCredentials.captureOwnerMarker(app)
@@ -70,6 +74,8 @@ internal object HookSuCompatibility {
             return RuntimeDeployment.Status(standardPath = STANDARD_PATH.takeIf { traditionalReady(app) },
                 brokerReady = true)
         }
+        dev.maplesu.manager.runtime.DurableLog.journal(app, "hook-compat:publish:ready",
+            "uids=${HookSuCompat.lastPublishedCount}")
         SuAuditLog.append(app, SuAuditEvent(backend = "hook", event = "entry",
             decision = "ready", detail = "kernel-sucompat:uids=${HookSuCompat.lastPublishedCount}"))
         return RuntimeDeployment.Status(standardPath = STANDARD_PATH, brokerReady = true,

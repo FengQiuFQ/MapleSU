@@ -24,6 +24,10 @@ internal object UltraSdkSession {
     @Synchronized
     internal fun bootstrap(context: Context, bootId: String, isCurrent: () -> Boolean): UltraBootSdkGateway.Result {
         check(Looper.myLooper() != Looper.getMainLooper()) { "BOOT_SDK_BACKGROUND_THREAD_REQUIRED" }
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            return UltraBootSdkGateway.Result(false, false,
+                UltraHookAutoSetupGate.note(context, "sdk-session:bootstrap", "bootId=$bootId"))
+        }
         val hook = HookRootExecutor.production(context)
         val preferences = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
         fun allowed() = isCurrent() && UltraEnvironmentAutoSetup.currentBootId() == bootId &&
@@ -122,6 +126,10 @@ internal object UltraSdkSession {
 
     internal fun ensure(context: Context, isCurrent: () -> Boolean): UltraBootSdkInstall.Result {
         check(Looper.myLooper() != Looper.getMainLooper()) { "BOOT_SDK_BACKGROUND_THREAD_REQUIRED" }
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            return UltraBootSdkInstall.Result(false, false,
+                UltraHookAutoSetupGate.note(context, "sdk-session:ensure"))
+        }
         if (!isCurrent()) return UltraBootSdkInstall.Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
         val session = current(context) ?: return UltraBootSdkInstall.Result(false, false, "SDK_SESSION_ABSENT")
         return ensure(context, session, isCurrent)
@@ -131,6 +139,10 @@ internal object UltraSdkSession {
     internal fun ensure(context: Context, session: UltraBootSdkSession,
                         isCurrent: () -> Boolean): UltraBootSdkInstall.Result {
         check(Looper.myLooper() != Looper.getMainLooper()) { "BOOT_SDK_BACKGROUND_THREAD_REQUIRED" }
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            return UltraBootSdkInstall.Result(false, false,
+                UltraHookAutoSetupGate.note(context, "sdk-session:ensure-session", "bootId=${session.bootId}"))
+        }
         val hadUnsubmittedCleanup = installReservations.hasPendingCleanup()
         installReservations.retryPendingCleanup()?.let {
             return UltraBootSdkInstall.Result(false, false, it)
@@ -268,6 +280,10 @@ internal object UltraSdkSession {
     /** Reacquire current task identity; no application-owned credential survives this path. */
     @Synchronized
     fun restore(context: Context): String? {
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            UltraHookAutoSetupGate.note(context, "sdk-session:restore")
+            return null
+        }
         if (current(context) != null) return "BOOT_SDK_CURRENT"
         if (UltraEnvironmentAutoSetup.blockedReason(context, bootSession = true) != null) return null
         val boot = UltraEnvironmentAutoSetup.currentBootId() ?: return null
