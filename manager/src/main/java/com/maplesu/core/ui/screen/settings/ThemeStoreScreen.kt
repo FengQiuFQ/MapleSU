@@ -218,7 +218,7 @@ fun ThemeStoreScreen(localOnly: Boolean = false, storeViewModel: ThemeStoreViewM
             start = 12.dp, end = 12.dp, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()+96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (localOnly) item { ThemeRow(stringResource(R.string.theme_package_export),
-                "Download/MapleSU/Themes · .fpt",Icons.Rounded.UploadFile) { export=true } }
+                "Download/JellySU/Themes · .fpt",Icons.Rounded.UploadFile) { export=true } }
             if (!localOnly) item { ThemeRow(stringResource(R.string.theme_catalog_source),
                 catalogSourceLabel(state.catalog.id),Icons.Rounded.Dns) {
                 sourceDraft = state.catalog.id
@@ -362,7 +362,7 @@ private fun ThemeStoreAction(icon: ImageVector, label: String, enabled: Boolean 
 
 @Composable
 private fun catalogSourceLabel(id: String): String = when (id) {
-    "maplesu" -> "MapleSU"
+    "maplesu" -> "JellySU"
     "finasu" -> "FinaSU"
     "sukisu" -> "SukiSU / Nova"
     else -> stringResource(R.string.theme_catalog_custom)

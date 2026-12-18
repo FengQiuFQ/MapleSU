@@ -291,7 +291,7 @@ fun ThemeMediaScreen() {
                     "isMusicEnabled" to stringResource(R.string.theme_music), "isAutoPlayEnabled" to stringResource(R.string.theme_music_autoplay), "isLoopingEnabled" to stringResource(R.string.theme_music_loop), "isSoundEffectEnabled" to stringResource(R.string.theme_sound)).forEach { (key,title) ->
                     ThemeSwitch(title,j.optBoolean(key)) { operations.edit(mapOf(key to it)) }
                 }
-                ThemeRow(stringResource(R.string.theme_title_text), when(titleMode) { "kernelsu" -> "KernelSU"; "custom" -> stringResource(R.string.theme_custom); else -> "MapleSU" }, Icons.Rounded.Title) {
+                ThemeRow(stringResource(R.string.theme_title_text), when(titleMode) { "kernelsu" -> "KernelSU"; "custom" -> stringResource(R.string.theme_custom); else -> "JellySU" }, Icons.Rounded.Title) {
                     changeTitleMode(when(titleMode) { "default" -> "kernelsu"; "kernelsu" -> "custom"; else -> "default" })
                 }
                 if (titleMode == "custom") {

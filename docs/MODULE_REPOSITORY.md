@@ -1,6 +1,6 @@
 # 模块仓库上传与维护
 
-MapleSU Ultra 模块市场由贡献者共同维护，目录与安装包独立于 Manager 发布。主仓库维护应用与接口，市场仓库维护条目、版本、来源、校验数据和目录签名。
+JellySU Ultra 模块市场由贡献者共同维护，目录与安装包独立于 Manager 发布。主仓库维护应用与接口，市场仓库维护条目、版本、来源、校验数据和目录签名。
 
 社区仓库：[maplesu-module-market](https://github.com/FengQiuFQ/maplesu-module-market)。模块开发入口：[脚本与 WebUI](MODULES.md)、[Ultra 原生模块](ULTRA_MODULES.md)。
 

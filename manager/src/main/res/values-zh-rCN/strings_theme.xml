@@ -150,9 +150,9 @@
     <string name="theme_cancel">取消</string>
     <string name="theme_appearance_wallpaper_summary">页面背景、视频与卡片材质</string>
     <string name="theme_appearance_font_summary">默认、系统与自定义字体</string>
-    <string name="theme_appearance_store_summary">设置 MapleSU 主题</string>
+    <string name="theme_appearance_store_summary">设置 JellySU 主题</string>
     <string name="theme_appearance_layout_summary">大卡片、小卡片与三卡片</string>
-    <string name="theme_font_preview">字体预览 · MapleSU\n枫叶随风，设置随你。\nABCDEFGHIJKLMNOPQRSTUVWXYZ\n0123456789</string>
+    <string name="theme_font_preview">字体预览 · JellySU\n枫叶随风，设置随你。\nABCDEFGHIJKLMNOPQRSTUVWXYZ\n0123456789</string>
     <string name="theme_download_mode_message">应用内下载：下载完成后保存在我的主题，确认后应用。\n浏览器下载：交给浏览器下载，再打开 .fpt 或 .sukisu 文件导入。SukiSU 商店在两种模式下均使用应用内认证下载。</string>
     <string name="theme_remove_named_background">移除%1$s背景</string>
     <string name="theme_layout_background">%1$s · 背景</string>
@@ -172,17 +172,17 @@
     <string name="theme_home_large">大卡片</string>
     <string name="theme_home_small">小卡片</string>
     <string name="theme_home_three">三卡片 · FinaSU</string>
-    <string name="theme_home_layout_scope">首页排版与 MIUIX / Material 均由你选择，导入主题会保留这两项。主题资源适配上方卡片，下方管理器信息沿用 MapleSU 设计。恢复默认主题会还原首页排版。</string>
+    <string name="theme_home_layout_scope">首页排版与 MIUIX / Material 均由你选择，导入主题会保留这两项。主题资源适配上方卡片，下方管理器信息沿用 JellySU 设计。恢复默认主题会还原首页排版。</string>
     <string name="theme_catalog_source">主题源</string>
     <string name="theme_catalog_custom">自定义源</string>
     <string name="theme_catalog_url">主题索引地址</string>
     <string name="theme_catalog_url_hint">填写兼容 FinaSU 索引格式的 HTTPS JSON 地址。切换源后，已下载的主题仍保留在“我的主题”。</string>
     <string name="theme_catalog_url_invalid">请填写有效的 HTTPS 索引地址，且不含用户名、密码或片段。</string>
-    <string name="theme_catalog_maple_summary">MapleSU 主题商店。安装主题会保留你选择的首页排版和设计语言。</string>
-    <string name="theme_catalog_fina_summary">浏览 FinaSU 主题商店，支持的卡面资源会适配 MapleSU 的首页排版。</string>
+    <string name="theme_catalog_maple_summary">JellySU 主题商店。安装主题会保留你选择的首页排版和设计语言。</string>
+    <string name="theme_catalog_fina_summary">浏览 FinaSU 主题商店，支持的卡面资源会适配 JellySU 的首页排版。</string>
     <string name="theme_reset_question">是否恢复为默认主题？</string>
     <string name="theme_reset_confirm">恢复默认</string>
-    <string name="theme_reset_comic">启用 MapleSU Comic 预设</string>
+    <string name="theme_reset_comic">启用 JellySU Comic 预设</string>
     <string name="theme_reset_comic_summary">勾选恢复 Comic 初始外观；未勾选恢复普通初始外观。</string>
     <string name="theme_section_theme">主题</string>
     <string name="theme_section_design">设计与配色</string>
@@ -193,5 +193,5 @@
     <string name="theme_images_summary">状态卡图片、取景与导航图标</string>
     <string name="theme_section_navigation">导航与手势</string>
     <string name="theme_wallpaper_picker_summary">选择图片、GIF 或视频</string>
-    <string name="theme_catalog_sukisu_summary">浏览 SukiSU / Nova 主题（格式 1–5），自动申请商店访问凭据。支持配色、明暗自适应背景、卡面和导航图标，并适配 MapleSU 布局；导入预览会说明布局及特效差异。</string>
+    <string name="theme_catalog_sukisu_summary">浏览 SukiSU / Nova 主题（格式 1–5），自动申请商店访问凭据。支持配色、明暗自适应背景、卡面和导航图标，并适配 JellySU 布局；导入预览会说明布局及特效差异。</string>
 </resources>

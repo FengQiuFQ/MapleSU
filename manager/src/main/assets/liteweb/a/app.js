@@ -230,8 +230,8 @@ function chipsRow(container, items, current, onPick) {
 /* ── 主题 ── */
 var THEMES = [
   { id: "auto",     name: "跟随系统" },
-  { id: "7k",       name: "MapleSU 深色" },
-  { id: "7k-light", name: "MapleSU 浅色" },
+  { id: "7k",       name: "JellySU 深色" },
+  { id: "7k-light", name: "JellySU 浅色" },
   { id: "mocha",    name: "Catppuccin Mocha" },
   { id: "latte",    name: "Catppuccin Latte" },
   { id: "nord",     name: "Nord" },
@@ -589,7 +589,7 @@ var STEP_NAMES = {
   restore_host_so: "还原宿主应用", remove_loader: "移除加载项",
   revoke_su_auth: "撤销宿主授权", stop_daemon: "停止网页服务", exception: "意外中断",
   verify: "检查恢复备份", apk_sha: "校验安装包", apk_stage: "准备安装包",
-  pm_install: "安装 MapleSU", pm_path: "确认安装完成", launcher: "恢复桌面入口",
+  pm_install: "安装 JellySU", pm_path: "确认安装完成", launcher: "恢复桌面入口",
   data: "校验管理器数据访问", data_backup: "备份迁移前数据", data_uid: "适配管理器新 UID",
   hidden_off: "确认隐藏已关闭", cleanup_stale_backups: "整理历史备份",
   archive_host_backup: "整理恢复备份", await_manager_confirmation: "等待管理器内确认恢复",
@@ -657,7 +657,7 @@ function renderRestoreSteps(container, r, title) {
   if (!okFlag) {
     container.appendChild(noticeCard("恢复没有成功", unsupportedText(r, "恢复管理器"), "bad"));
   } else if (data && data.awaitingConfirmation === true) {
-    container.appendChild(noticeCard("等待管理器确认", "请打开 MapleSU，确认管理功能正常后，在管理器弹窗内确认恢复。确认前网页会一直保留，可在此重试安装。", "info"));
+    container.appendChild(noticeCard("等待管理器确认", "请打开 JellySU，确认管理功能正常后，在管理器弹窗内确认恢复。确认前网页会一直保留，可在此重试安装。", "info"));
   } else {
     container.appendChild(noticeCard(title || "恢复完成", "已完成恢复所需的步骤", "ok"));
   }
@@ -698,8 +698,8 @@ function renderRecoveryComplete(box) {
   card.appendChild(el("h2", null, restoreState.completed === "unhide" ? "已取消隐藏" : "恢复完成"));
   card.appendChild(el("p", "recovery-success-message", "现在可以回到管理器继续使用。"));
   var next = el("div", "recovery-next");
-  next.appendChild(el("strong", null, "回到 MapleSU"));
-  next.appendChild(el("p", null, "请返回桌面，打开 MapleSU。此网页已完成恢复，可以关闭。"));
+  next.appendChild(el("strong", null, "回到 JellySU"));
+  next.appendChild(el("p", null, "请返回桌面，打开 JellySU。此网页已完成恢复，可以关闭。"));
   card.appendChild(next);
   complete.appendChild(card);
   var steps = extractSteps(dataOf(restoreState.result));
@@ -726,8 +726,8 @@ function finishRecovery(action, r) {
   updateRecoveryControls();
   renderHome();
   renderRestoreCenter();
-  $("#large-title").textContent = "MapleSU";
-  $("#bar-title").textContent = "MapleSU";
+  $("#large-title").textContent = "JellySU";
+  $("#bar-title").textContent = "JellySU";
   window.scrollTo(0, 0);
 }
 function runFullRestore(box) {
@@ -811,11 +811,11 @@ function refreshRestoreHandover() {
 }
 function renderRestoreStatus(box) {
   if (restoreState.connectionLost) {
-    box.appendChild(noticeCard("恢复状态待确认", "暂未取得恢复结果。请返回 MapleSU 查看；尚未恢复时，可重新打开寄生入口。网页连接恢复后会自动更新。", "info"));
+    box.appendChild(noticeCard("恢复状态待确认", "暂未取得恢复结果。请返回 JellySU 查看；尚未恢复时，可重新打开寄生入口。网页连接恢复后会自动更新。", "info"));
   } else if (restoreState.checking) {
     box.appendChild(noticeCard("正在恢复", "安装仍在进行，网页会自动确认结果，请稍候。", "info"));
   } else if (restoreState.awaitingConfirmation) {
-    box.appendChild(noticeCard("等待管理器确认恢复", "请打开 MapleSU 并确认恢复。返回网页后会自动更新结果；桌面没有管理器时可重试恢复。", "info"));
+    box.appendChild(noticeCard("等待管理器确认恢复", "请打开 JellySU 并确认恢复。返回网页后会自动更新结果；桌面没有管理器时可重试恢复。", "info"));
   }
 }
 function cancelHidden(box) {
@@ -909,7 +909,7 @@ function renderHome() {
   hero.appendChild(el("div", "status-title", heroHead));
   hero.appendChild(el("div", "status-sub",
     reachable ? "网页管理器已连接" : "暂未连接，请刷新重试"));
-  hero.appendChild(el("div", "status-mode", ultraMode ? "MapleSU Ultra" : (normalMode ? "MapleSU Normal" : "MapleSU")));
+  hero.appendChild(el("div", "status-mode", ultraMode ? "JellySU Ultra" : (normalMode ? "JellySU Normal" : "JellySU")));
   top.appendChild(hero);
 
   var tiles = el("div", "tiles");
@@ -1490,7 +1490,7 @@ function moduleCard(m) {
   var enabledTag = tag(abnormal ? "triangle-alert" : (m.enabled ? "circle-check" : "circle-x"),
     modulePending[m.id] ? "正在保存…" : (abnormal ? "运行异常" : (m.enabled ? "已启用" : "已禁用")));
   enabledTag.classList.add("enabled-tag"); tags.appendChild(enabledTag);
-  if (m.backend === "maplesu_ultra") tags.appendChild(tag("shield-check", "MapleSU"));
+  if (m.backend === "maplesu_ultra") tags.appendChild(tag("shield-check", "JellySU"));
   if (m.metamodule) tags.appendChild(tag("layers", "元模块"));
   if (m.action) tags.appendChild(tag("play", "有动作脚本"));
   if (m.web) tags.appendChild(tag("globe", "有网页界面"));
@@ -2235,7 +2235,7 @@ function renderUltraSulog() {
   var box = $("#sulog");
   clear(box);
   var d = ultraUsers.catalog, log = validData(ultraUsers.logResult);
-  box.appendChild(el("div", "hint", "MapleSU Ultra 工作环境日志"));
+  box.appendChild(el("div", "hint", "JellySU Ultra 工作环境日志"));
   var card = group(box, null);
   var enabled = d && typeof d.loggingEnabled === "boolean" ? d.loggingEnabled : null;
   var pending = ultraUsers.loggingPending !== null;
@@ -2495,12 +2495,12 @@ function renderAbout() {
   clear(box);
 
   var c1 = group(box, "关于");
-  c1.appendChild(row("package", "网页管理器", "MapleSU 内置"));
+  c1.appendChild(row("package", "网页管理器", "JellySU 内置"));
   // 隐藏状态为真或未知时不显示模式信息；只用已有快照，不增加探测请求。
   var hs = dataOf(homeState.status);
   var hh = dataOf(homeState.hidden);
   if (hs && hs.hidden === false && hh && normalizeHidden(hh).hidden === false) {
-    c1.appendChild(row("package", "当前模式", "MapleSU_Ultra", true, "ok"));
+    c1.appendChild(row("package", "当前模式", "JellySU_Ultra", true, "ok"));
   }
   c1.appendChild(pref({ icon: "cpu", title: "页面来源", summary: "7kimisu webadmin（GPL-3.0-or-later）" }));
   c1.appendChild(pref({ icon: "shield", title: "访问范围", summary: "仅本机 127.0.0.1" }));
@@ -2543,7 +2543,7 @@ function fallbackCopy(text, done) {
 
 /* ── 标签切换 / 刷新 ── */
 var TABS = ["home", "users", "modules", "settings", "hidden"];
-var TAB_TITLES = { home: "MapleSU", users: "超级用户", modules: "模块", settings: "设置", hidden: "隐藏与恢复" };
+var TAB_TITLES = { home: "JellySU", users: "超级用户", modules: "模块", settings: "设置", hidden: "隐藏与恢复" };
 
 /* 底栏：高亮胶囊只走 transform（百分比相对自身宽度，刚好一格一格） */
 function movePill(pos) {

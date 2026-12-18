@@ -71,7 +71,7 @@
     <string name="ui_d_video_portrait_empty">Choose a silent looping portrait video</string>
     <string name="ui_d_video_landscape_empty">Choose a silent looping landscape video</string>
     <string name="ui_d_selfcheck_entry_summary">View the web service and recovery link</string>
-    <string name="ui_d_env_title">MapleSU_Ultra environment</string>
+    <string name="ui_d_env_title">JellySU_Ultra environment</string>
     <string name="ui_d_env_attention">Action needed</string>
     <string name="ui_d_env_refresh">Refresh environment status</string>
     <string name="ui_d_env_checking">Reading environment status</string>
@@ -120,8 +120,8 @@
     <string name="ui_d_env_install_action">Install</string>
     <string name="ui_d_env_install_done">Restart the device to complete installation.</string>
     <string name="ui_d_env_install_failed">Install incomplete. Please try again later.</string>
-    <string name="ui_d_env_install_kernel_channel">No working MapleSU Ultra kernel channel was detected. Install a matching Ultra image and restart before installing the environment.</string>
-    <string name="ui_d_env_install_key_mismatch">The saved credential does not match this kernel image. Install the matching MapleSU Ultra image and restart.</string>
+    <string name="ui_d_env_install_kernel_channel">No working JellySU Ultra kernel channel was detected. Install a matching Ultra image and restart before installing the environment.</string>
+    <string name="ui_d_env_install_key_mismatch">The saved credential does not match this kernel image. Install the matching JellySU Ultra image and restart.</string>
     <string-array name="ui_d_gravity_modes">
         <item>Normal</item><item>Flip horizontal</item><item>Flip vertical</item><item>Rotate 180 degrees</item>
     </string-array>

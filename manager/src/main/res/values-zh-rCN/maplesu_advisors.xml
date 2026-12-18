@@ -2,7 +2,7 @@
 <!-- 「关于 MapleSU」里的用户顾问计划卡片 · 简体中文。与 values/maplesu_advisors.xml 键一一对应。 -->
 <resources>
     <string name="advisors_language">zh</string>
-    <string name="advisors_title">MapleSU 用户顾问计划</string>
+    <string name="advisors_title">JellySU 用户顾问计划</string>
     <string name="advisors_summary">%1$d 位成员 · 点按展开</string>
     <string name="advisors_hint">拖动浏览 · 双指缩放 · 点按头像查看介绍</string>
     <string name="advisors_back">全部成员</string>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="appearance_intro_title">选择你的 MapleSU</string>
+    <string name="appearance_intro_title">选择你的 JellySU</string>
     <string name="appearance_intro_subtitle">两种风格，同样得心应手。</string>
     <string name="appearance_intro_miuix">Miuix · 温润的层次与悬浮导航，伴随枫叶轻轻飘落。</string>
     <string name="appearance_intro_material">Material · 简洁的布局与清晰的层次，让操作回归直觉。</string>

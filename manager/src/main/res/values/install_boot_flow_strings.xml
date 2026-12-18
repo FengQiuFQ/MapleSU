@@ -20,10 +20,10 @@
     <string name="install_partition_fixed">Fixed for this mode: %1$s</string>
     <string name="install_target_normal_ready">Patch %1$s · KernelSU %2$s</string>
     <string name="install_target_information">Installation details</string>
-    <string name="install_kernel_pairing_required_title">MapleSU pairing required</string>
-    <string name="install_kernel_pairing_required">Pair MapleSU first, then reopen this installation page.</string>
+    <string name="install_kernel_pairing_required_title">JellySU pairing required</string>
+    <string name="install_kernel_pairing_required">Pair JellySU first, then reopen this installation page.</string>
     <string name="install_kernel_image_unreadable">Select a complete stock boot image again.</string>
-    <string name="install_kernel_unavailable_hint">Select a stock boot image for this device, or update MapleSU and try again.</string>
+    <string name="install_kernel_unavailable_hint">Select a stock boot image for this device, or update JellySU and try again.</string>
     <string name="install_kernel_boot_image_hint">Please confirm you selected a boot image, rather than init_boot.</string>
 
     <!-- 直装：从当前设备分区读源镜像（不需要用户先选文件） -->
@@ -90,7 +90,7 @@
     <string name="install_progress_step_existing">Image already patched</string>
     <string name="install_progress_step_counter">%1$d / %2$d</string>
     <string name="install_progress_hint_prepare_direct">Preparing the target partition and original image.</string>
-    <string name="install_progress_hint_prepare_environment">Updating the MapleSU runtime.</string>
+    <string name="install_progress_hint_prepare_environment">Updating the JellySU runtime.</string>
     <string name="install_progress_hint_read">Reading the selected image and verifying its size and digest.</string>
     <string name="install_progress_hint_patch">Matching the kernel, generating the patches and verifying the image.</string>
     <string name="install_progress_hint_write">Committing the transaction, writing the partition and reading it back.</string>

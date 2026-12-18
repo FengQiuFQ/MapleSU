@@ -150,9 +150,9 @@
     <string name="theme_cancel">Cancel</string>
     <string name="theme_appearance_wallpaper_summary">Page backgrounds, video and card surfaces</string>
     <string name="theme_appearance_font_summary">App, system and custom fonts</string>
-    <string name="theme_appearance_store_summary">Set up MapleSU themes</string>
+    <string name="theme_appearance_store_summary">Set up JellySU themes</string>
     <string name="theme_appearance_layout_summary">Large, small and three-card arrangements</string>
-    <string name="theme_font_preview">Font preview · MapleSU\n枫叶随风，设置随你。\nABCDEFGHIJKLMNOPQRSTUVWXYZ\n0123456789</string>
+    <string name="theme_font_preview">Font preview · JellySU\n枫叶随风，设置随你。\nABCDEFGHIJKLMNOPQRSTUVWXYZ\n0123456789</string>
     <string name="theme_download_mode_message">In-app: save the download in My themes, then confirm to apply.\nBrowser: download in your browser, then open the .fpt or .sukisu file to import it. SukiSU store downloads use in-app authentication in either mode.</string>
     <string name="theme_remove_named_background">Remove %1$s background</string>
     <string name="theme_layout_background">%1$s · Background</string>
@@ -172,17 +172,17 @@
     <string name="theme_home_large">Large card</string>
     <string name="theme_home_small">Small card</string>
     <string name="theme_home_three">Three cards · FinaSU</string>
-    <string name="theme_home_layout_scope">Choose your home arrangement and MIUIX / Material skin independently. Importing a theme keeps both. Theme artwork adapts the upper cards; manager information keeps its MapleSU layout. Restoring defaults resets the home arrangement.</string>
+    <string name="theme_home_layout_scope">Choose your home arrangement and MIUIX / Material skin independently. Importing a theme keeps both. Theme artwork adapts the upper cards; manager information keeps its JellySU layout. Restoring defaults resets the home arrangement.</string>
     <string name="theme_catalog_source">Theme source</string>
     <string name="theme_catalog_custom">Custom source</string>
     <string name="theme_catalog_url">Theme index URL</string>
     <string name="theme_catalog_url_hint">Enter an HTTPS URL for a FinaSU-compatible JSON index. Downloaded themes stay in My themes when you switch sources.</string>
     <string name="theme_catalog_url_invalid">Enter a valid HTTPS index URL without a username, password or fragment.</string>
-    <string name="theme_catalog_maple_summary">MapleSU theme catalog. Theme packages preserve your home arrangement and design language.</string>
-    <string name="theme_catalog_fina_summary">Browse the FinaSU theme catalog. Supported artwork adapts to your MapleSU home arrangement.</string>
+    <string name="theme_catalog_maple_summary">JellySU theme catalog. Theme packages preserve your home arrangement and design language.</string>
+    <string name="theme_catalog_fina_summary">Browse the FinaSU theme catalog. Supported artwork adapts to your JellySU home arrangement.</string>
     <string name="theme_reset_question">Restore the default theme?</string>
     <string name="theme_reset_confirm">Restore defaults</string>
-    <string name="theme_reset_comic">Enable the MapleSU Comic preset</string>
+    <string name="theme_reset_comic">Enable the JellySU Comic preset</string>
     <string name="theme_reset_comic_summary">Select to restore the initial Comic appearance. Leave clear to restore the initial standard appearance.</string>
     <string name="theme_section_theme">Themes</string>
     <string name="theme_section_design">Design and colors</string>
@@ -193,5 +193,5 @@
     <string name="theme_images_summary">Status artwork, cropping and navigation icons</string>
     <string name="theme_section_navigation">Navigation and gestures</string>
     <string name="theme_wallpaper_picker_summary">Choose an image, GIF or video</string>
-    <string name="theme_catalog_sukisu_summary">Browse SukiSU / Nova themes (package formats 1–5) with automatic device access. Colors, adaptive backgrounds, card artwork and navigation icons adapt to MapleSU. Import previews list any layout or effect differences.</string>
+    <string name="theme_catalog_sukisu_summary">Browse SukiSU / Nova themes (package formats 1–5) with automatic device access. Colors, adaptive backgrounds, card artwork and navigation icons adapt to JellySU. Import previews list any layout or effect differences.</string>
 </resources>

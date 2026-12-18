@@ -1,4 +1,4 @@
-# Building MapleSU
+# Building JellySU
 
 The repository contains the source and pinned native inputs used by the complete Manager, application SDK and consumer example. The Manager build compiles its runtime, patch tool, policy tool, property tool and providers, and packages the retained Ultra SDK and paired backend. See [Native dependencies](NATIVE_DEPENDENCIES.md) for component ownership and update procedures.
 

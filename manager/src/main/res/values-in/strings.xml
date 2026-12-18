@@ -49,7 +49,7 @@
     <string name="module_repo_update_available">Pembaruan</string>
     <string name="module_repo_installed">Terpasang</string>
     <string name="module_repo_using_cache">Gagal menyegarkan repositori, menampilkan salinan unduhan terakhir</string>
-    <string name="module_repo_unsupported_schema">Repositori modul menggunakan format yang lebih baru. Silakan perbarui Manajer MapleSU.</string>
+    <string name="module_repo_unsupported_schema">Repositori modul menggunakan format yang lebih baru. Silakan perbarui Manajer JellySU.</string>
     <string name="module_repo_load_failed">Gagal memuat repositori modul</string>
     <string name="module_repo_empty">Tidak ada modul yang tersedia</string>
     <string name="module_repo_not_in_index">Modul ini tidak ada dalam indeks repositori saat ini dan tidak dapat dipasang dari sini.</string>
@@ -128,7 +128,7 @@
     <string name="require_kernel_version_gki">Kernel perlu diperbarui</string>
     <string name="settings_umount_modules_default">Umount modul secara bawaan</string>
     <string name="settings_umount_modules_default_summary">Nilai bawaan global untuk \"Umount modul\" pada profil aplikasi. Jika diaktifkan, fitur ini akan menghapus semua modifikasi modul pada sistem untuk aplikasi yang tidak memiliki profil yang ditetapkan.</string>
-    <string name="profile_umount_modules_summary">Mengaktifkan opsi ini akan memungkinkan MapleSU untuk memulihkan berkas apa pun yang telah dimodifikasi oleh modul untuk aplikasi ini</string>
+    <string name="profile_umount_modules_summary">Mengaktifkan opsi ini akan memungkinkan JellySU untuk memulihkan berkas apa pun yang telah dimodifikasi oleh modul untuk aplikasi ini</string>
     <string name="profile_selinux_domain">Domain</string>
     <string name="profile_selinux_rules">Aturan</string>
     <string name="recently_installed">Baru saja dipasang</string>
@@ -205,9 +205,9 @@
     <string name="settings_uninstall_temporary">Copot sementara</string>
     <string name="settings_uninstall_permanent">Copot permanen</string>
     <string name="settings_restore_stock_image">Pulihkan image bawaan</string>
-    <string name="settings_uninstall_temporary_message">Copot sementara MapleSU, dipulihkan ke keadaan semula setelah mulai ulang berikutnya.</string>
-    <string name="settings_uninstall_permanent_message">Copot MapleSU (Root dan semua modul) sepenuhnya dan secara permanen.</string>
-    <string name="settings_restore_stock_image_message">Pulihkan image bawaan (jika cadangan ada), biasanya digunakan sebelum OTA; jika Anda perlu mencopot MapleSU, harap gunakan \"Copot permanen\".</string>
+    <string name="settings_uninstall_temporary_message">Copot sementara JellySU, dipulihkan ke keadaan semula setelah mulai ulang berikutnya.</string>
+    <string name="settings_uninstall_permanent_message">Copot JellySU (Root dan semua modul) sepenuhnya dan secara permanen.</string>
+    <string name="settings_restore_stock_image_message">Pulihkan image bawaan (jika cadangan ada), biasanya digunakan sebelum OTA; jika Anda perlu mencopot JellySU, harap gunakan \"Copot permanen\".</string>
     <string name="flashing">Memasang</string>
     <string name="flash_success">Pemasangan berhasil</string>
     <string name="flash_failed">Pemasangan gagal</string>
@@ -223,7 +223,7 @@
     <string name="settings_selinux_hide_reboot_required">Mulai ulang untuk menerapkan</string>
     <string name="settings_selinux_hide_failed">Kesalahan: %d</string>
     <string name="settings_sulog">SU log</string>
-    <string name="settings_sulog_summary">Rekam peristiwa terkait Root ke dalam berkas sulog MapleSU</string>
+    <string name="settings_sulog_summary">Rekam peristiwa terkait Root ke dalam berkas sulog JellySU</string>
     <string name="feature_status_unsupported_summary">Kernel tidak mendukung fitur ini</string>
     <string name="feature_status_managed_summary">Fitur ini dikelola oleh modul</string>
     <string name="settings_mode_enable_by_default">Aktifkan (Bawaan)</string>
@@ -327,7 +327,7 @@
     <string name="sort_by_install_time">Waktu pemasangan</string>
     <string name="sort_by_update_time">Waktu pembaruan</string>
     <string name="sort_reverse">Terbalik</string>
-    <string name="profile_flags_desc_no_new_privs">Mencegah peningkatan hak akses lebih lanjut melalui MapleSU dalam konteks profil Root ini</string>
+    <string name="profile_flags_desc_no_new_privs">Mencegah peningkatan hak akses lebih lanjut melalui JellySU dalam konteks profil Root ini</string>
     <string name="module_shortcut_copy_scheme">Salin skema URL</string>
     <string name="module_shortcut_scheme_copied">Skema URL disalin</string>
     <string name="nav_rail_expand">Perluas bilah navigasi</string>

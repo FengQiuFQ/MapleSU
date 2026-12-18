@@ -1,7 +1,10 @@
-MapleSU
+JellySU
 Copyright (C) 2026 MapleSU contributors
 
-The MapleSU manager derives directly from 7kimisu (GPL-3.0-or-later).
+JellySU is a display-name-only fork of MapleSU. Upstream authorship, copyright,
+licenses and internal compatibility identifiers are retained.
+
+The upstream MapleSU manager derives directly from 7kimisu (GPL-3.0-or-later).
 Normal mode uses KernelSU: GPL-3.0-or-later for manager/userspace and
 GPL-2.0-only for kernel code. Original copyright and license notices are retained.
 FinaSU is the primary reference for UI, interaction and the FPT theme format.
@@ -18,7 +21,7 @@ libsu service modifications retain Apache-2.0 terms and the upstream trampoline.
 Magisk-derived policy code retains GPL notices; libsepol retains LGPL notices.
 The independent Zygisk adapter and its ReZygisk dependencies are maintained and
 distributed through the module repository. They are not included in this source
-distribution or built into the MapleSU Manager. Their notices and release review
+distribution or built into the JellySU Manager. Their notices and release review
 are maintained with the corresponding module versions.
 
 The AVB test PEM files are public AOSP compatibility fixtures. Their provenance

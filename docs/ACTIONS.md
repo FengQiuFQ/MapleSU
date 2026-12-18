@@ -4,7 +4,7 @@ The **Build Manager** workflow follows KernelSU's separation of project source a
 release signing material. It builds the SDK, consumer example and complete Manager
 on a Windows runner with the project's pinned Java, Android, Python and Rust inputs.
 See [KernelSU's Manager workflow](https://github.com/tiann/KernelSU/blob/main/.github/workflows/build-manager.yml)
-for the upstream reference. MapleSU uses its own build tasks and signing variables.
+for the upstream reference. JellySU uses the existing MapleSU build tasks and signing variables.
 
 ## Run a build
 

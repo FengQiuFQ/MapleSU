@@ -42,7 +42,7 @@
     <string name="profile_selinux_context">SELinux kontekstas</string>
     <string name="profile_umount_modules">Atjungti modulius</string>
     <string name="settings_umount_modules_default">Atjungti modulius pagal numatytuosius parametrus</string>
-    <string name="profile_umount_modules_summary">Įjungus šią parinktį, MapleSU galės atkurti visus modulių modifikuotus failus šiai programai.</string>
+    <string name="profile_umount_modules_summary">Įjungus šią parinktį, JellySU galės atkurti visus modulių modifikuotus failus šiai programai.</string>
     <string name="profile_selinux_domain">Domenas</string>
     <string name="profile_selinux_rules">Taisyklės</string>
     <string name="module_update">Atnaujinti</string>
@@ -84,7 +84,7 @@
     <string name="settings_sucompat_summary">Nukreipti /system/bin/su į ksud programoms, kurioms suteiktas Superuser leidimas programos profilyje; veiksminga tik naujiems procesams.</string>
     <string name="settings_kernel_umount">Branduolio atjungimas</string>
     <string name="settings_kernel_umount_summary">Branduolio lygio atjungimo elgsena, valdoma KernelSU</string>
-    <string name="profile_flags_desc_no_new_privs">Neleidžia toliau didinti privilegijų per MapleSU šio root profilio kontekste.</string>
+    <string name="profile_flags_desc_no_new_privs">Neleidžia toliau didinti privilegijų per JellySU šio root profilio kontekste.</string>
     <string name="install_force_backup">Kurti atsarginę kopiją kaip gamyklinį atvaizdą</string>
     <string name="install_force_backup_summary">Įsitikinkite, kad pasirinktas boot atvaizdas yra gamyklinis atvaizdas</string>
 </resources>

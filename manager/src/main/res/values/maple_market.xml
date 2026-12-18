@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="maple_market_title">MapleSU Market</string>
-    <string name="maple_market_intro">Modules for your MapleSU environment</string>
+    <string name="maple_market_title">JellySU Market</string>
+    <string name="maple_market_intro">Modules for your JellySU environment</string>
     <string name="maple_market_search">Search modules, authors, or descriptions</string>
     <string name="maple_market_empty">No modules yet</string>
     <string name="maple_market_no_results">No matching modules</string>
@@ -32,7 +32,7 @@
     <string name="maple_market_download_busy">Another module is downloading</string>
     <string name="maple_market_download_notice">Before downloading</string>
     <string name="maple_market_incompatible">This module does not support the current environment</string>
-    <string name="maple_market_from_repository">Download from MapleSU module repository</string>
+    <string name="maple_market_from_repository">Download from JellySU module repository</string>
     <string name="maple_market_local_file">Choose local file</string>
     <string name="maple_market_close_menu">Close install menu</string>
 </resources>

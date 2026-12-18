@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="install_keep_modules_title">Keep existing modules?</string>
-    <string name="install_keep_modules_body">Existing modules may affect MapleSU_Ultra concealment and change policies.</string>
+    <string name="install_keep_modules_body">Existing modules may affect JellySU_Ultra concealment and change policies.</string>
     <string name="install_keep_modules_no">No</string>
     <string name="install_modules_cleaning">Uninstalling existing modules…</string>
     <string name="install_modules_cleanup_failed">Module cleanup did not finish. Retry before continuing the installation.</string>
@@ -27,7 +27,7 @@
     <string name="install_source_connecting">Requesting installation access…</string>
     <string name="install_source_connecting_hint">Allow the root request to read the selected partition.</string>
     <string name="install_source_root_required">Root access is needed</string>
-    <string name="install_source_retry_hint">Allow MapleSU in your current manager, then tap the partition source to retry. You can also choose an image file.</string>
+    <string name="install_source_retry_hint">Allow JellySU in your current manager, then tap the partition source to retry. You can also choose an image file.</string>
     <string name="install_source_checking_backup">Reading the selected image…</string>
     <string name="install_source_reading_image_hint">Reading the image format and target partition.</string>
     <string name="install_source_check_failed">Boot image preparation failed</string>

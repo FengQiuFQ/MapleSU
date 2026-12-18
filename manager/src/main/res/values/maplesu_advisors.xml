@@ -3,7 +3,7 @@
 <resources>
     <!-- Picks role or role_en from assets/maplesu/advisors/members.json: "en" here, "zh" in Simplified Chinese. -->
     <string name="advisors_language">en</string>
-    <string name="advisors_title">MapleSU User Advisor Program</string>
+    <string name="advisors_title">JellySU User Advisor Program</string>
     <string name="advisors_summary">%1$d members · Tap to expand</string>
     <string name="advisors_hint">Drag to explore · Pinch to zoom · Tap an avatar</string>
     <string name="advisors_back">All members</string>

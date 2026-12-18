@@ -11,7 +11,7 @@ data class BootPersistenceEvidence(
         val UNPROVEN = BootPersistenceEvidence(
             proven = false,
             mechanism = "none",
-            detail = "Ultra /data/<key16>/init 未验证可承载 MapleSU 自定义 daemon；/data/adb 无启动钩子；未做重启恢复演练",
+            detail = "Ultra /data/<key16>/init 未验证可承载 JellySU 自定义 daemon；/data/adb 无启动钩子；未做重启恢复演练",
         )
 
         /**

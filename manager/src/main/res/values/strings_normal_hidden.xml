@@ -15,7 +15,7 @@
     <string name="normal_hidden_copy_failed">The link was not copied. Try copying it again or open it in your browser.</string>
     <string name="normal_hidden_open_failed">The browser did not open. Copy the recovery link instead.</string>
     <string name="normal_hidden_done_title">Stealth enabled</string>
-    <string name="normal_hidden_done_body">The manager is uninstalled and its pairing data is kept. Use your saved recovery link to manage MapleSU or restore the manager.</string>
+    <string name="normal_hidden_done_body">The manager is uninstalled and its pairing data is kept. Use your saved recovery link to manage JellySU or restore the manager.</string>
     <string name="normal_hidden_done">Done</string>
     <string name="normal_hidden_webui_checking">Checking the WebUI status…</string>
     <string name="normal_hidden_webui_running">WebUI is running</string>

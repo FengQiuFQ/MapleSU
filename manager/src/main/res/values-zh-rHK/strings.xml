@@ -8,13 +8,13 @@
     <string name="home_manager_not_recognized_title">核心未就緒</string>
     <string name="home_can_install">可以安裝喇</string>
     <string name="home_can_install_summary">已經攞到 root 權限 —— 撳呢度裝核心，裝完重新開機就得</string>
-    <string name="home_manager_not_recognized_detail">MapleSU 仲未確認已配對嘅 Root 權限。\n\n· 由其他 Root 管理器（KernelSU / APatch / 面具）遷移：\n先喺原管理器授予 MapleSU Root，再用直接安裝。\n\n· 解除安裝再裝或只還原咗 APK：\n安裝資料可能已遺失。請重新完成 MapleSU 安裝流程，並保留原廠 boot 映像以便還原。</string>
+    <string name="home_manager_not_recognized_detail">JellySU 仲未確認已配對嘅 Root 權限。\n\n· 由其他 Root 管理器（KernelSU / APatch / 面具）遷移：\n先喺原管理器授予 JellySU Root，再用直接安裝。\n\n· 解除安裝再裝或只還原咗 APK：\n安裝資料可能已遺失。請重新完成 JellySU 安裝流程，並保留原廠 boot 映像以便還原。</string>
     <string name="home_working">運作中</string>
-    <string name="home_working_version">MapleSU 版本：%s</string>
+    <string name="home_working_version">JellySU 版本：%s</string>
     <string name="home_lkm_update_available">有可用的內嵌 LKM 更新，按一下更新</string>
     <string name="home_lkm_custom">自訂</string>
     <string name="home_unsupported">不支援</string>
-    <string name="home_unsupported_reason">呢個核心嘅 MapleSU 修補相容性仲未驗證，請匯入原廠 boot 映像檢查。</string>
+    <string name="home_unsupported_reason">呢個核心嘅 JellySU 修補相容性仲未驗證，請匯入原廠 boot 映像檢查。</string>
     <string name="home_device_model">裝置型號</string>
     <string name="home_kernel">核心版本</string>
     <string name="home_manager_version">管理器版本</string>
@@ -104,7 +104,7 @@
     <string name="require_kernel_version_gki">需要更新核心</string>
     <string name="settings_umount_modules_default">預設卸載模組</string>
     <string name="settings_umount_modules_default_summary">控制 App Profile「卸載模組」的預設值，對未設定的 App 移除模組修改</string>
-    <string name="profile_umount_modules_summary">啟用後 MapleSU 將為此 App 還原所有被模組修改過的檔案</string>
+    <string name="profile_umount_modules_summary">啟用後 JellySU 將為此 App 還原所有被模組修改過的檔案</string>
     <string name="profile_selinux_domain">Domain</string>
     <string name="profile_selinux_rules">Rules</string>
     <string name="recently_installed">近期安裝</string>
@@ -182,9 +182,9 @@
     <string name="settings_uninstall_temporary">暫時解除安裝</string>
     <string name="settings_uninstall_permanent">永久解除安裝</string>
     <string name="settings_restore_stock_image">恢復原廠映像</string>
-    <string name="settings_uninstall_temporary_message">暫時解除安裝 MapleSU，下次重新啟動後恢復原狀</string>
-    <string name="settings_uninstall_permanent_message">徹底永久解除安裝 MapleSU（Root 權限及所有模組）</string>
-    <string name="settings_restore_stock_image_message">恢復原廠映像（如有備份），通常用於 OTA 前；如需解除安裝 MapleSU，請使用「永久解除安裝」</string>
+    <string name="settings_uninstall_temporary_message">暫時解除安裝 JellySU，下次重新啟動後恢復原狀</string>
+    <string name="settings_uninstall_permanent_message">徹底永久解除安裝 JellySU（Root 權限及所有模組）</string>
+    <string name="settings_restore_stock_image_message">恢復原廠映像（如有備份），通常用於 OTA 前；如需解除安裝 JellySU，請使用「永久解除安裝」</string>
     <string name="flashing">正在刷入</string>
     <string name="flash_success">刷入成功</string>
     <string name="flash_failed">刷入失敗</string>
@@ -201,7 +201,7 @@
     <string name="settings_selinux_hide_reboot_required">重新啟動後生效</string>
     <string name="settings_selinux_hide_failed">錯誤：%d</string>
     <string name="settings_sulog">SU Log</string>
-    <string name="settings_sulog_summary">將 Root 相關活動記錄至 MapleSU sulog 檔案</string>
+    <string name="settings_sulog_summary">將 Root 相關活動記錄至 JellySU sulog 檔案</string>
     <string name="feature_status_unsupported_summary">核心不支援此功能（核心較舊，或冇編入呢個功能）</string>
     <string name="feature_status_unreadable_summary">讀唔到核心狀態（本 App 可能冇被核心認主），重新開機後再睇</string>
     <string name="feature_status_managed_summary">功能正由模組管理</string>
@@ -297,14 +297,14 @@
     <string name="download_install">安裝</string>
     <string name="settings_adb_root_summary">以 Root 權限執行 adbd daemon</string>
     <string name="settings_shell_su_adb_only">限制 Shell 僅可透過 ADB 取得 Root</string>
-    <string name="settings_shell_su_adb_only_summary">授權 Shell 後的額外檢查：僅由 adbd 或 MapleSU Root 程序（如 ADB 模組）啟動的 shell 程序可取得 Root，防止 App 提權至 shell 後進一步取得 Root</string>
+    <string name="settings_shell_su_adb_only_summary">授權 Shell 後的額外檢查：僅由 adbd 或 JellySU Root 程序（如 ADB 模組）啟動的 shell 程序可取得 Root，防止 App 提權至 shell 後進一步取得 Root</string>
     <string name="menu_sort">排序</string>
     <string name="sort_by_name">應用名</string>
     <string name="sort_by_package_name">套件名</string>
     <string name="sort_by_install_time">安裝時間</string>
     <string name="sort_by_update_time">更新時間</string>
     <string name="sort_reverse">倒序</string>
-    <string name="profile_flags_desc_no_new_privs">防止在此 Root Profile 的上下文中透過 MapleSU 進一步提升權限</string>
+    <string name="profile_flags_desc_no_new_privs">防止在此 Root Profile 的上下文中透過 JellySU 進一步提升權限</string>
     <string name="module_shortcut_copy_scheme">複製 URL scheme</string>
     <string name="module_shortcut_scheme_copied">已複製 URL scheme</string>
     <string name="settings_navigation_badge">底部欄標記</string>
@@ -320,9 +320,9 @@
     <!-- 🟡4(v2.4)：撥號密令關隱身失敗嗰陣，四種狀態各講一句真話（核心唔係 7kimisu ≠ 核心太舊） -->
     <string name="stealth_restore_disabled">已經關咗隱身模式</string>
     <string name="stealth_restore_not_enabled">隱身模式未開啟</string>
-    <string name="stealth_restore_foreign_kernel">核心唔係 MapleSU（而家嘅 root 由其他方案提供）：請重新開機，或者解除安裝另一個 root 管理器再試。</string>
+    <string name="stealth_restore_foreign_kernel">核心唔係 JellySU（而家嘅 root 由其他方案提供）：請重新開機，或者解除安裝另一個 root 管理器再試。</string>
     <string name="stealth_restore_kernel_too_old">核心太舊，唔支援隱身模式</string>
-    <string name="stealth_restore_not_recognized">本 App 而家未畀核心認主：請重新開機，或者解除安裝另一個 MapleSU 管理器再試。</string>
+    <string name="stealth_restore_not_recognized">本 App 而家未畀核心認主：請重新開機，或者解除安裝另一個 JellySU 管理器再試。</string>
 
     <!-- ══ 網頁管理器（v2.13：加咗專屬連結鑑權）══ -->
     <string name="webadmin_title">網頁管理器</string>

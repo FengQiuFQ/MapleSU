@@ -290,13 +290,13 @@ internal fun ThemeHomeTitle(modifier: Modifier = Modifier, photo: ThemePhoto? = 
     val j = ThemeRuntime.observe(); val dark = isInDarkTheme()
     if (photo == null) {
         if (j.optString("titleTextMode","default") == "default") fallback()
-        else ThemeText(ThemeHomeTitleText("MapleSU"), modifier, secondary = false)
+        else ThemeText(ThemeHomeTitleText("JellySU"), modifier, secondary = false)
         return
     }
     val opacity = j.optDouble(if (dark) "titleImageNightOpacity" else "titleImageDayOpacity",1.0).toFloat().coerceIn(0f,1f)
     Box(modifier.height(40.dp), contentAlignment = androidx.compose.ui.Alignment.CenterStart) {
         ThemePhotoImage(photo, Modifier.fillMaxWidth().height(40.dp).offset(x=(j.optDouble("titleImageOffsetX",0.0)*100).dp).alpha(opacity),
-            description = "MapleSU", scaleType = android.widget.ImageView.ScaleType.FIT_CENTER)
+            description = "JellySU", scaleType = android.widget.ImageView.ScaleType.FIT_CENTER)
         val dim = j.optDouble("titleImageDim",0.0).toFloat().coerceIn(0f,1f)
         if (dim > 0f) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha=dim)))
     }

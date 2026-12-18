@@ -43,8 +43,8 @@
     <string name="maplesu_jailbreak_admission_warning">Note: %1$s</string>
     <string name="maplesu_jailbreak_soft_reboot">Soft reboot after success</string>
     <string name="maplesu_jailbreak_target_title">Target mode</string>
-    <string name="maplesu_jailbreak_target_normal">MapleSU_Normal (Compatibility mode)</string>
-    <string name="maplesu_jailbreak_target_ultra">MapleSU_Ultra (Stealth mode)</string>
+    <string name="maplesu_jailbreak_target_normal">JellySU_Normal (Compatibility mode)</string>
+    <string name="maplesu_jailbreak_target_ultra">JellySU_Ultra (Stealth mode)</string>
     <string name="maplesu_jailbreak_method_title">Method</string>
     <string name="maplesu_jailbreak_dirtyfrag_summary">No boot image needed</string>
     <string name="maplesu_jailbreak_ghostlock_summary">Uses a matching kernel configuration</string>
@@ -52,7 +52,7 @@
     <string name="maplesu_jailbreak_ghostlock_setup_description">No matching configuration is available yet. Paste a system update package URL, or select this device\'s boot.img.</string>
     <string name="maplesu_jailbreak_after_success_title">After activation</string>
     <string name="maplesu_jailbreak_progress_preparing">Preparing activation…</string>
-    <string name="maplesu_jailbreak_progress_connecting">Connecting to MapleSU…</string>
+    <string name="maplesu_jailbreak_progress_connecting">Connecting to JellySU…</string>
     <string name="maplesu_jailbreak_progress_complete">Activation complete</string>
     <string name="maplesu_jailbreak_progress_cancelled">Attempt cancelled</string>
     <string name="maplesu_jailbreak_progress_expired">Activation expired. Please try again.</string>

@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/maplesu-dark.png">
-  <img src="docs/assets/brand/maplesu-light.png" alt="MapleSU" width="720">
-</picture>
+<h1>JellySU</h1>
 
 ### 内核级掌控 · 双工作模式 · 真正的内核管理器
 
@@ -21,11 +18,13 @@ Ultra 以内核补丁实现 SU 授权，Normal 承载 KernelSU 模块生态；�
 
 </div>
 
-## MapleSU
+## JellySU
 
-MapleSU 将内核级 Root、应用授权与模块管理整合进同一个 Android 管理器。**Ultra** 走内核补丁路线：在设备端为当前内核生成补丁、重建 boot 镜像，并由专用 SU 运行时完成授权；**Normal** 集成 KernelSU 的内核实现与模块生态。两种模式共享可定制的 Material / Miuix 界面，切换在管理器内完成。
+JellySU 是此 MapleSU 分支的显示名称。保留上游 MapleSU 与 MapleAutumn 的作者署名；内部名称与兼容契约不变。参见[兼容说明](docs/README.md#display-name-and-compatibility)。
 
-MapleSU 面向 Android 12 及以上的 ARM64 设备。构建与集成要求见[构建指南](docs/BUILD.md)。
+JellySU 将内核级 Root、应用授权与模块管理整合进同一个 Android 管理器。**Ultra** 走内核补丁路线：在设备端为当前内核生成补丁、重建 boot 镜像，并由专用 SU 运行时完成授权；**Normal** 集成 KernelSU 的内核实现与模块生态。两种模式共享可定制的 Material / Miuix 界面，切换在管理器内完成。
+
+JellySU 面向 Android 12 及以上的 ARM64 设备。构建与集成要求见[构建指南](docs/BUILD.md)。
 
 ## 特性
 
@@ -35,14 +34,9 @@ MapleSU 面向 Android 12 及以上的 ARM64 设备。构建与集成要求见[�
 <tr>
 <td width="50%" valign="top">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/ultra-dark.png">
-  <img src="docs/assets/brand/ultra-light.png" alt="MapleSU Ultra" width="100%">
-</picture>
+**JellySU Ultra** · 内核补丁 SU
 
-**MapleSU Ultra** · 内核补丁 SU
-
-- 对内核进行补丁，实现 SU 授权，内核方案由 MapleSU 维护
+- 对内核进行补丁，实现 SU 授权，内核方案由上游 MapleSU 维护
 - 零模块下，0 可见 SELinux 策略修改、0 挂载，全局保持 Enforcing
 - 从内核层消除策略修改与挂载带来的侧信道特征
 - 在设备端为当前内核生成补丁并重建 boot 镜像
@@ -51,12 +45,7 @@ MapleSU 面向 Android 12 及以上的 ARM64 设备。构建与集成要求见[�
 </td>
 <td width="50%" valign="top">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/normal-dark.png">
-  <img src="docs/assets/brand/normal-light.png" alt="MapleSU Normal" width="100%">
-</picture>
-
-**MapleSU Normal** · KernelSU 内核实现
+**JellySU Normal** · KernelSU 内核实现
 
 - 以 KernelSU 作为底层实现，接入 KSU 模块生态
 - KSU 模块沿用原有的 `ksud` 生命周期安装与运行
@@ -70,7 +59,7 @@ MapleSU 面向 Android 12 及以上的 ARM64 设备。构建与集成要求见[�
 两种模式共用同一套管理界面，安装与运行路径各自独立：
 
 <!-- 表格标签的汉字之间以 &#8288;（Word Joiner）连接，避免 GitHub 把短标签逐字折行。 -->
-| | MapleSU Ultra | MapleSU Normal |
+| | JellySU Ultra | JellySU Normal |
 | --- | --- | --- |
 | 架&#8288;构 | 内核补丁 SU：按目标内核生成补丁，运行时授权与原生模块接入 | KernelSU 内核实现，配合专门的 `ksud` 集成 |
 | 安&#8288;装 | 在设备端修补并重建现有 boot 内核 | KMI 匹配的 LKM 与 boot 镜像 ramdisk 准备 |
@@ -204,7 +193,7 @@ python tools/check_architecture.py
 
 在 Windows PowerShell 中使用 `./gradlew.bat`。[构建指南](docs/BUILD.md)列出了各组件的工具链、原生输入与产物路径；仓库已保留完整管理器构建使用的固定原生 SDK、配套后端、内核输入与符号资料。
 
-## 关于 MapleSU
+## 关于 JellySU
 
 一款 Android Root 管理器，提供两种工作模式，按需切换。开发者：**MapleAutumn**。
 
@@ -219,9 +208,9 @@ python tools/check_architecture.py
 
 ### 致谢
 
-感谢公开分享代码、设计与经验的作者和贡献者。下表顺序与应用内“关于 MapleSU”一致。
+感谢公开分享代码、设计与经验的作者和贡献者。下表顺序与应用内“关于 JellySU”一致。
 
-| 项目 | 与 MapleSU 的关系 |
+| 项目 | 与 JellySU 的关系 |
 | --- | --- |
 | [FinaSU](https://github.com/LyraVoid/FinaSU) | UI 设计与交互的主要参考 |
 | [KernelSU](https://github.com/tiann/KernelSU) | Normal 模式的主要实现来源与模块生态基础 |
@@ -240,17 +229,17 @@ python tools/check_architecture.py
 | Ultra | 补丁方案生成、授权事务、SDK 适配与模块兼容记录 | 离线修补核心与原生 SDK 为固定版本的第三方组件，组件来源见[致谢](CREDITS.md) |
 | 模&#8288;块&#8288;策&#8288;略 | 策略解析、加载与可选后端准备 | 保留 Magisk 派生代码与 libsepol 的原许可 |
 
-固定版本、源码来源、修改记录与组件条款见[完整致谢](CREDITS.md)、[NOTICE](NOTICE)与[第三方清单](third_party/DEPENDENCIES.md)。派生自上游的文件保留原作者、许可证与固定来源。Manager 源码与固定上游快照的逐项对比可用 `python tools/check_architecture.py --report` 复现，构成说明见[架构说明](docs/ARCHITECTURE.md#origin-of-the-code)。项目名称与商标归各自所有者；MapleSU 独立维护，与上述项目不存在隶属或背书关系。
+固定版本、源码来源、修改记录与组件条款见[完整致谢](CREDITS.md)、[NOTICE](NOTICE)与[第三方清单](third_party/DEPENDENCIES.md)。派生自上游的文件保留原作者、许可证与固定来源。Manager 源码与固定上游快照的逐项对比可用 `python tools/check_architecture.py --report` 复现，构成说明见[架构说明](docs/ARCHITECTURE.md#origin-of-the-code)。项目名称与商标归各自所有者；JellySU 独立维护，与上述项目不存在隶属或背书关系。
 
 特别致谢：小酒、晚风、[有希](https://github.com/matsuzaka-yuki)、[佐佐鱼](https://github.com/Yutou04-sa)、[知秋](https://github.com/947409161)。感谢反馈问题、维护模块、分享主题和改进文档的每一位贡献者。
 
-### MapleSU 用户顾问计划
+### JellySU 用户顾问计划
 
 <div align="center">
-<img src="docs/assets/advisors/wall.svg" alt="MapleSU 用户顾问计划头像墙" width="460">
+<img src="docs/assets/advisors/wall.svg" alt="JellySU 用户顾问计划头像墙" width="460">
 </div>
 
-MapleSU 的每一步，都有人一同走过。头像墙中央是作者 MapleAutumn，带枫叶色环的是为 MapleSU 提供特别帮助的伙伴，其余是在内测期间作出宝贵贡献的内测用户。谢谢你们。管理器的“关于 MapleSU”中也收录了这份名单，点按头像即可查看介绍。
+MapleSU 的每一步，都有人一同走过。头像墙中央是作者 MapleAutumn，带枫叶色环的是为 MapleSU 提供特别帮助的伙伴，其余是在内测期间作出宝贵贡献的内测用户。谢谢你们。管理器的“关于 JellySU”中也收录了这份名单，点按头像即可查看介绍。
 
 <details>
 <summary>成员与贡献</summary>
@@ -294,7 +283,7 @@ MapleSU 的每一步，都有人一同走过。头像墙中央是作者 MapleAut
 
 ## 使用须知
 
-- MapleSU 会修改 boot 镜像与内核行为。请只在你拥有或已获授权的设备上使用，刷写前完整备份。
+- JellySU 会修改 boot 镜像与内核行为。请只在你拥有或已获授权的设备上使用，刷写前完整备份。
 - 解锁 Bootloader、Root 与修改分区可能导致保修失效、数据丢失、部分应用不可用或设备无法启动，相关风险由使用者自行承担。
 - 请遵守所在地的法律法规与相关服务条款，不要将本项目用于未经授权的设备或任何违法用途。
 
@@ -304,5 +293,5 @@ MapleSU 的每一步，都有人一同走过。头像墙中央是作者 MapleAut
 <br>
 <em>『时光流转，愿你能与珍爱之人再度重逢』🍁</em>
 <br><br>
-<sub>MapleSU · 由 MapleAutumn 独立维护</sub>
+<sub>JellySU · 基于 MapleAutumn 的上游 MapleSU</sub>
 </div>

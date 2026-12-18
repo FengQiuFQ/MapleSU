@@ -17,10 +17,10 @@ import dev.maplesu.manager.workmode.ui.WorkModeStrings
 
 // Presentation and shared announcement mechanism from 7kimisu (GPL-3.0-or-later).
 // MapleSU branding and accurate development capability description.
-internal const val ANNOUNCEMENT_TITLE = "MapleSU"
+internal const val ANNOUNCEMENT_TITLE = "JellySU"
 
 internal val ANNOUNCEMENT_TEXT = """
-### MapleSU
+### JellySU
 
 开发者：MapleAutumn、小酒。
 
@@ -30,7 +30,7 @@ internal val ANNOUNCEMENT_TEXT = """
 感谢 FinaSU、KernelSU、7kimisu 与其他上游项目的作者和贡献者。
 """.trimIndent()
 
-internal const val STATUS_CARD_TEXT = "MapleSU"
+internal const val STATUS_CARD_TEXT = "JellySU"
 
 /** 隐藏模式下不显示工作模式信息。 */
 @StringRes

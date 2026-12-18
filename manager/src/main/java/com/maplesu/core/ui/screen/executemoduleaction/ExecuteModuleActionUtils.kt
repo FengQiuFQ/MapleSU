@@ -25,7 +25,7 @@ fun saveLog(
                 val date = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.getDefault()).format(Date())
                 val file = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "MapleSU_module_action_log_${date}.log",
+                    "JellySU_module_action_log_${date}.log",
                 )
                 file.writeText(snapshot)
                 Result.success(file.absolutePath)

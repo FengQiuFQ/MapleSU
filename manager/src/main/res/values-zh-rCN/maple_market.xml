@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="maple_market_title">MapleSU 市场</string>
-    <string name="maple_market_intro">发现适合当前 MapleSU 环境的模块</string>
+    <string name="maple_market_title">JellySU 市场</string>
+    <string name="maple_market_intro">发现适合当前 JellySU 环境的模块</string>
     <string name="maple_market_search">搜索模块、作者或简介</string>
     <string name="maple_market_empty">暂时没有模块</string>
     <string name="maple_market_no_results">没有找到匹配的模块</string>
@@ -32,7 +32,7 @@
     <string name="maple_market_download_busy">另一个模块正在下载</string>
     <string name="maple_market_download_notice">下载前请确认</string>
     <string name="maple_market_incompatible">当前环境不支持此模块</string>
-    <string name="maple_market_from_repository">从 MapleSU 模块仓库中下载</string>
+    <string name="maple_market_from_repository">从 JellySU 模块仓库中下载</string>
     <string name="maple_market_local_file">选择本地文件</string>
     <string name="maple_market_close_menu">收起安装菜单</string>
 </resources>

@@ -47,9 +47,9 @@ internal object SukisuThemeDocument {
         val allVariants = listOfNotNull(raw, raw.optJSONObject("light"), raw.optJSONObject("dark"))
         if (files.keys.any { it.startsWith("card_sticker_") } || allVariants.any {
                 it.has("homeLayout") || it.has("homeStatusScale") || it.has("homeCardImageStyle") })
-            warnings += "SukiSU home layouts/stickers are retained; artwork adapts to your MapleSU home arrangement"
+            warnings += "SukiSU home layouts/stickers are retained; artwork adapts to your JellySU home arrangement"
         if (appearance?.optJSONObject("image") != null)
-            warnings += "SukiSU sharpen/saturation/contrast/brightness effects are retained; MapleSU uses the original image"
+            warnings += "SukiSU sharpen/saturation/contrast/brightness effects are retained; JellySU uses the original image"
         j.put("sukisu.original", JSONObject(raw.toString())).put("sukisu.warnings", JSONArray(warnings))
         return j
     }

@@ -57,7 +57,7 @@
     <string name="profile_namespace_individual">ส่วนบุคคล</string>
     <string name="profile_groups">หมวดหมู่</string>
     <string name="profile_capabilities">ความสามารถของแอป</string>
-    <string name="profile_umount_modules_summary">การเปิดใช้งานตัวเลือกนี้จะทำให้ MapleSU สามารถกู้คืนไฟล์ที่แก้ไขโดยโมดูลสำหรับแอปนี้ได้</string>
+    <string name="profile_umount_modules_summary">การเปิดใช้งานตัวเลือกนี้จะทำให้ JellySU สามารถกู้คืนไฟล์ที่แก้ไขโดยโมดูลสำหรับแอปนี้ได้</string>
     <string name="profile_selinux_context">บริบท SELinux</string>
     <string name="profile_umount_modules">Umount โมดูล</string>
     <string name="failed_to_update_app_profile">ไม่สามารถอัปเดตโปรไฟล์แอปสำหรับ %s ได้</string>
@@ -120,15 +120,15 @@
 \nดำเนินการต่อหรือไม่?</string>
     <string name="settings_uninstall_permanent">ถอนการติดตั้งถาวร</string>
     <string name="settings_restore_stock_image">เรียกคืนอิมเมจดั้งเดิม</string>
-    <string name="settings_uninstall_temporary_message">ถอนการติดตั้ง MapleSU ชั่วคราว จะคืนค่าเป็นสถานะดั้งเดิมหลังจากรีบูตในครั้งถัดไป</string>
+    <string name="settings_uninstall_temporary_message">ถอนการติดตั้ง JellySU ชั่วคราว จะคืนค่าเป็นสถานะดั้งเดิมหลังจากรีบูตในครั้งถัดไป</string>
     <string name="flashing">กำลังแฟลช</string>
     <string name="flash_success">แฟลชสำเร็จ</string>
     <string name="flash_failed">แฟลชล้มเหลว</string>
     <string name="selected_lkm">เลือก LKM: %s</string>
     <string name="settings_uninstall">ถอนการติดตั้ง</string>
     <string name="settings_uninstall_temporary">ถอนการติดตั้งชั่วคราว</string>
-    <string name="settings_uninstall_permanent_message">การถอนการติดตั้ง MapleSU (การรูทและโมดูลทั้งหมด) อย่างสมบูรณ์</string>
-    <string name="settings_restore_stock_image_message">คืนค่าโรงงานอิมเมจดั้งเดิม (หากมีข้อมูลสำรอง) ส่วนใหญ่มักใช้ก่อนทำการ OTA ซึ่งหากคุณต้องการถอนการติดตั้ง MapleSU โปรดใช้ \"ถอนการติดตั้งถาวร\"</string>
+    <string name="settings_uninstall_permanent_message">การถอนการติดตั้ง JellySU (การรูทและโมดูลทั้งหมด) อย่างสมบูรณ์</string>
+    <string name="settings_restore_stock_image_message">คืนค่าโรงงานอิมเมจดั้งเดิม (หากมีข้อมูลสำรอง) ส่วนใหญ่มักใช้ก่อนทำการ OTA ซึ่งหากคุณต้องการถอนการติดตั้ง JellySU โปรดใช้ \"ถอนการติดตั้งถาวร\"</string>
     <string name="save_log">บันทึก logs</string>
     <string name="action">คำสั่ง</string>
     <string name="log_saved">บันทึก logs แล้ว</string>
@@ -209,7 +209,7 @@
     <string name="select_file_tip_nogki">โปรดเลือกไฟล์อิมเมจ GKI ที่คุณต้องการแก้ไข</string>
     <string name="current_kmi">เวอร์ชัน KMI ของอุปกรณ์นี้: %s</string>
     <string name="current_device_kmi">อุปกรณ์นี้ใช้ KMI</string>
-    <string name="profile_flags_desc_no_new_privs">ป้องกันการยกระดับสิทธิ์เพิ่มเติมผ่าน MapleSU ภายในบริบทของโปรไฟล์รูทนี้</string>
+    <string name="profile_flags_desc_no_new_privs">ป้องกันการยกระดับสิทธิ์เพิ่มเติมผ่าน JellySU ภายในบริบทของโปรไฟล์รูทนี้</string>
     <string name="install_force_backup">สำรองเป็นอิมเมจเดิม</string>
     <string name="install_force_backup_summary">โปรดตรวจสอบให้แน่ใจว่า boot image ที่คุณเลือกเป็นอิมเมจเดิม</string>
 </resources>

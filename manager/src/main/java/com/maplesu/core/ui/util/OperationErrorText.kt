@@ -272,7 +272,7 @@ object OperationErrorText {
         "SU_AUTH_" to "超级用户授权", "SU_STORE_" to "授权记录", "SU_TRANSPORT_" to "授权通道",
         "SUPERUSER_" to "超级用户授权", "PROFILE_" to "授权配置", "SDK_" to "SDK",
         "MODULE_" to "模块", "WEBUI_" to "模块网页界面", "MARKET_" to "模块市场",
-        "KSU_" to "Normal 模式", "PRODUCE_" to "镜像构建", "MAPLESU_" to "MapleSU",
+        "KSU_" to "Normal 模式", "PRODUCE_" to "镜像构建", "MAPLESU_" to "JellySU",
     )
     private val reasons = listOf(
         "SESSION_CLOSED" to "本次会话已结束", "QUARANTINED" to "本次会话已隔离",
