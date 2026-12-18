@@ -107,6 +107,10 @@ object ModeBootstrap { fun retryEnvironmentDetection() {} }
 """,
     "setup.kt": """package dev.maplesu.manager.runtime.ultra
 object UltraEnvironmentAutoSetup { fun ensure(context: android.content.Context) = "fixture" }
+object UltraHookAutoSetupGate {
+    fun blocked(context: android.content.Context) = false
+    fun note(context: android.content.Context, path: String, detail: String = "") = ""
+}
 """,
 }
 
