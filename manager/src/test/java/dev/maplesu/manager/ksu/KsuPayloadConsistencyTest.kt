@@ -219,8 +219,8 @@ class KsuPayloadConsistencyTest {
         assertEquals(32650, identity.int("ksuVersionPin"))
         assertEquals(0, identity.int("isPrBuild"))
         // Maple 发行证书公开 DER 的固定契约；不得退回占位值或接受任意指纹。
-        assertEquals(772, identity.int("expectedSize"))
-        assertEquals("30bafb57e3604afe93da13a1285516e043feb82b56a861a157b53ccaa27c3506", identity.str("expectedHash"))
+        assertEquals(1403, identity.int("expectedSize"))
+        assertEquals("02413b70a9ff82f9e6b9e45c12aa2912c797ee2901b8e62303ab2aceb532412a", identity.str("expectedHash"))
     }
 
     @Test

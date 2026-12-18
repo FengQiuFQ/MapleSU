@@ -104,7 +104,7 @@ class HomeReleaseBannerRenderTest(private val mode: UiMode, private val dark: Bo
     )
 
     companion object {
-        private const val DOWNLOAD = "https://github.com/FengQiuFQ/MapleSU/releases/download/v5.1.10/MapleSU.apk"
+        private const val DOWNLOAD = "https://github.com/ayyko-wewe/MapleSU/releases/download/v5.1.10/MapleSU.apk"
         @JvmStatic @Parameterized.Parameters(name = "{0}-dark{1}")
         fun parameters(): List<Array<Any>> = UiMode.entries.flatMap { mode ->
             listOf(false, true).map { dark -> arrayOf<Any>(mode, dark) }
