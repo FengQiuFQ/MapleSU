@@ -35,7 +35,7 @@ description=A minimal module metadata example.
 
 `id` 以英文字母开头，后续使用字母、数字、点、下划线或连字符，至少两个字符；已发布后保持稳定。`versionCode` 用于版本比较，提供时使用有符号 32 位整数并随更新递增。
 
-Normal 对接 KernelSU 的模块生态，按根目录 `module.prop` 识别脚本模块；包内普通原生文件交给模块使用，不作为 Ultra 原生模块入口解析。Ultra 只对经过适配的模块声明兼容；依赖特定挂载、策略、注入或启动时序的模块需要逐项验证。参考 [KernelSU 模块开发文档](https://kernelsu.org/guide/module.html)，对 MapleSU 的差异以当前源码和发行说明为准。
+Normal 对接 KernelSU 的模块生态，按根目录 `module.prop` 识别脚本模块；包内普通原生文件交给模块使用，不作为 Ultra 原生模块入口解析。Ultra 只对经过适配的模块声明兼容；依赖特定挂载、策略、注入或启动时序的模块需要逐项验证。参考 [KernelSU 模块开发文档](https://kernelsu.org/guide/module.html)，对 JellySU 的差异以当前源码和发行说明为准。
 
 Normal 持久安装或模式切换在报告需要重启前部署并校验 ksud、busybox 和配套库。重启后由 init 调用 ksud 执行模块生命周期，无需打开管理器。模块仍受 KSU 的启用状态、安全模式和启动条件约束；分区挂载需要已启用的元模块。临时接管仅覆盖当次启动，跨重启运行需要完成持久安装。
 

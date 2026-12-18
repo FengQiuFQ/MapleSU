@@ -13,7 +13,7 @@ The complete Manager build uses the native inputs retained in this repository. T
 | Image and installation | `image-core/`, `installer-core/`, `patch-engine/` | Image containers, patch plans, write transactions and recovery |
 | Normal backend | `third_party/kernelsu/` | KernelSU adaptation, userspace tools and kernel contract |
 
-The application AAR and Ultra native module ABI have separate versioning. Native callbacks, symbols, descriptors and storage layouts retain their established ABI. MapleSU errors use `MAPLESU_*` identifiers; compatibility parsers preserve numeric results and success conditions.
+The application AAR and Ultra native module ABI have separate versioning. Native callbacks, symbols, descriptors and storage layouts retain their established ABI. JellySU errors retain the existing `MAPLESU_*` identifiers; compatibility parsers preserve numeric results and success conditions.
 
 ## Retained build inputs
 

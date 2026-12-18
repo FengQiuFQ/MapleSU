@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="install_keep_modules_title">是否保留原有模块？</string>
-    <string name="install_keep_modules_body">可能会影响MapleSU_Ultra无痕效果且因模块而修改策略</string>
+    <string name="install_keep_modules_body">可能会影响JellySU_Ultra无痕效果且因模块而修改策略</string>
     <string name="install_keep_modules_no">否</string>
     <string name="install_modules_cleaning">正在卸载原有模块…</string>
     <string name="install_modules_cleanup_failed">模块清理尚未完成，请重试后再继续安装。</string>
@@ -27,7 +27,7 @@
     <string name="install_source_connecting">正在获取安装权限…</string>
     <string name="install_source_connecting_hint">请允许 Root 请求，以读取所选分区。</string>
     <string name="install_source_root_required">需要 Root 权限</string>
-    <string name="install_source_retry_hint">请在当前管理器中允许 MapleSU，然后再次点击分区来源重试。也可以选择镜像文件。</string>
+    <string name="install_source_retry_hint">请在当前管理器中允许 JellySU，然后再次点击分区来源重试。也可以选择镜像文件。</string>
     <string name="install_source_checking_backup">正在读取所选镜像…</string>
     <string name="install_source_reading_image_hint">正在读取镜像格式和目标分区。</string>
     <string name="install_source_check_failed">启动镜像准备失败</string>

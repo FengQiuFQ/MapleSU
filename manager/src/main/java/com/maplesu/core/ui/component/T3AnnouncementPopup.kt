@@ -14,7 +14,7 @@ import com.maplesu.core.ui.util.AnnouncementPrefs
 internal fun T3AnnouncementPopup(content: String?, eligible: Boolean) {
     if (!eligible || content.isNullOrBlank()) return
     val context = LocalContext.current
-    val title = "MapleSU 公告"
+    val title = "JellySU 公告"
     val key = remember(content) { AnnouncementPrefs.keyOf(title, content) }
     val shouldShow = remember(key) {
         AnnouncementPrefs.seenKey(context) != key

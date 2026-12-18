@@ -376,11 +376,11 @@ class ThemeRepository(context: Context, private val preferences: android.content
                 ThemeDocument.destinations.values.any { NavIcons.currentFile(context, it, prefs) != null } else json.optBoolean("navIconCustomEnabled"))
             if (android.os.Build.VERSION.SDK_INT >= 33) json.put("appLanguage", context.getSystemService(android.app.LocaleManager::class.java).applicationLocales.toLanguageTags())
             else if (prefs.contains("theme_language")) json.put("appLanguage", prefs.getString("theme_language", ""))
-            val safeName = metadata.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(80).ifBlank { "MapleSU" }
+            val safeName = metadata.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(80).ifBlank { "JellySU" }
             val content = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, "$safeName.fpt")
                 put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MapleSU/Themes")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/JellySU/Themes")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver

@@ -65,7 +65,7 @@ Junte-se ao nosso canal %2$s</string>
     <string name="settings_umount_modules_default">Módulos desativados por padrão</string>
     <string name="settings_umount_modules_default_summary">O valor padrão global para \"Módulos Umount\" em Perfis de Aplicativos. Se ativado, removerá todas as modificações de módulo do sistema para aplicativos que não possuem um Perfil definido.</string>
     <string name="profile_selinux_rules">Regras</string>
-    <string name="profile_umount_modules_summary">Ativar esta opção permitirá que o MapleSU restaure quaisquer arquivos modificados pelos módulos para este aplicativo.</string>
+    <string name="profile_umount_modules_summary">Ativar esta opção permitirá que o JellySU restaure quaisquer arquivos modificados pelos módulos para este aplicativo.</string>
     <string name="module_start_downloading">Iniciar o download: %s</string>
     <string name="module_downloading">Baixando módulo: %s</string>
     <string name="failed_to_update_sepolicy">Falha ao atualizar as regras do SELinux para: %s</string>
@@ -84,7 +84,7 @@ Junte-se ao nosso canal %2$s</string>
     <string name="settings_sucompat_summary">Permite que apps com permissão de Superutilizador no Perfil da App obtenham um shell de superutilizador executando /system/bin/su; eficaz apenas para novos processos.</string>
     <string name="settings_kernel_umount">Desmontar kernel</string>
     <string name="settings_kernel_umount_summary">Comportamento de desmontagem ao nível do kernel controlado pelo KernelSU</string>
-    <string name="profile_flags_desc_no_new_privs">Impede uma escalada adicional de privilégios via MapleSU dentro do contexto deste perfil root.</string>
+    <string name="profile_flags_desc_no_new_privs">Impede uma escalada adicional de privilégios via JellySU dentro do contexto deste perfil root.</string>
     <string name="install_force_backup">Fazer backup como imagem original</string>
     <string name="install_force_backup_summary">Certifique-se de que a imagem de boot selecionada seja a imagem original</string>
 </resources>

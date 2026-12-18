@@ -15,7 +15,7 @@
     <string name="normal_hidden_copy_failed">链接未复制成功，请再次复制或在浏览器打开。</string>
     <string name="normal_hidden_open_failed">浏览器未打开，请复制恢复链接并保存。</string>
     <string name="normal_hidden_done_title">隐身已开启</string>
-    <string name="normal_hidden_done_body">管理器已卸载，配对数据已保留。请通过已保存的恢复链接管理 MapleSU 或还原管理器。</string>
+    <string name="normal_hidden_done_body">管理器已卸载，配对数据已保留。请通过已保存的恢复链接管理 JellySU 或还原管理器。</string>
     <string name="normal_hidden_done">完成</string>
     <string name="normal_hidden_webui_checking">正在读取网页管理器状态…</string>
     <string name="normal_hidden_webui_running">网页管理器正在运行</string>

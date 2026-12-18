@@ -1,8 +1,10 @@
 # Credits
 
-Thank you to the authors and contributors who share their work, designs and experience. The order below follows About MapleSU.
+JellySU is a display-name-only fork of [MapleSU](https://github.com/ayyko-wewe/MapleSU). The development and ownership credits below refer to upstream MapleSU; rebranding does not transfer authorship or copyright.
 
-| Project | Contribution to MapleSU | Source records |
+Thank you to the authors and contributors who share their work, designs and experience. The order below follows About JellySU.
+
+| Project | Contribution to JellySU | Source records |
 | --- | --- | --- |
 | [FinaSU](https://github.com/LyraVoid/FinaSU) | Primary reference for UI, interaction and theme format | FPT and JSON-array theme contracts; directly derived code follows its file notices and Manager source manifest |
 | [KernelSU](https://github.com/tiann/KernelSU) | Primary implementation foundation for Normal mode and its root/module ecosystem | [Pinned source and patches](third_party/kernelsu/manifest.json); userspace/Manager GPL-3.0-or-later and kernel GPL-2.0-only |

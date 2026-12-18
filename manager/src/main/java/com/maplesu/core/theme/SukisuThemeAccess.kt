@@ -45,7 +45,7 @@ internal class SukisuThemeAccess(private val storage: SukisuAccessStore,
             return@withLock saved.getString("accessToken")
         val rotating = saved != null
         val payload = if (rotating) JSONObject().put("refreshToken", saved!!.getString("refreshToken"))
-            else JSONObject().put("name", "MapleSU Android")
+            else JSONObject().put("name", "JellySU Android")
         val request = Request.Builder().url(base + if (rotating) "client/refresh" else "client/access")
             .header("X-Requested-With", "SukiSUThemeAdmin").header("Cache-Control", "no-store")
             .post(payload.toString().toRequestBody("application/json".toMediaType())).build()

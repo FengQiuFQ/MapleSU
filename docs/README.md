@@ -1,4 +1,4 @@
-# MapleSU 文档
+# JellySU 文档
 
 从任务出发选择入口。文档描述当前源码契约；具体设备支持与发行状态以对应版本为准。
 
@@ -25,3 +25,11 @@
 | 核对实现来源 | [致谢](../CREDITS.md) · [第三方清单](../third_party/DEPENDENCIES.md) · [NOTICE](../NOTICE) |
 
 开发协作见[贡献指南](../CONTRIBUTING.md)。更新和公告发布在 [Telegram · @KernelMapleSU](https://t.me/KernelMapleSU)。
+
+<a id="display-name-and-compatibility"></a>
+
+## Display name and compatibility
+
+JellySU is the display name of this MapleSU fork, not a protocol or package migration. Package names (`dev.maplesu.manager`, `com.maplesu.core`), internal paths such as `/data/adb/maplesu`, `MAPLESU_*` identifiers, resource keys, native ABI symbols and legacy wire values (`MapleSU_Ultra`, `MapleSU_Normal`) remain unchanged. Technical examples and filenames therefore intentionally retain MapleSU naming.
+
+Upstream MapleSU and MapleAutumn retain their authorship and copyright credits. Source-origin tables, historical records, component notices and external repository URLs or Telegram handles keep their original names; the display rebrand does not rename those upstream projects or claim their work as new JellySU code.

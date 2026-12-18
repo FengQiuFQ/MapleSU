@@ -69,7 +69,7 @@
     <string name="settings_umount_modules_default">Umontiraj module prema zadanim postavkama</string>
     <string name="settings_umount_modules_default_summary">Globalna zadana vrijednost za \"Umontiraj module\" u profilu aplikacije. Ako je omogućeno, uklonit će sve modifikacije modula sustava za aplikacije koje nemaju postavljen profil.</string>
     <string name="profile_selinux_domain">Domena</string>
-    <string name="profile_umount_modules_summary">Omogućavanje ove opcije omogućit će MapleSU-u da vrati sve izmijenjene datoteke od strane modula za ovu aplikaciju.</string>
+    <string name="profile_umount_modules_summary">Omogućavanje ove opcije omogućit će JellySU-u da vrati sve izmijenjene datoteke od strane modula za ovu aplikaciju.</string>
     <string name="profile_selinux_rules">Pravila</string>
     <string name="module_update">Ažuriranje</string>
     <string name="module_downloading">Preuzimanje module: %s</string>
@@ -127,9 +127,9 @@
     <string name="settings_uninstall_temporary">Privremeno deinstaliraj</string>
     <string name="settings_uninstall_permanent">Trajno deinstaliraj</string>
     <string name="settings_restore_stock_image">Vrati stock image</string>
-    <string name="settings_uninstall_temporary_message">Privremeno deinstaliraj MapleSU, vrati u izvorno stanje nakon sljedećeg ponovnog pokretanja.</string>
-    <string name="settings_uninstall_permanent_message">Potpuno i trajno deinstaliranje MapleSU-a (root i svi moduli).</string>
-    <string name="settings_restore_stock_image_message">Vrati stock factory image (ako postoji sigurnosna kopija), obično se koristi prije OTA-e; ako trebate deinstalirati MapleSU, koristite \"Trajno deinstaliraj\".</string>
+    <string name="settings_uninstall_temporary_message">Privremeno deinstaliraj JellySU, vrati u izvorno stanje nakon sljedećeg ponovnog pokretanja.</string>
+    <string name="settings_uninstall_permanent_message">Potpuno i trajno deinstaliranje JellySU-a (root i svi moduli).</string>
+    <string name="settings_restore_stock_image_message">Vrati stock factory image (ako postoji sigurnosna kopija), obično se koristi prije OTA-e; ako trebate deinstalirati JellySU, koristite \"Trajno deinstaliraj\".</string>
     <string name="flashing">Flešanje</string>
     <string name="flash_success">Uspješno flešano</string>
     <string name="flash_failed">Neuspješno flešanje</string>
@@ -181,7 +181,7 @@
     <string name="tab_readme">PROČITAJ ME</string>
     <string name="tab_releases">Izdanja</string>
     <string name="tab_info">Info</string>
-    <string name="profile_flags_desc_no_new_privs">Sprječava daljnju eskalaciju privilegija putem MapleSU-a unutar konteksta ovog root profila.</string>
+    <string name="profile_flags_desc_no_new_privs">Sprječava daljnju eskalaciju privilegija putem JellySU-a unutar konteksta ovog root profila.</string>
     <string name="install_force_backup">Sigurnosno kopiraj kao izvornu sliku</string>
     <string name="install_force_backup_summary">Provjerite je li odabrana boot slika izvorna slika</string>
 </resources>

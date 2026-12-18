@@ -69,7 +69,7 @@ Kanalımıza %2$s qoşulun</string>
     <string name="module_start_downloading">Endirməni başlat: %s</string>
     <string name="new_version_available">Yeni versiya: %s əlçatandır, endirmək üçün toxunun</string>
     <string name="module_downloading">Modul yüklənir: %s</string>
-    <string name="profile_umount_modules_summary">Bu seçimi aktivləşdirmək MapleSU-ya bu proqram üçün modullar tərəfindən hər hansı dəyişdirilmiş faylları bərpa etməyə imkan verəcək.</string>
+    <string name="profile_umount_modules_summary">Bu seçimi aktivləşdirmək JellySU-ya bu proqram üçün modullar tərəfindən hər hansı dəyişdirilmiş faylları bərpa etməyə imkan verəcək.</string>
     <string name="launch_app">Aç</string>
     <string name="force_stop_app">Məcburi dayandır</string>
     <string name="restart_app">Təkrar başlat</string>
@@ -102,7 +102,7 @@ Kanalımıza %2$s qoşulun</string>
     <string name="settings_sucompat_summary">Tətbiq Profilinə Superuser icazəsi verilmiş proqramları /system/bin/su vasitəsilə superuser shell əldə etməyə icazə verir; yalnız yeni proseslər üçün effektivdir.</string>
     <string name="settings_kernel_umount">Nüvə umount</string>
     <string name="settings_kernel_umount_summary">KernelSU tərəfindən idarə olunan nüvə səviyyəsində umount davranışı</string>
-    <string name="profile_flags_desc_no_new_privs">Bu root profili kontekstində MapleSU vasitəsilə əlavə səlahiyyət yüksəltməsinin qarşısını alır.</string>
+    <string name="profile_flags_desc_no_new_privs">Bu root profili kontekstində JellySU vasitəsilə əlavə səlahiyyət yüksəltməsinin qarşısını alır.</string>
     <string name="install_force_backup">Orijinal imic kimi yedəklə</string>
     <string name="install_force_backup_summary">Zəhmət olmasa seçdiyiniz boot imicinin orijinal imic olduğuna əmin olun</string>
 </resources>

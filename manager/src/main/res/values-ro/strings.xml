@@ -62,7 +62,7 @@
     <string name="failed_to_update_app_profile">Nu s-a putut actualiza profilul aplicației pentru %s</string>
     <string name="settings_umount_modules_default">U-montează modulele în mod implicit</string>
     <string name="settings_umount_modules_default_summary">Valoarea implicită globală pentru „Module u-montate” în Profilurile aplicațiilor. Dacă este activat, va elimina toate modificările modulelor aduse sistemului pentru aplicațiile care nu au un profil setat.</string>
-    <string name="profile_umount_modules_summary">Activarea acestei opțiuni va permite MapleSU să restaureze orice fișiere modificate de către modulele pentru această aplicație.</string>
+    <string name="profile_umount_modules_summary">Activarea acestei opțiuni va permite JellySU să restaureze orice fișiere modificate de către modulele pentru această aplicație.</string>
     <string name="profile_selinux_domain">Domeniu</string>
     <string name="profile_selinux_rules">Reguli</string>
     <string name="module_update">Actualizează</string>
@@ -120,12 +120,12 @@
     <string name="install_inactive_slot">Instalează într-un slot inactiv (după OTA)</string>
     <string name="settings_uninstall">Dezinstalează</string>
     <string name="settings_restore_stock_image">Restaurare imagine stoc</string>
-    <string name="settings_uninstall_temporary_message">Dezinstalează temporar MapleSU, se revine la starea inițială după următoarea repornire.</string>
+    <string name="settings_uninstall_temporary_message">Dezinstalează temporar JellySU, se revine la starea inițială după următoarea repornire.</string>
     <string name="selected_lkm">Lkm selectat: %s</string>
     <string name="settings_uninstall_temporary">Dezinstalează temporar</string>
     <string name="settings_uninstall_permanent">Dezinstalează definitiv</string>
-    <string name="settings_uninstall_permanent_message">Dezinstalare MapleSU (Root și toate modulele) complet și permanent.</string>
-    <string name="settings_restore_stock_image_message">Restaurează imaginea stoc din fabrică (dacă există o copie de rezervă), utilizată de obicei înainte de OTA; dacă trebuie să dezinstalezi MapleSU, utilizează „Dezinstalare permanentă”.</string>
+    <string name="settings_uninstall_permanent_message">Dezinstalare JellySU (Root și toate modulele) complet și permanent.</string>
+    <string name="settings_restore_stock_image_message">Restaurează imaginea stoc din fabrică (dacă există o copie de rezervă), utilizată de obicei înainte de OTA; dacă trebuie să dezinstalezi JellySU, utilizează „Dezinstalare permanentă”.</string>
     <string name="flashing">Instalare</string>
     <string name="flash_success">Instalare reușită</string>
     <string name="flash_failed">Instalarea a eșuat</string>
@@ -134,7 +134,7 @@
     <string name="settings_sucompat_summary">Permite aplicațiilor cu permisiune de Superutilizator în Profilul Aplicației să obțină un shell de superutilizator executând /system/bin/su; eficient doar pentru procesele noi.</string>
     <string name="settings_kernel_umount">Demontare kernel</string>
     <string name="settings_kernel_umount_summary">Comportament de demontare la nivel de kernel controlat de KernelSU</string>
-    <string name="profile_flags_desc_no_new_privs">Împiedică escaladarea suplimentară a privilegiilor prin MapleSU în contextul acestui profil root.</string>
+    <string name="profile_flags_desc_no_new_privs">Împiedică escaladarea suplimentară a privilegiilor prin JellySU în contextul acestui profil root.</string>
     <string name="install_force_backup">Salvează ca imagine originală</string>
     <string name="install_force_backup_summary">Asigură-te că imaginea boot selectată este imaginea originală</string>
 </resources>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="profile_umount_modules_summary">Iespējojot šo opciju, MapleSU varēs atjaunot visus moduļos šīs lietojumprogrammas modificētos failus.</string>
+    <string name="profile_umount_modules_summary">Iespējojot šo opciju, JellySU varēs atjaunot visus moduļos šīs lietojumprogrammas modificētos failus.</string>
     <string name="failed_to_update_sepolicy">Neizdevās atjaunināt SELinux noteikumus: %s</string>
     <string name="settings_profile_template_summary">Pārvaldiet vietējo un tiešsaistes lietotņu profila veidni</string>
     <string name="app_profile_template_id_invalid">Nederīgs veidnes id</string>
@@ -115,9 +115,9 @@
     <string name="settings_uninstall">Atinstalēt</string>
     <string name="settings_uninstall_temporary">Pagaidu atinstalēšana</string>
     <string name="settings_restore_stock_image">Atjaunot oriģinālo attēlu</string>
-    <string name="settings_uninstall_temporary_message">Īslaicīgi atinstalēt MapleSU, pēc nākamās restartēšanas atjaunot sākotnējo stāvokli.</string>
-    <string name="settings_uninstall_permanent_message">MapleSU (saknes un visu moduļu) pilnīga atinstalēšana.</string>
-    <string name="settings_restore_stock_image_message">Atjaunojot rūpnīcas attēlu (ja ir dublējums), ko parasti izmanto pirms OTA; ja nepieciešams atinstalēt MapleSU, lūdzu, izmantojiet \"Neatgriezeniski atinstalēt\".</string>
+    <string name="settings_uninstall_temporary_message">Īslaicīgi atinstalēt JellySU, pēc nākamās restartēšanas atjaunot sākotnējo stāvokli.</string>
+    <string name="settings_uninstall_permanent_message">JellySU (saknes un visu moduļu) pilnīga atinstalēšana.</string>
+    <string name="settings_restore_stock_image_message">Atjaunojot rūpnīcas attēlu (ja ir dublējums), ko parasti izmanto pirms OTA; ja nepieciešams atinstalēt JellySU, lūdzu, izmantojiet \"Neatgriezeniski atinstalēt\".</string>
     <string name="selected_lkm">Izvēlētais lkm: %s</string>
     <string name="grant_root_failed">Neizdevās piešķirt sakni!</string>
     <string name="open">Atvērt</string>
@@ -137,7 +137,7 @@
     <string name="settings_sucompat_summary">Pārvirzīt /system/bin/su uz ksud lietotnēm, kurām piešķirta Superuser atļauja lietotnes profilā; efektīva tikai jauniem procesiem.</string>
     <string name="settings_kernel_umount">Kodola atvienošana</string>
     <string name="settings_kernel_umount_summary">Kodola līmeņa atvienošanas uzvedība, ko kontrolē KernelSU</string>
-    <string name="profile_flags_desc_no_new_privs">Novērš turpmāku privilēģiju paaugstināšanu, izmantojot MapleSU, šī root profila kontekstā.</string>
+    <string name="profile_flags_desc_no_new_privs">Novērš turpmāku privilēģiju paaugstināšanu, izmantojot JellySU, šī root profila kontekstā.</string>
     <string name="install_force_backup">Dublēt kā sākotnējo attēlu</string>
     <string name="install_force_backup_summary">Lūdzu, pārliecinieties, ka izvēlētais boot attēls ir sākotnējais attēls</string>
 </resources>

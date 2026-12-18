@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 data class ThemeOperationState(
     val busy: Boolean = false, val prepared: PreparedTheme? = null, val error: String? = null,
     val localeToApply: String? = null, val localeRequest: Long = 0L, val exportedUri: String? = null,
-    val exportedName: String = "MapleSU.fpt",
+    val exportedName: String = "JellySU.fpt",
 )
 
 internal class ThemeEditRequest(val result: Deferred<Result<Unit>>)
@@ -140,7 +140,7 @@ class ThemeOperations(private val saved: SavedStateHandle) : ViewModel() {
     fun export(metadata: ThemeMetadata) = runOperation {
         val uri = repository.export(metadata)
         saved["exported_uri"] = uri.toString()
-        val name = metadata.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(80).ifBlank { "MapleSU" }
+        val name = metadata.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(80).ifBlank { "JellySU" }
         mutable.value = mutable.value.copy(exportedUri = uri.toString(), exportedName = "$name.fpt")
     }
     internal fun edit(changes: Map<String, Any>): ThemeEditRequest =
@@ -243,7 +243,7 @@ fun ThemeOperationsHost(content: @Composable () -> Unit) {
                         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), context.getString(R.string.theme_share_package)))
                 }.onFailure(operations::error)
             }) {
-                ThemeText("Download/MapleSU/Themes/${state.exportedName}")
+                ThemeText("Download/JellySU/Themes/${state.exportedName}")
                 ThemeButton(stringResource(R.string.theme_open_file)) {
                     operations.dismissExport()
                     runCatching {

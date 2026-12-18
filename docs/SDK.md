@@ -53,7 +53,7 @@ apksigner verify --print-certs manager-release.apk
 
 ## 执行一个短命令
 
-下面的同步函数应在工作线程调用。`trustedManagerSigners` 由接入应用的可信配置提供，执行前先在 MapleSU 中为该应用设置授权。
+下面的同步函数应在工作线程调用。`trustedManagerSigners` 由接入应用的可信配置提供，执行前先在 JellySU 中为该应用设置授权。
 
 ```kotlin
 import android.content.Context

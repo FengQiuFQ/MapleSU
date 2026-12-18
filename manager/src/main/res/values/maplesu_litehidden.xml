@@ -87,5 +87,5 @@
     <string name="lite_hidden_step_manager_removal">Remove manager</string>
 
     <!-- P0：Ultra 已安装但后台 root 获取失败（固定句） -->
-    <string name="home_lite_root_failure">MapleSU_Ultra failed to start!</string>
+    <string name="home_lite_root_failure">JellySU_Ultra failed to start!</string>
 </resources>

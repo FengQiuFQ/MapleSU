@@ -62,10 +62,10 @@ object BootHookModule {
 
     val MODULE_PROP: String = buildString {
         appendLine("id=$MODULE_ID")
-        appendLine("name=MapleSU boot recovery hook")
+        appendLine("name=JellySU boot recovery hook")
         appendLine("version=1.0.0")
         appendLine("versionCode=1")
-        appendLine("author=MapleSU")
+        appendLine("author=JellySU")
         appendLine("description=Starts the self-contained WebUI recovery daemon after boot.")
     }
 
