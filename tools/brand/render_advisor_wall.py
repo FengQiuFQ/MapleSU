@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render the avatar wall of the MapleSU 用户顾问计划 for the README.
+"""Render the avatar wall of the JellySU 用户顾问计划 for the README.
 
-The Manager's About MapleSU dialog and this README share one roster: manager/src/main/assets/maplesu/advisors/
+The Manager's About JellySU dialog and this README share one roster: manager/src/main/assets/maplesu/advisors/
 holds members.json and one square picture per member in avatars/, named after its id. From them this script writes
 
 * docs/assets/advisors/wall.svg, the avatar wall in README.md and README.en.md. The author sits in the middle and is
@@ -306,7 +306,7 @@ def render_svg(members: list[dict]) -> str:
     half_w = max(abs(x) + r for _, x, _, r, _ in placed) + PADDING
     half_h = max(abs(y) + r for _, _, y, r, _ in placed) + PADDING
     width, height = 2 * half_w, 2 * half_h
-    title = (f"MapleSU 用户顾问计划头像墙：{placed[0][0]['name']} 位于中心，"
+    title = (f"JellySU 用户顾问计划头像墙：{placed[0][0]['name']} 位于中心，"
              f"周围是 {'、'.join(m['name'] for m, *_ in placed[1:])}")
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{number(-half_w)} {number(-half_h)} {number(width)} '
