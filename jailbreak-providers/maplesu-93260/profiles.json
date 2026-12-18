@@ -294,6 +294,8 @@
       "kernelUapi": 6,
       "pageSize": "4k",
       "models": [
+        "PKB110",
+        "OPPO Find X8",
         "OPD2413",
         "OnePlus Pad2 Pro",
         "PKH110",
