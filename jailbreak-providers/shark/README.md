@@ -1,7 +1,8 @@
 # 逐内核 plant（由保留的上游源码自行构建）
 
-来源：公开项目 [Shark](https://github.com/Yunnijian/Shark) `v2.2.2`（commit
-`2af72cb8959fae5f1c7f929a649db5e546334cef`，GPL-3.0）。
+来源：公开项目 [Shark-en](https://github.com/kpgc10kai/Shark-en) `main`（commit
+`d76ae543afb1d605b6666d7befde2e11f8825afc`，GPL-3.0）；保留少量旧 Shark `v2.2.2`
+源码以维持既有的 vivo / HONOR 内核档位。
 
 本目录**不分发上游发布的 runner 二进制**。这里只保留：
 

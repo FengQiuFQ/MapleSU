@@ -1,9 +1,8 @@
 {
   "schemaVersion": 1,
   "displayName": "Per-kernel plant built from the retained exploit source",
-  "source": "https://github.com/Yunnijian/Shark",
-  "commit": "2af72cb8959fae5f1c7f929a649db5e546334cef",
-  "tag": "v2.2.2",
+  "source": "https://github.com/kpgc10kai/Shark-en",
+  "commit": "d76ae543afb1d605b6666d7befde2e11f8825afc",
   "license": "GPL-3.0",
   "sources": [
     {
@@ -78,8 +77,8 @@
     },
     {
       "path": "upstream/exploit/src/K61238_plant.c",
-      "sha256": "f2d8ad16df7f2bc9dd60b20b0d497d14c7e282715a98bac2bdafca78b20df31f",
-      "bytes": 826
+      "sha256": "2fbc799438b7df3531545c242358e47ffe6ba32b7a3a909c6fd9adc2db890395",
+      "bytes": 803
     },
     {
       "path": "upstream/exploit/src/K61258_plant.c",
@@ -88,18 +87,18 @@
     },
     {
       "path": "upstream/exploit/src/K61269_plant.c",
-      "sha256": "3016cc5626efef62d993160f1e06ff9948185ffd5e4f354c2974f201a68d6947",
-      "bytes": 1465
+      "sha256": "37882b62cfdd77ddd6a5522fa52027a549bb3cbb34c65095a4a147f85819b2f2",
+      "bytes": 4904
     },
     {
       "path": "upstream/exploit/src/K61821_plant.c",
-      "sha256": "d78159ec5c9e5501da22b4672c67cabcc9d0716a6a895aecf3e732607652eabd",
-      "bytes": 48425
+      "sha256": "3de4238fc6a69cbcccac9b09198e4bd7e3d64a804777d49e76abd6aca986a344",
+      "bytes": 48839
     },
     {
       "path": "upstream/exploit/src/K66118_plant.c",
-      "sha256": "7f922536a003e9301bf9abb10878d1fb7cbffdfad8e20c5c086331b17d6402a0",
-      "bytes": 2461
+      "sha256": "e39f4cf8a38c0a42b8a470bc3d0e28160c7f673986027de6c0c81197c5a6eeb6",
+      "bytes": 5995
     },
     {
       "path": "upstream/exploit/src/K66127_plant.c",
@@ -108,8 +107,8 @@
     },
     {
       "path": "upstream/exploit/src/plant_core.inc",
-      "sha256": "cdb8323b99298874b0abe1baad3042fb8b7e208f882afd04925712d2507d3fbb",
-      "bytes": 96599
+      "sha256": "2ad438d177c3ba40387e084084fb48ee6876902c55a673cfc98cd104ad33f800",
+      "bytes": 113496
     },
     {
       "path": "upstream/exploit/src/t61258os7_syms.h",
@@ -191,5 +190,6 @@
       "bytes": 85208
     }
   ],
-  "binarySource": "built by jailbreak-providers/shark/build_plants.py"
+  "binarySource": "built by jailbreak-providers/shark/build_plants.py",
+  "branch": "main"
 }
