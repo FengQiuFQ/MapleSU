@@ -9,6 +9,13 @@ MAIN = ROOT / "manager/src/main"
 
 
 class DisplayBrandingTest(unittest.TestCase):
+    def test_documentation_artwork(self):
+        renderer = (ROOT / "tools/brand/render_brand_banners.py").read_text(encoding="utf-8")
+        self.assertIn('place_word("JellySU",', renderer)
+        self.assertIn("@KernelMapleSU", renderer)
+        wall = ET.parse(ROOT / "docs/assets/advisors/wall.svg")
+        self.assertTrue(wall.findtext("{http://www.w3.org/2000/svg}title").startswith("JellySU "))
+
     def test_app_label_keeps_resource_key(self):
         tree = ET.parse(MAIN / "res/values/maplesu_strings.xml")
         label = tree.find("string[@name='app_name']")
