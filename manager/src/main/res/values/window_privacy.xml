@@ -1,0 +1,8 @@
+<resources>
+    <string name="block_overlays">Block app overlays</string>
+    <string name="block_overlays_summary">Keep other apps from covering JellySU controls. Floating tools may disappear.</string>
+    <string name="private_recents">Hide previews in Recents</string>
+    <string name="private_recents_summary">Hide JellySU content in the app switcher. Screenshots are still allowed.</string>
+    <string name="block_capture">Block screenshots and recording</string>
+    <string name="block_capture_summary">Protect all JellySU screens from capture. Screen sharing and screen recordings may appear black.</string>
+</resources>

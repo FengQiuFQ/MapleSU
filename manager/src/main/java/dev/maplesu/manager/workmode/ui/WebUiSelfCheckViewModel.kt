@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.maplesu.core.R
 import com.maplesu.core.ksuApp
+import com.maplesu.core.ui.util.SensitiveClipboard
 import dev.maplesu.manager.liteweb.LiteWebAdminController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,7 +112,7 @@ class WebUiSelfCheckViewModel : ViewModel() {
         runCatching {
             val cm = ksuApp.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                 as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("JellySU", link))
+            cm.setPrimaryClip(SensitiveClipboard.clip("JellySU", link))
         }.onSuccess {
             Toast.makeText(ksuApp, R.string.webui_selfcheck_link_copied, Toast.LENGTH_SHORT).show()
         }

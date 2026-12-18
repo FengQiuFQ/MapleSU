@@ -1,0 +1,8 @@
+<resources>
+    <string name="block_overlays">阻止应用悬浮窗</string>
+    <string name="block_overlays_summary">防止其他应用遮挡 JellySU 的按钮。悬浮工具可能会消失。</string>
+    <string name="private_recents">隐藏最近任务预览</string>
+    <string name="private_recents_summary">在最近任务中隐藏 JellySU 内容，仍允许手动截屏。</string>
+    <string name="block_capture">阻止截屏和录屏</string>
+    <string name="block_capture_summary">保护所有 JellySU 界面不被捕获。屏幕共享和录屏中可能显示为黑屏。</string>
+</resources>

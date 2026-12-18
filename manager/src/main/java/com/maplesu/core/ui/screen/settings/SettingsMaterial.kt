@@ -61,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maplesu.core.R
+import com.maplesu.core.ui.windowPrivacyOptions
 import com.maplesu.core.ui.component.material.ExpressiveScaffold
 import com.maplesu.core.ui.component.material.SegmentedColumn
 import com.maplesu.core.ui.component.material.SegmentedDropdownItem
@@ -199,6 +200,23 @@ fun SettingPagerMaterial(
                             if (uiState.installedKernelUpdateRequired) add { InstalledUltraUpgradeRowMaterial() }
                         },
                     )
+                }
+
+                if (windowPrivacyOptions.isNotEmpty()) {
+                    SegmentedColumn(modifier = GroupPadding) {
+                        windowPrivacyOptions.forEach { option ->
+                            item(key = option.key) {
+                                option.Row { checked, change ->
+                                    SegmentedSwitchItem(
+                                        icon = Icons.Filled.Shield,
+                                        title = stringResource(option.title),
+                                        summary = stringResource(option.summary),
+                                        checked = checked, onCheckedChange = change,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (uiState.jailbreakSelinuxHide.visible && !uiState.hiddenMasked) {

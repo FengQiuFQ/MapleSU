@@ -1,5 +1,7 @@
 package com.maplesu.core.ui.webui
 
+import com.maplesu.core.ui.observeWindowPrivacy
+
 import com.maplesu.core.ui.navigation3.observeSdkUpgradeRequirement
 import com.maplesu.core.ui.navigation3.redirectToSdkUpgrade
 
@@ -59,6 +61,7 @@ class WebUIActivity : ComponentActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
 
         super.onCreate(savedInstanceState)
+        observeWindowPrivacy()
         if (observeSdkUpgradeRequirement()) return
         t3.attach(t3Owner)
         lifecycleScope.launch {

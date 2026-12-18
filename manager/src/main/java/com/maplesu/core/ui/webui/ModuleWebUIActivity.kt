@@ -1,5 +1,7 @@
 package com.maplesu.core.ui.webui
 
+import com.maplesu.core.ui.observeWindowPrivacy
+
 import com.maplesu.core.ui.navigation3.observeSdkUpgradeRequirement
 import com.maplesu.core.ui.navigation3.redirectToSdkUpgrade
 
@@ -148,6 +150,7 @@ class ModuleWebUIActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        observeWindowPrivacy()
         if (observeSdkUpgradeRequirement()) return
         t3.attach(t3Owner)
         lifecycleScope.launch {

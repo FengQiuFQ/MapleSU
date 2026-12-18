@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.maplesu.core.BuildConfig
 import com.maplesu.core.R
+import com.maplesu.core.ui.util.SensitiveClipboard
 import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
 import com.maplesu.core.ui.theme.materialDialogColor
@@ -80,7 +81,7 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
                 val text = snapshot.text()
                 // Stay below Binder's clipboard transaction limit; the archive always keeps the full log.
                 context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("JellySU logs", text.takeLast(160_000)))
+                    .setPrimaryClip(SensitiveClipboard.clip("JellySU logs", text.takeLast(160_000)))
                 Toast.makeText(context, if (text.length > 160_000) copiedTail else copied, Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 android.util.Log.w("JailbreakLogs", "Copy failed", error)
