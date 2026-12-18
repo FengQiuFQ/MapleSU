@@ -56,7 +56,7 @@ class KernelCatalogTest {
     @Test fun everyPlantProfileIsRunnableAndCarriesNoAddressTable() {
         val catalog = catalog()
         val plants = catalog.profiles.filter { it.engine == KernelEngine.PLANT }
-        assertEquals(13, plants.size)
+        assertEquals(14, plants.size)
         for (profile in plants) {
             assertNotNull(profile.runner)
             assertNull(profile.addresses)

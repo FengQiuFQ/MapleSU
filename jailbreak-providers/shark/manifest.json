@@ -82,8 +82,8 @@
     },
     {
       "path": "upstream/exploit/src/K61258_plant.c",
-      "sha256": "820c6519faf26537886361ed9a323c252478b83a5d4b149235c76aa7c02b8f20",
-      "bytes": 3928
+      "sha256": "5ffb122f85b91f6e4e39c0b7441d0d928908d37e80a7af30c89a43958c5f3cf2",
+      "bytes": 4466
     },
     {
       "path": "upstream/exploit/src/K61269_plant.c",
@@ -164,7 +164,7 @@
     {
       "name": "plant-61258",
       "source": "upstream/exploit/src/K61258_plant.c",
-      "sourceSha256": "820c6519faf26537886361ed9a323c252478b83a5d4b149235c76aa7c02b8f20",
+      "sourceSha256": "5ffb122f85b91f6e4e39c0b7441d0d928908d37e80a7af30c89a43958c5f3cf2",
       "sha256": "16616f609460d82edf2fb5a1f380577d0f8ebfa1a5932ed83eb1be0fb3bbc835",
       "bytes": 91288
     },

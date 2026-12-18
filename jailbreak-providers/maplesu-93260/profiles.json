@@ -242,6 +242,23 @@
       "payloadKey": "plant-61258-690108013dcc"
     },
     {
+      "id": "plant-61258-925a103d123c",
+      "engine": "plant",
+      "releases": [
+        "6.12.58-android16-6-g925a103d123c-ab15898589-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.58",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "OPG07",
+        "OPPO Find X9"
+      ],
+      "runner": "plant-61258",
+      "payloadKey": "plant-61258-925a103d123c"
+    },
+    {
       "id": "plant-61223-41f4cb1fa7c7",
       "engine": "plant",
       "releases": [

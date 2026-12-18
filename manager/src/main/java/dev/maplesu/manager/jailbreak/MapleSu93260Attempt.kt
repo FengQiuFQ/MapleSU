@@ -85,6 +85,7 @@ internal object MapleSu93260Attempt {
             }
         }
         var dispatched = false
+        var preserveStaging = false
         try {
             runBlocking(Dispatchers.IO) {
                 withTimeout(TimeUnit.SECONDS.toMillis(JailbreakRequest.MAPLESU_93260_TIMEOUT_SECONDS)) {
@@ -118,7 +119,8 @@ internal object MapleSu93260Attempt {
                                 consumed.writeText(boot + "\n")
                                 DirtyfragAttempt.markKernelWindow(context, boot)
                             },
-                            onDispatched = { dispatched = true }) { message ->
+                            onDispatched = { dispatched = true },
+                            onStalePlant = { preserveStaging = true }) { message ->
                             JailbreakDiagnostics.progress(context.filesDir, request, "source", message)
                         }
                     } else {
@@ -178,10 +180,10 @@ internal object MapleSu93260Attempt {
         } finally {
             // The binding is per-attempt state; a later attempt resolves its own.
             KernelMap.reset()
-            if (!dispatched) {
+            if (!dispatched && !preserveStaging) {
                 // Nothing reached the root batch (push/launch refused): clean this
                 // attempt's /data/local/tmp staging here. The root batch cleans it
-                // itself in every dispatched case.
+                // itself in every dispatched case. A stale plant keeps its staging.
                 runCatching { runBlocking {
                     raw.exec(Device.cleanupScript(rootContext = false), 20_000)
                 } }
@@ -242,9 +244,18 @@ internal object MapleSu93260Attempt {
         cancelled: () -> Boolean,
         onCredits: () -> Unit,
         onDispatched: () -> Unit,
+        onStalePlant: () -> Unit,
         progress: (String) -> Unit,
     ) {
         val dir = "${Device.TMP}/maplesu-93260"
+        // A plant that delivered root parks forever and holds the fake cred page;
+        // rerunning over it would corrupt that page. Refuse before touching any
+        // existing staging or log, and leave the parked process for a reboot.
+        val stale = shell.exec(STALE_PLANT_SCAN, 15_000)
+        if (stale.stdout.contains("STALE_PLANT")) {
+            onStalePlant()
+            throw IOException("MAPLESU_93260_STALE_PLANT")
+        }
         val prepared = shell.exec(
             "rm -rf $dir; mkdir -p $dir; chmod 700 $dir; echo PLANT_DIR_READY", 15_000)
         if (!prepared.ok || !prepared.text.contains("PLANT_DIR_READY"))
@@ -288,21 +299,26 @@ internal object MapleSu93260Attempt {
                 if (cancelled() || Thread.currentThread().isInterrupted)
                     throw IOException("JAILBREAK_CANCELLED")
                 val tail = shell.exec("tail -n 60 $dir/plant.log 2>/dev/null", 10_000).stdout
-                if (tail.contains("PLANT_CRED_OK")) {
+                val credOk = tail.contains("PLANT_CRED_OK")
+                if (credOk) {
                     credits = true
                     onCredits()
                     progress("plant 提权上下文已建立；开始共享接管")
                     break
                 }
-                if (tail.contains("PLANT_FAIL") || tail.contains("FAIL=") ||
+                // After a successful fake-cred stage the plant prints both
+                // PLANT_CRED_OK and PARKED=1 before parking forever. That is
+                // success; PARKED without the credential line is failure.
+                if (tail.contains("PARKED=1") || tail.contains("parking without reap") ||
+                    tail.contains("PLANT_FAIL") || tail.contains("FAIL=") ||
                     tail.contains("cred leak failed")) {
                     throw IOException("MAPLESU_93260_PLANT_CRED_FAILED")
                 }
                 val alive = shell.exec(
                     "ps -A -o NAME 2>/dev/null | " +
-                        "grep -Eq 'plant|t98260-hold|child-(load|hold)' && echo ALIVE || echo GONE",
+                        "grep -Eq 'plant|t98260-hold|t61269-hold|child-(load|hold)' && echo ALIVE || echo GONE",
                     10_000).stdout
-                if (alive.contains("GONE") && !tail.contains("PLANT_CRED_OK"))
+                if (alive.contains("GONE") && !credOk)
                     throw IOException("MAPLESU_93260_PLANT_EXITED")
                 if (System.nanoTime() >= deadline) throw IOException("MAPLESU_93260_PLANT_TIMEOUT")
                 kotlinx.coroutines.delay(1_000)
@@ -321,6 +337,20 @@ internal object MapleSu93260Attempt {
             } }
         }
     }
+
+    private val STALE_PLANT_SCAN = """
+        for p in /proc/[0-9]*; do
+            pid=${'$'}{p##*/}
+            [ "${'$'}pid" = "${'$'}${'$'}" ] && continue
+            comm=${'$'}(cat "${'$'}p/comm" 2>/dev/null)
+            case "${'$'}comm" in t61269-hold|t98260-hold) continue;; esac
+            cmd=${'$'}(tr '\000' ' ' < "${'$'}p/cmdline" 2>/dev/null)
+            case "${'$'}cmd" in
+                *__p""lant*|*t61269_""plant*|*t98260_""plant*|*"./pl""ant --auto"*)
+                    echo "STALE_PLANT=${'$'}pid:${'$'}cmd"; break;;
+            esac
+        done
+    """.trimIndent()
 
     /**
      * Executed by the plant's fake-cred child instead of ksud. Both call shapes
