@@ -191,9 +191,21 @@ class CorpusFixture(Fixture):
         self.allowed = {Path(row['path']).resolve() for row in CORPUS['files']
                         if Path(row['path']).resolve().is_relative_to(ROOT)}
         assert candidate in self.allowed or candidate / 'SDK-RELEASE.json' in self.allowed
+        item = manifest['sourceBuild']['buildReport']
+        report_path = (ROOT / item['path']).resolve()
+        frozen = next((row for row in CORPUS['files'] if Path(row['path']).resolve() == report_path), None)
+        assert frozen is not None and all(item[key] == frozen[key] for key in ('size', 'sha256'))
+        build = json.loads(checked(item, ROOT, build_directory(manifest)).read_bytes())
+        self.absent_optional = set()
+        for row in build['provenance']['optional_inputs']:
+            if row['present'] is False:
+                path = (ROOT / row['path']).resolve()
+                assert row['role'] == 'build_rule' and path.is_relative_to(ROOT) and not path.exists()
+                self.absent_optional.add(path)
 
     def writable(self, path):
-        return path in self.allowed or path.is_relative_to(self.directory)
+        return (path in self.allowed or path.is_relative_to(self.directory) or
+                (path in self.absent_optional and (path in self.changed or not path.exists())))
 
 
 def main():
