@@ -1,0 +1,24 @@
+{
+  "schema": "maplesu-focused-diagnostic-source/1",
+  "timeUtc": "2026-12-19T16:16:29.807628+00:00",
+  "base": "e4870a32651d81aaa623fe1d39c49cb0461179b7",
+  "inputs": [
+    {
+      "path": ".github/scripts/package_next_sdk_inputs.py",
+      "bytes": 3288,
+      "sha256": "6a64990cc19f5dd6657f55ed8923d63d3a01c70798534e5b7c96b858c8d031c3"
+    },
+    {
+      "path": ".github/scripts/test_package_next_sdk_inputs.py",
+      "bytes": 5203,
+      "sha256": "212267104c73d20c73e762e6285eb2febe36a5ca96c5642a82ed43cbff2463fc"
+    },
+    {
+      "path": ".github/workflows/source.yml",
+      "bytes": 1615,
+      "sha256": "e94d6aa7c2dcdf5906ed0e8c2e4fd58db2ea9e6e44a119d02b3a6ba251d78ee3"
+    }
+  ],
+  "compileAndHostExecution": "GitHub Actions only",
+  "scope": "Six receipt-adapter host tests; no SDK acceptance/device/promotion"
+}
