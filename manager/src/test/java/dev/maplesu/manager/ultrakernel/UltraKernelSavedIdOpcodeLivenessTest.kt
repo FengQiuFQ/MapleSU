@@ -73,10 +73,12 @@ class UltraKernelSavedIdOpcodeLivenessTest {
         val image = ByteArray(words.size * 4)
         words.forEachIndexed { index, value -> word(image, index * 4, value) }
         val method = UltraKernelStructOffsets::class.java.getDeclaredMethod("accessorLiveness",
-            ByteArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Map::class.java)
+            ByteArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Map::class.java,
+            Long::class.javaObjectType)
         method.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        val result = method.invoke(UltraKernelStructOffsets, image, 0, image.size, emptyMap<Any, Any>()) as Map<Int, Long>
+        val result = method.invoke(UltraKernelStructOffsets, image, 0, image.size, emptyMap<Any, Any>(),
+            null) as Map<Int, Long>
         return result.getValue(0)
     }
 

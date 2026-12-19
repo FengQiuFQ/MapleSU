@@ -74,7 +74,8 @@ class MapleMarketRepositoryTest {
     @Test fun pinnedOfficialBackupVerifiesTheRealCatalogAndCachesIt() = runBlocking {
         selectedSource = MapleMarketRepository.officialSource()
         server.routes.clear()
-        val file = listOf(File("../maplesu-module-market/market.json"), File("maplesu-module-market/market.json")).first { it.isFile }
+        val file = listOf(File("../maplesu-module-market/market.json"), File("maplesu-module-market/market.json"),
+            File("src/test/resources/maplesu-module-market/market.json")).first { it.isFile }
         server.bytes(MarketCatalogCodec.OFFICIAL_BACKUP_URL, file.readBytes())
         server.bytes(MarketCatalogCodec.signatureUrl(MarketCatalogCodec.OFFICIAL_BACKUP_URL),
             File(file.parentFile, "market.json.sig").readBytes())

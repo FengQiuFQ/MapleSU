@@ -3,15 +3,32 @@ package dev.maplesu.manager.runtime.ultra
 import android.content.SharedPreferences
 import java.lang.reflect.Proxy
 import java.security.MessageDigest
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 class UltraLegacyCredentialTest {
     private val key = "A".repeat(48)
+    private val boot = "11111111-2222-4333-8444-555555555555"
+    private val processBootId = UltraEnvironmentAutoSetup::class.java
+        .getDeclaredField("processBootId").apply { isAccessible = true }
+    private var savedBoot: Any? = null
+
+    @Before fun pinBoot() {
+        savedBoot = processBootId.get(null)
+        processBootId.set(null, boot)
+    }
+
+    @After fun restoreBoot() {
+        processBootId.set(null, savedBoot)
+    }
+
     private fun verified(value: String = key): MutableMap<String, Any?> = mutableMapOf(
         "rootKey" to value, "keyVerified" to true,
         "keyVerifiedFor" to MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) },
+        "keyVerifiedForBoot" to boot,
     )
 
     private fun read(values: Map<String, Any?>): UltraLegacyCredential? {
@@ -36,6 +53,7 @@ class UltraLegacyCredentialTest {
         assertNull(read(verified().apply { remove("keyVerified") }))
         assertNull(read(verified().apply { this["keyVerified"] = false }))
         assertNull(read(verified().apply { this["keyVerifiedFor"] = "different" }))
+        assertNull(read(verified().apply { this["keyVerifiedForBoot"] = "another-boot" }))
     }
 
     @Test fun suspendedAndRemovedRecordsDoNotSelectLegacy() {

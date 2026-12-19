@@ -1,0 +1,3447 @@
+{
+  "schema_version": 1,
+  "catalog_id": "maplesu",
+  "generated_at": "2026-11-16T09:06:10Z",
+  "official_mirrors": {
+    "primary": {
+      "base_url": "https://fengqiufq.github.io/maplesu-module-market/",
+      "published": true
+    },
+    "backup": {
+      "base_url": "https://raw.githubusercontent.com/FengQiuFQ/maplesu-module-market/main/",
+      "published": true
+    }
+  },
+  "signature": {
+    "algorithm": "SHA256withECDSA",
+    "encoding": "base64-der",
+    "curve": "P-256",
+    "path": "market.json.sig",
+    "required": true
+  },
+  "upstream_snapshot": {
+    "url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/skroot_pro_app/module_market.json",
+    "path": "upstream/catalog-29cf24475c146576bf1202053ed6286d01ee7f47834048940d00746734e6f9e0.json",
+    "sha256": "29cf24475c146576bf1202053ed6286d01ee7f47834048940d00746734e6f9e0"
+  },
+  "module_list": [
+    {
+      "chn_name": "TEESimulator-RS_MapleSU",
+      "eng_name": "TEESimulator-RS_MapleSU",
+      "ver": "6.0.19_MapleSU",
+      "author": "TEESimulator-RS / MapleSU",
+      "desc": "频道：@MapleAutumn MapleSU_Ultra定制版.Hardware-backed key attestation simulator, bundled and default-installed by MapleSU. By.MapleAutumn Customized Fixed Soter. 解决TEESimulator-RS目前已知所有检测点与Soter.",
+      "id32": "maplesu0tee000000000000000000000",
+      "update_date": "2026-11-14",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "TEESimulator-RS_MapleSU_6.0.19_market.zip",
+        "sha256": "923afef899f79288cd38d9689fff745b7b8050d3d00ea2c1f92c96fe063c68c7",
+        "size": 2891389,
+        "payload_module_prop": {
+          "id": "tricky_store",
+          "name": "TEESimulator-RS_MapleSU",
+          "version": "6.0.19_MapleSU",
+          "versionCode": "61900",
+          "author": "TEESimulator-RS / MapleSU",
+          "description": "频道：@MapleAutumn MapleSU_Ultra定制版.Hardware-backed key attestation simulator, bundled and default-installed by MapleSU. By.MapleAutumn Customized Fixed Soter. 解决TEESimulator-RS目前已知所有检测点与Soter."
+        },
+        "module_prop_path": "payload/module.prop",
+        "release_date_basis": "maintainer-supplied release date",
+        "native_identity": {
+          "id32": "maplesu0tee000000000000000000000",
+          "member": "libmodule_TEESimulatorRS.so",
+          "sha256": "523bae5c602f7db4decbe59e257d1839d671da390825a3f61257dc913e92db8f"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/maplesu0tee000000000000000000000/6.0.19_MapleSU/module.zip",
+      "sha256": "923afef899f79288cd38d9689fff745b7b8050d3d00ea2c1f92c96fe063c68c7",
+      "size": 2891389,
+      "package": {
+        "path": "packages/maplesu0tee000000000000000000000/6.0.19_MapleSU/module.zip",
+        "sha256": "923afef899f79288cd38d9689fff745b7b8050d3d00ea2c1f92c96fe063c68c7",
+        "size": 2891389
+      },
+      "source_url": "sources/4280d80ca85936ffeb29a7bc/index.json",
+      "changelog_url": "changelogs/maplesu0tee000000000000000000000/6.0.19_MapleSU.md",
+      "mirrors": {
+        "primary": "packages/maplesu0tee000000000000000000000/6.0.19_MapleSU/module.zip",
+        "backup": "packages/maplesu0tee000000000000000000000/6.0.19_MapleSU/module.zip"
+      },
+      "upstream": {
+        "chn_name": "TEESimulator-RS_MapleSU",
+        "eng_name": "TEESimulator-RS_MapleSU",
+        "ver": "6.0.19_MapleSU",
+        "author": "TEESimulator-RS / MapleSU",
+        "desc": "频道：@MapleAutumn MapleSU_Ultra定制版.Hardware-backed key attestation simulator, bundled and default-installed by MapleSU. By.MapleAutumn Customized Fixed Soter. 解决TEESimulator-RS目前已知所有检测点与Soter.",
+        "id32": "maplesu0tee000000000000000000000",
+        "update_date": "2026-11-14",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "TEESimulator-RS_MapleSU_6.0.19_market.zip",
+          "sha256": "923afef899f79288cd38d9689fff745b7b8050d3d00ea2c1f92c96fe063c68c7",
+          "size": 2891389,
+          "payload_module_prop": {
+            "id": "tricky_store",
+            "name": "TEESimulator-RS_MapleSU",
+            "version": "6.0.19_MapleSU",
+            "versionCode": "61900",
+            "author": "TEESimulator-RS / MapleSU",
+            "description": "频道：@MapleAutumn MapleSU_Ultra定制版.Hardware-backed key attestation simulator, bundled and default-installed by MapleSU. By.MapleAutumn Customized Fixed Soter. 解决TEESimulator-RS目前已知所有检测点与Soter."
+          },
+          "module_prop_path": "payload/module.prop",
+          "release_date_basis": "maintainer-supplied release date",
+          "native_identity": {
+            "id32": "maplesu0tee000000000000000000000",
+            "member": "libmodule_TEESimulatorRS.so",
+            "sha256": "523bae5c602f7db4decbe59e257d1839d671da390825a3f61257dc913e92db8f"
+          }
+        }
+      },
+      "archive_entry_count": 23,
+      "source_index": {
+        "path": "sources/4280d80ca85936ffeb29a7bc/index.json",
+        "sha256": "ab431149a5d4a17f6313fc2285a580599215fb00e980de1f1ad206091887f463",
+        "size": 1176
+      },
+      "module_index": {
+        "path": "modules/maplesu0tee000000000000000000000/module.json",
+        "sha256": "87ce79df26cb5094d9d3a0d6f0e1a6a16b65de0879484ec17393f106b17e2bb1",
+        "size": 8139
+      }
+    },
+    {
+      "chn_name": "MapleSU Zygisk",
+      "eng_name": "MapleSU Zygisk",
+      "ver": "5.1.5",
+      "author": "MapleSU; ReZygisk contributors",
+      "desc": "MapleSU Ultra 的 Zygisk 宿主，基于 ReZygisk，支持 ARM64/ARM32、Zygisk API 1–5，提供 WebUI。安装后重启。\n\nMapleSU_Ultra采用零挂载且几乎无策略修改的方式，无需Zygisk进行环境修复，如您无特殊需求建议不安装此模块，优化版但仍可能对环境造成部分影响，请知悉",
+      "id32": "c45e8a7390b24987a4b01d6e2c5f9143",
+      "update_date": "2026-11-16",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "MapleSU-Zygisk-5.1.5-Ultra.zip",
+        "sha256": "04b3974ebcd096d573c876675252cf8cd4616e92cd33d4081b51856530edcb50",
+        "size": 3616114,
+        "payload_module_prop": {
+          "id": "maplesu_zygisk",
+          "name": "MapleSU Zygisk",
+          "version": "5.1.5",
+          "versionCode": "50105",
+          "author": "MapleSU; ReZygisk contributors",
+          "description": "MapleSU Ultra Zygisk host. Reboot after installation. Zygisk API 1–5; ARM64/ARM32."
+        },
+        "module_prop_path": "payload/module.prop",
+        "release_date_basis": "maintainer-supplied release date",
+        "native_identity": {
+          "id32": "c45e8a7390b24987a4b01d6e2c5f9143",
+          "member": "libmodule_maplesu_zygisk.so",
+          "sha256": "cb07e121ac5529235db7dde7f9f43a783769c2351b6f08931c7bd81468e8d2c6"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/c45e8a7390b24987a4b01d6e2c5f9143/5.1.5/module.zip",
+      "sha256": "04b3974ebcd096d573c876675252cf8cd4616e92cd33d4081b51856530edcb50",
+      "size": 3616114,
+      "package": {
+        "path": "packages/c45e8a7390b24987a4b01d6e2c5f9143/5.1.5/module.zip",
+        "sha256": "04b3974ebcd096d573c876675252cf8cd4616e92cd33d4081b51856530edcb50",
+        "size": 3616114
+      },
+      "source_url": "sources/7a11726d6dfbe751ac3d992b/index.json",
+      "changelog_url": "changelogs/c45e8a7390b24987a4b01d6e2c5f9143/5.1.5.md",
+      "mirrors": {
+        "primary": "packages/c45e8a7390b24987a4b01d6e2c5f9143/5.1.5/module.zip",
+        "backup": "packages/c45e8a7390b24987a4b01d6e2c5f9143/5.1.5/module.zip"
+      },
+      "upstream": {
+        "chn_name": "MapleSU Zygisk",
+        "eng_name": "MapleSU Zygisk",
+        "ver": "5.1.5",
+        "author": "MapleSU; ReZygisk contributors",
+        "desc": "MapleSU Ultra Zygisk host. Reboot after installation. Zygisk API 1–5; ARM64/ARM32.",
+        "id32": "c45e8a7390b24987a4b01d6e2c5f9143",
+        "update_date": "2026-11-16",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "MapleSU-Zygisk-5.1.5-Ultra.zip",
+          "sha256": "04b3974ebcd096d573c876675252cf8cd4616e92cd33d4081b51856530edcb50",
+          "size": 3616114,
+          "payload_module_prop": {
+            "id": "maplesu_zygisk",
+            "name": "MapleSU Zygisk",
+            "version": "5.1.5",
+            "versionCode": "50105",
+            "author": "MapleSU; ReZygisk contributors",
+            "description": "MapleSU Ultra Zygisk host. Reboot after installation. Zygisk API 1–5; ARM64/ARM32."
+          },
+          "module_prop_path": "payload/module.prop",
+          "release_date_basis": "maintainer-supplied release date",
+          "native_identity": {
+            "id32": "c45e8a7390b24987a4b01d6e2c5f9143",
+            "member": "libmodule_maplesu_zygisk.so",
+            "sha256": "cb07e121ac5529235db7dde7f9f43a783769c2351b6f08931c7bd81468e8d2c6"
+          }
+        }
+      },
+      "archive_entry_count": 31,
+      "source_index": {
+        "path": "sources/7a11726d6dfbe751ac3d992b/index.json",
+        "sha256": "d532f1664c8c33a30fae87ada81674baec10d35cbfd06c2947fae9e739b7aff0",
+        "size": 1142
+      },
+      "module_index": {
+        "path": "modules/c45e8a7390b24987a4b01d6e2c5f9143/module.json",
+        "sha256": "85467833b9bd7c286d94b5c10cb5a616d4240c7c2f40514ebdd6bac5225da4ca",
+        "size": 7044
+      },
+      "download_chn_alert": "仅用于 Ultra。请先停用其他 Zygisk 宿主，安装后重启。"
+    },
+    {
+      "chn_name": "LSPosed",
+      "eng_name": "LSPosed",
+      "ver": "v2.1.1 (7790)",
+      "author": "LSPosed Developers",
+      "desc": "Xposed 框架，支持 Android 9–17。需先安装并启用 Zygisk；安装后重启，在 LSPosed 管理器中启用模块并设置作用域。",
+      "id32": "zygisk_lsposed",
+      "update_date": "2026-11-06",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "LSPosed-device-v2.1.1.zip",
+        "sha256": "f58eb92678e9d8b982de4987b249bfa8593f7c1524aff3be9976a5cb478d3263",
+        "size": 5803220,
+        "module_prop": {
+          "id": "zygisk_lsposed",
+          "name": "LSPosed",
+          "version": "v2.1.1 (7790)",
+          "versionCode": "7790",
+          "author": "LSPosed Developers",
+          "description": "Another enhanced implementation of Xposed Framework. Supports Android 9 ~ 17. Requires Zygisk enabled.",
+          "updateJson": "https://lsposed.zip/update.json",
+          "actionIcon": "launcher.png"
+        },
+        "module_prop_path": "module.prop",
+        "release_date_basis": "maintainer-supplied release date"
+      },
+      "type": "KERNEL_SU",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/zygisk_lsposed/v2.1.1_7790/module.zip",
+      "sha256": "f58eb92678e9d8b982de4987b249bfa8593f7c1524aff3be9976a5cb478d3263",
+      "size": 5803220,
+      "package": {
+        "path": "packages/zygisk_lsposed/v2.1.1_7790/module.zip",
+        "sha256": "f58eb92678e9d8b982de4987b249bfa8593f7c1524aff3be9976a5cb478d3263",
+        "size": 5803220
+      },
+      "source_url": "sources/a60cbbffed37478910c97efa/index.json",
+      "changelog_url": "changelogs/zygisk_lsposed/v2.1.1_7790.md",
+      "mirrors": {
+        "primary": "packages/zygisk_lsposed/v2.1.1_7790/module.zip",
+        "backup": "packages/zygisk_lsposed/v2.1.1_7790/module.zip"
+      },
+      "upstream": {
+        "chn_name": "LSPosed",
+        "eng_name": "LSPosed",
+        "ver": "v2.1.1 (7790)",
+        "author": "LSPosed Developers",
+        "desc": "Another enhanced implementation of Xposed Framework. Supports Android 9 ~ 17. Requires Zygisk enabled.",
+        "id32": "zygisk_lsposed",
+        "update_date": "2026-11-06",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "LSPosed-device-v2.1.1.zip",
+          "sha256": "f58eb92678e9d8b982de4987b249bfa8593f7c1524aff3be9976a5cb478d3263",
+          "size": 5803220,
+          "module_prop": {
+            "id": "zygisk_lsposed",
+            "name": "LSPosed",
+            "version": "v2.1.1 (7790)",
+            "versionCode": "7790",
+            "author": "LSPosed Developers",
+            "description": "Another enhanced implementation of Xposed Framework. Supports Android 9 ~ 17. Requires Zygisk enabled.",
+            "updateJson": "https://lsposed.zip/update.json",
+            "actionIcon": "launcher.png"
+          },
+          "module_prop_path": "module.prop",
+          "release_date_basis": "maintainer-supplied release date"
+        }
+      },
+      "archive_entry_count": 80,
+      "source_index": {
+        "path": "sources/a60cbbffed37478910c97efa/index.json",
+        "sha256": "b9bdc0732b040996e62035da50a933bb8ec5c0408d3cac753542de5acb0698c0",
+        "size": 917
+      },
+      "module_index": {
+        "path": "modules/zygisk_lsposed/module.json",
+        "sha256": "87cb68ea792190a47c25b3e1c1daa6e4c7ed32d23f395369b4d48f6ef589deda",
+        "size": 2312
+      },
+      "download_chn_alert": "请先安装 MapleSU Zygisk 并重启，再安装 LSPosed。保留原包的安装与许可流程，安装后再次重启。"
+    },
+    {
+      "chn_name": "HMA-OSS Zygisk",
+      "eng_name": "HMA-OSS Zygisk",
+      "ver": "oss-173",
+      "author": "frknkrc44",
+      "desc": "HMA-OSS 的 Zygisk 后端，用于应用列表与包查询过滤。需先启用 Zygisk，并在 HMA-OSS 管理器中配置作用域与规则。",
+      "id32": "hma_oss_zygisk",
+      "update_date": "2026-11-06",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "HMA-OSS-ZYGISK-oss-173-release.zip",
+        "sha256": "be364502b3d34510c856a742bbb67d91560ec033dcaef06e431991a1ba3a98ec",
+        "size": 2743824,
+        "module_prop": {
+          "version": "oss-173",
+          "versionCode": "7304656",
+          "minSdkVersion": "29",
+          "id": "hma_oss_zygisk",
+          "name": "HMA-OSS Zygisk",
+          "author": "frknkrc44",
+          "description": "A Zygisk backend for HMA-OSS",
+          "entrypoint": "org.frknkrc44.hma_oss.zygote.ZygoteEntry",
+          "updateJson": "https://furkank.net/hma_oss_update_checker.json",
+          "attachNativeLibs": "false"
+        },
+        "module_prop_path": "module.prop",
+        "release_date_basis": "maintainer-supplied release date"
+      },
+      "type": "KERNEL_SU",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/hma_oss_zygisk/oss-173/module.zip",
+      "sha256": "be364502b3d34510c856a742bbb67d91560ec033dcaef06e431991a1ba3a98ec",
+      "size": 2743824,
+      "package": {
+        "path": "packages/hma_oss_zygisk/oss-173/module.zip",
+        "sha256": "be364502b3d34510c856a742bbb67d91560ec033dcaef06e431991a1ba3a98ec",
+        "size": 2743824
+      },
+      "source_url": "sources/a64daf4bed5e17783982fc3f/index.json",
+      "changelog_url": "changelogs/hma_oss_zygisk/oss-173.md",
+      "mirrors": {
+        "primary": "packages/hma_oss_zygisk/oss-173/module.zip",
+        "backup": "packages/hma_oss_zygisk/oss-173/module.zip"
+      },
+      "upstream": {
+        "chn_name": "HMA-OSS Zygisk",
+        "eng_name": "HMA-OSS Zygisk",
+        "ver": "oss-173",
+        "author": "frknkrc44",
+        "desc": "A Zygisk backend for HMA-OSS",
+        "id32": "hma_oss_zygisk",
+        "update_date": "2026-11-06",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "HMA-OSS-ZYGISK-oss-173-release.zip",
+          "sha256": "be364502b3d34510c856a742bbb67d91560ec033dcaef06e431991a1ba3a98ec",
+          "size": 2743824,
+          "module_prop": {
+            "version": "oss-173",
+            "versionCode": "7304656",
+            "minSdkVersion": "29",
+            "id": "hma_oss_zygisk",
+            "name": "HMA-OSS Zygisk",
+            "author": "frknkrc44",
+            "description": "A Zygisk backend for HMA-OSS",
+            "entrypoint": "org.frknkrc44.hma_oss.zygote.ZygoteEntry",
+            "updateJson": "https://furkank.net/hma_oss_update_checker.json",
+            "attachNativeLibs": "false"
+          },
+          "module_prop_path": "module.prop",
+          "release_date_basis": "maintainer-supplied release date"
+        }
+      },
+      "archive_entry_count": 35,
+      "source_index": {
+        "path": "sources/a64daf4bed5e17783982fc3f/index.json",
+        "sha256": "c77480ceb61007481d030c1b484dd1e03d27b998ac02b1a67e57795d35ad2fad",
+        "size": 1062
+      },
+      "module_index": {
+        "path": "modules/hma_oss_zygisk/module.json",
+        "sha256": "982e76f9e2b08c907793936cde1e3c443f1950048f19b0b55a9e5580a7d14f98",
+        "size": 2273
+      },
+      "download_chn_alert": "请先安装 MapleSU Zygisk 并重启。HMA-OSS 管理器需另行安装并配置作用域；安装模块后重启。"
+    },
+    {
+      "chn_name": "华为Mate90ProMax内核级伪装",
+      "eng_name": "华为Mate90ProMax内核级伪装",
+      "ver": "4.2.0",
+      "author": "榆爱",
+      "desc": "华为Mate 90 Pro Max 内核级伪装（麒麟9050 Pro + Maleoon 955）\n\n此模块来自用户上传",
+      "id32": "multiModelSpoofKernel20241000000",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "华为Mate90ProMax_v4.2.0_防卡开机版.zip",
+        "sha256": "aab7b4b2917e299928a2b709e113e240cd4967f9b447d81d2d34ab582d56a7b8",
+        "size": 786347,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "multiModelSpoofKernel20241000000",
+          "member": "libmodule_phone_spoof.so",
+          "sha256": "92b4fd69b972fb1f4cfc5e1ca79703ed90185f039b97800c2ae1a748e35afa4a"
+        },
+        "native_descriptor": {
+          "name": "华为Mate90ProMax内核级伪装",
+          "version": "4.2.0",
+          "description": "华为Mate 90 Pro Max 内核级伪装（麒麟9050 Pro + Maleoon 955）",
+          "author": "榆爱",
+          "id": "multiModelSpoofKernel20241000000"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/multiModelSpoofKernel20241000000/4.2.0/module.zip",
+      "sha256": "aab7b4b2917e299928a2b709e113e240cd4967f9b447d81d2d34ab582d56a7b8",
+      "size": 786347,
+      "package": {
+        "path": "packages/multiModelSpoofKernel20241000000/4.2.0/module.zip",
+        "sha256": "aab7b4b2917e299928a2b709e113e240cd4967f9b447d81d2d34ab582d56a7b8",
+        "size": 786347
+      },
+      "source_url": "sources/325ec54b2f571d5199b3986f/index.json",
+      "changelog_url": "changelogs/multiModelSpoofKernel20241000000/4.2.0.md",
+      "mirrors": {
+        "primary": "packages/multiModelSpoofKernel20241000000/4.2.0/module.zip",
+        "backup": "packages/multiModelSpoofKernel20241000000/4.2.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "华为Mate90ProMax内核级伪装",
+        "eng_name": "华为Mate90ProMax内核级伪装",
+        "ver": "4.2.0",
+        "author": "榆爱",
+        "desc": "华为Mate 90 Pro Max 内核级伪装（麒麟9050 Pro + Maleoon 955）",
+        "id32": "multiModelSpoofKernel20241000000",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "华为Mate90ProMax_v4.2.0_防卡开机版.zip",
+          "sha256": "aab7b4b2917e299928a2b709e113e240cd4967f9b447d81d2d34ab582d56a7b8",
+          "size": 786347,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "multiModelSpoofKernel20241000000",
+            "member": "libmodule_phone_spoof.so",
+            "sha256": "92b4fd69b972fb1f4cfc5e1ca79703ed90185f039b97800c2ae1a748e35afa4a"
+          },
+          "native_descriptor": {
+            "name": "华为Mate90ProMax内核级伪装",
+            "version": "4.2.0",
+            "description": "华为Mate 90 Pro Max 内核级伪装（麒麟9050 Pro + Maleoon 955）",
+            "author": "榆爱",
+            "id": "multiModelSpoofKernel20241000000"
+          }
+        }
+      },
+      "archive_entry_count": 13,
+      "source_index": {
+        "path": "sources/325ec54b2f571d5199b3986f/index.json",
+        "sha256": "f6d7cf3a2176006d0a1fc6f177b386b05e81ced952a3e03bb115d6ee3a118a48",
+        "size": 951
+      },
+      "module_index": {
+        "path": "modules/multiModelSpoofKernel20241000000/module.json",
+        "sha256": "8ee1099da153201afb2839c95a8e533a4a660eb5d78b3709f6f46f9f7c8dce4d",
+        "size": 2478
+      }
+    },
+    {
+      "chn_name": "@去温控+调度小改+自动线程",
+      "eng_name": "@去温控+调度小改+自动线程",
+      "ver": "1.0",
+      "author": "榆爱",
+      "desc": "去温控 动态调节 自动线程分配 v1.0\n\n此模块来自用户上传",
+      "id32": "xmtThermalSkproYuai3330000000000",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "小米去温控+调度小改+自动线程.zip",
+        "sha256": "da1acb86b3d5ecaa0acd8c8ce428282ca63b97398ef8dc8805ba41e01e0ae993",
+        "size": 641249,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "xmtThermalSkproYuai3330000000000",
+          "member": "libmodule_thermal.so",
+          "sha256": "a6b99a3c7b6159434c8d050c9974bccf10aa2099b0ca38adbaf30a0de33e7985"
+        },
+        "native_descriptor": {
+          "name": "@去温控+调度小改+自动线程",
+          "version": "1.0",
+          "description": "去温控 动态调节 自动线程分配 v1.0",
+          "author": "榆爱",
+          "id": "xmtThermalSkproYuai3330000000000"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/xmtThermalSkproYuai3330000000000/1.0/module.zip",
+      "sha256": "da1acb86b3d5ecaa0acd8c8ce428282ca63b97398ef8dc8805ba41e01e0ae993",
+      "size": 641249,
+      "package": {
+        "path": "packages/xmtThermalSkproYuai3330000000000/1.0/module.zip",
+        "sha256": "da1acb86b3d5ecaa0acd8c8ce428282ca63b97398ef8dc8805ba41e01e0ae993",
+        "size": 641249
+      },
+      "source_url": "sources/3e8f91b8e43f3c23977add73/index.json",
+      "changelog_url": "changelogs/xmtThermalSkproYuai3330000000000/1.0.md",
+      "mirrors": {
+        "primary": "packages/xmtThermalSkproYuai3330000000000/1.0/module.zip",
+        "backup": "packages/xmtThermalSkproYuai3330000000000/1.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "@去温控+调度小改+自动线程",
+        "eng_name": "@去温控+调度小改+自动线程",
+        "ver": "1.0",
+        "author": "榆爱",
+        "desc": "去温控 动态调节 自动线程分配 v1.0",
+        "id32": "xmtThermalSkproYuai3330000000000",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "小米去温控+调度小改+自动线程.zip",
+          "sha256": "da1acb86b3d5ecaa0acd8c8ce428282ca63b97398ef8dc8805ba41e01e0ae993",
+          "size": 641249,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "xmtThermalSkproYuai3330000000000",
+            "member": "libmodule_thermal.so",
+            "sha256": "a6b99a3c7b6159434c8d050c9974bccf10aa2099b0ca38adbaf30a0de33e7985"
+          },
+          "native_descriptor": {
+            "name": "@去温控+调度小改+自动线程",
+            "version": "1.0",
+            "description": "去温控 动态调节 自动线程分配 v1.0",
+            "author": "榆爱",
+            "id": "xmtThermalSkproYuai3330000000000"
+          }
+        }
+      },
+      "archive_entry_count": 8,
+      "source_index": {
+        "path": "sources/3e8f91b8e43f3c23977add73/index.json",
+        "sha256": "59586ef4edff6b1a0327c2aa4976a915528d4cfba5f6f722ddc0a90d093242ee",
+        "size": 923
+      },
+      "module_index": {
+        "path": "modules/xmtThermalSkproYuai3330000000000/module.json",
+        "sha256": "11c3b86adb726f4673901d8c05d9888274435a0a494f8b0fc808f8361c2adca8",
+        "size": 2427
+      }
+    },
+    {
+      "chn_name": "应用自动隐藏",
+      "eng_name": "应用自动隐藏",
+      "ver": "1.8.5",
+      "author": "榆爱",
+      "desc": "【应用自动隐藏】检测触发应用进入前台时自动隐藏指定应用，离开后恢复。三重隐藏：pm hide应用层 + 内核filldir64目录层 + am force-stop进程层，对抗内核层枚举扫描；并在内核/proc层隐藏模块自身守护进程。支持后台保持、仅前台模式、多用户、一键救回。作者：榆爱\n\n此模块来自用户上传",
+      "id32": "cd08ae9eef7bb885c06f80ef3aea1d5c",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "应用自动隐藏-1.8.5-arm64.zip",
+        "sha256": "c205ae4bed3c2022ef61bd5b9906fc57e2f904ef8eb73e230bbd0a60ebe4b98e",
+        "size": 636262,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "cd08ae9eef7bb885c06f80ef3aea1d5c",
+          "member": "libmodule_app_auto_hider.so",
+          "sha256": "71f6dbb85f3085c0131a80f3727575ccf162054e7ba02ccd7d4a094eada68f4f"
+        },
+        "native_descriptor": {
+          "name": "应用自动隐藏",
+          "version": "1.8.5",
+          "description": "【应用自动隐藏】检测触发应用进入前台时自动隐藏指定应用，离开后恢复。三重隐藏：pm hide应用层 + 内核filldir64目录层 + am force-stop进程层，对抗内核层枚举扫描；并在内核/proc层隐藏模块自身守护进程。支持后台保持、仅前台模式、多用户、一键救回。作者：榆爱",
+          "author": "榆爱",
+          "id": "cd08ae9eef7bb885c06f80ef3aea1d5c"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/cd08ae9eef7bb885c06f80ef3aea1d5c/1.8.5/module.zip",
+      "sha256": "c205ae4bed3c2022ef61bd5b9906fc57e2f904ef8eb73e230bbd0a60ebe4b98e",
+      "size": 636262,
+      "package": {
+        "path": "packages/cd08ae9eef7bb885c06f80ef3aea1d5c/1.8.5/module.zip",
+        "sha256": "c205ae4bed3c2022ef61bd5b9906fc57e2f904ef8eb73e230bbd0a60ebe4b98e",
+        "size": 636262
+      },
+      "source_url": "sources/4a640b9c84f84b95914073cc/index.json",
+      "changelog_url": "changelogs/cd08ae9eef7bb885c06f80ef3aea1d5c/1.8.5.md",
+      "mirrors": {
+        "primary": "packages/cd08ae9eef7bb885c06f80ef3aea1d5c/1.8.5/module.zip",
+        "backup": "packages/cd08ae9eef7bb885c06f80ef3aea1d5c/1.8.5/module.zip"
+      },
+      "upstream": {
+        "chn_name": "应用自动隐藏",
+        "eng_name": "应用自动隐藏",
+        "ver": "1.8.5",
+        "author": "榆爱",
+        "desc": "【应用自动隐藏】检测触发应用进入前台时自动隐藏指定应用，离开后恢复。三重隐藏：pm hide应用层 + 内核filldir64目录层 + am force-stop进程层，对抗内核层枚举扫描；并在内核/proc层隐藏模块自身守护进程。支持后台保持、仅前台模式、多用户、一键救回。作者：榆爱",
+        "id32": "cd08ae9eef7bb885c06f80ef3aea1d5c",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "应用自动隐藏-1.8.5-arm64.zip",
+          "sha256": "c205ae4bed3c2022ef61bd5b9906fc57e2f904ef8eb73e230bbd0a60ebe4b98e",
+          "size": 636262,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "cd08ae9eef7bb885c06f80ef3aea1d5c",
+            "member": "libmodule_app_auto_hider.so",
+            "sha256": "71f6dbb85f3085c0131a80f3727575ccf162054e7ba02ccd7d4a094eada68f4f"
+          },
+          "native_descriptor": {
+            "name": "应用自动隐藏",
+            "version": "1.8.5",
+            "description": "【应用自动隐藏】检测触发应用进入前台时自动隐藏指定应用，离开后恢复。三重隐藏：pm hide应用层 + 内核filldir64目录层 + am force-stop进程层，对抗内核层枚举扫描；并在内核/proc层隐藏模块自身守护进程。支持后台保持、仅前台模式、多用户、一键救回。作者：榆爱",
+            "author": "榆爱",
+            "id": "cd08ae9eef7bb885c06f80ef3aea1d5c"
+          }
+        }
+      },
+      "archive_entry_count": 5,
+      "source_index": {
+        "path": "sources/4a640b9c84f84b95914073cc/index.json",
+        "sha256": "92522cb44138ea84d2a40e25a2e0162fe3ffa2e87ab6ba7a8f1c9885a7925230",
+        "size": 1209
+      },
+      "module_index": {
+        "path": "modules/cd08ae9eef7bb885c06f80ef3aea1d5c/module.json",
+        "sha256": "cac99315e6eb8b6dcd01fb14252a4fddb5d9463f53f8e1dd3bf769c9b599ed54",
+        "size": 5021
+      }
+    },
+    {
+      "chn_name": "系统配置同步",
+      "eng_name": "系统配置同步",
+      "ver": "1.2.0",
+      "author": "sys",
+      "desc": "同步系统显示参数\n\n此模块来自用户上传",
+      "id32": "forceMaxFpsSKP202610240000000000",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "系统配置同步-1.2.0.zip",
+        "sha256": "2aca121a28825ef548668ebc925e9573122a691e40c641ab00011516d0953d04",
+        "size": 571142,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "forceMaxFpsSKP202610240000000000",
+          "member": "libmodule_force_max_fps.so",
+          "sha256": "8d4dd8a2e97a8043fa946d87493dd9af678daf69743586278ee5c084f453b7bc"
+        },
+        "native_descriptor": {
+          "name": "系统配置同步",
+          "version": "1.2.0",
+          "description": "同步系统显示参数",
+          "author": "sys",
+          "id": "forceMaxFpsSKP202610240000000000"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/forceMaxFpsSKP202610240000000000/1.2.0/module.zip",
+      "sha256": "2aca121a28825ef548668ebc925e9573122a691e40c641ab00011516d0953d04",
+      "size": 571142,
+      "package": {
+        "path": "packages/forceMaxFpsSKP202610240000000000/1.2.0/module.zip",
+        "sha256": "2aca121a28825ef548668ebc925e9573122a691e40c641ab00011516d0953d04",
+        "size": 571142
+      },
+      "source_url": "sources/44f897acdeba51761521b986/index.json",
+      "changelog_url": "changelogs/forceMaxFpsSKP202610240000000000/1.2.0.md",
+      "mirrors": {
+        "primary": "packages/forceMaxFpsSKP202610240000000000/1.2.0/module.zip",
+        "backup": "packages/forceMaxFpsSKP202610240000000000/1.2.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "系统配置同步",
+        "eng_name": "系统配置同步",
+        "ver": "1.2.0",
+        "author": "sys",
+        "desc": "同步系统显示参数",
+        "id32": "forceMaxFpsSKP202610240000000000",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "系统配置同步-1.2.0.zip",
+          "sha256": "2aca121a28825ef548668ebc925e9573122a691e40c641ab00011516d0953d04",
+          "size": 571142,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "forceMaxFpsSKP202610240000000000",
+            "member": "libmodule_force_max_fps.so",
+            "sha256": "8d4dd8a2e97a8043fa946d87493dd9af678daf69743586278ee5c084f453b7bc"
+          },
+          "native_descriptor": {
+            "name": "系统配置同步",
+            "version": "1.2.0",
+            "description": "同步系统显示参数",
+            "author": "sys",
+            "id": "forceMaxFpsSKP202610240000000000"
+          }
+        }
+      },
+      "archive_entry_count": 1,
+      "source_index": {
+        "path": "sources/44f897acdeba51761521b986/index.json",
+        "sha256": "9646f7165f1224ac05f651d6e9bbc43441a3923c9ae3164d36db63538f03a5ff",
+        "size": 871
+      },
+      "module_index": {
+        "path": "modules/forceMaxFpsSKP202610240000000000/module.json",
+        "sha256": "0b5cd440955201fddcf98ec07fbdd79f2f0ce6f55c1903fc7d44bf8ba935bbfb",
+        "size": 2285
+      }
+    },
+    {
+      "chn_name": "线程优化",
+      "eng_name": "线程优化",
+      "ver": "2.2.3",
+      "author": "Suto",
+      "desc": "一个支持自定义规则的安卓应用线程CPU亲和性优化程序\n\n此模块来自用户上传",
+      "id32": "AppOpt",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "线程优化v2.2.3.zip",
+        "sha256": "3869c3ecd689b11232404f1fd96a8b838c3625bef379b936ec87bec8800bbd71",
+        "size": 901511,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "module_prop_path": "module.prop",
+        "module_prop": {
+          "id": "AppOpt",
+          "name": "线程优化",
+          "version": "2.2.3",
+          "versionCode": "188",
+          "author": "Suto",
+          "description": "一个支持自定义规则的安卓应用线程CPU亲和性优化程序",
+          "updateJson": "https://gitee.com/sutoliu/AppOptR/raw/master/modules_update/AppOpt.json"
+        }
+      },
+      "type": "KERNEL_SU",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/AppOpt/2.2.3/module.zip",
+      "sha256": "3869c3ecd689b11232404f1fd96a8b838c3625bef379b936ec87bec8800bbd71",
+      "size": 901511,
+      "package": {
+        "path": "packages/AppOpt/2.2.3/module.zip",
+        "sha256": "3869c3ecd689b11232404f1fd96a8b838c3625bef379b936ec87bec8800bbd71",
+        "size": 901511
+      },
+      "source_url": "sources/b7a36f68ec3b662502e57a78/index.json",
+      "changelog_url": "changelogs/AppOpt/2.2.3.md",
+      "mirrors": {
+        "primary": "packages/AppOpt/2.2.3/module.zip",
+        "backup": "packages/AppOpt/2.2.3/module.zip"
+      },
+      "upstream": {
+        "chn_name": "线程优化",
+        "eng_name": "线程优化",
+        "ver": "2.2.3",
+        "author": "Suto",
+        "desc": "一个支持自定义规则的安卓应用线程CPU亲和性优化程序",
+        "id32": "AppOpt",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "线程优化v2.2.3.zip",
+          "sha256": "3869c3ecd689b11232404f1fd96a8b838c3625bef379b936ec87bec8800bbd71",
+          "size": 901511,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "module_prop_path": "module.prop",
+          "module_prop": {
+            "id": "AppOpt",
+            "name": "线程优化",
+            "version": "2.2.3",
+            "versionCode": "188",
+            "author": "Suto",
+            "description": "一个支持自定义规则的安卓应用线程CPU亲和性优化程序",
+            "updateJson": "https://gitee.com/sutoliu/AppOptR/raw/master/modules_update/AppOpt.json"
+          }
+        }
+      },
+      "archive_entry_count": 19,
+      "source_index": {
+        "path": "sources/b7a36f68ec3b662502e57a78/index.json",
+        "sha256": "0a014af7662233036338280aca5c3104a417ccee06423af040f5948d785e2236",
+        "size": 827
+      },
+      "module_index": {
+        "path": "modules/AppOpt/module.json",
+        "sha256": "d8800bcba8de4ea65fe4e4ecacd8406b2826e6c1bc3e9c49ef976d1350d9fbea",
+        "size": 2150
+      }
+    },
+    {
+      "chn_name": "全局机型伪装-荣耀30S",
+      "eng_name": "全局机型伪装-荣耀30S",
+      "ver": "1.0.0",
+      "author": "榆爱",
+      "desc": "全局机型伪装为荣耀30S + 麒麟820 (内核级)\n\n此模块来自用户上传",
+      "id32": "phoneSpoofHonor30SKirin820000000",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "荣耀30S_麒麟820-带风扇-原版-v1.0.0.zip",
+        "sha256": "90914ac5ef52fad21e2345dd016f55750d6a6560f8b48b6d973e3fe3dd509a82",
+        "size": 780885,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "phoneSpoofHonor30SKirin820000000",
+          "member": "libmodule_phone_spoof.so",
+          "sha256": "3313fc92645296cc3920ac550bdcdabc3e5793371b54d35d10e3c23f341f367e"
+        },
+        "native_descriptor": {
+          "name": "全局机型伪装-荣耀30S",
+          "version": "1.0.0",
+          "description": "全局机型伪装为荣耀30S + 麒麟820 (内核级)",
+          "author": "榆爱",
+          "id": "phoneSpoofHonor30SKirin820000000"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/phoneSpoofHonor30SKirin820000000/1.0.0/module.zip",
+      "sha256": "90914ac5ef52fad21e2345dd016f55750d6a6560f8b48b6d973e3fe3dd509a82",
+      "size": 780885,
+      "package": {
+        "path": "packages/phoneSpoofHonor30SKirin820000000/1.0.0/module.zip",
+        "sha256": "90914ac5ef52fad21e2345dd016f55750d6a6560f8b48b6d973e3fe3dd509a82",
+        "size": 780885
+      },
+      "source_url": "sources/62d511cd74758d3887f44389/index.json",
+      "changelog_url": "changelogs/phoneSpoofHonor30SKirin820000000/1.0.0.md",
+      "mirrors": {
+        "primary": "packages/phoneSpoofHonor30SKirin820000000/1.0.0/module.zip",
+        "backup": "packages/phoneSpoofHonor30SKirin820000000/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "全局机型伪装-荣耀30S",
+        "eng_name": "全局机型伪装-荣耀30S",
+        "ver": "1.0.0",
+        "author": "榆爱",
+        "desc": "全局机型伪装为荣耀30S + 麒麟820 (内核级)",
+        "id32": "phoneSpoofHonor30SKirin820000000",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "荣耀30S_麒麟820-带风扇-原版-v1.0.0.zip",
+          "sha256": "90914ac5ef52fad21e2345dd016f55750d6a6560f8b48b6d973e3fe3dd509a82",
+          "size": 780885,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "phoneSpoofHonor30SKirin820000000",
+            "member": "libmodule_phone_spoof.so",
+            "sha256": "3313fc92645296cc3920ac550bdcdabc3e5793371b54d35d10e3c23f341f367e"
+          },
+          "native_descriptor": {
+            "name": "全局机型伪装-荣耀30S",
+            "version": "1.0.0",
+            "description": "全局机型伪装为荣耀30S + 麒麟820 (内核级)",
+            "author": "榆爱",
+            "id": "phoneSpoofHonor30SKirin820000000"
+          }
+        }
+      },
+      "archive_entry_count": 6,
+      "source_index": {
+        "path": "sources/62d511cd74758d3887f44389/index.json",
+        "sha256": "a5931fc4cc44306cc74651a826e892d0a283ba5b7e70bb246f90d08b000113c4",
+        "size": 931
+      },
+      "module_index": {
+        "path": "modules/phoneSpoofHonor30SKirin820000000/module.json",
+        "sha256": "b3245ee0d04114d92cde96f7cc9f3249bde9aa055029b4762f59da33c35a0890",
+        "size": 2421
+      }
+    },
+    {
+      "chn_name": "设备标识管理",
+      "eng_name": "设备标识管理",
+      "ver": "1.1.0",
+      "author": "斓梦语、蜃、榆爱",
+      "desc": "统一管理设备标识、SSAID、OAID 与 Widevine DRM ID\n\n此模块来自用户上传",
+      "id32": "deviceIdentityManagerSKP20260904",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "设备标识管理-1.1.0(2).zip",
+        "sha256": "8f2e94f5366cdef8dd8176f6011e561cff4ff4ef910ee440efc895a85c2960af",
+        "size": 1409874,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "deviceIdentityManagerSKP20260904",
+          "member": "libmodule_device_identity_manager.so",
+          "sha256": "b287244c30d024d91a6f2e46e29c91a45b544dcb4d8a62bd700d39e7f9e770f9"
+        },
+        "native_descriptor": {
+          "name": "设备标识管理",
+          "version": "1.1.0",
+          "description": "统一管理设备标识、SSAID、OAID 与 Widevine DRM ID",
+          "author": "斓梦语、蜃、榆爱",
+          "id": "deviceIdentityManagerSKP20260904"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/deviceIdentityManagerSKP20260904/1.1.0/module.zip",
+      "sha256": "8f2e94f5366cdef8dd8176f6011e561cff4ff4ef910ee440efc895a85c2960af",
+      "size": 1409874,
+      "package": {
+        "path": "packages/deviceIdentityManagerSKP20260904/1.1.0/module.zip",
+        "sha256": "8f2e94f5366cdef8dd8176f6011e561cff4ff4ef910ee440efc895a85c2960af",
+        "size": 1409874
+      },
+      "source_url": "sources/3b77bd58c1cf498f9822e76b/index.json",
+      "changelog_url": "changelogs/deviceIdentityManagerSKP20260904/1.1.0.md",
+      "mirrors": {
+        "primary": "packages/deviceIdentityManagerSKP20260904/1.1.0/module.zip",
+        "backup": "packages/deviceIdentityManagerSKP20260904/1.1.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "设备标识管理",
+        "eng_name": "设备标识管理",
+        "ver": "1.1.0",
+        "author": "斓梦语、蜃、榆爱",
+        "desc": "统一管理设备标识、SSAID、OAID 与 Widevine DRM ID",
+        "id32": "deviceIdentityManagerSKP20260904",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "设备标识管理-1.1.0(2).zip",
+          "sha256": "8f2e94f5366cdef8dd8176f6011e561cff4ff4ef910ee440efc895a85c2960af",
+          "size": 1409874,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "deviceIdentityManagerSKP20260904",
+            "member": "libmodule_device_identity_manager.so",
+            "sha256": "b287244c30d024d91a6f2e46e29c91a45b544dcb4d8a62bd700d39e7f9e770f9"
+          },
+          "native_descriptor": {
+            "name": "设备标识管理",
+            "version": "1.1.0",
+            "description": "统一管理设备标识、SSAID、OAID 与 Widevine DRM ID",
+            "author": "斓梦语、蜃、榆爱",
+            "id": "deviceIdentityManagerSKP20260904"
+          }
+        }
+      },
+      "archive_entry_count": 7,
+      "source_index": {
+        "path": "sources/3b77bd58c1cf498f9822e76b/index.json",
+        "sha256": "af9e6bb0a4b1602593ba8be6efbc81870bd0a8f154059551f7d1ad030f9ba21f",
+        "size": 941
+      },
+      "module_index": {
+        "path": "modules/deviceIdentityManagerSKP20260904/module.json",
+        "sha256": "0b5436fdda1e250166dde5e3bc8142e6680304064dc40a9c5267bdcb0f7276c5",
+        "size": 4226
+      }
+    },
+    {
+      "chn_name": "隐蔽终端PLUS",
+      "eng_name": "隐蔽终端PLUS",
+      "ver": "4.6.1",
+      "author": "斓梦语、SKRoot",
+      "desc": "提供终端、自动化和双栏文件管理。\n\n此模块来自用户上传",
+      "id32": "2fbe469d90f04ef89c6763c8d2885b47",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "隐蔽终端PLUS-4.6.1-arm64.zip",
+        "sha256": "f9ed2795997de53c15de3ffe5118065ad7a90d4e4c6009849cdff4f440bba44c",
+        "size": 1497960,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "2fbe469d90f04ef89c6763c8d2885b47",
+          "member": "libmodule_hidden_terminal_plus.so",
+          "sha256": "4a0463bc4b3a39d155852eb457444501dfca9ed683fabf52fcbfa54261d228cd"
+        },
+        "native_descriptor": {
+          "name": "隐蔽终端PLUS",
+          "version": "4.6.1",
+          "description": "提供终端、自动化和双栏文件管理。",
+          "author": "斓梦语、SKRoot",
+          "id": "2fbe469d90f04ef89c6763c8d2885b47"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/2fbe469d90f04ef89c6763c8d2885b47/4.6.1/module.zip",
+      "sha256": "f9ed2795997de53c15de3ffe5118065ad7a90d4e4c6009849cdff4f440bba44c",
+      "size": 1497960,
+      "package": {
+        "path": "packages/2fbe469d90f04ef89c6763c8d2885b47/4.6.1/module.zip",
+        "sha256": "f9ed2795997de53c15de3ffe5118065ad7a90d4e4c6009849cdff4f440bba44c",
+        "size": 1497960
+      },
+      "source_url": "sources/049bb5ee5f8e4e30e4f00bfd/index.json",
+      "changelog_url": "changelogs/2fbe469d90f04ef89c6763c8d2885b47/4.6.1.md",
+      "mirrors": {
+        "primary": "packages/2fbe469d90f04ef89c6763c8d2885b47/4.6.1/module.zip",
+        "backup": "packages/2fbe469d90f04ef89c6763c8d2885b47/4.6.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "隐蔽终端PLUS",
+        "eng_name": "隐蔽终端PLUS",
+        "ver": "4.6.1",
+        "author": "斓梦语、SKRoot",
+        "desc": "提供终端、自动化和双栏文件管理。",
+        "id32": "2fbe469d90f04ef89c6763c8d2885b47",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "隐蔽终端PLUS-4.6.1-arm64.zip",
+          "sha256": "f9ed2795997de53c15de3ffe5118065ad7a90d4e4c6009849cdff4f440bba44c",
+          "size": 1497960,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "2fbe469d90f04ef89c6763c8d2885b47",
+            "member": "libmodule_hidden_terminal_plus.so",
+            "sha256": "4a0463bc4b3a39d155852eb457444501dfca9ed683fabf52fcbfa54261d228cd"
+          },
+          "native_descriptor": {
+            "name": "隐蔽终端PLUS",
+            "version": "4.6.1",
+            "description": "提供终端、自动化和双栏文件管理。",
+            "author": "斓梦语、SKRoot",
+            "id": "2fbe469d90f04ef89c6763c8d2885b47"
+          }
+        }
+      },
+      "archive_entry_count": 23,
+      "source_index": {
+        "path": "sources/049bb5ee5f8e4e30e4f00bfd/index.json",
+        "sha256": "89f20b8112de8ade070702ee1b3daadce08a288b7d5a858b153cb1b7879dd951",
+        "size": 920
+      },
+      "module_index": {
+        "path": "modules/2fbe469d90f04ef89c6763c8d2885b47/module.json",
+        "sha256": "cdedbb7327fb65a71052141e6890394a3b77ee5791f5c456ef2f9da26e9461a8",
+        "size": 4053
+      }
+    },
+    {
+      "chn_name": "OhMyKeymint移植版",
+      "eng_name": "OhMyKeymint移植版",
+      "ver": "0.2.7",
+      "author": "榆爱",
+      "desc": "OhMyKeymint 移植到 SKRoot Pro（作者：榆爱）\n\n此模块来自用户上传",
+      "id32": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "【模块】OhMyKeymint移植版-SKRootPro-v1.8.zip",
+        "sha256": "f2121b3dbc9ef9fa4aee746b3acba964d12aa6f3a8fb82fa096a9850afa67daf",
+        "size": 8664103,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+          "member": "omk_port.so",
+          "sha256": "f0b01b6fc9b365da40bc6c4c1b4ceafebc722f0584b8045e708433a83095114e"
+        },
+        "native_descriptor": {
+          "name": "OhMyKeymint移植版",
+          "version": "0.2.7",
+          "description": "OhMyKeymint 移植到 SKRoot Pro（作者：榆爱）",
+          "author": "榆爱",
+          "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/a1b2c3d4e5f60718293a4b5c6d7e8f90/0.2.7/module.zip",
+      "sha256": "f2121b3dbc9ef9fa4aee746b3acba964d12aa6f3a8fb82fa096a9850afa67daf",
+      "size": 8664103,
+      "package": {
+        "path": "packages/a1b2c3d4e5f60718293a4b5c6d7e8f90/0.2.7/module.zip",
+        "sha256": "f2121b3dbc9ef9fa4aee746b3acba964d12aa6f3a8fb82fa096a9850afa67daf",
+        "size": 8664103
+      },
+      "source_url": "sources/ff6bfa1212aa697d482bbfae/index.json",
+      "changelog_url": "changelogs/a1b2c3d4e5f60718293a4b5c6d7e8f90/0.2.7.md",
+      "mirrors": {
+        "primary": "packages/a1b2c3d4e5f60718293a4b5c6d7e8f90/0.2.7/module.zip",
+        "backup": "packages/a1b2c3d4e5f60718293a4b5c6d7e8f90/0.2.7/module.zip"
+      },
+      "upstream": {
+        "chn_name": "OhMyKeymint移植版",
+        "eng_name": "OhMyKeymint移植版",
+        "ver": "0.2.7",
+        "author": "榆爱",
+        "desc": "OhMyKeymint 移植到 SKRoot Pro（作者：榆爱）",
+        "id32": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "【模块】OhMyKeymint移植版-SKRootPro-v1.8.zip",
+          "sha256": "f2121b3dbc9ef9fa4aee746b3acba964d12aa6f3a8fb82fa096a9850afa67daf",
+          "size": 8664103,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "member": "omk_port.so",
+            "sha256": "f0b01b6fc9b365da40bc6c4c1b4ceafebc722f0584b8045e708433a83095114e"
+          },
+          "native_descriptor": {
+            "name": "OhMyKeymint移植版",
+            "version": "0.2.7",
+            "description": "OhMyKeymint 移植到 SKRoot Pro（作者：榆爱）",
+            "author": "榆爱",
+            "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        }
+      },
+      "archive_entry_count": 46,
+      "source_index": {
+        "path": "sources/ff6bfa1212aa697d482bbfae/index.json",
+        "sha256": "b4589055bbea6be352e32a19ec286825133c9cd3e42f426f7ad27c656b56a798",
+        "size": 914
+      },
+      "module_index": {
+        "path": "modules/a1b2c3d4e5f60718293a4b5c6d7e8f90/module.json",
+        "sha256": "f02b79330b65b5cfcfe4b970bf2b3bcd826edc08a2fc99b711d2e7c0e644bd89",
+        "size": 2372
+      }
+    },
+    {
+      "chn_name": "文件系统隐藏 SUSFS",
+      "eng_name": "文件系统隐藏 SUSFS",
+      "ver": "0.3.11",
+      "author": "斓梦语、SUSFS4KSU-LKM",
+      "desc": "提供文件隐藏、状态伪装、重定向，以及内核版本伪装、启动信息修改、内核模块隐藏、AVC 日志伪装等 SUSFS 功能。在原 SUSFS 项目基础上优化，支持规则独立作用域调整、按域豁免，并提供可视化 WebUI 配置。\n\n此模块来自用户上传",
+      "id32": "fa362333cf458e832cd032fda9a9f3c6",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "0.3.11-6.6-6.12-文件系统隐藏SUSFS-SCS兼容-arm64.zip",
+        "sha256": "a3e6ed22ff9b352e71d712a5d7523c8cc5628b8f48edd8a3eaaf71313752aea3",
+        "size": 4463450,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "fa362333cf458e832cd032fda9a9f3c6",
+          "member": "libsusfs4skp.so",
+          "sha256": "6cea4e56b2e37f5aa382ed140be1be63af4b9fb03486d9ed8b6edac2a3a7af17"
+        },
+        "native_descriptor": {
+          "name": "文件系统隐藏 SUSFS",
+          "version": "0.3.11",
+          "description": "提供文件隐藏、状态伪装、重定向，以及内核版本伪装、启动信息修改、内核模块隐藏、AVC 日志伪装等 SUSFS 功能。在原 SUSFS 项目基础上优化，支持规则独立作用域调整、按域豁免，并提供可视化 WebUI 配置。",
+          "author": "斓梦语、SUSFS4KSU-LKM",
+          "id": "fa362333cf458e832cd032fda9a9f3c6"
+        },
+        "module_prop_path": "module.prop",
+        "module_prop": {
+          "id": "fa362333cf458e832cd032fda9a9f3c6",
+          "name": "文件系统隐藏 SUSFS",
+          "version": "0.3.11",
+          "versionCode": "16",
+          "author": "斓梦语、SUSFS4KSU-LKM",
+          "description": "提供文件隐藏、状态伪装、重定向，以及内核版本伪装、启动信息修改、内核模块隐藏、AVC 日志伪装等 SUSFS 功能。在原 SUSFS 项目基础上优化，支持规则独立作用域调整、按域豁免，并提供可视化 WebUI 配置。"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/fa362333cf458e832cd032fda9a9f3c6/0.3.11/module.zip",
+      "sha256": "a3e6ed22ff9b352e71d712a5d7523c8cc5628b8f48edd8a3eaaf71313752aea3",
+      "size": 4463450,
+      "package": {
+        "path": "packages/fa362333cf458e832cd032fda9a9f3c6/0.3.11/module.zip",
+        "sha256": "a3e6ed22ff9b352e71d712a5d7523c8cc5628b8f48edd8a3eaaf71313752aea3",
+        "size": 4463450
+      },
+      "source_url": "sources/387aeb65437b14511195fe31/index.json",
+      "changelog_url": "changelogs/fa362333cf458e832cd032fda9a9f3c6/0.3.11.md",
+      "mirrors": {
+        "primary": "packages/fa362333cf458e832cd032fda9a9f3c6/0.3.11/module.zip",
+        "backup": "packages/fa362333cf458e832cd032fda9a9f3c6/0.3.11/module.zip"
+      },
+      "upstream": {
+        "chn_name": "文件系统隐藏 SUSFS",
+        "eng_name": "文件系统隐藏 SUSFS",
+        "ver": "0.3.11",
+        "author": "斓梦语、SUSFS4KSU-LKM",
+        "desc": "提供文件隐藏、状态伪装、重定向，以及内核版本伪装、启动信息修改、内核模块隐藏、AVC 日志伪装等 SUSFS 功能。在原 SUSFS 项目基础上优化，支持规则独立作用域调整、按域豁免，并提供可视化 WebUI 配置。",
+        "id32": "fa362333cf458e832cd032fda9a9f3c6",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "0.3.11-6.6-6.12-文件系统隐藏SUSFS-SCS兼容-arm64.zip",
+          "sha256": "a3e6ed22ff9b352e71d712a5d7523c8cc5628b8f48edd8a3eaaf71313752aea3",
+          "size": 4463450,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "fa362333cf458e832cd032fda9a9f3c6",
+            "member": "libsusfs4skp.so",
+            "sha256": "6cea4e56b2e37f5aa382ed140be1be63af4b9fb03486d9ed8b6edac2a3a7af17"
+          },
+          "native_descriptor": {
+            "name": "文件系统隐藏 SUSFS",
+            "version": "0.3.11",
+            "description": "提供文件隐藏、状态伪装、重定向，以及内核版本伪装、启动信息修改、内核模块隐藏、AVC 日志伪装等 SUSFS 功能。在原 SUSFS 项目基础上优化，支持规则独立作用域调整、按域豁免，并提供可视化 WebUI 配置。",
+            "author": "斓梦语、SUSFS4KSU-LKM",
+            "id": "fa362333cf458e832cd032fda9a9f3c6"
+          },
+          "module_prop_path": "module.prop",
+          "module_prop": {
+            "id": "fa362333cf458e832cd032fda9a9f3c6",
+            "name": "文件系统隐藏 SUSFS",
+            "version": "0.3.11",
+            "versionCode": "16",
+            "author": "斓梦语、SUSFS4KSU-LKM",
+            "description": "提供文件隐藏、状态伪装、重定向，以及内核版本伪装、启动信息修改、内核模块隐藏、AVC 日志伪装等 SUSFS 功能。在原 SUSFS 项目基础上优化，支持规则独立作用域调整、按域豁免，并提供可视化 WebUI 配置。"
+          }
+        }
+      },
+      "archive_entry_count": 37,
+      "source_index": {
+        "path": "sources/387aeb65437b14511195fe31/index.json",
+        "sha256": "4ce566878a2ea480288ed645748e7626a3459b566d9adb12e33cc0418da3d8fc",
+        "size": 1725
+      },
+      "module_index": {
+        "path": "modules/fa362333cf458e832cd032fda9a9f3c6/module.json",
+        "sha256": "72690927181f769e6855a4ac83abe290de2f5f276695193cf40fce34e50a4999",
+        "size": 3518
+      }
+    },
+    {
+      "chn_name": "Auto Trigger",
+      "eng_name": "Auto Trigger",
+      "ver": "2.1.0",
+      "author": "微微微",
+      "desc": "自动任务流处理模块 | 网页界面(127.0.0.1:2222) | 任务流执行/文件管理/交互终端/模块管理 | 自定义配置\n\n此模块来自用户上传",
+      "id32": "autotrigger20261024skrootpro0001",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "Auto_Trigger-v2.1.0-skroot-pro.zip",
+        "sha256": "f0208fc4ebd6086fe6babc111633f0aa6c6de8553abfc8a48016bee4f554f94d",
+        "size": 2805687,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "autotrigger20261024skrootpro0001",
+          "member": "libautotrigger_skroot.so",
+          "sha256": "294aa8f7ef826bc018846df7a6f6a748fb4b89b8c9a02785e4596f75dc46039e"
+        },
+        "native_descriptor": {
+          "name": "Auto Trigger",
+          "version": "2.1.0",
+          "description": "自动任务流处理模块 | 网页界面(127.0.0.1:2222) | 任务流执行/文件管理/交互终端/模块管理 | 自定义配置",
+          "author": "微微微",
+          "id": "autotrigger20261024skrootpro0001"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/autotrigger20261024skrootpro0001/2.1.0/module.zip",
+      "sha256": "f0208fc4ebd6086fe6babc111633f0aa6c6de8553abfc8a48016bee4f554f94d",
+      "size": 2805687,
+      "package": {
+        "path": "packages/autotrigger20261024skrootpro0001/2.1.0/module.zip",
+        "sha256": "f0208fc4ebd6086fe6babc111633f0aa6c6de8553abfc8a48016bee4f554f94d",
+        "size": 2805687
+      },
+      "source_url": "sources/4eb86fe07ff9d888bb1e3d36/index.json",
+      "changelog_url": "changelogs/autotrigger20261024skrootpro0001/2.1.0.md",
+      "mirrors": {
+        "primary": "packages/autotrigger20261024skrootpro0001/2.1.0/module.zip",
+        "backup": "packages/autotrigger20261024skrootpro0001/2.1.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "Auto Trigger",
+        "eng_name": "Auto Trigger",
+        "ver": "2.1.0",
+        "author": "微微微",
+        "desc": "自动任务流处理模块 | 网页界面(127.0.0.1:2222) | 任务流执行/文件管理/交互终端/模块管理 | 自定义配置",
+        "id32": "autotrigger20261024skrootpro0001",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "Auto_Trigger-v2.1.0-skroot-pro.zip",
+          "sha256": "f0208fc4ebd6086fe6babc111633f0aa6c6de8553abfc8a48016bee4f554f94d",
+          "size": 2805687,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "autotrigger20261024skrootpro0001",
+            "member": "libautotrigger_skroot.so",
+            "sha256": "294aa8f7ef826bc018846df7a6f6a748fb4b89b8c9a02785e4596f75dc46039e"
+          },
+          "native_descriptor": {
+            "name": "Auto Trigger",
+            "version": "2.1.0",
+            "description": "自动任务流处理模块 | 网页界面(127.0.0.1:2222) | 任务流执行/文件管理/交互终端/模块管理 | 自定义配置",
+            "author": "微微微",
+            "id": "autotrigger20261024skrootpro0001"
+          }
+        }
+      },
+      "archive_entry_count": 5,
+      "source_index": {
+        "path": "sources/4eb86fe07ff9d888bb1e3d36/index.json",
+        "sha256": "81a7fa4597ac25c1766e187171ce60979463e6284472466e984c6b9bcded87ba",
+        "size": 985
+      },
+      "module_index": {
+        "path": "modules/autotrigger20261024skrootpro0001/module.json",
+        "sha256": "260aee0b2c0e04582ce031e08ebf5c0e50fbcfd834ae18cadd0162beae0b92db",
+        "size": 2497
+      }
+    },
+    {
+      "chn_name": "DFM SF SELinux Policy",
+      "eng_name": "DFM SF SELinux Policy",
+      "ver": "v1.0.0",
+      "author": "DFM Plus",
+      "desc": "SELinux rules used by the DFM Plus SurfaceFlinger build. Policy only; no binaries, boot scripts, system mounts, or permissive mode. Reboot after installation.\n\n此模块来自用户上传",
+      "id32": "dfm_sf_sepolicy",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "dfm_sf_sepolicy-v1.0.0.zip",
+        "sha256": "3608c0b284400edfd836e3e112030a979b01d8c44008a977100108029dfceeea",
+        "size": 870,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "module_prop_path": "module.prop",
+        "module_prop": {
+          "id": "dfm_sf_sepolicy",
+          "name": "DFM SF SELinux Policy",
+          "version": "v1.0.0",
+          "versionCode": "1",
+          "author": "DFM Plus",
+          "description": "SELinux rules used by the DFM Plus SurfaceFlinger build. Policy only; no binaries, boot scripts, system mounts, or permissive mode. Reboot after installation."
+        }
+      },
+      "type": "KERNEL_SU",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/dfm_sf_sepolicy/v1.0.0/module.zip",
+      "sha256": "3608c0b284400edfd836e3e112030a979b01d8c44008a977100108029dfceeea",
+      "size": 870,
+      "package": {
+        "path": "packages/dfm_sf_sepolicy/v1.0.0/module.zip",
+        "sha256": "3608c0b284400edfd836e3e112030a979b01d8c44008a977100108029dfceeea",
+        "size": 870
+      },
+      "source_url": "sources/e5794f332fa37921cad28c47/index.json",
+      "changelog_url": "changelogs/dfm_sf_sepolicy/v1.0.0.md",
+      "mirrors": {
+        "primary": "packages/dfm_sf_sepolicy/v1.0.0/module.zip",
+        "backup": "packages/dfm_sf_sepolicy/v1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "DFM SF SELinux Policy",
+        "eng_name": "DFM SF SELinux Policy",
+        "ver": "v1.0.0",
+        "author": "DFM Plus",
+        "desc": "SELinux rules used by the DFM Plus SurfaceFlinger build. Policy only; no binaries, boot scripts, system mounts, or permissive mode. Reboot after installation.",
+        "id32": "dfm_sf_sepolicy",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "dfm_sf_sepolicy-v1.0.0.zip",
+          "sha256": "3608c0b284400edfd836e3e112030a979b01d8c44008a977100108029dfceeea",
+          "size": 870,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "module_prop_path": "module.prop",
+          "module_prop": {
+            "id": "dfm_sf_sepolicy",
+            "name": "DFM SF SELinux Policy",
+            "version": "v1.0.0",
+            "versionCode": "1",
+            "author": "DFM Plus",
+            "description": "SELinux rules used by the DFM Plus SurfaceFlinger build. Policy only; no binaries, boot scripts, system mounts, or permissive mode. Reboot after installation."
+          }
+        }
+      },
+      "archive_entry_count": 3,
+      "source_index": {
+        "path": "sources/e5794f332fa37921cad28c47/index.json",
+        "sha256": "f53ff8696fccaa6e7f166a0d87cca65c315756729d2cd38afc8d98e60cc195f9",
+        "size": 840
+      },
+      "module_index": {
+        "path": "modules/dfm_sf_sepolicy/module.json",
+        "sha256": "1f7a2184cf45f92825ece8eb451ca2da76706194eb042ee08c0168427772ebad",
+        "size": 2325
+      }
+    },
+    {
+      "chn_name": "伪装DrmID",
+      "eng_name": "伪装DrmID",
+      "ver": "v1.0.0",
+      "author": "@time_pd",
+      "desc": "在系统 DRM 服务内改写 Widevine deviceUniqueId，不依赖 Zygisk。\n\n此模块来自用户上传",
+      "id32": "drmid_spoof",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "drmid_spoof.zip",
+        "sha256": "e3fb544858048851164f18001aacde0227e6d1925acddcc5fbef4f333fcac3c0",
+        "size": 29844,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "module_prop_path": "module.prop",
+        "module_prop": {
+          "id": "drmid_spoof",
+          "name": "伪装DrmID",
+          "version": "v1.0.0",
+          "versionCode": "10000",
+          "author": "@time_pd",
+          "description": "在系统 DRM 服务内改写 Widevine deviceUniqueId，不依赖 Zygisk。",
+          "updateJson": ""
+        }
+      },
+      "type": "KERNEL_SU",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/drmid_spoof/v1.0.0/module.zip",
+      "sha256": "e3fb544858048851164f18001aacde0227e6d1925acddcc5fbef4f333fcac3c0",
+      "size": 29844,
+      "package": {
+        "path": "packages/drmid_spoof/v1.0.0/module.zip",
+        "sha256": "e3fb544858048851164f18001aacde0227e6d1925acddcc5fbef4f333fcac3c0",
+        "size": 29844
+      },
+      "source_url": "sources/098eea7c00379b3e3598afd7/index.json",
+      "changelog_url": "changelogs/drmid_spoof/v1.0.0.md",
+      "mirrors": {
+        "primary": "packages/drmid_spoof/v1.0.0/module.zip",
+        "backup": "packages/drmid_spoof/v1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "伪装DrmID",
+        "eng_name": "伪装DrmID",
+        "ver": "v1.0.0",
+        "author": "@time_pd",
+        "desc": "在系统 DRM 服务内改写 Widevine deviceUniqueId，不依赖 Zygisk。",
+        "id32": "drmid_spoof",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "drmid_spoof.zip",
+          "sha256": "e3fb544858048851164f18001aacde0227e6d1925acddcc5fbef4f333fcac3c0",
+          "size": 29844,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "module_prop_path": "module.prop",
+          "module_prop": {
+            "id": "drmid_spoof",
+            "name": "伪装DrmID",
+            "version": "v1.0.0",
+            "versionCode": "10000",
+            "author": "@time_pd",
+            "description": "在系统 DRM 服务内改写 Widevine deviceUniqueId，不依赖 Zygisk。",
+            "updateJson": ""
+          }
+        }
+      },
+      "archive_entry_count": 10,
+      "source_index": {
+        "path": "sources/098eea7c00379b3e3598afd7/index.json",
+        "sha256": "8256d13a3a0fe2817c5d393f6fc264790a688aa5221acb0b628e50ab86d3b30b",
+        "size": 762
+      },
+      "module_index": {
+        "path": "modules/drmid_spoof/module.json",
+        "sha256": "43e0ee8526e5d5212e32e5b3dbaf964e5fbe950924945f49cba0bb245f901361",
+        "size": 2116
+      }
+    },
+    {
+      "chn_name": "OPGCE 游戏优化",
+      "eng_name": "OPGCE 游戏优化",
+      "ver": "2.5.1",
+      "author": "芙里芙气-xiaoxun",
+      "desc": "OPPO游戏空间策略注入 游戏性能优化 功耗控制 设备信息x风格WebUI CPU频率修复\n\n此模块来自用户上传",
+      "id32": "opgcexiaoxun20260826000000000000",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "OPGCE 风驰增强.zip",
+        "sha256": "7dc0eaf886d1bd43e7374865eb2351c7a23cb376c62d19ec7f03e973815e8702",
+        "size": 4152306,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "opgcexiaoxun20260826000000000000",
+          "member": "libopgce.so",
+          "sha256": "a4b29de29029edd4319a0ade864de7b4d32a0c64302cd6dd914a8580bc29bfef"
+        },
+        "native_descriptor": {
+          "name": "OPGCE 游戏优化",
+          "version": "2.5.1",
+          "description": "OPPO游戏空间策略注入 游戏性能优化 功耗控制 设备信息x风格WebUI CPU频率修复",
+          "author": "芙里芙气-xiaoxun",
+          "id": "opgcexiaoxun20260826000000000000"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/opgcexiaoxun20260826000000000000/2.5.1/module.zip",
+      "sha256": "7dc0eaf886d1bd43e7374865eb2351c7a23cb376c62d19ec7f03e973815e8702",
+      "size": 4152306,
+      "package": {
+        "path": "packages/opgcexiaoxun20260826000000000000/2.5.1/module.zip",
+        "sha256": "7dc0eaf886d1bd43e7374865eb2351c7a23cb376c62d19ec7f03e973815e8702",
+        "size": 4152306
+      },
+      "source_url": "sources/5ea7efa768f065d69c3cc6a2/index.json",
+      "changelog_url": "changelogs/opgcexiaoxun20260826000000000000/2.5.1.md",
+      "mirrors": {
+        "primary": "packages/opgcexiaoxun20260826000000000000/2.5.1/module.zip",
+        "backup": "packages/opgcexiaoxun20260826000000000000/2.5.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "OPGCE 游戏优化",
+        "eng_name": "OPGCE 游戏优化",
+        "ver": "2.5.1",
+        "author": "芙里芙气-xiaoxun",
+        "desc": "OPPO游戏空间策略注入 游戏性能优化 功耗控制 设备信息x风格WebUI CPU频率修复",
+        "id32": "opgcexiaoxun20260826000000000000",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "OPGCE 风驰增强.zip",
+          "sha256": "7dc0eaf886d1bd43e7374865eb2351c7a23cb376c62d19ec7f03e973815e8702",
+          "size": 4152306,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "opgcexiaoxun20260826000000000000",
+            "member": "libopgce.so",
+            "sha256": "a4b29de29029edd4319a0ade864de7b4d32a0c64302cd6dd914a8580bc29bfef"
+          },
+          "native_descriptor": {
+            "name": "OPGCE 游戏优化",
+            "version": "2.5.1",
+            "description": "OPPO游戏空间策略注入 游戏性能优化 功耗控制 设备信息x风格WebUI CPU频率修复",
+            "author": "芙里芙气-xiaoxun",
+            "id": "opgcexiaoxun20260826000000000000"
+          }
+        }
+      },
+      "archive_entry_count": 219,
+      "source_index": {
+        "path": "sources/5ea7efa768f065d69c3cc6a2/index.json",
+        "sha256": "7c56360376e451d506d2a1356e5be5ac30dab281462fe75b673609b87b774dbb",
+        "size": 945
+      },
+      "module_index": {
+        "path": "modules/opgcexiaoxun20260826000000000000/module.json",
+        "sha256": "ae0062e552f0f9943a33e47d89174cbd126dcfef87978c7d5db8ffcecee33d5c",
+        "size": 2471
+      }
+    },
+    {
+      "chn_name": "应用自动隐藏",
+      "eng_name": "应用自动隐藏",
+      "ver": "20260516-bg-hold-v34",
+      "author": "SKRoot",
+      "desc": "游戏进入前台时自动隐藏指定应用，离开后恢复。支持后台保持、多用户、内存压力保护，内核级隐匿运行。\n\n此模块来自用户上传",
+      "id32": "aah20260516auto_hider_module_v34",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "skp伪卸载模块.zip",
+        "sha256": "0d969bdeb41973f8fcfd18f9d05dd60d2afafffa6d1377709ed216bd41207a5e",
+        "size": 449493,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "aah20260516auto_hider_module_v34",
+          "member": "libmodule_app_auto_hider.so",
+          "sha256": "2a091018c5ec12289c4571ad99bae2226a1a76cf0a5c1e51ba6508e5bcf985fb"
+        },
+        "native_descriptor": {
+          "name": "应用自动隐藏",
+          "version": "20260516-bg-hold-v34",
+          "description": "游戏进入前台时自动隐藏指定应用，离开后恢复。支持后台保持、多用户、内存压力保护，内核级隐匿运行。",
+          "author": "SKRoot",
+          "id": "aah20260516auto_hider_module_v34"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/aah20260516auto_hider_module_v34/20260516-bg-hold-v34/module.zip",
+      "sha256": "0d969bdeb41973f8fcfd18f9d05dd60d2afafffa6d1377709ed216bd41207a5e",
+      "size": 449493,
+      "package": {
+        "path": "packages/aah20260516auto_hider_module_v34/20260516-bg-hold-v34/module.zip",
+        "sha256": "0d969bdeb41973f8fcfd18f9d05dd60d2afafffa6d1377709ed216bd41207a5e",
+        "size": 449493
+      },
+      "source_url": "sources/474469dabad2572b68266d19/index.json",
+      "changelog_url": "changelogs/aah20260516auto_hider_module_v34/20260516-bg-hold-v34.md",
+      "mirrors": {
+        "primary": "packages/aah20260516auto_hider_module_v34/20260516-bg-hold-v34/module.zip",
+        "backup": "packages/aah20260516auto_hider_module_v34/20260516-bg-hold-v34/module.zip"
+      },
+      "upstream": {
+        "chn_name": "应用自动隐藏",
+        "eng_name": "应用自动隐藏",
+        "ver": "20260516-bg-hold-v34",
+        "author": "SKRoot",
+        "desc": "游戏进入前台时自动隐藏指定应用，离开后恢复。支持后台保持、多用户、内存压力保护，内核级隐匿运行。",
+        "id32": "aah20260516auto_hider_module_v34",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "skp伪卸载模块.zip",
+          "sha256": "0d969bdeb41973f8fcfd18f9d05dd60d2afafffa6d1377709ed216bd41207a5e",
+          "size": 449493,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "aah20260516auto_hider_module_v34",
+            "member": "libmodule_app_auto_hider.so",
+            "sha256": "2a091018c5ec12289c4571ad99bae2226a1a76cf0a5c1e51ba6508e5bcf985fb"
+          },
+          "native_descriptor": {
+            "name": "应用自动隐藏",
+            "version": "20260516-bg-hold-v34",
+            "description": "游戏进入前台时自动隐藏指定应用，离开后恢复。支持后台保持、多用户、内存压力保护，内核级隐匿运行。",
+            "author": "SKRoot",
+            "id": "aah20260516auto_hider_module_v34"
+          }
+        }
+      },
+      "archive_entry_count": 9,
+      "source_index": {
+        "path": "sources/474469dabad2572b68266d19/index.json",
+        "sha256": "2c4818e72d05af83ad6033dcb24f4eba80aa7d9218298ae017a1f61e68bc1b51",
+        "size": 1004
+      },
+      "module_index": {
+        "path": "modules/aah20260516auto_hider_module_v34/module.json",
+        "sha256": "a56c3a07be857bb0b6b6fd1812f540c853d63eca4662974e8e60819ed1e31fb0",
+        "size": 2620
+      }
+    },
+    {
+      "chn_name": "SUSFS Guard (LKM) SKRoot版",
+      "eng_name": "SUSFS Guard (LKM) SKRoot版",
+      "ver": "v2.3.2-r18.2",
+      "author": "inforcqb (susfs4ksu-lkm) · SKRoot port",
+      "desc": "susfs4ksu-lkm SUSFS Guard SKRoot 移植版 v2：开机自动按内核版本匹配并加载对应 .ko(8 个 arm64 KMI 全覆盖 5.10-6.18)，加载后自动重放已保存的 susfs 规则(内核规则重启即失，由本模块持久化与重放)。WebUI 管理：sus_path 路径隐藏 / SKRoot 模块扫描与按模块隐藏 / sus_kstat stat伪装 / sus_map maps隐藏 / uname 伪装 / bootconfig 伪装 / open_redirect 重定向 / 隐藏内核模块 / 隐藏挂载前缀+总开关 / 日志与AVC开关 / 一键SKRoot预设 / SUSFS版本与特性查看(supercall ABI 与 sidex15/susfs4ksu-module 互通)，规则改动即时生效。内核不匹配的机型拒绝安装。\n\n此模块来自用户上传",
+      "id32": "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "SUSFS_Guard_LKM_2.3.2_SKRoot.zip",
+        "sha256": "a3b20425e77a9a234956646f82c39ae4b90b71d2a19be69aa8a278be04d763c1",
+        "size": 10075320,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d",
+          "member": "libsusfs_guard_lkm.so",
+          "sha256": "e415699a907ee7795f9989a51f69b7fbaee1b22f66ce5ed1097f75335718366d"
+        },
+        "native_descriptor": {
+          "name": "SUSFS Guard (LKM) SKRoot版",
+          "version": "v2.3.2-r18.2",
+          "description": "susfs4ksu-lkm SUSFS Guard SKRoot 移植版 v2：开机自动按内核版本匹配并加载对应 .ko(8 个 arm64 KMI 全覆盖 5.10-6.18)，加载后自动重放已保存的 susfs 规则(内核规则重启即失，由本模块持久化与重放)。WebUI 管理：sus_path 路径隐藏 / SKRoot 模块扫描与按模块隐藏 / sus_kstat stat伪装 / sus_map maps隐藏 / uname 伪装 / bootconfig 伪装 / open_redirect 重定向 / 隐藏内核模块 / 隐藏挂载前缀+总开关 / 日志与AVC开关 / 一键SKRoot预设 / SUSFS版本与特性查看(supercall ABI 与 sidex15/susfs4ksu-module 互通)，规则改动即时生效。内核不匹配的机型拒绝安装。",
+          "author": "inforcqb (susfs4ksu-lkm) · SKRoot port",
+          "id": "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d/v2.3.2-r18.2/module.zip",
+      "sha256": "a3b20425e77a9a234956646f82c39ae4b90b71d2a19be69aa8a278be04d763c1",
+      "size": 10075320,
+      "package": {
+        "path": "packages/s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d/v2.3.2-r18.2/module.zip",
+        "sha256": "a3b20425e77a9a234956646f82c39ae4b90b71d2a19be69aa8a278be04d763c1",
+        "size": 10075320
+      },
+      "source_url": "sources/71558a2aa386bf3850acd2a9/index.json",
+      "changelog_url": "changelogs/s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d/v2.3.2-r18.2.md",
+      "mirrors": {
+        "primary": "packages/s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d/v2.3.2-r18.2/module.zip",
+        "backup": "packages/s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d/v2.3.2-r18.2/module.zip"
+      },
+      "upstream": {
+        "chn_name": "SUSFS Guard (LKM) SKRoot版",
+        "eng_name": "SUSFS Guard (LKM) SKRoot版",
+        "ver": "v2.3.2-r18.2",
+        "author": "inforcqb (susfs4ksu-lkm) · SKRoot port",
+        "desc": "susfs4ksu-lkm SUSFS Guard SKRoot 移植版 v2：开机自动按内核版本匹配并加载对应 .ko(8 个 arm64 KMI 全覆盖 5.10-6.18)，加载后自动重放已保存的 susfs 规则(内核规则重启即失，由本模块持久化与重放)。WebUI 管理：sus_path 路径隐藏 / SKRoot 模块扫描与按模块隐藏 / sus_kstat stat伪装 / sus_map maps隐藏 / uname 伪装 / bootconfig 伪装 / open_redirect 重定向 / 隐藏内核模块 / 隐藏挂载前缀+总开关 / 日志与AVC开关 / 一键SKRoot预设 / SUSFS版本与特性查看(supercall ABI 与 sidex15/susfs4ksu-module 互通)，规则改动即时生效。内核不匹配的机型拒绝安装。",
+        "id32": "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "SUSFS_Guard_LKM_2.3.2_SKRoot.zip",
+          "sha256": "a3b20425e77a9a234956646f82c39ae4b90b71d2a19be69aa8a278be04d763c1",
+          "size": 10075320,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d",
+            "member": "libsusfs_guard_lkm.so",
+            "sha256": "e415699a907ee7795f9989a51f69b7fbaee1b22f66ce5ed1097f75335718366d"
+          },
+          "native_descriptor": {
+            "name": "SUSFS Guard (LKM) SKRoot版",
+            "version": "v2.3.2-r18.2",
+            "description": "susfs4ksu-lkm SUSFS Guard SKRoot 移植版 v2：开机自动按内核版本匹配并加载对应 .ko(8 个 arm64 KMI 全覆盖 5.10-6.18)，加载后自动重放已保存的 susfs 规则(内核规则重启即失，由本模块持久化与重放)。WebUI 管理：sus_path 路径隐藏 / SKRoot 模块扫描与按模块隐藏 / sus_kstat stat伪装 / sus_map maps隐藏 / uname 伪装 / bootconfig 伪装 / open_redirect 重定向 / 隐藏内核模块 / 隐藏挂载前缀+总开关 / 日志与AVC开关 / 一键SKRoot预设 / SUSFS版本与特性查看(supercall ABI 与 sidex15/susfs4ksu-module 互通)，规则改动即时生效。内核不匹配的机型拒绝安装。",
+            "author": "inforcqb (susfs4ksu-lkm) · SKRoot port",
+            "id": "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d"
+          }
+        }
+      },
+      "archive_entry_count": 17,
+      "source_index": {
+        "path": "sources/71558a2aa386bf3850acd2a9/index.json",
+        "sha256": "4f050b837897febb76ba32ec021c594e4f1c435312985b56b641aba8d0ffd94d",
+        "size": 1572
+      },
+      "module_index": {
+        "path": "modules/s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d/module.json",
+        "sha256": "c69294d44f16fbfbb7b2eeeb6552b294c4eb9cef44e986a3219fb5a1c58120bb",
+        "size": 3780
+      }
+    },
+    {
+      "chn_name": "内核拦截",
+      "eng_name": "内核拦截",
+      "ver": "2.1.1-offline.1",
+      "author": "榆爱",
+      "desc": "内核级拦截设备标记目录，支持自定义目录和目标应用，实时显示拦截日志。采用inode_permission hook（LSM之前，更底层） + inode_operations替换双重拦截，不改目录权限。\n\n此模块来自用户上传",
+      "id32": "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT",
+      "update_date": "2026-11-11",
+      "origin": {
+        "kind": "user-supplied-package",
+        "file_name": "内核拦截-v2.1.1-完全剔除.zip",
+        "sha256": "40283b95a433b1020e74ab6cf53902a96835b6400907548e5eb957185daf5cdf",
+        "size": 661590,
+        "release_date_basis": "maintainer-supplied package intake date",
+        "native_identity": {
+          "id32": "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT",
+          "member": "libmodule_anti_device_flag.so",
+          "sha256": "5bd8c430d1b616f918f32935b1c1e523864d869c2d7e8bab5e041520bc7da258"
+        },
+        "native_descriptor": {
+          "name": "内核拦截",
+          "version": "2.1.1-offline.1",
+          "description": "内核级拦截设备标记目录，支持自定义目录和目标应用，实时显示拦截日志。采用inode_permission hook（LSM之前，更底层） + inode_operations替换双重拦截，不改目录权限。",
+          "author": "榆爱",
+          "id": "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT"
+        },
+        "module_prop_path": "module.prop",
+        "module_prop": {
+          "id": "kernel_intercept",
+          "name": "内核拦截",
+          "version": "v2.1.1-offline.1",
+          "versionCode": "21101",
+          "author": "榆爱",
+          "description": "【本地版·无卡密·无守护校验】内核级拦截设备标记目录，采用inode_permission hook（LSM之前，更底层），返回ENOENT更隐蔽。新增smaps隐藏、自动识别设备平台、隐藏状态可视化、日志过滤、深色模式、一键诊断。支持自定义目录和目标应用，实时显示拦截日志。"
+        }
+      },
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "download_url": "packages/6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT/2.1.1-offline.1/module.zip",
+      "sha256": "40283b95a433b1020e74ab6cf53902a96835b6400907548e5eb957185daf5cdf",
+      "size": 661590,
+      "package": {
+        "path": "packages/6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT/2.1.1-offline.1/module.zip",
+        "sha256": "40283b95a433b1020e74ab6cf53902a96835b6400907548e5eb957185daf5cdf",
+        "size": 661590
+      },
+      "source_url": "sources/e3d200671f5a769be0376ed4/index.json",
+      "changelog_url": "changelogs/6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT/2.1.1-offline.1.md",
+      "mirrors": {
+        "primary": "packages/6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT/2.1.1-offline.1/module.zip",
+        "backup": "packages/6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT/2.1.1-offline.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "内核拦截",
+        "eng_name": "内核拦截",
+        "ver": "2.1.1-offline.1",
+        "author": "榆爱",
+        "desc": "内核级拦截设备标记目录，支持自定义目录和目标应用，实时显示拦截日志。采用inode_permission hook（LSM之前，更底层） + inode_operations替换双重拦截，不改目录权限。",
+        "id32": "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT",
+        "update_date": "2026-11-11",
+        "origin": {
+          "kind": "user-supplied-package",
+          "file_name": "内核拦截-v2.1.1-完全剔除.zip",
+          "sha256": "40283b95a433b1020e74ab6cf53902a96835b6400907548e5eb957185daf5cdf",
+          "size": 661590,
+          "release_date_basis": "maintainer-supplied package intake date",
+          "native_identity": {
+            "id32": "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT",
+            "member": "libmodule_anti_device_flag.so",
+            "sha256": "5bd8c430d1b616f918f32935b1c1e523864d869c2d7e8bab5e041520bc7da258"
+          },
+          "native_descriptor": {
+            "name": "内核拦截",
+            "version": "2.1.1-offline.1",
+            "description": "内核级拦截设备标记目录，支持自定义目录和目标应用，实时显示拦截日志。采用inode_permission hook（LSM之前，更底层） + inode_operations替换双重拦截，不改目录权限。",
+            "author": "榆爱",
+            "id": "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT"
+          },
+          "module_prop_path": "module.prop",
+          "module_prop": {
+            "id": "kernel_intercept",
+            "name": "内核拦截",
+            "version": "v2.1.1-offline.1",
+            "versionCode": "21101",
+            "author": "榆爱",
+            "description": "【本地版·无卡密·无守护校验】内核级拦截设备标记目录，采用inode_permission hook（LSM之前，更底层），返回ENOENT更隐蔽。新增smaps隐藏、自动识别设备平台、隐藏状态可视化、日志过滤、深色模式、一键诊断。支持自定义目录和目标应用，实时显示拦截日志。"
+          }
+        }
+      },
+      "archive_entry_count": 3,
+      "source_index": {
+        "path": "sources/e3d200671f5a769be0376ed4/index.json",
+        "sha256": "60cea1ec3fe44a53542f167e716eb7e338189d1240cb89b400295fd0ba6404f0",
+        "size": 1670
+      },
+      "module_index": {
+        "path": "modules/6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT/module.json",
+        "sha256": "a2f029cb37e6d0ec4280d4da8e520e9d6c0d8cd74bb885927636da92eb519ec0",
+        "size": 3364
+      }
+    },
+    {
+      "chn_name": "隐藏/data目录",
+      "eng_name": "",
+      "ver": "2.0.6",
+      "desc": "内核级隐藏 /data 指定目录，彻底阻断文件扫描；底层拦截机制，免疫各类基于漏洞的暴力扫盘。",
+      "author": "SKRoot",
+      "id32": "ae12076c010ebabbb233affdd0239c14",
+      "update_date": "2026-9-2",
+      "source_url": "sources/f58df1ee5aa6788240a7f6d5/index.json",
+      "download_url": "packages/ae12076c010ebabbb233affdd0239c14/2.0.6/module.zip",
+      "changelog_url": "changelogs/ae12076c010ebabbb233affdd0239c14/2.0.6.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "29e4f5a3464965ef6e75e05567246c85abd925056a02165a892a44ef7a71756d",
+      "size": 574280,
+      "package": {
+        "path": "packages/ae12076c010ebabbb233affdd0239c14/2.0.6/module.zip",
+        "sha256": "29e4f5a3464965ef6e75e05567246c85abd925056a02165a892a44ef7a71756d",
+        "size": 574280
+      },
+      "mirrors": {
+        "primary": "packages/ae12076c010ebabbb233affdd0239c14/2.0.6/module.zip",
+        "backup": "packages/ae12076c010ebabbb233affdd0239c14/2.0.6/module.zip"
+      },
+      "upstream": {
+        "chn_name": "隐藏/data目录",
+        "eng_name": "",
+        "ver": "2.0.6",
+        "desc": "内核级隐藏 /data 指定目录，彻底阻断文件扫描；底层拦截机制，免疫各类基于漏洞的暴力扫盘。",
+        "author": "SKRoot",
+        "id32": "ae12076c010ebabbb233affdd0239c14",
+        "update_date": "2026-9-2",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_hide_data_dir",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_hide_data_dir/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 7,
+      "module_index": {
+        "path": "modules/ae12076c010ebabbb233affdd0239c14/module.json",
+        "sha256": "fd506922b7592f683736e4f9a78c1fcd0f575deeb02be97e6e33bd300547f0d5",
+        "size": 1934
+      },
+      "source_index": {
+        "path": "sources/f58df1ee5aa6788240a7f6d5/index.json",
+        "sha256": "5ba03b2ce32b59728dd72b9b4d84e1a15e3bb0af18f0fb44fb5ebd9edda12443",
+        "size": 5647
+      }
+    },
+    {
+      "chn_name": "清理usb调试痕迹",
+      "eng_name": "",
+      "ver": "0.0.3",
+      "desc": "在系统早期阶段清除 USB/ADB 调试痕迹，关闭相关调试通道，提升设备隐匿性。",
+      "author": "SKRoot",
+      "id32": "fb044e7a140697bb1a6d1ddb6f15b0b4",
+      "update_date": "2025-12-10",
+      "source_url": "sources/2fd93bf3102c2288dbcad48c/index.json",
+      "download_url": "packages/fb044e7a140697bb1a6d1ddb6f15b0b4/0.0.3/module.zip",
+      "changelog_url": "changelogs/fb044e7a140697bb1a6d1ddb6f15b0b4/0.0.3.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "6444407708e9e59c63850e269d13536d94d39395e6327614ae4c390c41639a6f",
+      "size": 377044,
+      "package": {
+        "path": "packages/fb044e7a140697bb1a6d1ddb6f15b0b4/0.0.3/module.zip",
+        "sha256": "6444407708e9e59c63850e269d13536d94d39395e6327614ae4c390c41639a6f",
+        "size": 377044
+      },
+      "mirrors": {
+        "primary": "packages/fb044e7a140697bb1a6d1ddb6f15b0b4/0.0.3/module.zip",
+        "backup": "packages/fb044e7a140697bb1a6d1ddb6f15b0b4/0.0.3/module.zip"
+      },
+      "upstream": {
+        "chn_name": "清理usb调试痕迹",
+        "eng_name": "",
+        "ver": "0.0.3",
+        "desc": "在系统早期阶段清除 USB/ADB 调试痕迹，关闭相关调试通道，提升设备隐匿性。",
+        "author": "SKRoot",
+        "id32": "fb044e7a140697bb1a6d1ddb6f15b0b4",
+        "update_date": "2025-12-10",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_clear_usb_trace",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_clear_usb_trace/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/fb044e7a140697bb1a6d1ddb6f15b0b4/module.json",
+        "sha256": "942b12a8453eb85e370cd0ad245940d8d1c9c243701697d413041a74a8e083cd",
+        "size": 1929
+      },
+      "source_index": {
+        "path": "sources/2fd93bf3102c2288dbcad48c/index.json",
+        "sha256": "49e14d0ffec1a686ebc06432e792f2d7ce4e85f98004206049d173dd29493c9c",
+        "size": 1380
+      }
+    },
+    {
+      "chn_name": "隐蔽的系统终端",
+      "eng_name": "",
+      "ver": "3.1.1",
+      "desc": "提供隐蔽的 sh 执行通道，彻底替代终端类 App，避免终端类 App 带来的特征暴露。",
+      "author": "SKRoot",
+      "id32": "zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL",
+      "update_date": "2026-9-1",
+      "source_url": "sources/dfd7835777501cb61dd01da4/index.json",
+      "download_url": "packages/zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL/3.1.1/module.zip",
+      "changelog_url": "changelogs/zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL/3.1.1.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "8db7873f06693e7080aaa1c01215588b3bf65eb03985bd5137f015590f43efbd",
+      "size": 588008,
+      "package": {
+        "path": "packages/zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL/3.1.1/module.zip",
+        "sha256": "8db7873f06693e7080aaa1c01215588b3bf65eb03985bd5137f015590f43efbd",
+        "size": 588008
+      },
+      "mirrors": {
+        "primary": "packages/zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL/3.1.1/module.zip",
+        "backup": "packages/zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL/3.1.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "隐蔽的系统终端",
+        "eng_name": "",
+        "ver": "3.1.1",
+        "desc": "提供隐蔽的 sh 执行通道，彻底替代终端类 App，避免终端类 App 带来的特征暴露。",
+        "author": "SKRoot",
+        "id32": "zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL",
+        "update_date": "2026-9-1",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_hide_sh_exec",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_hide_sh_exec/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 9,
+      "module_index": {
+        "path": "modules/zse9vkTjLjWXbafvx8Mlh1MTf8SMTUEL/module.json",
+        "sha256": "cc7af99c07af19320a70706bb46c875ac72b20d4f2d850ece7c4b8214cb1ce3d",
+        "size": 1923
+      },
+      "source_index": {
+        "path": "sources/dfd7835777501cb61dd01da4/index.json",
+        "sha256": "129bb8bc171595d7091107de2a59101f3cc19e8151d34efe7e108f46a0d9c6b4",
+        "size": 6849
+      }
+    },
+    {
+      "chn_name": "温控解除",
+      "eng_name": "",
+      "ver": "1.0.3",
+      "desc": "内核级伪装处理器温度曲线，实现去除温控，安全可靠。",
+      "author": "SKRoot",
+      "id32": "kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL",
+      "update_date": "2026-4-9",
+      "source_url": "sources/5fe7dcbb8924dd6ad7d74c93/index.json",
+      "download_url": "packages/kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL/1.0.3/module.zip",
+      "changelog_url": "changelogs/kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL/1.0.3.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "4294047fb62737268b7dfb1f907fb604ad7dc5878cd17df480cce8d959fcecbe",
+      "size": 542860,
+      "package": {
+        "path": "packages/kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL/1.0.3/module.zip",
+        "sha256": "4294047fb62737268b7dfb1f907fb604ad7dc5878cd17df480cce8d959fcecbe",
+        "size": 542860
+      },
+      "mirrors": {
+        "primary": "packages/kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL/1.0.3/module.zip",
+        "backup": "packages/kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL/1.0.3/module.zip"
+      },
+      "upstream": {
+        "chn_name": "温控解除",
+        "eng_name": "",
+        "ver": "1.0.3",
+        "desc": "内核级伪装处理器温度曲线，实现去除温控，安全可靠。",
+        "author": "SKRoot",
+        "id32": "kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL",
+        "update_date": "2026-4-9",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_thermal",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_fake_thermal/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/kO8hT9tT2fB0hY9hV2bB4eJ6aY2nQ6kL/module.json",
+        "sha256": "4d71a06e6823eeecc9783ba1baf2b94853cd15be1ae3b9cb1221878687e1eb02",
+        "size": 1865
+      },
+      "source_index": {
+        "path": "sources/5fe7dcbb8924dd6ad7d74c93/index.json",
+        "sha256": "0bdb36b098bff2fe4a7343796960c49f8b789151318fd337b5386a2faf532fd8",
+        "size": 2238
+      }
+    },
+    {
+      "chn_name": "小米定制温控",
+      "eng_name": "",
+      "ver": "1.0",
+      "desc": "小米/红米原生 SKP 定制温控，支持四档模式与 Asphyxia 控制器",
+      "author": "苏疫杆菌/蜃",
+      "id32": "be4b666b97e92f1ddcf4b212ba436b40",
+      "update_date": "2026-8-3",
+      "source_url": "sources/26ab0b7852ff56a6182fee15/index.json",
+      "download_url": "packages/be4b666b97e92f1ddcf4b212ba436b40/1.0/module.zip",
+      "changelog_url": "changelogs/be4b666b97e92f1ddcf4b212ba436b40/1.0.md",
+      "download_chn_alert": "本模块由作者【苏疫杆菌、蜃】用心开发，感谢两位作者的辛苦付出，更多信息请查看模块说明。",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "31c5548855528d789f25c6a9a091809aeffe3372d7bc71af0824767e80f15383",
+      "size": 1612338,
+      "package": {
+        "path": "packages/be4b666b97e92f1ddcf4b212ba436b40/1.0/module.zip",
+        "sha256": "31c5548855528d789f25c6a9a091809aeffe3372d7bc71af0824767e80f15383",
+        "size": 1612338
+      },
+      "mirrors": {
+        "primary": "packages/be4b666b97e92f1ddcf4b212ba436b40/1.0/module.zip",
+        "backup": "packages/be4b666b97e92f1ddcf4b212ba436b40/1.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "小米定制温控",
+        "eng_name": "",
+        "ver": "1.0",
+        "desc": "小米/红米原生 SKP 定制温控，支持四档模式与 Asphyxia 控制器",
+        "author": "苏疫杆菌/蜃",
+        "id32": "be4b666b97e92f1ddcf4b212ba436b40",
+        "update_date": "2026-8-3",
+        "source_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/%E5%B0%8F%E7%B1%B3%E5%AE%9A%E5%88%B6%E6%B8%A9%E6%8E%A7/skp-v1.0-r4%E6%BA%90%E7%A0%81-%E5%B0%8F%E7%B1%B3%E5%AE%9A%E5%88%B6%E6%B8%A9%E6%8E%A7-%E8%9C%87.zip",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/%E5%B0%8F%E7%B1%B3%E5%AE%9A%E5%88%B6%E6%B8%A9%E6%8E%A7/skp%E5%B0%8F%E7%B1%B3%E5%AE%9A%E5%88%B6%E6%B8%A9%E6%8E%A7-v1.0-r4.zip",
+        "changelog_url": "",
+        "download_chn_alert": "本模块由作者【苏疫杆菌、蜃】用心开发，感谢两位作者的辛苦付出，更多信息请查看模块说明。",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 10,
+      "module_index": {
+        "path": "modules/be4b666b97e92f1ddcf4b212ba436b40/module.json",
+        "sha256": "1d9ab2166274d62f65a8650930971d5babbb7f255e50a20f77e13f08cf577763",
+        "size": 2201
+      },
+      "source_index": {
+        "path": "sources/26ab0b7852ff56a6182fee15/index.json",
+        "sha256": "7be30b2f31922d2868dd724982625d6f16dae2c38104a9260b51f89ef83bd260",
+        "size": 451
+      }
+    },
+    {
+      "chn_name": "防格机 (防变黑砖)",
+      "eng_name": "",
+      "ver": "1.1.0",
+      "desc": "内核级防黑砖保护，在内核层阻断恶意写入核心分区，防止设备变黑砖。开机1分钟后保护生效。双清后可恢复正常开机。保护后会影响系统升级、刷写。如非必要，建议不要长期安装本模块。",
+      "author": "SKRoot",
+      "id32": "BbA6MdJYoS2ggs58zU327m5ufBihCOrS",
+      "update_date": "2026-7-24",
+      "ban": false,
+      "source_url": "sources/aef40faa73e909f4845ca9f5/index.json",
+      "download_url": "packages/BbA6MdJYoS2ggs58zU327m5ufBihCOrS/1.1.0/module.zip",
+      "changelog_url": "changelogs/BbA6MdJYoS2ggs58zU327m5ufBihCOrS/1.1.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "ad6bad373c9d70815c857d60dc352503147c1cd555677769eab300415cead148",
+      "size": 555785,
+      "package": {
+        "path": "packages/BbA6MdJYoS2ggs58zU327m5ufBihCOrS/1.1.0/module.zip",
+        "sha256": "ad6bad373c9d70815c857d60dc352503147c1cd555677769eab300415cead148",
+        "size": 555785
+      },
+      "mirrors": {
+        "primary": "packages/BbA6MdJYoS2ggs58zU327m5ufBihCOrS/1.1.0/module.zip",
+        "backup": "packages/BbA6MdJYoS2ggs58zU327m5ufBihCOrS/1.1.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "防格机 (防变黑砖)",
+        "eng_name": "",
+        "ver": "1.1.0",
+        "desc": "内核级防黑砖保护，在内核层阻断恶意写入核心分区，防止设备变黑砖。开机1分钟后保护生效。双清后可恢复正常开机。保护后会影响系统升级、刷写。如非必要，建议不要长期安装本模块。",
+        "author": "SKRoot",
+        "id32": "BbA6MdJYoS2ggs58zU327m5ufBihCOrS",
+        "update_date": "2026-7-24",
+        "ban": false,
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_protect_device",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_protect_device/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/BbA6MdJYoS2ggs58zU327m5ufBihCOrS/module.json",
+        "sha256": "01254dea7ffdaa9048297a4f6d122364b80377e9882361b216c8e45084da3845",
+        "size": 2107
+      },
+      "source_index": {
+        "path": "sources/aef40faa73e909f4845ca9f5/index.json",
+        "sha256": "a3bc12b7c4f45e19346bbeed60be6802dda30444953d403f230aa0dd0affdb20",
+        "size": 4392
+      }
+    },
+    {
+      "chn_name": "TEESimulator-RS",
+      "eng_name": "",
+      "ver": "6.0.1-r3",
+      "desc": "Software simulation for Android hardware-backed key pairs with key attestation",
+      "author": "JingMatrix, Enginex0, xiaoxun",
+      "id32": "teesimulator601skpro202607210000",
+      "update_date": "2026-8-7",
+      "source_url": "sources/7de8bf43079a1b37f7a64569/index.json",
+      "download_url": "packages/teesimulator601skpro202607210000/6.0.1-r3/module.zip",
+      "changelog_url": "changelogs/teesimulator601skpro202607210000/6.0.1-r3.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "fb07c1371aab317a4c2013a514f6e1ee3cab90aa8df6e7b34287c28df9623c04",
+      "size": 2630888,
+      "package": {
+        "path": "packages/teesimulator601skpro202607210000/6.0.1-r3/module.zip",
+        "sha256": "fb07c1371aab317a4c2013a514f6e1ee3cab90aa8df6e7b34287c28df9623c04",
+        "size": 2630888
+      },
+      "mirrors": {
+        "primary": "packages/teesimulator601skpro202607210000/6.0.1-r3/module.zip",
+        "backup": "packages/teesimulator601skpro202607210000/6.0.1-r3/module.zip"
+      },
+      "upstream": {
+        "chn_name": "TEESimulator-RS",
+        "eng_name": "",
+        "ver": "6.0.1-r3",
+        "desc": "Software simulation for Android hardware-backed key pairs with key attestation",
+        "author": "JingMatrix, Enginex0, xiaoxun",
+        "id32": "teesimulator601skpro202607210000",
+        "update_date": "2026-8-7",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_TEESimulatorRS",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_TEESimulatorRS/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 24,
+      "module_index": {
+        "path": "modules/teesimulator601skpro202607210000/module.json",
+        "sha256": "6e18337133446eb98f78284b31565e3d2e35e1f21c9daae944f4f722fd13a803",
+        "size": 1943
+      },
+      "source_index": {
+        "path": "sources/7de8bf43079a1b37f7a64569/index.json",
+        "sha256": "49f9a5bdb97e96c5fe0c3b31e15467d25804c115ab8b522682268724e0295f6d",
+        "size": 7368
+      }
+    },
+    {
+      "chn_name": "Tricky Store",
+      "eng_name": "",
+      "ver": "1.4.1-r5",
+      "desc": "提供系统证书接管与 TEE 状态修复能力。",
+      "author": "5ec1cff, aviraxp, Cyberenchanter and topjohnwu",
+      "id32": "c3a70f603b48380a611131d29c50aac3",
+      "update_date": "2025-12-30",
+      "source_url": "sources/9111d10433f5824f21ed1baf/index.json",
+      "download_url": "packages/c3a70f603b48380a611131d29c50aac3/1.4.1-r5/module.zip",
+      "changelog_url": "changelogs/c3a70f603b48380a611131d29c50aac3/1.4.1-r5.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "80f42a506386e0883a808188e89c6fe5bd5df83fea9f451b469369b9f7600dd0",
+      "size": 2343777,
+      "package": {
+        "path": "packages/c3a70f603b48380a611131d29c50aac3/1.4.1-r5/module.zip",
+        "sha256": "80f42a506386e0883a808188e89c6fe5bd5df83fea9f451b469369b9f7600dd0",
+        "size": 2343777
+      },
+      "mirrors": {
+        "primary": "packages/c3a70f603b48380a611131d29c50aac3/1.4.1-r5/module.zip",
+        "backup": "packages/c3a70f603b48380a611131d29c50aac3/1.4.1-r5/module.zip"
+      },
+      "upstream": {
+        "chn_name": "Tricky Store",
+        "eng_name": "",
+        "ver": "1.4.1-r5",
+        "desc": "提供系统证书接管与 TEE 状态修复能力。",
+        "author": "5ec1cff, aviraxp, Cyberenchanter and topjohnwu",
+        "id32": "c3a70f603b48380a611131d29c50aac3",
+        "update_date": "2025-12-30",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_tricky_store",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tricky_store/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 30,
+      "module_index": {
+        "path": "modules/c3a70f603b48380a611131d29c50aac3/module.json",
+        "sha256": "fe196348f860f63eb3f0e0510738e542dccb9e7fd6580ce8e957ced006ac2f49",
+        "size": 1943
+      },
+      "source_index": {
+        "path": "sources/9111d10433f5824f21ed1baf/index.json",
+        "sha256": "9ff50833c9c9f0b2c789274453ace884ddff6c2a863b407085397592f644b0cf",
+        "size": 7831
+      }
+    },
+    {
+      "chn_name": "修改Android安全补丁日期",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "一键修改 Android 安全补丁日期，自动同步多个系统分区相关属性。",
+      "author": "SKRoot",
+      "id32": "nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS",
+      "update_date": "2026-6-20",
+      "source_url": "sources/8ed07655b50066c61e578cac/index.json",
+      "download_url": "packages/nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS/1.0.0/module.zip",
+      "changelog_url": "changelogs/nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS/1.0.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "3f0a5b911ebfb48dcd1d4f02937fa9a7418f4d41b9b9df85e9d8cbb058b6c055",
+      "size": 596725,
+      "package": {
+        "path": "packages/nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS/1.0.0/module.zip",
+        "sha256": "3f0a5b911ebfb48dcd1d4f02937fa9a7418f4d41b9b9df85e9d8cbb058b6c055",
+        "size": 596725
+      },
+      "mirrors": {
+        "primary": "packages/nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS/1.0.0/module.zip",
+        "backup": "packages/nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "修改Android安全补丁日期",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "一键修改 Android 安全补丁日期，自动同步多个系统分区相关属性。",
+        "author": "SKRoot",
+        "id32": "nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS",
+        "update_date": "2026-6-20",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_device",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_fake_device/sk_fake_security_date_module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 8,
+      "module_index": {
+        "path": "modules/nv2ZfKbBpBYxYvFqwgcGHEvQkjFjaRvS/module.json",
+        "sha256": "af178eb6ea3946a2ffd1348be7e76b4785472a76f441f9e55ecadec4d64e412b",
+        "size": 1957
+      },
+      "source_index": {
+        "path": "sources/8ed07655b50066c61e578cac/index.json",
+        "sha256": "c35dd453fdbfe9de97c1a2b41d6d4aa869027777d19d3e0838675031964ee1ce",
+        "size": 25384
+      }
+    },
+    {
+      "chn_name": "修复/data/local/tmp目录",
+      "eng_name": "",
+      "ver": "1.0.1",
+      "desc": "如果/data/local/tmp被删除过，可用本模块进行修复，本模块是内核级修复，稳定可靠。修复inode值、权限、selinux目录标签等。",
+      "author": "SKRoot",
+      "id32": "o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo",
+      "update_date": "2026-6-20",
+      "ban": false,
+      "source_url": "sources/526a5d177482bd578c2bc2d7/index.json",
+      "download_url": "packages/o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo/1.0.1/module.zip",
+      "changelog_url": "changelogs/o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo/1.0.1.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "b06b2528aa9b7a0546046d88a5a63f4681f6a059ff0d60ff01f23b567b94a2d8",
+      "size": 561848,
+      "package": {
+        "path": "packages/o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo/1.0.1/module.zip",
+        "sha256": "b06b2528aa9b7a0546046d88a5a63f4681f6a059ff0d60ff01f23b567b94a2d8",
+        "size": 561848
+      },
+      "mirrors": {
+        "primary": "packages/o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo/1.0.1/module.zip",
+        "backup": "packages/o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo/1.0.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "修复/data/local/tmp目录",
+        "eng_name": "",
+        "ver": "1.0.1",
+        "desc": "如果/data/local/tmp被删除过，可用本模块进行修复，本模块是内核级修复，稳定可靠。修复inode值、权限、selinux目录标签等。",
+        "author": "SKRoot",
+        "id32": "o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo",
+        "update_date": "2026-6-20",
+        "ban": false,
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_repair_data_local_tmp",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_repair_data_local_tmp/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/o9oOZyIQPHSKmlmmh4Gt9tNZ7KMNO0vo/module.json",
+        "sha256": "b8fd728b09d13397ea6789e52347f7d5e8a976ceee3efcbb241138342c5542a8",
+        "size": 2039
+      },
+      "source_index": {
+        "path": "sources/526a5d177482bd578c2bc2d7/index.json",
+        "sha256": "193e1686b71eed0acb019d60e63d59f1b1e2e1cd2a1b96a7b4624603b283c8de",
+        "size": 4870
+      }
+    },
+    {
+      "chn_name": "防设备标记&自动清理",
+      "eng_name": "",
+      "ver": "5.0.6",
+      "desc": "需手动添加目标包名。本模块采用内核拦截技术，不改目录权限。支持高通、天玑。防标记工作时，指纹支付App可能报异常。",
+      "author": "SKRoot & 蜃 & Cycle1337",
+      "id32": "Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG",
+      "update_date": "2026-5-29",
+      "ban": false,
+      "source_url": "sources/8ed07655b50066c61e578cac/index.json",
+      "download_url": "packages/Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG/5.0.6/module.zip",
+      "changelog_url": "changelogs/Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG/5.0.6.md",
+      "download_chn_alert": "风险警告：此模块为高风险模块，仅满足使用效果，不保证隐藏效果，若继续安装，请点击“确认”，产生一切后果请自负。",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "9d7a31b800ec876ef89d74dff1b118175f14fef04b56319590f07818aa23732c",
+      "size": 616021,
+      "package": {
+        "path": "packages/Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG/5.0.6/module.zip",
+        "sha256": "9d7a31b800ec876ef89d74dff1b118175f14fef04b56319590f07818aa23732c",
+        "size": 616021
+      },
+      "mirrors": {
+        "primary": "packages/Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG/5.0.6/module.zip",
+        "backup": "packages/Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG/5.0.6/module.zip"
+      },
+      "upstream": {
+        "chn_name": "防设备标记&自动清理",
+        "eng_name": "",
+        "ver": "5.0.6",
+        "desc": "需手动添加目标包名。本模块采用内核拦截技术，不改目录权限。支持高通、天玑。防标记工作时，指纹支付App可能报异常。",
+        "author": "SKRoot & 蜃 & Cycle1337",
+        "id32": "Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG",
+        "update_date": "2026-5-29",
+        "ban": false,
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_device",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_fake_device/cycle1337_bypass_device_flag_module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "风险警告：此模块为高风险模块，仅满足使用效果，不保证隐藏效果，若继续安装，请点击“确认”，产生一切后果请自负。",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 7,
+      "module_index": {
+        "path": "modules/Vk0EFJTuG2aBLQqc6WLHVPHnhfiZ8VKG/module.json",
+        "sha256": "0b403d10921cd95715b94082b584dd073b0f2e59f4b629a7def0210dcc941bf4",
+        "size": 2256
+      },
+      "source_index": {
+        "path": "sources/8ed07655b50066c61e578cac/index.json",
+        "sha256": "c35dd453fdbfe9de97c1a2b41d6d4aa869027777d19d3e0838675031964ee1ce",
+        "size": 25384
+      }
+    },
+    {
+      "chn_name": "阿灵的机型模拟",
+      "eng_name": "",
+      "ver": "5.2.6",
+      "desc": "需要手动选择模拟机型，TG频道:@Whitelist520",
+      "author": "阿灵",
+      "id32": "z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD",
+      "update_date": "2026-7-2",
+      "source_url": "sources/8ed07655b50066c61e578cac/index.json",
+      "download_url": "packages/z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD/5.2.6/module.zip",
+      "changelog_url": "changelogs/z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD/5.2.6.md",
+      "download_chn_alert": "风险警告：此模块为高风险模块，仅满足使用效果，不保证隐藏效果，若继续安装，请点击“确认”，产生一切后果请自负。",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "af62a51857b0fdf8d9ca2765893a6c14d836780bee93c028e4115aa93cafd923",
+      "size": 817552,
+      "package": {
+        "path": "packages/z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD/5.2.6/module.zip",
+        "sha256": "af62a51857b0fdf8d9ca2765893a6c14d836780bee93c028e4115aa93cafd923",
+        "size": 817552
+      },
+      "mirrors": {
+        "primary": "packages/z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD/5.2.6/module.zip",
+        "backup": "packages/z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD/5.2.6/module.zip"
+      },
+      "upstream": {
+        "chn_name": "阿灵的机型模拟",
+        "eng_name": "",
+        "ver": "5.2.6",
+        "desc": "需要手动选择模拟机型，TG频道:@Whitelist520",
+        "author": "阿灵",
+        "id32": "z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD",
+        "update_date": "2026-7-2",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_device",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_fake_device/aling_fake_dev_module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "风险警告：此模块为高风险模块，仅满足使用效果，不保证隐藏效果，若继续安装，请点击“确认”，产生一切后果请自负。",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 24,
+      "module_index": {
+        "path": "modules/z2rYhJP0gOTKK9lYmXS9sanxw6cIZGYD/module.json",
+        "sha256": "3460eac299e95802f4601c303cfb87ebf5fde43179534ff3a7020531b6ff999e",
+        "size": 2051
+      },
+      "source_index": {
+        "path": "sources/8ed07655b50066c61e578cac/index.json",
+        "sha256": "c35dd453fdbfe9de97c1a2b41d6d4aa869027777d19d3e0838675031964ee1ce",
+        "size": 25384
+      }
+    },
+    {
+      "chn_name": "随机设备序列号",
+      "eng_name": "",
+      "ver": "1.0.4",
+      "desc": "随机伪装硬件序列号(ro.serialno)、内核级伪装高通serial_number，无挂载",
+      "author": "SKRoot & 蜃 & 杨",
+      "id32": "mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0",
+      "update_date": "2026-9-27",
+      "ban": false,
+      "source_url": "sources/8ed07655b50066c61e578cac/index.json",
+      "download_url": "packages/mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0/1.0.4/module.zip",
+      "changelog_url": "changelogs/mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0/1.0.4.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "1dd19615991b48184f289a3985a7fd72ded54722e61a23fb650b409d2e681482",
+      "size": 764427,
+      "package": {
+        "path": "packages/mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0/1.0.4/module.zip",
+        "sha256": "1dd19615991b48184f289a3985a7fd72ded54722e61a23fb650b409d2e681482",
+        "size": 764427
+      },
+      "mirrors": {
+        "primary": "packages/mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0/1.0.4/module.zip",
+        "backup": "packages/mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0/1.0.4/module.zip"
+      },
+      "upstream": {
+        "chn_name": "随机设备序列号",
+        "eng_name": "",
+        "ver": "1.0.4",
+        "desc": "随机伪装硬件序列号(ro.serialno)、内核级伪装高通serial_number，无挂载",
+        "author": "SKRoot & 蜃 & 杨",
+        "id32": "mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0",
+        "update_date": "2026-9-27",
+        "ban": false,
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_device",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_fake_device/modify_ro_serialno_module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 2,
+      "module_index": {
+        "path": "modules/mZ0lUavxLGTMnwCRDlnSyAZPmZUZpgI0/module.json",
+        "sha256": "ec72522dd1b7171185eae74de0ce86c6c14a26ecf0ce3b921676e2e36401649a",
+        "size": 1972
+      },
+      "source_index": {
+        "path": "sources/8ed07655b50066c61e578cac/index.json",
+        "sha256": "c35dd453fdbfe9de97c1a2b41d6d4aa869027777d19d3e0838675031964ee1ce",
+        "size": 25384
+      }
+    },
+    {
+      "chn_name": "TouchBoost 欧加采样率",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "基于OPPO游戏空间数据库修改，为一加/OPPO设备添加游戏内最高采样率支持，0循环0耗电，支持自定义游戏包名",
+      "author": "1021",
+      "id32": "touch_boost_oplus_1021_000000000",
+      "update_date": "2026-9-17",
+      "ban": false,
+      "source_url": "sources/8402595617f75711145acdde/index.json",
+      "download_url": "packages/touch_boost_oplus_1021_000000000/1.0.0/module.zip",
+      "changelog_url": "changelogs/touch_boost_oplus_1021_000000000/1.0.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "afc338359ab082ac40c2da8cb9575e22f38dee3648947cf9188d4e01e06fb0b6",
+      "size": 2223775,
+      "package": {
+        "path": "packages/touch_boost_oplus_1021_000000000/1.0.0/module.zip",
+        "sha256": "afc338359ab082ac40c2da8cb9575e22f38dee3648947cf9188d4e01e06fb0b6",
+        "size": 2223775
+      },
+      "mirrors": {
+        "primary": "packages/touch_boost_oplus_1021_000000000/1.0.0/module.zip",
+        "backup": "packages/touch_boost_oplus_1021_000000000/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "TouchBoost 欧加采样率",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "基于OPPO游戏空间数据库修改，为一加/OPPO设备添加游戏内最高采样率支持，0循环0耗电，支持自定义游戏包名",
+        "author": "1021",
+        "id32": "touch_boost_oplus_1021_000000000",
+        "update_date": "2026-9-17",
+        "ban": false,
+        "source_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/TouchBoost%20%E6%AC%A7%E5%8A%A0%E9%87%87%E6%A0%B7%E7%8E%87/TouchBoost%20%E6%AC%A7%E5%8A%A0%E9%87%87%E6%A0%B7%E7%8E%87%E6%BA%90%E7%A0%81.zip",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/TouchBoost%20%E6%AC%A7%E5%8A%A0%E9%87%87%E6%A0%B7%E7%8E%87/TouchBoost%20%E6%AC%A7%E5%8A%A0%E9%87%87%E6%A0%B7%E7%8E%87.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 10,
+      "module_index": {
+        "path": "modules/touch_boost_oplus_1021_000000000/module.json",
+        "sha256": "bf301e2bea9bec90fb29b3d0c7e4717a0ab240ee8ba33e320e5eee5da123f96d",
+        "size": 2153
+      },
+      "source_index": {
+        "path": "sources/8402595617f75711145acdde/index.json",
+        "sha256": "ea888572468418aaa465d05cc896c0020bce1d3dde5c06c7e5fbd0ea11036d2c",
+        "size": 437
+      }
+    },
+    {
+      "chn_name": "ColorOS 触控优化",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "ColorOS触控采样率动态调度引擎",
+      "author": "1021",
+      "id32": "a1b2c3d4e5f67890abcdef1234567890",
+      "update_date": "2026-9-20",
+      "ban": false,
+      "source_url": "sources/cfc09308b633f4362d46c37c/index.json",
+      "download_url": "packages/a1b2c3d4e5f67890abcdef1234567890/1.0.0/module.zip",
+      "changelog_url": "changelogs/a1b2c3d4e5f67890abcdef1234567890/1.0.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "bafee4ace32a74bb76f2939dab0cc6591496596c74b0536087e80aceaf06a140",
+      "size": 1211850,
+      "package": {
+        "path": "packages/a1b2c3d4e5f67890abcdef1234567890/1.0.0/module.zip",
+        "sha256": "bafee4ace32a74bb76f2939dab0cc6591496596c74b0536087e80aceaf06a140",
+        "size": 1211850
+      },
+      "mirrors": {
+        "primary": "packages/a1b2c3d4e5f67890abcdef1234567890/1.0.0/module.zip",
+        "backup": "packages/a1b2c3d4e5f67890abcdef1234567890/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "ColorOS 触控优化",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "ColorOS触控采样率动态调度引擎",
+        "author": "1021",
+        "id32": "a1b2c3d4e5f67890abcdef1234567890",
+        "update_date": "2026-9-20",
+        "ban": false,
+        "source_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/ColorOS%20%E8%A7%A6%E6%8E%A7%E4%BC%98%E5%8C%96%E6%BA%90%E7%A0%81/src.zip",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/ColorOS%20%E8%A7%A6%E6%8E%A7%E4%BC%98%E5%8C%96%E6%BA%90%E7%A0%81/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 12,
+      "upstream_resolution": {
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/ColorOS%20%E8%A7%A6%E6%8E%A7%E4%BC%98%E5%8C%96/module.zip",
+        "source_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/ColorOS%20%E8%A7%A6%E6%8E%A7%E4%BC%98%E5%8C%96/src.zip",
+        "reason": "Upstream catalog inserts an extra 源码 suffix in the directory and returns HTTP 404. The primary site's site branch contains the matching package and source under ColorOS 触控优化.",
+        "evidence": {
+          "repository": "https://github.com/abcz316/SKRoot-linuxKernelRoot",
+          "site_commit": "b93940ea7e09c8bc69d5d11ce9fff25a931bee47",
+          "package_member": "libmodule_coloros_touch.so",
+          "embedded_id32": "a1b2c3d4e5f67890abcdef1234567890",
+          "module_prop": {
+            "version": "v1.0.0",
+            "author": "1021",
+            "name": "ColorOS 触控优化[SKP版]"
+          }
+        }
+      },
+      "module_index": {
+        "path": "modules/a1b2c3d4e5f67890abcdef1234567890/module.json",
+        "sha256": "a46675eff5a58340660a1f60198f8788370612fc79e2cdc82d9b0ff690bc3a73",
+        "size": 1919
+      },
+      "source_index": {
+        "path": "sources/cfc09308b633f4362d46c37c/index.json",
+        "sha256": "a1673a5afd9dc793a57995fce72de521849b497ac5cee32c954e5c699fe34dd4",
+        "size": 351
+      }
+    },
+    {
+      "chn_name": "自定义自启动模块",
+      "eng_name": "",
+      "ver": "1.0.3",
+      "desc": "一个自定义脚本模块，会启动/data/adb/.zqd目录下的所有sh",
+      "author": "蜃",
+      "id32": "d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8",
+      "update_date": "2026-7-19",
+      "ban": false,
+      "source_url": "sources/eb94088977225f4a2a376259/index.json",
+      "download_url": "packages/d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8/1.0.3/module.zip",
+      "changelog_url": "changelogs/d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8/1.0.3.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "7c559fbea304f9fce3b8350b2976514d8a71d52a5190dc2bbdde8b206a404494",
+      "size": 369154,
+      "package": {
+        "path": "packages/d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8/1.0.3/module.zip",
+        "sha256": "7c559fbea304f9fce3b8350b2976514d8a71d52a5190dc2bbdde8b206a404494",
+        "size": 369154
+      },
+      "mirrors": {
+        "primary": "packages/d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8/1.0.3/module.zip",
+        "backup": "packages/d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8/1.0.3/module.zip"
+      },
+      "upstream": {
+        "chn_name": "自定义自启动模块",
+        "eng_name": "",
+        "ver": "1.0.3",
+        "desc": "一个自定义脚本模块，会启动/data/adb/.zqd目录下的所有sh",
+        "author": "蜃",
+        "id32": "d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8",
+        "update_date": "2026-7-19",
+        "ban": false,
+        "source_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/%E8%87%AA%E5%AE%9A%E4%B9%89%E8%87%AA%E5%90%AF%E5%8A%A8%E6%A8%A1%E5%9D%97/source.zip",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_tools/%E8%87%AA%E5%AE%9A%E4%B9%89%E8%87%AA%E5%90%AF%E5%8A%A8%E6%A8%A1%E5%9D%97/module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 2,
+      "module_index": {
+        "path": "modules/d3f7a9c2e5b8f1a4d6c9e0b3f2a7c5e8/module.json",
+        "sha256": "36916154490371793cde5ffcf98ec7b53f4bb28fa2262894e936822c7ca377d3",
+        "size": 1980
+      },
+      "source_index": {
+        "path": "sources/eb94088977225f4a2a376259/index.json",
+        "sha256": "75b229da65932c771f4f2a5736d9f488f3ed40a290a2df5c2099fc1b5cc9fc3b",
+        "size": 381
+      }
+    },
+    {
+      "chn_name": "伪装CPU信息为麒麟9000s",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "内核级伪装/proc/cpuinfo为麒麟9000s，无挂载。有的娱乐App成功欺骗，有的娱乐App会提示环境异常。【安全提示】测试本模块时，请勿直接上大号，务必先用小号尝试！",
+      "author": "SKRoot & Auto",
+      "id32": "DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH",
+      "update_date": "2026-6-6",
+      "ban": false,
+      "source_url": "sources/8ed07655b50066c61e578cac/index.json",
+      "download_url": "packages/DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH/1.0.0/module.zip",
+      "changelog_url": "changelogs/DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH/1.0.0.md",
+      "download_chn_alert": "风险警告：此模块为高风险模块，仅满足使用效果，不保证隐藏效果，若继续安装，请点击“确认”，产生一切后果请自负。",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "a0ac75299c0c6009c024ece2102dcbac41cd7164e1d8cda6b2dc897298e8993f",
+      "size": 546843,
+      "package": {
+        "path": "packages/DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH/1.0.0/module.zip",
+        "sha256": "a0ac75299c0c6009c024ece2102dcbac41cd7164e1d8cda6b2dc897298e8993f",
+        "size": 546843
+      },
+      "mirrors": {
+        "primary": "packages/DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH/1.0.0/module.zip",
+        "backup": "packages/DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "伪装CPU信息为麒麟9000s",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "内核级伪装/proc/cpuinfo为麒麟9000s，无挂载。有的娱乐App成功欺骗，有的娱乐App会提示环境异常。【安全提示】测试本模块时，请勿直接上大号，务必先用小号尝试！",
+        "author": "SKRoot & Auto",
+        "id32": "DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH",
+        "update_date": "2026-6-6",
+        "ban": false,
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_device",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_fake_device/auto_fake_cpuinfo_module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "风险警告：此模块为高风险模块，仅满足使用效果，不保证隐藏效果，若继续安装，请点击“确认”，产生一切后果请自负。",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 2,
+      "module_index": {
+        "path": "modules/DrAofKWAYs3XO0Js4YBzB3ecqMQVdzkH/module.json",
+        "sha256": "3739323e4f7c826f3808fa64954ef9560c3a7a0721040d1c2ccedd8d203ec8b9",
+        "size": 2275
+      },
+      "source_index": {
+        "path": "sources/8ed07655b50066c61e578cac/index.json",
+        "sha256": "c35dd453fdbfe9de97c1a2b41d6d4aa869027777d19d3e0838675031964ee1ce",
+        "size": 25384
+      }
+    },
+    {
+      "chn_name": "Zui游戏助手-去除机型校验",
+      "eng_name": "",
+      "ver": "1.0.1",
+      "desc": "解决Zui系统(如联想Y700系列)，使用模拟机型模块时，无法使用游戏助手的问题，TG频道:@Whitelist520",
+      "author": "阿灵",
+      "id32": "u6rQGRK4WoE7IJRvYsSxD70eBtutYK31",
+      "update_date": "2026-4-12",
+      "source_url": "sources/8ed07655b50066c61e578cac/index.json",
+      "download_url": "packages/u6rQGRK4WoE7IJRvYsSxD70eBtutYK31/1.0.1/module.zip",
+      "changelog_url": "changelogs/u6rQGRK4WoE7IJRvYsSxD70eBtutYK31/1.0.1.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "c828819a4120c97a5cbcd9e75daa32401fc3c222ef3350edb5faca4e2c256b6d",
+      "size": 70362231,
+      "package": {
+        "path": "packages/u6rQGRK4WoE7IJRvYsSxD70eBtutYK31/1.0.1/module.zip",
+        "sha256": "c828819a4120c97a5cbcd9e75daa32401fc3c222ef3350edb5faca4e2c256b6d",
+        "size": 70362231
+      },
+      "mirrors": {
+        "primary": "packages/u6rQGRK4WoE7IJRvYsSxD70eBtutYK31/1.0.1/module.zip",
+        "backup": "packages/u6rQGRK4WoE7IJRvYsSxD70eBtutYK31/1.0.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "Zui游戏助手-去除机型校验",
+        "eng_name": "",
+        "ver": "1.0.1",
+        "desc": "解决Zui系统(如联想Y700系列)，使用模拟机型模块时，无法使用游戏助手的问题，TG频道:@Whitelist520",
+        "author": "阿灵",
+        "id32": "u6rQGRK4WoE7IJRvYsSxD70eBtutYK31",
+        "update_date": "2026-4-12",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_device",
+        "download_url": "https://abcz316.github.io/big-file-cdn/aling_fake_zui_module.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 2,
+      "module_index": {
+        "path": "modules/u6rQGRK4WoE7IJRvYsSxD70eBtutYK31/module.json",
+        "sha256": "a84832ceede88a06c31425286fe85fade214e549d6ec66af5fbc5a1314516c69",
+        "size": 1972
+      },
+      "source_index": {
+        "path": "sources/8ed07655b50066c61e578cac/index.json",
+        "sha256": "c35dd453fdbfe9de97c1a2b41d6d4aa869027777d19d3e0838675031964ee1ce",
+        "size": 25384
+      }
+    },
+    {
+      "chn_name": "【教程】系统文件伪造 Demo",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "内核级伪造 /system 只读文件，实现内容无痕篡改；无视任何文件校验，完美过所有侦测手段。",
+      "author": "SKRoot",
+      "id32": "xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc",
+      "update_date": "2026-2-12",
+      "source_url": "sources/9549f58a9e85a01da188263b/index.json",
+      "download_url": "packages/xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc/1.0.0/module.zip",
+      "changelog_url": "changelogs/xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc/1.0.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "c4a4299bb62f8b12e51eab0382a18960e32acb46fe1e5090b6a625d6eada8a48",
+      "size": 523996,
+      "package": {
+        "path": "packages/xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc/1.0.0/module.zip",
+        "sha256": "c4a4299bb62f8b12e51eab0382a18960e32acb46fe1e5090b6a625d6eada8a48",
+        "size": 523996
+      },
+      "mirrors": {
+        "primary": "packages/xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc/1.0.0/module.zip",
+        "backup": "packages/xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "【教程】系统文件伪造 Demo",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "内核级伪造 /system 只读文件，实现内容无痕篡改；无视任何文件校验，完美过所有侦测手段。",
+        "author": "SKRoot",
+        "id32": "xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc",
+        "update_date": "2026-2-12",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_fake_system_file",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_demo/module_fake_system_file.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 2,
+      "module_index": {
+        "path": "modules/xhTxKsI5kHacgHJ04b5VhO4ffiOP4sdc/module.json",
+        "sha256": "b51c4ae6ee4d7b834125bf9512b13ac8eb772a51601197974c182f01669d883c",
+        "size": 1997
+      },
+      "source_index": {
+        "path": "sources/9549f58a9e85a01da188263b/index.json",
+        "sha256": "69267088b288f6f75bb7d2939260a782d74be06ea6ac27d664ce74fb7670bcde",
+        "size": 2234
+      }
+    },
+    {
+      "chn_name": "【教程】内置 WebUI Demo",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "演示在模块中使用WebUI页面。",
+      "author": "SKRoot",
+      "id32": "6080b19fb2db26c534af3051103f541f",
+      "update_date": "2025-12-10",
+      "source_url": "sources/fd7290f86a4a073929f7e249/index.json",
+      "download_url": "packages/6080b19fb2db26c534af3051103f541f/1.0.0/module.zip",
+      "changelog_url": "changelogs/6080b19fb2db26c534af3051103f541f/1.0.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "7a61cbb7b3c453b4ad3f53a40f91cc2fc7d8f0b7e5e1dc4b88af9068fa2e7db5",
+      "size": 384827,
+      "package": {
+        "path": "packages/6080b19fb2db26c534af3051103f541f/1.0.0/module.zip",
+        "sha256": "7a61cbb7b3c453b4ad3f53a40f91cc2fc7d8f0b7e5e1dc4b88af9068fa2e7db5",
+        "size": 384827
+      },
+      "mirrors": {
+        "primary": "packages/6080b19fb2db26c534af3051103f541f/1.0.0/module.zip",
+        "backup": "packages/6080b19fb2db26c534af3051103f541f/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "【教程】内置 WebUI Demo",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "演示在模块中使用WebUI页面。",
+        "author": "SKRoot",
+        "id32": "6080b19fb2db26c534af3051103f541f",
+        "update_date": "2025-12-10",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_web_ui_example",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_demo/module_web_ui_example.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 2,
+      "module_index": {
+        "path": "modules/6080b19fb2db26c534af3051103f541f/module.json",
+        "sha256": "fedbb7d56c0fb97e79eb8ba594e0b7e4f191b2cecd0de5bee8ad8a66e502f346",
+        "size": 1892
+      },
+      "source_index": {
+        "path": "sources/fd7290f86a4a073929f7e249/index.json",
+        "sha256": "5e1c23c5458352bc0fb9bfd35d8c11153cd51efe1a2c7c76070495cece4766ee",
+        "size": 1591
+      }
+    },
+    {
+      "chn_name": "【教程】URL 配置更新 Demo",
+      "eng_name": "",
+      "ver": "0.0.1",
+      "desc": "演示配置更新 JSON。",
+      "author": "SKRoot",
+      "id32": "62027df1409d6109da7e153d04915074",
+      "update_date": "2025-12-10",
+      "source_url": "sources/2b9865fea87366ca4edcdd79/index.json",
+      "download_url": "packages/62027df1409d6109da7e153d04915074/0.0.1/module.zip",
+      "changelog_url": "changelogs/62027df1409d6109da7e153d04915074/0.0.1.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "7e1ea2017c35c8191aa75fd47c5e08d3e5da5db35099270651edd9f1019b5303",
+      "size": 376512,
+      "package": {
+        "path": "packages/62027df1409d6109da7e153d04915074/0.0.1/module.zip",
+        "sha256": "7e1ea2017c35c8191aa75fd47c5e08d3e5da5db35099270651edd9f1019b5303",
+        "size": 376512
+      },
+      "mirrors": {
+        "primary": "packages/62027df1409d6109da7e153d04915074/0.0.1/module.zip",
+        "backup": "packages/62027df1409d6109da7e153d04915074/0.0.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "【教程】URL 配置更新 Demo",
+        "eng_name": "",
+        "ver": "0.0.1",
+        "desc": "演示配置更新 JSON。",
+        "author": "SKRoot",
+        "id32": "62027df1409d6109da7e153d04915074",
+        "update_date": "2025-12-10",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_update_demo",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_demo/module_update_demo.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/62027df1409d6109da7e153d04915074/module.json",
+        "sha256": "ba2beec9f07c6d282582f197064a1f1097c5ea55d083828b8e1c1ca7797bf6aa",
+        "size": 1886
+      },
+      "source_index": {
+        "path": "sources/2b9865fea87366ca4edcdd79/index.json",
+        "sha256": "7b4e75c5ff044077a592c2a1e1dcf4ef34d11e6dbecf066441acd53669834ed6",
+        "size": 1368
+      }
+    },
+    {
+      "chn_name": "【教程】安装/卸载回调 Demo",
+      "eng_name": "",
+      "ver": "0.0.1",
+      "desc": "演示模块安装、卸载回调。",
+      "author": "SKRoot",
+      "id32": "b7e4d333fd4689044b58b59e631a40e5",
+      "update_date": "2025-12-10",
+      "source_url": "sources/c2b9fcf23e92ba73cba632ab/index.json",
+      "download_url": "packages/b7e4d333fd4689044b58b59e631a40e5/0.0.1/module.zip",
+      "changelog_url": "changelogs/b7e4d333fd4689044b58b59e631a40e5/0.0.1.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "4e9e0b2e759aeade99e1ab3a0625ea4bd57334a9ed79668ac49a1b1bada277d4",
+      "size": 377199,
+      "package": {
+        "path": "packages/b7e4d333fd4689044b58b59e631a40e5/0.0.1/module.zip",
+        "sha256": "4e9e0b2e759aeade99e1ab3a0625ea4bd57334a9ed79668ac49a1b1bada277d4",
+        "size": 377199
+      },
+      "mirrors": {
+        "primary": "packages/b7e4d333fd4689044b58b59e631a40e5/0.0.1/module.zip",
+        "backup": "packages/b7e4d333fd4689044b58b59e631a40e5/0.0.1/module.zip"
+      },
+      "upstream": {
+        "chn_name": "【教程】安装/卸载回调 Demo",
+        "eng_name": "",
+        "ver": "0.0.1",
+        "desc": "演示模块安装、卸载回调。",
+        "author": "SKRoot",
+        "id32": "b7e4d333fd4689044b58b59e631a40e5",
+        "update_date": "2025-12-10",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_install_uninstall_cb_demo",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_demo/module_install_uninstall_cb_demo.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/b7e4d333fd4689044b58b59e631a40e5/module.json",
+        "sha256": "f7fd8ec8dc0ea390ed49d99ce989be197fbf0b8fa5fdc31e5a3e3248b1da7fb0",
+        "size": 1933
+      },
+      "source_index": {
+        "path": "sources/c2b9fcf23e92ba73cba632ab/index.json",
+        "sha256": "5535f27cb5530871449e144babbf4cbb4d80487a72209026f326f2f9fd147c42",
+        "size": 1409
+      }
+    },
+    {
+      "chn_name": "【教程】Hello World",
+      "eng_name": "",
+      "ver": "1.0.0",
+      "desc": "",
+      "author": "SKRoot",
+      "id32": "3608c9af28db4dcfc05c32bbc584753e",
+      "update_date": "2025-12-10",
+      "source_url": "sources/791ee3466cc4f6ad8de354be/index.json",
+      "download_url": "packages/3608c9af28db4dcfc05c32bbc584753e/1.0.0/module.zip",
+      "changelog_url": "changelogs/3608c9af28db4dcfc05c32bbc584753e/1.0.0.md",
+      "download_chn_alert": "",
+      "download_eng_alert": "",
+      "type": "SKROOT_PRO",
+      "compatibility": {
+        "modes": [
+          "MapleSU_Ultra"
+        ],
+        "normal_supported": false,
+        "device_validation": "pending"
+      },
+      "sha256": "d47ed93cc95d8f73a6c300131cb28fe7dae20021c354ab61eca1d565ffa3790d",
+      "size": 475669,
+      "package": {
+        "path": "packages/3608c9af28db4dcfc05c32bbc584753e/1.0.0/module.zip",
+        "sha256": "d47ed93cc95d8f73a6c300131cb28fe7dae20021c354ab61eca1d565ffa3790d",
+        "size": 475669
+      },
+      "mirrors": {
+        "primary": "packages/3608c9af28db4dcfc05c32bbc584753e/1.0.0/module.zip",
+        "backup": "packages/3608c9af28db4dcfc05c32bbc584753e/1.0.0/module.zip"
+      },
+      "upstream": {
+        "chn_name": "【教程】Hello World",
+        "eng_name": "",
+        "ver": "1.0.0",
+        "desc": "",
+        "author": "SKRoot",
+        "id32": "3608c9af28db4dcfc05c32bbc584753e",
+        "update_date": "2025-12-10",
+        "source_url": "https://github.com/abcz316/SKRoot-linuxKernelRoot/tree/master/Pro(%E4%BC%97%E6%B5%8B%E5%BC%80%E6%94%BE%E4%B8%AD)/src/testModule/module_hello_world",
+        "download_url": "https://abcz316.github.io/SKRoot-linuxKernelRoot/module_demo/module_hello_world.zip",
+        "changelog_url": "",
+        "download_chn_alert": "",
+        "download_eng_alert": ""
+      },
+      "archive_entry_count": 1,
+      "module_index": {
+        "path": "modules/3608c9af28db4dcfc05c32bbc584753e/module.json",
+        "sha256": "9e30451b4db4e4778b9cc0c541dc296d7a9a3f50299607e8c2c2da8b5c636785",
+        "size": 1830
+      },
+      "source_index": {
+        "path": "sources/791ee3466cc4f6ad8de354be/index.json",
+        "sha256": "64699f86f89b15cad9e036482f3cccc0930c9e19e729961bcc5791857f7ad1e9",
+        "size": 1368
+      }
+    }
+  ],
+  "additional_snapshots": [
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-e016ed97a37300c0013d67a8bf4337c78e991c7ed6cf3f78fda217c024c5390f.json",
+      "sha256": "e016ed97a37300c0013d67a8bf4337c78e991c7ed6cf3f78fda217c024c5390f"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-c66f9a8eade7f22fa1eee61a42b4eb64284ea183b301e3b433b47b60e4f23ff9.json",
+      "sha256": "c66f9a8eade7f22fa1eee61a42b4eb64284ea183b301e3b433b47b60e4f23ff9"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-3a8692cdcac3669abdf28c48a9d1eb0051c62cb3ceeade43e3d6bd2ca891a2f4.json",
+      "sha256": "3a8692cdcac3669abdf28c48a9d1eb0051c62cb3ceeade43e3d6bd2ca891a2f4"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-3ba9e2c7f0fbc1bcfa409f30acb1fdf7293ce82e7600b71d4d1e014d758b2ef6.json",
+      "sha256": "3ba9e2c7f0fbc1bcfa409f30acb1fdf7293ce82e7600b71d4d1e014d758b2ef6"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-a8ad2a71ae07f5048b3423eb0926e7b889dedd5ba05b42bf6297512b38ea57e1.json",
+      "sha256": "a8ad2a71ae07f5048b3423eb0926e7b889dedd5ba05b42bf6297512b38ea57e1"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-be6b6e3c8b4933a9693aa199abc3c6efb238e0e29fd4a4eaad0c67b5030244ba.json",
+      "sha256": "be6b6e3c8b4933a9693aa199abc3c6efb238e0e29fd4a4eaad0c67b5030244ba"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-1441d23b853891d41196290135cea62edf1ad96cf11154117234e57ce1762b3f.json",
+      "sha256": "1441d23b853891d41196290135cea62edf1ad96cf11154117234e57ce1762b3f"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-5b031839bcf96cd7c4c0f4422f1249d16ef3ca5617a6d93dbffadf8a3308855a.json",
+      "sha256": "5b031839bcf96cd7c4c0f4422f1249d16ef3ca5617a6d93dbffadf8a3308855a"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-92370b1494ea06b31a03885bbb9ad07a5f56c960a779e5ceac14528be74944c9.json",
+      "sha256": "92370b1494ea06b31a03885bbb9ad07a5f56c960a779e5ceac14528be74944c9"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-600aa1b4ed4512a6c48217d630204073a817730a6b95deca0fe3b64944a3b858.json",
+      "sha256": "600aa1b4ed4512a6c48217d630204073a817730a6b95deca0fe3b64944a3b858"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-8eaf27a6325ebe12ad4f42939d25c620a16c17d70d4cba47bb31e7db84d141b4.json",
+      "sha256": "8eaf27a6325ebe12ad4f42939d25c620a16c17d70d4cba47bb31e7db84d141b4"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-a7b178758ebda1691a04c3685a81b9aece68c385be49acefb3b5fef28b98a50f.json",
+      "sha256": "a7b178758ebda1691a04c3685a81b9aece68c385be49acefb3b5fef28b98a50f"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-b60b6f72a34388371046df65efe5abf4a21464c00237a60ef2f85939ca54769a.json",
+      "sha256": "b60b6f72a34388371046df65efe5abf4a21464c00237a60ef2f85939ca54769a"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-a046fe2ba8bdc71f4b5ffd450696e184327a3b634a6d597fab68d320eb033075.json",
+      "sha256": "a046fe2ba8bdc71f4b5ffd450696e184327a3b634a6d597fab68d320eb033075"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-ca3643d3433b7dd1eb03738737e89fc745036d0c9b9296473e7710b4d1f2bb20.json",
+      "sha256": "ca3643d3433b7dd1eb03738737e89fc745036d0c9b9296473e7710b4d1f2bb20"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-d6b5236baa3c28fc1a875a6ba4097428d9764986feae94f9bc2f425e64707745.json",
+      "sha256": "d6b5236baa3c28fc1a875a6ba4097428d9764986feae94f9bc2f425e64707745"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-b11b08d7558ce58ac1e29336a95ead25c3e70230806f6c701b53ea7b0e6f190d.json",
+      "sha256": "b11b08d7558ce58ac1e29336a95ead25c3e70230806f6c701b53ea7b0e6f190d"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-24fadc82fc51b8975852837b589eccd6bd9e3a98aad7af4b3cbe9e402b06358b.json",
+      "sha256": "24fadc82fc51b8975852837b589eccd6bd9e3a98aad7af4b3cbe9e402b06358b"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-4dac43a37f9a5ca90c117e02b607262f9b2622b974d0a7a2fd5c3d5e514a6e22.json",
+      "sha256": "4dac43a37f9a5ca90c117e02b607262f9b2622b974d0a7a2fd5c3d5e514a6e22"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-7492c684e94d3fc0da5036345e409fed4f0cf162f467e2c40eb48eac3c31e6f7.json",
+      "sha256": "7492c684e94d3fc0da5036345e409fed4f0cf162f467e2c40eb48eac3c31e6f7"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-43eea27433834c6c2de3cca5e27342d1b6592cc637e4897ba8dc4f926e197a20.json",
+      "sha256": "43eea27433834c6c2de3cca5e27342d1b6592cc637e4897ba8dc4f926e197a20"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-9596dbd8ae84c6fe80663a703ba6a6ffa60f294b6f6ccd6b6dfbc23e0af5c7f3.json",
+      "sha256": "9596dbd8ae84c6fe80663a703ba6a6ffa60f294b6f6ccd6b6dfbc23e0af5c7f3"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-008424744fe7adb166217accb69ef3794fc09298c82b4706d2339b9176e47db7.json",
+      "sha256": "008424744fe7adb166217accb69ef3794fc09298c82b4706d2339b9176e47db7"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-29a9c843716f2873288d669d1073bbdf2fcfab354da1da32745376d6ff5285c3.json",
+      "sha256": "29a9c843716f2873288d669d1073bbdf2fcfab354da1da32745376d6ff5285c3"
+    },
+    {
+      "kind": "user-supplied-package",
+      "path": "upstream/local-f263b7cf125ff2f84659ec13b31e539600165f31ecd9f5eb58c113f16505b66e.json",
+      "sha256": "f263b7cf125ff2f84659ec13b31e539600165f31ecd9f5eb58c113f16505b66e"
+    }
+  ],
+  "pinned_module_ids": [
+    "maplesu-tee",
+    "c45e8a7390b24987a4b01d6e2c5f9143",
+    "zygisk_lsposed",
+    "hma_oss_zygisk",
+    "multiModelSpoofKernel20241000000",
+    "xmtThermalSkproYuai3330000000000",
+    "cd08ae9eef7bb885c06f80ef3aea1d5c",
+    "forceMaxFpsSKP202610240000000000",
+    "AppOpt",
+    "phoneSpoofHonor30SKirin820000000",
+    "deviceIdentityManagerSKP20260904",
+    "2fbe469d90f04ef89c6763c8d2885b47",
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "fa362333cf458e832cd032fda9a9f3c6",
+    "autotrigger20261024skrootpro0001",
+    "dfm_sf_sepolicy",
+    "drmid_spoof",
+    "opgcexiaoxun20260826000000000000",
+    "aah20260516auto_hider_module_v34",
+    "s5u3s9f1sLkmSkR00tV2026Xq7Ab2C4d",
+    "6dkUGp9U19f0m2XqkGCdwdobpNoWBLcT"
+  ]
+}

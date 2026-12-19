@@ -27,7 +27,7 @@ import com.maplesu.core.ui.viewmodel.SuperUserViewModel
 import java.io.File
 import dev.maplesu.manager.modules.webui.ModuleWebUiSessions
 
-internal fun webUIApps(): List<AppInfo> = runBlocking {
+internal fun webUIApps(): List<AppInfo> = runBlocking(Dispatchers.IO) {
     SuperUserViewModel.loadApps(useCache = true).getOrNull()?.first.orEmpty()
 }
 

@@ -1,0 +1,18 @@
+# jelly_tee v1 options. Copy to /data/adb/jelly_tee/tee.conf.
+# Format: key=value, one per line. '#' starts a comment. Unknown keys are
+# ignored, and an unsafe value never enables interception: the daemon
+# forwards to the real system instead.
+
+# What to intercept: off | target | all
+#   off    - forward every call
+#   target - only packages listed in target.txt
+#   all    - every package seen by the interceptor
+scope=target
+
+# Failure policy. v1 only implements forward, so this value is fixed; it is
+# written down so a future policy change is explicit.
+on_failure=forward
+
+# Detail for the daemon log and status file: error | warn | info | debug
+# The keybox path and certificate contents are never logged at any level.
+log_level=info

@@ -52,6 +52,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -120,13 +122,19 @@ fun SulogScreenMiuix(
     val barColor = miuixBarColor(blurActive)
     val pullToRefreshState = rememberPullToRefreshState()
     val listState = rememberLazyListState()
-    val fileSelector = buildSulogFileSelector(state.files, state.selectedFilePath)
-    val refreshTexts = listOf(
-        stringResource(R.string.refresh_pulling),
-        stringResource(R.string.refresh_release),
-        stringResource(R.string.refresh_refresh),
-        stringResource(R.string.refresh_complete),
-    )
+    val fileSelector = remember(state.files, state.selectedFilePath) {
+        buildSulogFileSelector(state.files, state.selectedFilePath)
+    }
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val refreshTexts = remember(configuration) {
+        listOf(
+            context.getString(R.string.refresh_pulling),
+            context.getString(R.string.refresh_release),
+            context.getString(R.string.refresh_refresh),
+            context.getString(R.string.refresh_complete),
+        )
+    }
     var searchStatus by remember { mutableStateOf(SearchStatus("")) }
     var selectedEntry by remember { mutableStateOf<SulogEntry?>(null) }
 
@@ -436,7 +444,7 @@ private fun LazyListScope.sulogEntriesSection(
             )
         }
 
-        else -> itemsIndexed(entries, key = { index, entry -> "$index-${entry.key}" }) { index, entry ->
+        else -> itemsIndexed(entries, key = { index, entry -> "${entry.key}:$index" }) { _, entry ->
             SulogEntryCard(
                 entry = entry,
                 onClick = { onEntryClick(entry) },

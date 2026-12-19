@@ -16,10 +16,11 @@ class SuperuserMarkAppliedReceiptTest {
                      committed: SuperuserControl.Result? = decision): SuperuserControl.Result {
         val method = SuperuserControl::class.java.getDeclaredMethod("markApplied", Context::class.java,
             String::class.java, java.lang.Long.TYPE, MirrorOutcome::class.java,
-            UltraAuthorization.Scope::class.java, SuperuserControl.Result::class.java, String::class.java)
+            UltraAuthorization.Scope::class.java, SuperuserControl.Result::class.java, String::class.java,
+            java.lang.Integer::class.java, java.lang.Long::class.java)
             .apply { isAccessible = true }
         return method.invoke(SuperuserControl, ManagerGrantFailureFixture.context(), "ULTRA_ALLOWLIST", 3L,
-            outcome, scope, committed, outcome.detail) as SuperuserControl.Result
+            outcome, scope, committed, outcome.detail, null, null) as SuperuserControl.Result
     }
 
     @Test fun aFailedMirrorSameRevisionPendingReceiptRecordsDeliveryFailureWithoutTransportFailure() {

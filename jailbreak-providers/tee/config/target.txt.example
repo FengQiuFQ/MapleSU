@@ -1,0 +1,7 @@
+# Packages whose attestation requests are intercepted when tee.conf has
+# scope=target. One package name per line. '#' starts a comment and blank
+# lines are ignored. An empty or missing file means nothing is intercepted
+# and every call is forwarded. Replace the placeholders with real packages.
+
+com.example.banking
+com.example.attestation.checker

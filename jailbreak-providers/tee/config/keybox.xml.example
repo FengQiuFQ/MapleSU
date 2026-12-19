@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Shape example only. It contains NO key material and is not usable.
+  Copy to /data/adb/jelly_tee/keybox.xml and replace every placeholder with
+  your own keybox. JellySU does not ship, generate or obtain keyboxes; make
+  sure you have the right to use the one you provide.
+-->
+<AndroidAttestation>
+    <NumberOfKeyboxes>1</NumberOfKeyboxes>
+    <Keybox DeviceID="YOUR-DEVICE-ID">
+        <Key algorithm="ecdsa">
+            <PrivateKey format="pem">
+-----BEGIN EC PRIVATE KEY-----
+PLACEHOLDER-NOT-A-KEY
+-----END EC PRIVATE KEY-----
+            </PrivateKey>
+            <CertificateChain>
+                <NumberOfCertificates>3</NumberOfCertificates>
+                <Certificate format="pem">
+-----BEGIN CERTIFICATE-----
+PLACEHOLDER-LEAF-CERTIFICATE
+-----END CERTIFICATE-----
+                </Certificate>
+                <Certificate format="pem">
+-----BEGIN CERTIFICATE-----
+PLACEHOLDER-INTERMEDIATE-CERTIFICATE
+-----END CERTIFICATE-----
+                </Certificate>
+                <Certificate format="pem">
+-----BEGIN CERTIFICATE-----
+PLACEHOLDER-ROOT-CERTIFICATE
+-----END CERTIFICATE-----
+                </Certificate>
+            </CertificateChain>
+        </Key>
+    </Keybox>
+</AndroidAttestation>

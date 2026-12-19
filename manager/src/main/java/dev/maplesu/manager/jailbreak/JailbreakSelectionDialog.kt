@@ -24,6 +24,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.maplesu.core.R
 import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
@@ -150,24 +154,33 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
         }
     }
     // S14: poll the trusted process so the UI shows real stages and expires the
-    // record when the attempt/lease is gone.
+    // record when the attempt/lease is gone. Only the fields this dialog renders
+    // are compared, so a poll that changes nothing visible cannot recompose it.
     LaunchedEffect(running) {
         while (running) {
-            observed = withContext(Dispatchers.IO) { JailbreakController.status(context) }
+            val next = withContext(Dispatchers.IO) { JailbreakController.status(context) }
+            if (!next.sameObservedFieldsAs(observed)) observed = next
             delay(400)
         }
     }
     LaunchedEffect(method, rootTarget) {
         task = task.copy(outcome = null, cancellationFailed = false, startedAtMillis = 0)
-        observed = withContext(Dispatchers.IO) { JailbreakController.status(context) }
+        val next = withContext(Dispatchers.IO) { JailbreakController.status(context) }
+        if (!next.sameObservedFieldsAs(observed)) observed = next
     }
     LaunchedEffect(Unit) {
         ghostlockList = withContext(Dispatchers.IO) { GhostlockSupport.from(context) }
     }
-    LaunchedEffect(method) {
-        while (method == JailbreakMethod.MAPLESU_93260) {
-            shizuku = withContext(Dispatchers.IO) { ShizukuAccess.state() }
-            delay(600)
+    // The Shizuku row exists only for the 93260 method and only a resumed UI can
+    // show it: poll while both hold instead of in the background.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(method, lifecycleOwner) {
+        if (method != JailbreakMethod.MAPLESU_93260) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                shizuku = withContext(Dispatchers.IO) { ShizukuAccess.state() }
+                delay(600)
+            }
         }
     }
 
@@ -189,11 +202,15 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
         checkedMethod = method
     }
     val checksReady = target != null && checkedMethod == method && checkedStoreVersion == storeVersion
-    val blockers = if (checksReady) buildList {
-        assessment?.blockers?.let { addAll(it) }
-        artifactBlocker?.let { add(it) }
-    } else emptyList()
-    val warnings = if (checksReady) assessment?.warnings.orEmpty() else emptyList()
+    val blockers = remember(checksReady, assessment, artifactBlocker) {
+        if (checksReady) buildList {
+            assessment?.blockers?.let { addAll(it) }
+            artifactBlocker?.let { add(it) }
+        } else emptyList()
+    }
+    val warnings = remember(checksReady, assessment) {
+        if (checksReady) assessment?.warnings.orEmpty() else emptyList()
+    }
 
     val release = target?.kernelRelease.orEmpty()
     // Store.openIn returns a handle; decide() reads its confirmed documents.
@@ -470,6 +487,7 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
     )
 }
 
+@Immutable
 internal data class JailbreakSelectionState(
     val runId: Long = 0,
     val logStartedAtMillis: Long = 0,
@@ -503,7 +521,9 @@ internal data class JailbreakSelectionState(
     val succeeded: Boolean
         get() = outcome?.let { it.failure == null && it.stage == JailbreakStatus.STAGE_DAEMON_READY } == true
 
-    val selection: JailbreakSelectionUi get() = JailbreakSelectionUi(method, ghostlockReady, shizuku.ready)
+    val selection: JailbreakSelectionUi by lazy(LazyThreadSafetyMode.NONE) {
+        JailbreakSelectionUi(method, ghostlockReady, shizuku.ready)
+    }
     val parsing: Boolean get() = otaState is OtaParseState.Parsing
     /** C5/T4 gate removed by user directive 2026-11-02: Start is never blocked. */
     val sessionActive: Boolean get() = false
@@ -831,6 +851,12 @@ private fun JailbreakChoice(
         }
     }
 }
+
+/** The observed fields the dialog renders; message, revision and derived facts are not shown. */
+private fun JailbreakStatus?.sameObservedFieldsAs(other: JailbreakStatus?): Boolean =
+    if (this == null || other == null) this === other
+    else bootId == other.bootId && method == other.method && rootBackend == other.rootBackend &&
+        startedAtMillis == other.startedAtMillis && stage == other.stage && attemptId == other.attemptId
 
 internal fun jailbreakStageDescription(stage: String?): Int = when (stage) {
     JailbreakStatus.STAGE_TARGET_CHECKED -> R.string.maplesu_jailbreak_progress_preparing

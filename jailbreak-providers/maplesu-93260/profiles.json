@@ -298,6 +298,10 @@
         "OPPO K13 Turbo Pro"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-9bc34d5b0c79"
     },
     {
@@ -326,6 +330,10 @@
         "Realme 15 Pro 5G"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-c4127a25dcf3"
     },
     {
@@ -377,6 +385,10 @@
         "iQOO Neo 10"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-g94150e51ff28"
     },
     {
@@ -395,6 +407,10 @@
         "a56x"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-a566bxxsfdzk1"
     },
     {
@@ -416,6 +432,10 @@
         "OPPO Find X8"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-b1422e39c313"
     },
     {
@@ -435,6 +455,10 @@
         "HONOR Magic7 Pro"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-c901ea41aa32"
     },
     {
@@ -454,6 +478,10 @@
         "Xiaomi Pad 8"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-0908354dac1b"
     },
     {
@@ -473,6 +501,10 @@
         "Redmi 14C"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-e56cf6b09cca"
     },
     {
@@ -490,6 +522,10 @@
         "Redmi Turbo 4"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-f72a02f47f4b"
     },
     {
@@ -508,6 +544,10 @@
         "POCO X8 Pro Max"
       ],
       "runner": "plant-26618",
+      "runnerKind": "shark-rust-child",
+      "launcher": ["__plant", "--auto"],
+      "hardeningProfile": "oplus-v1",
+      "chainId": "k66118",
       "payloadKey": "plant-66118-b9cc6ec16bc8"
     },
     {

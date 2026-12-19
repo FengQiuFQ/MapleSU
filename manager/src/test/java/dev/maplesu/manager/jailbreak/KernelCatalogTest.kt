@@ -3,8 +3,10 @@ package dev.maplesu.manager.jailbreak
 import me.yuki.fina.adbroot.core.KernelCatalog
 import me.yuki.fina.adbroot.core.KernelEngine
 import me.yuki.fina.adbroot.core.KernelMap
+import me.yuki.fina.adbroot.core.KernelProfile
 import me.yuki.fina.adbroot.core.KernelProfiles
 import me.yuki.fina.adbroot.core.KernelResolution
+import me.yuki.fina.adbroot.core.RunnerKind
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -81,22 +83,67 @@ class KernelCatalogTest {
         assertEquals(KernelEngine.PLANT, profile.engine)
         assertEquals("android15-6.6", profile.kmi)
         assertNull(profile.addresses)
+        // A schema v1 document keeps the old C-plant contract.
+        assertEquals(RunnerKind.C_PLANT, profile.runnerKind)
+        assertEquals(listOf("--auto"), profile.launcher)
+        assertEquals(KernelProfile.HARDENING_NONE, profile.hardeningProfile)
+        assertNull(profile.chainId)
     }
 
     @Test fun onePlusThirteenProfilesServeTheOppoFindX8PriorityPath() {
         val profiles = catalog().profiles
         val global = profiles.first { "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k" in it.releases }
         assertEquals("plant-66118-c4127a25dcf3", global.id)
-        assertEquals("plant-66118", global.runner)
+        assertEquals("plant-26618", global.runner)
+        assertEquals(RunnerKind.SHARK_RUST_CHILD, global.runnerKind)
+        assertEquals(listOf("__plant", "--auto"), global.launcher)
+        assertEquals(KernelProfile.HARDENING_OPLUS_V1, global.hardeningProfile)
+        assertEquals("k66118", global.chainId)
         assertTrue(global.models.contains("OnePlus 13"))
         assertTrue(global.models.contains("OPPO Find X8"))
         val cn = profiles.first { "6.6.118-android15-8-gb1422e39c313-abogki552867473-4k" in it.releases }
         assertEquals("plant-66118-b1422e39c313", cn.id)
-        assertEquals("plant-66118", cn.runner)
+        assertEquals("plant-26618", cn.runner)
         assertTrue(cn.models.any { it.startsWith("OnePlus 13") })
         assertTrue(cn.models.contains("OPPO Find X8"))
         assertTrue(KernelProfiles.resolve(global.releases.first(), catalog()) is KernelResolution.Packaged)
         assertTrue(KernelProfiles.resolve(cn.releases.first(), catalog()) is KernelResolution.Packaged)
+    }
+
+    @Test fun plantRunnerDescriptionIsValidatedNotDefaulted() {
+        val base = JSONObject().apply {
+            put("id", "plant-test-00000")
+            put("engine", "plant")
+            put("releases", JSONArray().put("6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"))
+            put("variant", "test")
+            put("kmi", "android15-6.6")
+            put("kernelUapi", 6)
+            put("runner", "plant-26618")
+            put("payloadKey", "plant-test-00000")
+        }
+        val legacy = KernelProfile.parse(JSONObject(base.toString()))
+        assertNotNull(legacy)
+        assertEquals(RunnerKind.C_PLANT, legacy!!.runnerKind)
+        assertEquals(listOf("--auto"), legacy.launcher)
+        assertEquals(KernelProfile.HARDENING_NONE, legacy.hardeningProfile)
+        assertNull(legacy.chainId)
+
+        assertNotNull(KernelProfile.parse(JSONObject(base.toString())
+            .put("runnerKind", "shark-rust-child")
+            .put("launcher", JSONArray().put("__plant").put("--auto"))
+            .put("hardeningProfile", "oplus-v1")
+            .put("chainId", "k66118")))
+        for (bad in listOf(
+            JSONObject().put("runnerKind", "shark-magic"),
+            JSONObject().put("launcher", JSONArray().put("--auto; reboot")),
+            JSONObject().put("launcher", JSONArray()),
+            JSONObject().put("hardeningProfile", "everything"),
+            JSONObject().put("chainId", "K 66118"),
+        )) {
+            val document = JSONObject(base.toString())
+            for (key in bad.keys()) document.put(key, bad.get(key))
+            assertNull("accepted: $bad", KernelProfile.parse(document))
+        }
     }
 
     @Test fun honorPlantRequiresTheExactCommitBuildAndPageSize() {

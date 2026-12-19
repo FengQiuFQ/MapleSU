@@ -132,29 +132,6 @@ fun BottomBarMiuix(
         val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             .let { inset -> if (inset != 0.dp) 8.dp + inset else 28.dp }
 
-        // 每个页签的内容(图标/文字/角标)。
-        // 颜色走 LocalContentColor:FloatingBottomBar 的“背景副本”靠它把选中项染成主题色,
-        // 扁平化时由外面直接给选中项 primary、其它项 onSurface。
-        val tabContent: @Composable (Int, NavigationItem) -> Unit = { index, item ->
-            val badge = navigationBadgeFor(index, navigationBadge, floating = true)
-            val icon: @Composable () -> Unit = {
-                NavIcon(index = index, fallback = item.icon, label = item.label)
-            }
-            if (badge != null) {
-                BadgedBox(badge = { badge() }) { icon() }
-            } else {
-                icon()
-            }
-            Text(
-                text = item.label,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible
-            )
-        }
-
         if (LocalFlatUi.current) {
             // 「界面扁平化」:不要胶囊/阴影/液态玻璃,只剩图标和文字;选中项用主题色。
             Row(
@@ -181,7 +158,7 @@ fun BottomBarMiuix(
                                 detectTapGestures { mainState.animateToPage(index) }
                             },
                         ) {
-                            tabContent(index, item)
+                            TabContent(index, item, navigationBadge)
                         }
                     }
                 }
@@ -207,12 +184,39 @@ fun BottomBarMiuix(
                         },
                         modifier = Modifier.defaultMinSize(minWidth = 76.dp)
                     ) {
-                        tabContent(index, item)
+                        TabContent(index, item, navigationBadge)
                     }
                 }
             }
         }
     }
+}
+
+// 每个页签的内容(图标/文字/角标)。
+// 颜色走 LocalContentColor:FloatingBottomBar 的“背景副本”靠它把选中项染成主题色,
+// 扁平化时由外面直接给选中项 primary、其它项 onSurface。
+@Composable
+private fun TabContent(
+    index: Int,
+    item: NavigationItem,
+    navigationBadge: NavigationBadgeState,
+) {
+    val badge = navigationBadgeFor(index, navigationBadge, floating = true)
+    if (badge != null) {
+        BadgedBox(badge = { badge() }) {
+            NavIcon(index = index, fallback = item.icon, label = item.label)
+        }
+    } else {
+        NavIcon(index = index, fallback = item.icon, label = item.label)
+    }
+    Text(
+        text = item.label,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Visible
+    )
 }
 
 enum class BottomBarDestination(

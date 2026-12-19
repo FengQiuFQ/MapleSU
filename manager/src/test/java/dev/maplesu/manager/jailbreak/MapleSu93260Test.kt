@@ -365,4 +365,48 @@ class MapleSu93260Test {
         val log = noise + "\nPLANT_CRED_OK child=77\n" + noise
         assertEquals(PlantLogSignal.CREDENTIALS, plantLogSignal(log))
     }
+
+    @Test fun oplusHardeningIsOptInKeepsTheShebangAndRunsAfterHandover() {
+        val home = File("/data/user/0/dev.maplesu.manager")
+        val receipt = File("/data/user_de/0/dev.maplesu.manager/files/jailbreak/source.json")
+        val plain = MapleSu93260Attempt.batch(home, request, receipt, 1, kallsymsEnv = false)
+        val oplus = MapleSu93260Attempt.batch(home, request, receipt, 1, kallsymsEnv = false,
+            oplusHardening = true)
+        for (script in listOf(plain, oplus)) {
+            // A zero-indent interpolated block used to defeat trimIndent() and
+            // leave the shebang indented, which makes the batch non-executable.
+            assertEquals("#!/system/bin/sh", script.lineSequence().first())
+            // No foreign manager is installed or launched; the word KernelSU
+            // may still appear in the SELinux-restore comment.
+            assertFalse(script.contains("ksud install"))
+            assertFalse(script.contains("finish_manager"))
+            assertFalse(script.contains("launch_manager"))
+            assertFalse(script.contains("SukiSU"))
+            assertFalse(script.contains("FinaSU"))
+        }
+        assertFalse(plain.contains("JELLYSU_HARDEN"))
+        assertFalse(plain.contains("rmmod"))
+        assertTrue(plain.trimEnd().endsWith("exit \$RC"))
+        assertTrue(plain.contains("JELLYSU_BATCH_EXIT=\$RC"))
+        assertTrue(oplus.indexOf("--handover --target normal") < oplus.indexOf("JELLYSU_HARDEN"))
+        assertTrue(oplus.contains("RC=\$?"))
+        assertTrue(oplus.contains("if [ \"\$RC\" = 0 ]; then"))
+        assertTrue(oplus.contains("stage=guard module="))
+        assertTrue(oplus.contains("stage=guard module=\$m result=absent rc=0"))
+        assertTrue(oplus.contains("stage=guard module=\$m result=still_loaded"))
+        assertTrue(oplus.contains("stage=guard module=\$m result=gone"))
+        assertTrue(oplus.contains("stage=guard_common result=present rc=0"))
+        assertTrue(oplus.contains("stage=guard_common result=absent rc=0"))
+        // Guard removal must survive a failed handover; only the rest is gated.
+        assertTrue(oplus.indexOf("for m in oplus_secure_guard_new") <
+            oplus.indexOf("if [ \"\$RC\" = 0 ]; then"))
+        assertTrue(oplus.contains("stage=riskdetect state=stopped"))
+        assertTrue(oplus.contains("stage=riskdetect state=running"))
+        assertTrue(oplus.contains("stage=riskdetect state=absent"))
+        for (state in listOf("ok", "enabled", "failed", "absent")) {
+            assertTrue("missing screenshot state $state",
+                oplus.contains("stage=screenshot pkg=\$pkg state=$state"))
+        }
+        assertTrue(oplus.trimEnd().endsWith("exit \$RC"))
+    }
 }

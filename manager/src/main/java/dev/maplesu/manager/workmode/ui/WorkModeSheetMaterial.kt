@@ -56,6 +56,7 @@ import com.maplesu.core.ui.component.maple.brandBannerKind
 import com.maplesu.core.ui.component.material.SegmentedColumn
 import com.maplesu.core.ui.component.material.SegmentedListItem
 import dev.maplesu.manager.workmode.WorkMode
+import kotlinx.coroutines.isActive
 
 /** 入口行 · Material：沿用分段列表项，加高到 76dp。 */
 @Composable
@@ -103,7 +104,7 @@ internal fun WorkModeSheetMaterial(
     onDismiss: () -> Unit,
 ) {
     var rendered by remember { mutableStateOf(show) }
-    if (show && !rendered) rendered = true
+    LaunchedEffect(show) { if (show) rendered = true }
     if (!rendered) return
 
     val dismissible by rememberUpdatedState(ui.dismissible)
@@ -111,13 +112,15 @@ internal fun WorkModeSheetMaterial(
         skipPartiallyExpanded = true,
         confirmValueChange = { value -> value != SheetValue.Hidden || dismissible },
     )
-    // 由外部收起时也走完下滑动画，再把弹层移出组合。
+    // 由外部收起时也走完下滑动画，再把弹层移出组合；收起途中重新打开则反向展开。
     LaunchedEffect(show) {
-        if (!show) {
+        if (show) {
+            if (sheetState.isVisible) sheetState.show()
+        } else {
             try {
                 sheetState.hide()
             } finally {
-                rendered = false
+                if (isActive) rendered = false
             }
         }
     }

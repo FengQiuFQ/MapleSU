@@ -109,42 +109,45 @@ class LiteHiddenViewModel : ViewModel() {
                     ?: dev.maplesu.manager.workmode.ModeRuntime.awaitActivated(5_000L)
                 val activation = ModeRuntime.activation
                 val snapshot = runCatching {
-                    hiddenStateReads.read(listOf(activation, revision, Any()),
-                        retryIf = { isTransientPageReadCode(it.failure) }) {
-                        check(ModeRuntime.activation === activation && revision == webUiStatusRevision) {
-                            "PAGE_QUERY_CONTEXT_CHANGED"
-                        }
-                        var failure: String? = null
-                        val state = when (mode) {
-                            dev.maplesu.manager.workmode.WorkMode.LITE ->
-                                LiteHiddenRuntimeProxy.queryReadState().also { failure = it.failure }.state
-
-                            // B 也一样：读不到就说"未知"，不要用 isEnabled()（读失败 → false）冒充"未开启"。
-                            dev.maplesu.manager.workmode.WorkMode.KSU -> when (
-                                com.maplesu.core.ui.security.Stealth.state()
-                            ) {
-                                com.maplesu.core.ui.security.Stealth.State.ON -> LiteHiddenState.ON
-                                com.maplesu.core.ui.security.Stealth.State.OFF -> LiteHiddenState.OFF
-                                else -> LiteHiddenState.UNKNOWN
+                    withContext(Dispatchers.IO) {
+                        hiddenStateReads.read(listOf(activation, revision, Any()),
+                            retryIf = { isTransientPageReadCode(it.failure) }) {
+                            check(ModeRuntime.activation === activation && revision == webUiStatusRevision) {
+                                "PAGE_QUERY_CONTEXT_CHANGED"
                             }
+                            var failure: String? = null
+                            val state = when (mode) {
+                                dev.maplesu.manager.workmode.WorkMode.LITE ->
+                                    LiteHiddenRuntimeProxy.queryReadState().also { failure = it.failure }.state
 
-                            null -> LiteHiddenState.UNKNOWN
+                                // B 也一样：读不到就说"未知"，不要用 isEnabled()（读失败 → false）冒充"未开启"。
+                                dev.maplesu.manager.workmode.WorkMode.KSU -> when (
+                                    com.maplesu.core.ui.security.Stealth.state()
+                                ) {
+                                    com.maplesu.core.ui.security.Stealth.State.ON -> LiteHiddenState.ON
+                                    com.maplesu.core.ui.security.Stealth.State.OFF -> LiteHiddenState.OFF
+                                    else -> LiteHiddenState.UNKNOWN
+                                }
+
+                                null -> LiteHiddenState.UNKNOWN
+                            }
+                            HiddenPageSnapshot(
+                                state = state,
+                                port = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) LiteHiddenRuntimeProxy.preferredPort() else 18427,
+                                cachedUrl = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE && state != LiteHiddenState.UNKNOWN)
+                                    LiteHiddenRuntimeProxy.webUiRecoveryLink() else null,
+                                activeHost = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) LiteHiddenRuntimeProxy.activeHostPackage() else "",
+                                failure = failure,
+                            )
                         }
-                        HiddenPageSnapshot(
-                            state = state,
-                            port = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) LiteHiddenRuntimeProxy.preferredPort() else 18427,
-                            cachedUrl = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE && state != LiteHiddenState.UNKNOWN)
-                                LiteHiddenRuntimeProxy.webUiRecoveryLink() else null,
-                            activeHost = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) LiteHiddenRuntimeProxy.activeHostPackage() else "",
-                            failure = failure,
-                        )
                     }
                 }.getOrElse { error ->
                     if (error is CancellationException) throw error
                     readFailure = error
                     HiddenPageSnapshot(LiteHiddenState.UNKNOWN, 18427, null, "")
                 }
-                if (ModeRuntime.activation !== activation || revision != webUiStatusRevision) return@launch
+                if (ModeRuntime.activation !== activation) return@launch
+                if (revision != webUiStatusRevision) return@launch
                 val ui = _uiState.value
                 if (ui.hostPicker.visible || ui.deactivate.visible || ui.preparingLink ||
                     ui.stoppingWebUi) return@launch
@@ -195,7 +198,8 @@ class LiteHiddenViewModel : ViewModel() {
                     }
                     webUiControl.status()
                 }
-                if (ModeRuntime.activation !== activation || revision != webUiStatusRevision) return@launch
+                if (ModeRuntime.activation !== activation) return@launch
+                if (revision != webUiStatusRevision) return@launch
                 _uiState.update {
                     val running = status.state == RecoveryWebUiState.RUNNING
                     it.copy(webUiState = status.state, checkingWebUi = false,
@@ -582,10 +586,10 @@ class LiteHiddenViewModel : ViewModel() {
     /** Preparing a recovery entry starts the existing daemon, never the hidden transaction. */
     fun prepareRecoveryLink() {
         val card = _uiState.value
-        val requestedPort = HiddenModePolicy.validatePort(card.portText).value ?: return
         if (card.checkingState || card.preparingLink || card.stoppingWebUi || !card.portValid || card.hostPicker.isRunning ||
             card.deactivate.visible || card.confirmStopWebUi ||
             dev.maplesu.manager.workmode.ModeRuntime.active != dev.maplesu.manager.workmode.WorkMode.LITE) return
+        val requestedPort = HiddenModePolicy.validatePort(card.portText).value ?: return
         invalidateWebUiStatusRead()
         _uiState.update { it.copy(preparingLink = true, webUiLinkAvailable = false,
             recoveryProgress = beginOperation("prepare-link", R.string.ui_polish_link_preparing),

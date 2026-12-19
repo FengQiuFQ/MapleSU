@@ -308,10 +308,14 @@ object ModeSwitchPreflight {
 
     /** 校验并规范化目标分区；非法/不允许 → null。 */
     fun resolveTarget(to: WorkMode, requested: String?,
-                      availablePartitions: Collection<String>? = null, kmi: String? = null): String? =
-        (dev.maplesu.manager.installer.InstallPartitionPolicy.resolve(
-            dev.maplesu.manager.installer.InstallTargetMode.fromWorkMode(to), requested, availablePartitions, kmi)
+                      availablePartitions: Collection<String>? = null, kmi: String? = null): String? {
+        // 02 §1.3：切换事务里 Ultra 的自动载体仍是 boot；显式 init_boot（新桥）交给统一策略校验。
+        val effective = requested?.takeIf { it.isNotBlank() }
+            ?: targetPartition(to).takeIf { to == WorkMode.LITE }
+        return (dev.maplesu.manager.installer.InstallPartitionPolicy.resolve(
+            dev.maplesu.manager.installer.InstallTargetMode.fromWorkMode(to), effective, availablePartitions, kmi)
             as? dev.maplesu.manager.installer.InstallPartitionResolution.Ready)?.partition?.wire
+    }
 
     /** init_boot first: install Normal before removing Ultra; remove Normal before installing Ultra. */
     fun writeOrder(to: WorkMode, target: String = targetPartition(to), source: String? = null,

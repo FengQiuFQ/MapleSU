@@ -400,10 +400,11 @@ fun FloatingBottomBar(
         }
 
         if (useBackdropBlur) {
+            val tabScale = remember(dampedDragAnimation) {
+                { lerp(1f, 1.2f, dampedDragAnimation.pressProgress) }
+            }
             CompositionLocalProvider(
-                LocalFloatingBottomBarTabScale provides {
-                    lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
-                },
+                LocalFloatingBottomBarTabScale provides tabScale,
                 LocalContentColor provides accentColor,
             ) {
                 Row(

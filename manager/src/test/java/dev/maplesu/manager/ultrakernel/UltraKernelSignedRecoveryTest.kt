@@ -204,7 +204,7 @@ class UltraKernelSignedRecoveryTest {
             UltraKernelPlan.PatchRecord("path", 2048, ByteArray(UltraKernelCredential.INIT_PATH_FIELD),
                 identity.initPathField(UltraKernelCredential.INIT_PATH_FIELD))), identity,
             baseKernelSha256 = UltraKernelSpec.sha256(raw)).let { it.withDerived(it.apply(raw).derived) }
-        val text = plan.specText(identity)
+        val text = plan.specText()
         val asset = UltraKernelGeneratedAsset.of(plan, base.length(), 256, text)
         val workspace = File(directory, "work")
         val candidate = UltraKernelBuilder(workspace).generate(base, asset, UltraKernelSpec.parse(text))

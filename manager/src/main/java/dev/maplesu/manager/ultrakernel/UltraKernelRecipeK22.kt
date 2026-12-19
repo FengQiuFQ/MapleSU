@@ -412,4 +412,4 @@ internal const val K22_RECIPE_JSON: String = """{
 }"""
 
 /** sha256 of [K22_RECIPE_JSON]; update together with the embedded recipe. */
-internal const val K22_RECIPE_SHA256: String = "0b2e2b5bc87ff553ddac0f266e220b271124dd6cd546d58778a1bef81884368f"
+internal const val K22_RECIPE_SHA256: String = "191642642332485ea71bc702a8b12321ef5dc36c1ef352cc73436ea8fb0b1884"

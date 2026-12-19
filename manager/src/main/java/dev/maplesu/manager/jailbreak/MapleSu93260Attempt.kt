@@ -278,7 +278,8 @@ internal object MapleSu93260Attempt {
         try {
             // The wrapper exports the symbol snapshot only when its own dump is
             // readable, so the batch must not set it unconditionally here.
-            batchFile.writeText(batch(context, request, receipt, entry, kallsymsEnv = false))
+            batchFile.writeText(batch(context, request, receipt, entry, kallsymsEnv = false,
+                oplusHardening = profile.hardeningProfile == KernelProfile.HARDENING_OPLUS_V1))
             wrapperFile.writeText(PLANT_WRAPPER.replace("__BATCH__", "$dir/batch.sh"))
             val plant = File(payloadDir, Payload.RUNNER)
             if (!plant.isFile) throw IOException("MAPLESU_93260_PAYLOAD_PROFILE_MISSING:" + profile.id)
@@ -291,9 +292,11 @@ internal object MapleSu93260Attempt {
             if (!staged.ok || !staged.text.contains("PLANT_STAGED"))
                 throw IOException("MAPLESU_93260_PLANT_STAGE_FAILED")
             onDispatched()
-            // The official 2.6.4 Rust runner strips its __plant dispatch argument
-            // before entering the C core; the older self-built C plants take --auto directly.
-            val plantArgs = if (profile.runner == "plant-26618") "__plant --auto" else "--auto"
+            // The profile's launcher is validated by KernelProfile.parse (argv
+            // tokens only, no shell metacharacters). The official 2.6.4 Rust
+            // runner strips its __plant dispatch argument before entering the C
+            // core; older self-built C plants take --auto directly.
+            val plantArgs = profile.launcher.joinToString(" ")
             val started = shell.exec(
                 "cd $dir && PYB110_KSUD=$dir/src.sh " +
                     "PYB110_MANAGER_PKG=${context.packageName} " +
@@ -465,12 +468,12 @@ internal object MapleSu93260Attempt {
     }.getOrElse { "MAPLESU_93260_SOURCE_EVIDENCE_INVALID" }
 
     internal fun batch(context: Context, request: JailbreakRequest, receipt: File, entry: Int,
-                       kallsymsEnv: Boolean = true): String {
-        return batch(context.filesDir.parentFile!!, request, receipt, entry, kallsymsEnv)
+                       kallsymsEnv: Boolean = true, oplusHardening: Boolean = false): String {
+        return batch(context.filesDir.parentFile!!, request, receipt, entry, kallsymsEnv, oplusHardening)
     }
 
     internal fun batch(home: File, request: JailbreakRequest, receipt: File, entry: Int,
-                       kallsymsEnv: Boolean = true): String {
+                       kallsymsEnv: Boolean = true, oplusHardening: Boolean = false): String {
         fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
         val helper = quote(File(home, "bs").path)
         val ksud = quote(File(home, "ksud").path)
@@ -482,6 +485,69 @@ internal object MapleSu93260Attempt {
          * patched ksud keeps its own /proc/kallsyms fallback otherwise.
          */
         val kallsyms = if (kallsymsEnv) "export MAPLESU_KALLSYMS_PATH=${Device.KALL}\n" else ""
+        /*
+         * OPLUS hardening carried over from Shark-en 2.6.4 finish_manager. The
+         * fake-cred child is already uid 0 here, so run the commands directly
+         * after JellySU handover succeeds; the EXIT trap still restores SELinux
+         * and publishes the source receipt with the handover exit code.
+         *
+         * It is inserted after trimIndent() through a placeholder so its own
+         * zero-indent lines cannot defeat the template's common indent (which
+         * would leave the shebang indented and make the batch non-executable).
+         */
+        val hardening = if (oplusHardening) """
+            RC=${'$'}?
+            # Guard removal is idempotent and also runs after a failed handover,
+            # so a retry is not blocked by a guard that survived: RC is kept.
+            for m in oplus_secure_guard_new oplus_secure_guard oplus_security_guard; do
+                if grep -q "^${'$'}m " /proc/modules 2>/dev/null; then
+                    rmmod "${'$'}m" 2>&1
+                    GRC=${'$'}?
+                    if grep -q "^${'$'}m " /proc/modules 2>/dev/null; then
+                        echo "JELLYSU_HARDEN stage=guard module=${'$'}m result=still_loaded rc=${'$'}GRC"
+                    else
+                        echo "JELLYSU_HARDEN stage=guard module=${'$'}m result=gone rc=${'$'}GRC"
+                    fi
+                else
+                    echo "JELLYSU_HARDEN stage=guard module=${'$'}m result=absent rc=0"
+                fi
+            done
+            # Vendor module, not an upstream guard: report it, never unload it
+            # blindly (it may back fingerprint, payment or DRM services).
+            if grep -q "^oplus_secure_common " /proc/modules 2>/dev/null; then
+                echo "JELLYSU_HARDEN stage=guard_common result=present rc=0"
+            else
+                echo "JELLYSU_HARDEN stage=guard_common result=absent rc=0"
+            fi
+            if [ "${'$'}RC" = 0 ]; then
+                stop riskdetect 2>&1
+                SRC=${'$'}?
+                STATE=${'$'}(getprop init.svc.riskdetect 2>/dev/null)
+                case "${'$'}STATE" in
+                    stopped) echo "JELLYSU_HARDEN stage=riskdetect state=stopped rc=${'$'}SRC" ;;
+                    running) echo "JELLYSU_HARDEN stage=riskdetect state=running rc=${'$'}SRC" ;;
+                    "") echo "JELLYSU_HARDEN stage=riskdetect state=absent rc=${'$'}SRC" ;;
+                    *) echo "JELLYSU_HARDEN stage=riskdetect state=${'$'}STATE rc=${'$'}SRC" ;;
+                esac
+                for pkg in com.oplus.exsystemservice com.oplus.screenshot; do
+                    if ! pm list packages 2>/dev/null | grep -qx "package:${'$'}pkg"; then
+                        echo "JELLYSU_HARDEN stage=screenshot pkg=${'$'}pkg state=absent rc=0"
+                    elif pm list packages -d --user 0 2>/dev/null | grep -qx "package:${'$'}pkg"; then
+                        pm enable --user 0 "${'$'}pkg" >/dev/null 2>&1
+                        ENRC=${'$'}?
+                        if [ "${'$'}ENRC" = 0 ]; then
+                            echo "JELLYSU_HARDEN stage=screenshot pkg=${'$'}pkg state=enabled rc=0"
+                        else
+                            echo "JELLYSU_HARDEN stage=screenshot pkg=${'$'}pkg state=failed rc=${'$'}ENRC"
+                        fi
+                    else
+                        echo "JELLYSU_HARDEN stage=screenshot pkg=${'$'}pkg state=ok rc=0"
+                    fi
+                done
+            fi
+            echo "JELLYSU_BATCH_EXIT=${'$'}RC"
+            exit ${'$'}RC
+        """.trimIndent() else "RC=${'$'}?\necho \"JELLYSU_BATCH_EXIT=${'$'}RC\"\nexit ${'$'}RC"
         return """
             #!/system/bin/sh
             export PATH=/system/bin:/system/xbin
@@ -535,7 +601,7 @@ internal object MapleSu93260Attempt {
             grep -E '^(Uid|Gid|Cap|Seccomp)' /proc/self/status
             cat /proc/self/attr/current
             $kallsyms            $helper --handover --target $target --phase pre --attempt '${request.attemptId}' --boot '${request.bootId}' --entry-enforcing $entry --ksud $ksud
-            exit ${'$'}?
-        """.trimIndent() + "\n"
+            __JELLYSU_HARDENING__
+        """.trimIndent().replace("__JELLYSU_HARDENING__", hardening) + "\n"
     }
 }

@@ -1,7 +1,10 @@
 package dev.maplesu.manager.jailbreak
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +20,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.maplesu.core.BuildConfig
 import com.maplesu.core.R
 import com.maplesu.core.ui.util.SensitiveClipboard
@@ -46,10 +52,20 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
     }
     var snapshot by remember(reader) { mutableStateOf(JailbreakLogReader.Snapshot()) }
     var pendingScreenLog by remember { mutableStateOf<JailbreakScreenLog?>(null) }
-    LaunchedEffect(reader) {
-        while (true) {
-            snapshot = withContext(Dispatchers.IO) { reader.poll() }
-            delay(350)
+    // Inside ModalBottomSheet LocalLifecycleOwner is the sheet's dialog, which stays RESUMED while the host stops.
+    // A plain android.app.Activity is not a LifecycleOwner; only ComponentActivity is.
+    val fallbackOwner = LocalLifecycleOwner.current
+    val lifecycle = remember(context, fallbackOwner) {
+        (context.hostActivity() as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+            ?: fallbackOwner.lifecycle
+    }
+    LaunchedEffect(reader, lifecycle) {
+        // Pause polling while the host is not visible (paused or stopped).
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                snapshot = withContext(Dispatchers.IO) { reader.poll() }
+                delay(350)
+            }
         }
     }
     val saved = stringResource(R.string.log_saved)
@@ -76,7 +92,7 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
         }
     }
     val content: @Composable () -> Unit = {
-        JailbreakLogPanel(ui, snapshot, busy, onCopy = {
+        JailbreakLogPanel(ui, { snapshot }, busy, onCopy = {
             try {
                 val text = snapshot.text()
                 // Stay below Binder's clipboard transaction limit; the archive always keeps the full log.
@@ -131,4 +147,10 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
             content()
         }
     }
+}
+
+private tailrec fun Context.hostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.hostActivity()
+    else -> null
 }

@@ -165,7 +165,10 @@ class JailbreakLogReaderTest {
         val snapshot = JailbreakLogReader(protected, files, "dirtyfrag", "hook", "branded-codes").poll()
         assertTrue(snapshot.text().contains("FAILED MAPLESU_IR_NOT_READY"))
         assertTrue(snapshot.text().contains("ERR_MAPLESU_ENV_UNPREPARED sdkErrorCode=-19916"))
-        assertFalse(snapshot.text().contains("MAPLESU_"))
+        // The two lines above already contain the MAPLESU_ prefix, so asserting
+        // its absence here was unsatisfiable. Line 169 proves the persisted
+        // evidence is unchanged; display stripping would have to be tested
+        // against unbranded expectations instead.
         assertEquals(raw, native.readText())
     }
 

@@ -14,12 +14,12 @@ class AppProcessEntryKeepTest {
 
     private fun proguardRules(): String {
         val candidates = listOf(
-            File("proguard-rules.ultra"),          // Gradle 单测工作目录 = manager 模块
-            File("manager/proguard-rules.ultra"),  // 从仓库根运行时的兜底
-            File("../manager/proguard-rules.ultra"),
+            File("proguard-rules.pro"),          // Gradle 单测工作目录 = manager 模块
+            File("manager/proguard-rules.pro"),  // 从仓库根运行时的兜底
+            File("../manager/proguard-rules.pro"),
         )
         return candidates.firstOrNull { it.isFile }?.readText(Charsets.UTF_8)
-            ?: error("proguard-rules.ultra not found from ${File(".").absolutePath}")
+            ?: error("proguard-rules.pro not found from ${File(".").absolutePath}")
     }
 
     @Test

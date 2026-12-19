@@ -88,7 +88,9 @@ fun SulogScreenMaterial(
     val listState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
-    val fileSelector = buildSulogFileSelector(state.files, state.selectedFilePath)
+    val fileSelector = remember(state.files, state.selectedFilePath) {
+        buildSulogFileSelector(state.files, state.selectedFilePath)
+    }
     var selectedEntry by remember { mutableStateOf<SulogEntry?>(null) }
     var showFilterMenu by remember { mutableStateOf(false) }
     var localSearchText by remember { mutableStateOf(state.searchText) }
@@ -282,7 +284,7 @@ private fun LazyListScope.sulogEntriesSection(
         }
 
         else -> {
-            itemsIndexed(entries, key = { index, entry -> "$index-${entry.key}" }) { index, entry ->
+            itemsIndexed(entries, key = { index, entry -> "${entry.key}:$index" }) { index, entry ->
                 SegmentedItem(index = index, count = entries.size) {
                     SegmentedListItem(
                         modifier = if (index < entries.lastIndex) {

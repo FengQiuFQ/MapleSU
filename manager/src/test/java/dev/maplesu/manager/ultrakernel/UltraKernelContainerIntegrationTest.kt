@@ -224,7 +224,7 @@ class UltraKernelContainerIntegrationTest {
                     credential.initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
             credential, baseKernelSha256 = UltraKernelSpec.sha256(input.raw))
         val plan = unbound.withDerived(unbound.apply(input.raw).derived)
-        val text = plan.specText(plan.credential)
+        val text = plan.specText()
         val asset = UltraKernelGeneratedAsset.of(plan, input.image.length(), 31, text)
         return UltraKernelBuilder(workspace).generate(input.image, asset, UltraKernelSpec.parse(text))
     }

@@ -73,6 +73,33 @@ enum class KernelEngine {
 }
 
 /**
+ * How a plant runner is started.
+ *
+ * [C_PLANT] is the schema v1 default so an old document without the field keeps
+ * its previous behaviour. [SHARK_RUST_CHILD] is the 2.6.4 Rust runner started as
+ * a child (`__plant --auto`); [SHARK_RUST_PARENT] is the same runner in its
+ * parent-driven `run()` mode; [PINNED_NATIVE] is a binary-only upstream ELF with
+ * its own argv contract.
+ */
+enum class RunnerKind {
+    C_PLANT,
+    SHARK_RUST_CHILD,
+    SHARK_RUST_PARENT,
+    PINNED_NATIVE;
+
+    companion object {
+        fun parse(value: String?): RunnerKind? = when (value?.trim()?.lowercase()) {
+            null, "" -> C_PLANT
+            "c-plant" -> C_PLANT
+            "shark-rust-child" -> SHARK_RUST_CHILD
+            "shark-rust-parent" -> SHARK_RUST_PARENT
+            "pinned-native" -> PINNED_NATIVE
+            else -> null
+        }
+    }
+}
+
+/**
  * One escalation profile: the exact kernel builds it can serve and everything
  * the retained flow needs for them.
  *
@@ -98,6 +125,11 @@ data class KernelProfile(
     val addresses: KernelAddresses?,
     val runner: String?,
     val payloadKey: String,
+    /** Schema v2 runner description; defaults keep schema v1 documents valid. */
+    val runnerKind: RunnerKind = RunnerKind.C_PLANT,
+    val launcher: List<String> = listOf("--auto"),
+    val hardeningProfile: String = HARDENING_NONE,
+    val chainId: String? = null,
 ) {
     fun serves(release: KernelRelease): Boolean =
         release.valid && serves(release.raw)
@@ -105,9 +137,16 @@ data class KernelProfile(
     fun serves(raw: String): Boolean = releases.any { it == raw }
 
     companion object {
+        const val HARDENING_NONE = "none"
+        const val HARDENING_OPLUS_V1 = "oplus-v1"
+
         private val ID = Regex("""[a-z0-9][a-z0-9._-]{2,63}""")
         private val KMI = Regex("""android\d{2}-\d+\.\d+""")
         private val RUNNER = Regex("""plant-[0-9]{5}""")
+        private val HARDENING = setOf(HARDENING_NONE, HARDENING_OPLUS_V1)
+        /** One argv token. No whitespace or shell metacharacters: it is joined into a shell command. */
+        private val LAUNCHER = Regex("""[A-Za-z0-9_.-]{1,24}""")
+        private val CHAIN = Regex("""[a-z0-9][a-z0-9._-]{2,63}""")
 
         /**
          * Parses one profile document. Every field is required except [models],
@@ -143,6 +182,10 @@ data class KernelProfile(
             if (!ID.matches(payloadKey)) return null
             val addresses: KernelAddresses?
             val runner: String?
+            var runnerKind = RunnerKind.C_PLANT
+            var launcher = listOf("--auto")
+            var hardeningProfile = HARDENING_NONE
+            var chainId: String? = null
             when (engine) {
                 KernelEngine.RETAINED -> {
                     addresses = KernelAddresses.parse(json.optJSONObject("addresses"))
@@ -154,6 +197,22 @@ data class KernelProfile(
                     addresses = null
                     runner = json.optString("runner").trim()
                     if (!RUNNER.matches(runner)) return null
+                    runnerKind = if (json.has("runnerKind"))
+                        RunnerKind.parse(json.optString("runnerKind")) ?: return null
+                    else RunnerKind.C_PLANT
+                    launcher = if (json.has("launcher")) {
+                        val array = json.optJSONArray("launcher") ?: return null
+                        (0 until array.length()).mapNotNull { index ->
+                            array.optString(index).trim().takeIf { it.isNotEmpty() }
+                        }.also { tokens ->
+                            if (tokens.isEmpty() || tokens.any { !LAUNCHER.matches(it) }) return null
+                        }
+                    } else listOf("--auto")
+                    hardeningProfile = json.optString("hardeningProfile").trim()
+                        .ifEmpty { HARDENING_NONE }
+                    if (hardeningProfile !in HARDENING) return null
+                    chainId = json.optString("chainId").trim().takeIf { it.isNotEmpty() }
+                    if (chainId != null && !CHAIN.matches(chainId)) return null
                 }
             }
             // The declared identity must agree with every release it serves.
@@ -162,7 +221,7 @@ data class KernelProfile(
                 if (release.pageSize != null && pageSize != null && release.pageSize != pageSize) return null
             }
             return KernelProfile(id, engine, releases, variant, kmi, kernelUapi, pageSize,
-                models, addresses, runner, payloadKey)
+                models, addresses, runner, payloadKey, runnerKind, launcher, hardeningProfile, chainId)
         }
     }
 }

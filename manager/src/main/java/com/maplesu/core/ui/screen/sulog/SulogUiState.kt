@@ -1,9 +1,11 @@
 package com.maplesu.core.ui.screen.sulog
 
+import androidx.compose.runtime.Immutable
 import com.maplesu.core.ui.util.SulogEntry
 import com.maplesu.core.ui.util.SulogEventFilter
 import com.maplesu.core.ui.util.SulogFile
 
+@Immutable
 data class SulogScreenState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -18,6 +20,7 @@ data class SulogScreenState(
     val errorMessage: String? = null,
 )
 
+@Immutable
 data class SulogActions(
     val onBack: () -> Unit,
     val onRefresh: () -> Unit,

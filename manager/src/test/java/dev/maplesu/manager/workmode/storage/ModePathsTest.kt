@@ -52,7 +52,7 @@ class ModePathsTest {
         assertNull(ModePaths.prefsNameFor("ultra-auto-setup", WorkMode.KSU))
         assertNull(ModePaths.prefsNameFor("su_entry_mode", WorkMode.KSU))
         assertNull(ModePaths.prefsNameFor("runtime_deployment", WorkMode.KSU))
-        assertEquals(listOf("maplesu-ultra", "ultra-auto-setup", "runtime_deployment", "su_entry_mode"),
+        assertEquals(listOf("maplesu-ultra", "runtime_deployment", "su_entry_mode", "ultra-auto-setup"),
             ModePaths.A_ONLY_PREFS.sorted())
         assertTrue(ModePaths.NEUTRAL_PREFS_NAMES.contains(ModePaths.NEUTRAL_PREFS))
         assertTrue(ModePaths.NEUTRAL_PREFS_NAMES.contains("migration_notice"))

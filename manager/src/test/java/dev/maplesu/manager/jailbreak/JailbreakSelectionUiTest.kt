@@ -71,8 +71,8 @@ class JailbreakSelectionUiTest {
 
     @Test fun modeNamesUseTheRequestedProductCopy() {
         val zh = File("src/main/res/values-zh-rCN/maplesu_jailbreak.xml").readText()
-        assertTrue(zh.contains("MapleSU_Ultra（无痕模式）"))
-        assertTrue(zh.contains("MapleSU_Normal（玩机兼容模式）"))
+        assertTrue(zh.contains("JellySU_Ultra（无痕模式）"))
+        assertTrue(zh.contains("JellySU_Normal（玩机兼容模式）"))
         assertFalse(zh.contains("三种方式"))
     }
 }

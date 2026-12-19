@@ -195,7 +195,7 @@ class UltraKernelGeneratedRecoveryTest {
                     UltraKernelCredential.of("Aa1".repeat(16)).initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
             UltraKernelCredential.of("Aa1".repeat(16)), baseKernelSha256 = UltraKernelSpec.sha256(raw))
             .let { it.withDerived(it.apply(raw).derived) }
-        val text = plan.specText(plan.credential)
+        val text = plan.specText()
         val asset = UltraKernelGeneratedAsset.of(plan, base.length(), 0, text)
         val workspace = File(directory, "work")
         val candidate = UltraKernelBuilder(workspace).generate(base, asset, UltraKernelSpec.parse(text))

@@ -201,7 +201,7 @@ class EnvironmentResolver(
         calls += PROBE_CURRENT_ULTRA
         val currentIdentity = probeResult { probes.currentUltraIdentity() }.getOrNull()
         val currentUltra = currentIdentity?.fingerprint
-        Log.i(TAG, "ultraCurrent=$currentUltra after=${clock.nowMillis() - startedAt}ms")
+        log("ultraCurrent=$currentUltra after=${clock.nowMillis() - startedAt}ms")
         if (currentUltra != null) {
             return persist(
                 verdict = EnvironmentVerdict.ULTRA,
@@ -231,7 +231,7 @@ class EnvironmentResolver(
                 calls += PROBE_SU
                 probeResult { probes.suReadiness() }.getOrDefault(SuReadiness.UNKNOWN)
             } else SuReadiness.UNKNOWN
-            Log.i(TAG, "suReadiness=$readiness after=${clock.nowMillis() - startedAt}ms")
+            log("suReadiness=$readiness after=${clock.nowMillis() - startedAt}ms")
             if (inheritanceTrigger == null && previous?.mode == WorkMode.KSU) {
                 calls += PROBE_KSU
                 ksu = probeResult { probes.ksuNormal() }.getOrNull()
@@ -271,7 +271,7 @@ class EnvironmentResolver(
                     .getOrNull()
                 ultra = observed?.fingerprint
                 ultraOwnerIdentity = observed?.managerOwnerIdentity
-                Log.i(TAG, "ultraFingerprint=$ultra after=${clock.nowMillis() - startedAt}ms")
+                log("ultraFingerprint=$ultra after=${clock.nowMillis() - startedAt}ms")
             }
         } catch (error: CancellationException) {
             throw error
@@ -356,7 +356,7 @@ class EnvironmentResolver(
         if (ksu == null) {
             calls += PROBE_FOREIGN_KSU
             val foreign = probeResult { probes.foreignKsuKernel() }.getOrNull()
-            Log.i(TAG, "foreignKsu=$foreign after=${clock.nowMillis() - startedAt}ms")
+            log("foreignKsu=$foreign after=${clock.nowMillis() - startedAt}ms")
             if (foreign == true) {
                 return persist(
                     verdict = EnvironmentVerdict.NOT_INSTALLED,
@@ -411,8 +411,13 @@ class EnvironmentResolver(
 
     /** 调试版：同时写 logd 与 app 私有诊断文件（本机 untrusted_app 日志读不到）。 */
     private fun trace(message: String) {
-        Log.i(TAG, message)
+        log(message)
         EnvDiag.log(message)
+    }
+
+    /** 诊断日志绝不参与判定：宿主测试或受限设备上 Log 方法可能缺失/抛错。 */
+    private fun log(message: String) {
+        runCatching { Log.i(TAG, message) }
     }
 
     private inline fun <T> probeResult(block: () -> T): Result<T> = runCatching {

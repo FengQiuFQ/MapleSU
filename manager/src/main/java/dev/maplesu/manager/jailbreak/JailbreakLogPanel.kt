@@ -54,7 +54,7 @@ import kotlinx.coroutines.flow.collect
 @Composable
 internal fun JailbreakLogPanel(
     ui: JailbreakSelectionState,
-    snapshot: JailbreakLogReader.Snapshot,
+    snapshot: () -> JailbreakLogReader.Snapshot,
     busy: Boolean,
     onCopy: () -> Unit,
     onExport: () -> Unit,
@@ -63,6 +63,11 @@ internal fun JailbreakLogPanel(
     onCancel: () -> Unit,
 ) {
     val colors = hiddenFlowColors()
+    val current = snapshot()
+    val lines = current.lines
+    val showsSource = remember(lines) {
+        lines.mapIndexed { index, line -> index == 0 || lines[index - 1].source != line.source }
+    }
     val scroll = rememberLazyListState()
     val dragging by scroll.interactionSource.collectIsDraggedAsState()
     var following by remember { mutableStateOf(true) }
@@ -72,8 +77,11 @@ internal fun JailbreakLogPanel(
             else if (!canForward) following = true
         }
     }
-    LaunchedEffect(snapshot.lines, following) {
-        if (following && snapshot.lines.isNotEmpty()) scroll.scrollToItem(snapshot.lines.lastIndex)
+    LaunchedEffect(scroll, following, snapshot) {
+        if (!following) return@LaunchedEffect
+        snapshotFlow { snapshot().lines }.collect { live ->
+            if (live.isNotEmpty()) scroll.scrollToItem(live.lastIndex)
+        }
     }
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val compact = screenHeight < 550
@@ -94,7 +102,7 @@ internal fun JailbreakLogPanel(
                 if (!compact) HiddenFlowText(mode, secondary = true)
             }
             val copyLabel = stringResource(R.string.maplesu_jailbreak_copy_logs)
-            val copyEnabled = !busy && snapshot.lines.isNotEmpty()
+            val copyEnabled = !busy && lines.isNotEmpty()
             val copyIcon: @Composable () -> Unit = {
                 androidx.compose.material3.Icon(Icons.Outlined.ContentCopy, copyLabel,
                     tint = colors.text.copy(alpha = if (copyEnabled) 1f else .38f), modifier = Modifier.size(20.dp))
@@ -115,7 +123,7 @@ internal fun JailbreakLogPanel(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(
                     if (ui.outcome?.failure != null) colors.error else colors.primary))
-                HiddenFlowText(stringResource(jailbreakStageDescription(ui.outcome?.stage ?: snapshot.stage ?: ui.observedStage)),
+                HiddenFlowText(stringResource(jailbreakStageDescription(ui.outcome?.stage ?: current.stage ?: ui.observedStage)),
                     color = if (ui.outcome?.failure != null) colors.error else colors.primary)
             }
             if (!compact) HiddenFlowText(stringResource(if (ui.running) R.string.maplesu_jailbreak_logs_live
@@ -125,7 +133,7 @@ internal fun JailbreakLogPanel(
         }
         Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0B1220)).padding(12.dp)) {
-            if (snapshot.lines.isEmpty()) {
+            if (lines.isEmpty()) {
                 BasicText(stringResource(if (ui.running) R.string.maplesu_jailbreak_logs_waiting
                     else R.string.maplesu_jailbreak_logs_empty),
                     style = TextStyle(color = Color(0xFFBAC5D8), fontFamily = FontFamily.Monospace,
@@ -133,9 +141,10 @@ internal fun JailbreakLogPanel(
             } else SelectionContainer {
                 LazyColumn(state = scroll, modifier = Modifier.fillMaxWidth().testTag("jailbreak-log-console"),
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    itemsIndexed(snapshot.lines) { index, line ->
+                    // Keys come from the reader's per-line sequence, independent of the display window.
+                    itemsIndexed(lines, key = { _, line -> line.id }) { index, line ->
                         Column {
-                            if (index == 0 || snapshot.lines[index - 1].source != line.source) {
+                            if (showsSource[index]) {
                                 BasicText(line.source, style = TextStyle(color = Color(0xFF95A8C5),
                                     fontFamily = FontFamily.Monospace, fontSize = 10.sp),
                                     modifier = Modifier.padding(top = 6.dp, bottom = 3.dp))
@@ -153,19 +162,21 @@ internal fun JailbreakLogPanel(
             }
         }
         if (!compact || !following) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            HiddenFlowText(stringResource(R.string.maplesu_jailbreak_logs_line_count, snapshot.lines.size),
+            HiddenFlowText(stringResource(R.string.maplesu_jailbreak_logs_line_count, lines.size),
                 modifier = Modifier.weight(1f), secondary = true)
             if (!following) HiddenFlowButton(stringResource(R.string.maplesu_jailbreak_logs_latest),
                 onClick = { following = true })
         }
-        if (snapshot.omitted > 0 && !compact) HiddenFlowText(stringResource(R.string.maplesu_jailbreak_logs_window), secondary = true)
+        if (current.omitted > 0 && !compact) HiddenFlowText(stringResource(R.string.maplesu_jailbreak_logs_window), secondary = true)
         val exportLabel = stringResource(R.string.maplesu_jailbreak_export_logs)
         val shareLabel = stringResource(R.string.maplesu_jailbreak_share_logs)
         val actionStyle = TextStyle(fontSize = 14.sp)
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
-        val labelWidth = maxOf(measurer.measure(exportLabel, actionStyle, softWrap = false).size.width,
-            measurer.measure(shareLabel, actionStyle, softWrap = false).size.width)
+        val labelWidth = remember(measurer, density, exportLabel, shareLabel) {
+            maxOf(measurer.measure(exportLabel, actionStyle, softWrap = false).size.width,
+                measurer.measure(shareLabel, actionStyle, softWrap = false).size.width)
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // At large font scales use full-width buttons, keeping each label on one line.
             val stack = maxWidth < with(density) { labelWidth.toDp() * 2 + 64.dp }

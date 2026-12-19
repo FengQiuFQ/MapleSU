@@ -231,7 +231,7 @@ class UltraKernelEmbeddedRecoveryTest {
                     credential.initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
             credential, baseKernelSha256 = UltraKernelSpec.sha256(raw))
             .let { it.withDerived(it.apply(raw).derived) }
-        val text = plan.specText(plan.credential)
+        val text = plan.specText()
         val asset = UltraKernelGeneratedAsset.of(plan, base.length(), 0, text)
         val image = UltraKernelBuilder(workspace).generate(base, asset, UltraKernelSpec.parse(text)).image
         return image

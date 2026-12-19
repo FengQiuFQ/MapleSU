@@ -285,7 +285,7 @@ class OwnedEnvironmentRemovalTest {
                 UltraKernelPlan.PatchRecord("path", 2048, ByteArray(UltraKernelCredential.INIT_PATH_FIELD),
                     credential.initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
             credential, baseKernelSha256 = UltraKernelSpec.sha256(raw)).let { it.withDerived(it.apply(raw).derived) }
-        val text = plan.specText(plan.credential)
+        val text = plan.specText()
         val directory = temporary.newFolder()
         val candidate = UltraKernelBuilder(directory).generate(original,
             UltraKernelGeneratedAsset.of(plan, original.length(), 0, text), UltraKernelSpec.parse(text)).image

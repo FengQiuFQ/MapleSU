@@ -494,7 +494,7 @@ class ModeSwitchSourceRecoveryTest {
                     credential.initPathField(UltraKernelCredential.INIT_PATH_FIELD))),
             credential, baseKernelSha256 = UltraKernelSpec.sha256(raw))
             .let { it.withDerived(it.apply(raw).derived) }
-        val text = plan.specText(plan.credential)
+        val text = plan.specText()
         val asset = UltraKernelGeneratedAsset.of(plan, original.length(), 0, text)
         val receipts = temporary.newFolder("generated-receipts-${sequence++}")
         val candidate = UltraKernelBuilder(receipts).generate(original, asset, UltraKernelSpec.parse(text)).image

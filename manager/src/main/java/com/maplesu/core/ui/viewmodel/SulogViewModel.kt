@@ -188,7 +188,7 @@ class SulogViewModel(
         _uiState.update { currentState ->
             val selectedFilters = currentState.selectedFilters.toMutableSet().apply {
                 if (!add(filter)) remove(filter)
-            }
+            }.toSet()
             selectedFiltersFlow.value = selectedFilters
             repo.suLogFilters = selectedFilters.map { it.name }.toSet()
             currentState.copy(

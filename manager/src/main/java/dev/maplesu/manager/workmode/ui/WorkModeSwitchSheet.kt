@@ -69,7 +69,7 @@ fun WorkModeSwitchSheet(
     jailbreakActive: Boolean = false,
 ) {
     var activated by remember { mutableStateOf(show) }
-    if (show && !activated) activated = true
+    LaunchedEffect(show) { if (show) activated = true }
     if (activated) WorkModeSwitchSheetHost(show, onDismiss, jailbreakActive)
 }
 

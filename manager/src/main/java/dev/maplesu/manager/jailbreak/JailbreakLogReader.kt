@@ -22,17 +22,19 @@ internal class JailbreakLogReader(
     private val limit: Int = 2000,
 ) {
     enum class Tone { DETAIL, STEP, SUCCESS, ERROR }
-    data class Line(val source: String, val text: String, val tone: Tone)
+    data class Line(val source: String, val text: String, val tone: Tone, val id: Long = 0)
     data class Snapshot(val attemptId: String? = null, val lines: List<Line> = emptyList(),
                         val omitted: Int = 0, val stage: String? = null) {
         fun text(): String = lines.joinToString("\n") { "[${it.source}] ${it.text}" }
     }
     private class Cursor(var offset: Long = 0, var prefix: ByteArray = byteArrayOf(), var pending: String = "",
-                         var initial: Boolean = true, var skipFragment: Boolean = false)
+                         var initial: Boolean = true, var skipFragment: Boolean = false,
+                         var pendingId: Long? = null)
 
     private val cursors = linkedMapOf<String, Cursor>()
     private val documents = mutableMapOf<String, String>()
     private val lines = ArrayDeque<Line>()
+    private var sequence = 0L
     private var omitted = 0
     private var attempt: String? = null
     private val errorPattern = Regex("(?i)\\b(failed|fatal|error|timeout|unavailable|missing)\\b")
@@ -73,7 +75,7 @@ internal class JailbreakLogReader(
             }
         }
         val partial = cursors.filter { (name, cursor) -> name in sources && cursor.pending.isNotEmpty() }.map { (name, cursor) ->
-            line(name, cursor.pending)
+            line(name, cursor.pending, cursor.pendingId ?: sequence++.also { cursor.pendingId = it })
         }
         val visible = lines.toList() + partial
         val status = live?.takeIf { it.optString("attemptId") == id }
@@ -159,11 +161,11 @@ internal class JailbreakLogReader(
     }
 
     private fun append(source: String, text: String) {
-        lines.addLast(line(source, text))
+        lines.addLast(line(source, text, sequence++))
         while (lines.size > limit) { lines.removeFirst(); omitted++ }
     }
 
-    private fun line(source: String, text: String): Line {
+    private fun line(source: String, text: String, id: Long): Line {
         val status = if (source in listOf("status-history.jsonl", "status.json", "caller-outcome.json", "progress.jsonl"))
             runCatching { JSONObject(text) }.getOrNull() else null
         val stage = status?.optString("stage")?.takeIf { it.isNotEmpty() }
@@ -181,6 +183,6 @@ internal class JailbreakLogReader(
             status != null || formatted.contains("[*]") || formatted.contains("[T+") -> Tone.STEP
             else -> Tone.DETAIL
         }
-        return Line(source, BugreportArchive.redact(formatted), tone)
+        return Line(source, BugreportArchive.redact(formatted), tone, id)
     }
 }
