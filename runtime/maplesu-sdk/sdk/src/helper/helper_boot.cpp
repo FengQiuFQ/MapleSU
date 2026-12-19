@@ -29,6 +29,34 @@ KModErr acquire_worker_root(helper_context& context, maplesu::storage::WorkerSco
     return directory == std::string(context.env_dir) + "/" ? KModErr::OK : KModErr::ERR_MODULE_ROOT_KEY;
 }
 
+int capture_boot_context(helper_context& context, char* out, helper_u32 capacity) {
+    const int fd = context.ops.open_path("/proc/thread-self/attr/current", HELPER_OPEN_READ, 0);
+    if (fd < 0) return fd;
+    helper_u32 used = 0;
+    int result = 0;
+    while (used < capacity) {
+        const auto count = context.ops.read(fd, out + used, capacity - used);
+        if (count < 0) { result = static_cast<int>(count); break; }
+        if (!count) break;
+        if (count > capacity - used) { result = HELPER_E_IO; break; }
+        used += static_cast<helper_u32>(count);
+    }
+    if (!result && used == capacity) {
+        char extra;
+        const auto count = context.ops.read(fd, &extra, 1);
+        if (count < 0) result = static_cast<int>(count);
+        else if (count) result = HELPER_E_OVERFLOW;
+    }
+    const int closed = context.ops.close(fd);
+    if (result) return result;
+    if (closed) return closed;
+    while (used && (out[used - 1] == '\0' || out[used - 1] == '\n')) --used;
+    if (used >= capacity) return HELPER_E_OVERFLOW;
+    if (!used || std::memchr(out, '\0', used)) return HELPER_E_INVAL;
+    out[used] = 0;
+    return 0;
+}
+
 class LogFile {
 public:
     explicit LogFile(const char* self) {
@@ -205,7 +233,7 @@ int capability_result(helper_context& context, int result) {
     return result ? result : (context.capability_record_error || context.capability_stage != 'C' ||
         context.capability_error ? HELPER_EXIT_ENVIRONMENT : HELPER_EXIT_OK);
 }
-int dispatch_boot_event(helper_context& context, const char* event, char* const envp[]);
+int dispatch_boot_event(helper_context& context, const char* event, char* const envp[], const char* boot_context);
 
 bool kernel_contains(std::string_view text, std::string_view needle) {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
@@ -341,7 +369,8 @@ int fail_initialization(helper_context& context, helper_i64 error) {
 }
 
 int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerScope>& worker,
-               const char* before_modules = nullptr, char* const envp[] = nullptr) {
+               const char* before_modules = nullptr, char* const envp[] = nullptr,
+               const char* boot_context = nullptr) {
     helper_u32 length = 0;
     int result = context.ops.read_boot_id(context.boot_id, sizeof(context.boot_id), &length);
     if (result || !helper_boot_id_valid(context.boot_id, length)) return HELPER_EXIT_ENVIRONMENT;
@@ -361,7 +390,7 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
     }
     if (action == HELPER_SESSION_COMPLETED) {
         read_capability(context);
-        return before_modules ? dispatch_boot_event(context, before_modules, envp) : HELPER_EXIT_OK;
+        return before_modules ? dispatch_boot_event(context, before_modules, envp, boot_context) : HELPER_EXIT_OK;
     }
     if (action == HELPER_SESSION_PROTECTED) {
         helper_log(&context, "boot-session retained protection; initialization not attempted");
@@ -374,7 +403,7 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
             if (is_failed(core)) return fail_initialization(context, static_cast<int64_t>(core));
             // The actual post-fs-data consumer finishes common scripts, module
             // policy, properties and mounts before a native Zygisk host loads.
-            event_result = dispatch_boot_event(context, before_modules, envp);
+            event_result = dispatch_boot_event(context, before_modules, envp, boot_context);
             if (event_result) helper_log_error(&context, "boot-event rc=", event_result);
             const KModErr modules = maplesu::bootstrap::initialize_modules(context);
             if (is_failed(modules)) return fail_initialization(context, static_cast<int64_t>(modules));
@@ -403,7 +432,7 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
 }
 
 int exec_boot_event_child(helper_context& context, const char* dispatcher,
-                          const char* event, char* const envp[]) {
+                          const char* event, char* const envp[], const char* boot_context) {
     if (context.lock_fd >= 0) {
         const int closed = context.ops.close(context.lock_fd);
         context.lock_fd = -1;
@@ -429,6 +458,21 @@ int exec_boot_event_child(helper_context& context, const char* dispatcher,
         return HELPER_EXIT_ENVIRONMENT;
     }
     if (worker.owner_mode()) {
+        // ROOT selects the worker's shell domain. Only this actual boot-event
+        // child resumes the domain established by its caller, also carrying it
+        // across exec; ordinary Root workers and SU Profiles keep their contract.
+        if (!boot_context || !*boot_context) return HELPER_EXIT_ENVIRONMENT;
+        for (const auto attribute : {MAPLESU_PROCATTR_CURRENT, MAPLESU_PROCATTR_EXEC}) {
+            const KModErr restored = kernel_module::maplesu_request_owner_procattr(
+                attribute, boot_context, static_cast<uint32_t>(std::strlen(boot_context) + 1));
+            if (is_failed(restored)) {
+                const int saved_errno = errno;
+                helper_log_error(&context, attribute == MAPLESU_PROCATTR_CURRENT ?
+                    "boot-event-context-current rc=" : "boot-event-context-exec rc=", static_cast<int64_t>(restored));
+                helper_log_error(&context, "boot-event-context errno=", saved_errno);
+                return HELPER_EXIT_ENVIRONMENT;
+            }
+        }
         // Exec keeps Root credentials after this worker's own session is closed.
         const KModErr closed = worker.close_checked();
         if (is_failed(closed)) {
@@ -443,7 +487,7 @@ int exec_boot_event_child(helper_context& context, const char* dispatcher,
     return HELPER_EXIT_ENVIRONMENT;
 }
 
-int dispatch_boot_event(helper_context& context, const char* event, char* const envp[]) {
+int dispatch_boot_event(helper_context& context, const char* event, char* const envp[], const char* boot_context) {
     maplesu::storage::WorkerScope worker;
     const KModErr rooted = acquire_worker_root(context, worker);
     if (is_failed(rooted)) {
@@ -473,7 +517,7 @@ int dispatch_boot_event(helper_context& context, const char* event, char* const 
     const pid_t child = fork();
     if (child == 0) {
         int result = HELPER_EXIT_ENVIRONMENT;
-        try { result = exec_boot_event_child(context, dispatcher, event, envp); }
+        try { result = exec_boot_event_child(context, dispatcher, event, envp, boot_context); }
         catch (...) { helper_log_error(&context, "boot-event-child rc=", HELPER_E_UNKNOWN); }
         _exit(result);
     }
@@ -489,10 +533,10 @@ int dispatch_boot_event(helper_context& context, const char* event, char* const 
 }
 
 int boot_event_child(helper_context& context, std::optional<maplesu::storage::WorkerScope>& worker,
-                     const char* event, char* const envp[]) {
-    if (helper_streq(event, "post-fs-data")) return boot_child(context, worker, event, envp);
+                     const char* event, char* const envp[], const char* boot_context) {
+    if (helper_streq(event, "post-fs-data")) return boot_child(context, worker, event, envp, boot_context);
     const int initialized = boot_child(context, worker);
-    return initialized ? initialized : dispatch_boot_event(context, event, envp);
+    return initialized ? initialized : dispatch_boot_event(context, event, envp, boot_context);
 }
 int passthrough(helper_context& context, char* const argv[], char* const envp[]) {
     // Preserve the original init-only interception handoff and exact argv/env.
@@ -528,6 +572,14 @@ int helper_run_boot(const helper_ops* ops, int argc, char* const argv[], char* c
         return original_target ? passthrough(g_context, argv, envp) : HELPER_EXIT_ENVIRONMENT;
     }
     LogFile log(g_context.self_path);
+    char boot_context[MAPLESU_PROCATTR_MAX_BYTES]{};
+    if (event) {
+        const int captured = capture_boot_context(g_context, boot_context, sizeof(boot_context));
+        if (captured) {
+            helper_log_error(&g_context, "boot-event-context-read rc=", captured);
+            return HELPER_EXIT_ENVIRONMENT;
+        }
+    }
     const auto version = maplesu::bootstrap::sdk_version();
     fprintf(stderr, "[helper] MapleSU: %u.%u.%u source bootstrap\n", version.major, version.minor, version.patch);
     if (single) return maplesu::bootstrap::load_single(g_context, argv[2]);
@@ -547,7 +599,7 @@ int helper_run_boot(const helper_ops* ops, int argc, char* const argv[], char* c
             else {
                 const int locked = take_lock(g_context, event);
                 if (locked) helper_log_error(&g_context, "bootstrap-lock rc=", locked);
-                else base_result = event ? boot_event_child(g_context, worker, argv[2], envp) :
+                else base_result = event ? boot_event_child(g_context, worker, argv[2], envp, boot_context) :
                     boot_child(g_context, worker);
             }
         } catch (...) { helper_log_error(&g_context, "boot-worker rc=", HELPER_E_UNKNOWN); }
