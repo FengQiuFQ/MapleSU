@@ -31,6 +31,7 @@ internal object UltraKernelManagerClaimCarrier {
         val sourceChunkCount: Int = 0,
         val sourceEncodedBytes: Int = 0,
         val sourceBytes: Int = 0,
+        val bootstrapAddresses: Map<Int, Int> = emptyMap(),
     )
 
     private data class Section(val name: String, val offset: Int, val file: ByteArray,
@@ -270,7 +271,9 @@ internal object UltraKernelManagerClaimCarrier {
             runtimeLayout = payload.runtimeLayout, runtimeProfiles = payload.runtimeProfiles, profileSymbols = profileSymbols,
             sessionAbi = payload.sessionAbi, dataSignatures = dataSignatures, bootEventsAbi = payload.bootEventsAbi,
             ksuCompatAbi = payload.ksuCompatAbi, sourceSupport = sourceSupport,
-            taskProfile = payload.referenceAbi?.taskProfile)
+            taskProfile = payload.referenceAbi?.taskProfile,
+            bootstrapEntries = setOfNotNull(0, payload.bootEntryOffset, payload.deploymentBootEntryOffset,
+                sourceSupport?.deploymentSourceBootEntryOffset, payload.retireWorkOffset, payload.retirementCallbackOffset))
         val relayAt = requireNotNull(placed.continuationOffset)
         val relay = relay(relayAt, placed.bootstrapOffset, placed.anchorOffset, gate.offset.toInt())
         check(relay.size == RELAY_BYTES) { "ULTRA_KERNEL_MANAGER_CLAIM_RELAY_SIZE" }
@@ -303,8 +306,8 @@ internal object UltraKernelManagerClaimCarrier {
         if (storage != null) {
             bootInitializer(bootAt, storage, bootInstructionOffset!!, bootInstruction!!).copyInto(continuation, RELAY_BYTES)
             if (bootEntry != null) (if (sourceApi == null) bootStart(startAt, storage.bootInitializerOffset,
-                placed.bootstrapOffset + bootEntry, placed.anchorOffset) else UltraKernelCompressedSource.bootStart(
-                    startAt, storage.bootInitializerOffset, placed.bootstrapOffset + bootEntry, placed.anchorOffset,
+                (placed.bootstrapAddresses[bootEntry] ?: (placed.bootstrapOffset + bootEntry)), placed.anchorOffset) else UltraKernelCompressedSource.bootStart(
+                    startAt, storage.bootInitializerOffset, (placed.bootstrapAddresses[bootEntry] ?: (placed.bootstrapOffset + bootEntry)), placed.anchorOffset,
                     requireNotNull(placed.sourceTableOffset), placed.sourceChunkCount,
                     placed.sourceEncodedBytes, placed.sourceBytes, pageShift, sourceApi)).also {
                     check(it.size == startBytes) { "ULTRA_KERNEL_RESIDENT_BOOT_START_SIZE" }
@@ -540,6 +543,7 @@ internal object UltraKernelManagerClaimCarrier {
         ksuCompatAbi: UltraKernelManagerClaimPayload.KsuCompatAbiFacts? = null,
         sourceSupport: UltraKernelManagerClaimPayload.SourceSupport? = null,
         taskProfile: UltraKernelManagerClaimPayload.TaskProfileFacts? = null,
+        bootstrapEntries: Set<Int> = setOf(0),
     ): Plan {
         require(symbols.imageSize == kernel.size) { "ULTRA_KERNEL_MANAGER_CLAIM_IMAGE_SIZE" }
         require(bootstrap.isNotEmpty() && bootstrap.size % 4 == 0 &&
@@ -587,7 +591,12 @@ internal object UltraKernelManagerClaimCarrier {
         }?.takeIf { span -> occupiedRecords.none {
             it.offset < span.end && span.start < it.offset + it.length
         } && profileSpans.none { it.start < span.end && span.start < it.end } }
-        val caves = retainedCaves + listOfNotNull(temporary)
+        val temporaryText = if (source == null) null else UltraKernelCompressedSource.initTextPadding(kernel, symbols)?.let {
+            Span(it.first, it.last + 1)
+        }?.takeIf { span -> occupiedRecords.none {
+            it.offset < span.end && span.start < it.offset + it.length
+        } && profileSpans.none { it.start < span.end && span.start < it.end } }
+        val caves = retainedCaves + listOfNotNull(temporary, temporaryText)
         val available = caves.sumOf { it.end - it.start }
         val descriptorBytes = ((if (source == null) 52L else 56L) + payload.sections.size * 16L + payload.imports.size * 4L +
             payload.relocations.size * 16L).also {
@@ -597,37 +606,71 @@ internal object UltraKernelManagerClaimCarrier {
         var sourceTableBudget = if (source == null) 0 else 8
         repeat(16) {
             val free = caves.map { intArrayOf(it.start, it.end) }
+            var loaderRange: IntRange? = null
             fun allocate(size: Int, split: Boolean = false, executable: Boolean = false,
-                         bootSource: Boolean = false): Pair<Int, Int> {
+                         bootSource: Boolean = false, minimum: Int = 4): Pair<Int, Int> {
                 val need = align(size, 4)
                 val eligible = free.indices.filter {
-                    if (executable) it < textCaves.size else bootSource || it < retainedCaves.size
+                    (if (executable) it < textCaves.size else bootSource || it < retainedCaves.size) &&
+                        free[it][1] - free[it][0] >= minimum &&
+                        (executable || bootSource || loaderRange?.let { range ->
+                            free[it][0] > range.last || free[it][1] <= range.first
+                        } != false)
                 }
                 val fitting = eligible.filter { free[it][1] - free[it][0] >= need }
                 val index = (fitting.minWithOrNull(compareBy<Int> { if (it < textCaves.size) 1 else 0 }
                     .thenBy { free[it][1] - free[it][0] }.thenBy { it })
                     ?: if (split) eligible.filter { free[it][1] > free[it][0] }
-                        .maxWithOrNull(compareBy<Int> { free[it][1] - free[it][0] }.thenBy { it }) else null)
+                        .maxWithOrNull(compareBy<Int> { free[it][1] - free[it][0] }
+                            .thenBy { if (executable) -it else it }) else null)
                     ?: throw UltraKernelGenerateException(UltraKernelGenerateCodes.CAVE_UNAVAILABLE,
-                        "MANAGER_CLAIM:need=$size:largest=${free.maxOfOrNull { it[1] - it[0] } ?: 0}")
+                        "MANAGER_CLAIM:need=$size:largest=${eligible.maxOfOrNull { free[it][1] - free[it][0] } ?: 0}" +
+                            ":purpose=${if (executable) "executable" else if (bootSource) "boot_source" else "retained_data"}")
                 val reserved = minOf(need, free[index][1] - free[index][0])
                 val at = free[index][0]
                 free[index][0] += reserved
                 return at to minOf(size, reserved)
             }
-            // Reserve both contiguous code blocks before fragmenting the remaining text.
-            val bootstrapAt: Int
-            val materializerAt: Int
-            if (materializer.size >= bootstrap.size) {
-                materializerAt = allocate(materializer.size, executable = true).first
-                bootstrapAt = allocate(bootstrap.size, executable = true).first
-            } else {
-                bootstrapAt = allocate(bootstrap.size, executable = true).first
-                materializerAt = allocate(materializer.size, executable = true).first
+            // Keep the established contiguous encoding where it fits. On dense kernels only
+            // build-owned support is relocated into permanent .text fragments; data stays data.
+            val contiguousSizes = free.take(textCaves.size).map { it[1] - it[0] }.toMutableList()
+            val contiguous = listOfNotNull(bootstrap.size, materializer.size, permissions?.size, continuation?.size)
+                .sortedDescending().all { bytes ->
+                val index = contiguousSizes.indices.filter { contiguousSizes[it] >= align(bytes, 4) }
+                    .minByOrNull { contiguousSizes[it] }
+                if (index == null) false else { contiguousSizes[index] -= align(bytes, 4); true }
             }
-            val materializerEntry = materializerAt + (sourceSupport?.materializerSourceEntryOffset ?: 0)
-            val permissionsAt = permissions?.let { allocate(it.size, executable = true).first }
-            val continuationAt = continuation?.let { allocate(it.size, executable = true).first }
+            val fragmented = source != null && !contiguous
+            // Reserve the remaining indivisible executable blocks before splitting support.
+            val earlyPermissions = if (fragmented) permissions?.let { allocate(it.size, executable = true).first } else null
+            val earlyContinuation = if (fragmented) continuation?.let { allocate(it.size, executable = true).first } else null
+            val contiguousBootstrap: Int?
+            val contiguousMaterializer: Int?
+            if (fragmented) { contiguousBootstrap = null; contiguousMaterializer = null }
+            else if (bootstrap.size >= materializer.size) {
+                contiguousBootstrap = allocate(bootstrap.size, executable = true).first
+                contiguousMaterializer = allocate(materializer.size, executable = true).first
+            } else {
+                contiguousMaterializer = allocate(materializer.size, executable = true).first
+                contiguousBootstrap = allocate(bootstrap.size, executable = true).first
+            }
+            val bootstrapCode = if (fragmented) UltraKernelFragmentedCode.place(bootstrap, bootstrapEntries) {
+                allocate(it, split = true, executable = true, minimum = minOf(it, 64))
+            } else null
+            val bootstrapAt = bootstrapCode?.address(0) ?: requireNotNull(contiguousBootstrap)
+            val materializerCode = if (fragmented) UltraKernelFragmentedCode.place(materializer,
+                setOf(0, requireNotNull(sourceSupport).materializerSourceEntryOffset)) {
+                allocate(it, split = true, executable = true, minimum = minOf(it, 64))
+            } else null
+            val materializerAt = materializerCode?.address(0) ?: requireNotNull(contiguousMaterializer)
+            val materializerEntryOffset = sourceSupport?.materializerSourceEntryOffset ?: 0
+            val materializerEntry = materializerCode?.address(materializerEntryOffset) ?: (materializerAt + materializerEntryOffset)
+            val loaderAt = materializerCode?.first ?: materializerEntry
+            val loaderBytes = materializerCode?.let { it.end - it.first } ?: (materializer.size - materializerEntryOffset)
+            // v4 retains the original strict loader overlap contract, including every fragment.
+            loaderRange = loaderAt until loaderAt + loaderBytes
+            val permissionsAt = earlyPermissions ?: permissions?.let { allocate(it.size, executable = true).first }
+            val continuationAt = earlyContinuation ?: continuation?.let { allocate(it.size, executable = true).first }
             val descriptorAt = allocate(descriptorBytes).first
             val anchorAt = allocate(bootPolicy.size).first
             val deploymentAt = deploymentRecord?.let { allocate(it.size).first }
@@ -695,10 +738,12 @@ internal object UltraKernelManagerClaimCarrier {
             val crc = CRC32().apply { update(descriptor); update(table) }.value
             val binding = buffer(24).apply {
                 for (value in intArrayOf(kernel.size, descriptorAt, descriptorBytes, crc.toInt(),
-                    materializerEntry, materializer.size - (materializerEntry - materializerAt))) putInt(value)
+                    loaderAt, loaderBytes)) putInt(value)
             }.array()
-            record("bootstrap", bootstrapAt, bootstrap)
-            record("materializer", materializerAt, materializer)
+            if (bootstrapCode == null) record("bootstrap", bootstrapAt, bootstrap)
+            else bootstrapCode.fragments.forEachIndexed { index, fragment -> record("bootstrap:$index", fragment.offset, fragment.bytes) }
+            if (materializerCode == null) record("materializer", materializerAt, materializer)
+            else materializerCode.fragments.forEachIndexed { index, fragment -> record("materializer:$index", fragment.offset, fragment.bytes) }
             if (permissions != null) record("permissions", permissionsAt!!, permissions)
             if (continuation != null) record("continuation", continuationAt!!, continuation)
             val anchor = bootPolicy.copyOf()
@@ -722,7 +767,8 @@ internal object UltraKernelManagerClaimCarrier {
             return Plan(records + headerRetention, bootstrapAt, materializerEntry, anchorAt, bindingAt, descriptorAt,
                 descriptorBytes, crc, tableAt, chunks.size, payload.entry, payload.memory,
                 available, free.sumOf { it[1] - it[0] }, permissionsAt, continuationAt, deploymentAt,
-                sourceTableAt, sourceChunks.size, source?.encoded?.size ?: 0, source?.bytes ?: 0)
+                sourceTableAt, sourceChunks.size, source?.encoded?.size ?: 0, source?.bytes ?: 0,
+                bootstrapCode?.let { code -> bootstrapEntries.associateWith(code::address) }.orEmpty())
         }
         error("ULTRA_KERNEL_MANAGER_CLAIM_TABLE_DID_NOT_CONVERGE")
     }

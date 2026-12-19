@@ -12,9 +12,12 @@ internal class InstallerSourceReadFailure(
 
 /** Called only when the execution needs to discover an unspecified installation target. */
 internal object StockInstallPreflight {
-    @Suppress("UNUSED_PARAMETER")
-    fun discoverTarget(context: Context, rootTarget: InstallTargetMode? = null): InstallerBootTarget =
-        InstallerRootSession.open(context, RootSource.EXPLICIT_SU).use { session ->
+    fun discoverTarget(context: Context, rootTarget: InstallTargetMode? = null): InstallerBootTarget {
+        if (rootTarget == InstallTargetMode.ULTRA) {
+            val snapshot = InstallerServiceClient.observeBootChain(context, rootTarget = rootTarget)
+            return InstallerBootTarget(snapshot.slotSuffix, snapshot.partitions.keys)
+        }
+        return InstallerRootSession.open(context, RootSource.EXPLICIT_SU).use { session ->
             fun read(command: String): String {
                 val result = session.execute(command)
                 if (!result.isSuccess) throw InstallerSourceReadFailure(command, result.code,
@@ -24,4 +27,5 @@ internal object StockInstallPreflight {
             val slot = InstallerSnapshotParser.slot(read("getprop ro.boot.slot_suffix"))
             InstallerBootTarget.fromOutput(slot, read(InstallerBootTarget.discoveryCommand(slot)))
         }
+    }
 }

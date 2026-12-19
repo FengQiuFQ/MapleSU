@@ -84,14 +84,17 @@ class DirectInstallContractTest {
             assertTrue(theme, screen.contains("DirectInstallActions(state, actions, Modifier.align(Alignment.BottomCenter))"))
             val actions = screen.substringAfter("private fun DirectInstallActions(")
                 .substringBefore("private fun FlashResultActions(")
-            assertTrue(theme, actions.contains("Arrangement.SpaceBetween"))
+            assertTrue(theme, actions.contains("Column("))
+            assertTrue(theme, actions.contains("modifier.fillMaxWidth()"))
+            assertTrue(theme, actions.contains("Arrangement.spacedBy(8.dp)"))
             assertTrue(theme, actions.contains("state.canSaveBoot"))
             assertTrue(theme, actions.contains("state.showRebootAction"))
-            assertTrue(theme, actions.contains("FloatingActionButton("))
+            assertTrue(theme, actions.contains("InstallActionButton("))
+            assertFalse(theme, actions.contains("FloatingActionButton("))
             assertTrue(theme, actions.contains("actions.onReboot"))
             assertFalse(theme, actions.contains("install_boot_action_flash"))
             assertFalse(theme, actions.contains("actions.onRestore"))
-            assertTrue(theme, screen.contains("if (state.directInstall && state.flashingStatus == FlashingStatus.SUCCESS) return"))
+            assertTrue(theme, screen.contains("if (state.directInstall && state.displayStatus == FlashingStatus.SUCCESS) return"))
         }
     }
 }

@@ -57,9 +57,8 @@ class InstallTargetDispatchTest {
         assertEquals(InstallTargetMode.ULTRA, ready.target)
         assertEquals(InstallPatchPath.ULTRA_ULTRA_KERNEL, ready.path)
         assertEquals(WorkMode.LITE, ready.workMode)
-        // Ultra 的分区由管线固定（`InstallPartitionPolicy.ULTRA_FIXED`），用户不能改。
-        assertEquals(InstallPartitionPolicy.ULTRA_FIXED.wire, ready.partition)
-        assertEquals("boot", ready.partition)
+        assertEquals(InstallPartitionPolicy.defaultFor(InstallTargetMode.ULTRA).wire, ready.partition)
+        assertEquals("init_boot", ready.partition)
         assertEquals(null, ready.kmi)
         assertEquals(null, ready.kmiArtifact)
     }
@@ -90,6 +89,22 @@ class InstallTargetDispatchTest {
         ) as InstallTargetDecision.Blocked
         assertEquals(InstallPartitionPolicy.CODE_UNSUPPORTED, unsupported.code)
         assertEquals(InstallTargetBlocker.PARTITION_UNSUPPORTED, unsupported.blocker)
+    }
+
+    @Test
+    fun ultraAutomaticTargetUsesActualTopologyWithoutOverridingExplicitRequests() {
+        for (source in InstallSourceKind.entries) {
+            fun ready(partition: String?, nodes: Set<String>?) = InstallTargetDispatch.decide(
+                request(InstallTargetMode.ULTRA, source = source, partition = partition)
+                    .copy(availablePartitions = nodes)) as InstallTargetDecision.Ready
+            assertEquals("init_boot", ready(null, null).partition)
+            assertEquals("init_boot", ready(null, setOf("boot", "init_boot")).partition)
+            assertEquals("boot", ready(null, setOf("boot")).partition)
+            assertEquals("boot", ready("boot", setOf("boot", "init_boot")).partition)
+            val missing = InstallTargetDispatch.decide(request(InstallTargetMode.ULTRA,
+                source = source, partition = "init_boot").copy(availablePartitions = setOf("boot")))
+            assertTrue(missing is InstallTargetDecision.Blocked)
+        }
     }
 
     // ------------------------------------------------------------------ Normal：结构前提

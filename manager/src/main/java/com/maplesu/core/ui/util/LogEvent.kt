@@ -141,6 +141,8 @@ fun getBugreportFile(context: Context, includePrivileged: Boolean = true,
                 override fun rootCommand(command: String) = client.runRootCommand(command)
                 override fun installedHelperPath() = dev.maplesu.manager.runtime.ultra.UltraInstalledIdentityProbe
                     .installedHelperPath()
+                override fun installedHelperReadback() = client.readInstalledHelper(null, 1500)
+                override fun fullUid() = android.os.Process.myUid()
                 override fun selfSu(): Pair<Int?, String?> {
                     val channel = UltraSuChannel()
                     return channel.rootUid() to channel.lastFailure

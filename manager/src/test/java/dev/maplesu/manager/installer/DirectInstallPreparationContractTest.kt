@@ -34,7 +34,7 @@ class DirectInstallPreparationContractTest {
         assertFalse(page.contains("installedCarrierPartition"))
         assertFalse(page.contains("UltraKernelFlow.initBootArtifact"))
         assertFalse(page.contains("installerTarget != null"))
-        assertTrue(page.contains("else InstallPartition.ALLOWED"))
+        assertTrue(page.contains("else InstallPartitionPolicy.optionsFor(targetMode)"))
         assertTrue(page.contains("directAccessReady = !directInstallSuppressed && pageResumed && existingRootConflictAccepted"))
     }
 
@@ -42,7 +42,7 @@ class DirectInstallPreparationContractTest {
         val cli = source("com/maplesu/core/ui/util/KsuCli.kt")
         val planning = cli.substringAfter("val discoveredTarget =").substringBefore("val availablePartitions")
         assertTrue(planning.contains("partition.isNullOrBlank()"))
-        assertTrue(planning.contains("requestedTarget == InstallTargetMode.NORMAL"))
+        assertFalse(planning.contains("requestedTarget == InstallTargetMode.NORMAL"))
         assertTrue(planning.contains("StockInstallPreflight.discoverTarget(ksuApp, requestedTarget)"))
         assertFalse(planning.contains("service.getBootInstall"))
         assertFalse(planning.contains("service.observeBootChain"))

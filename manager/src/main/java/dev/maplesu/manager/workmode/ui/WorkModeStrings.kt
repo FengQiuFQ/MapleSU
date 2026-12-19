@@ -88,10 +88,16 @@ object WorkModeStrings {
      * 其余按阻断码映射，最后回退到通用文案。码本身只进日志。
      */
     @StringRes
-    fun failureRes(code: String): Int = when {
+    fun failureRes(code: String, detail: String = ""): Int = when {
         code.startsWith("WRITE_") -> R.string.work_mode_failure_write
         code.startsWith("PRODUCE_") -> R.string.work_mode_failure_produce
-        code == ModeSwitchCodes.SNAPSHOT_FAILED -> R.string.work_mode_failure_snapshot
+        code == ModeSwitchCodes.SNAPSHOT_FAILED -> when {
+            detail.startsWith("SNAPSHOT_READ:") -> R.string.work_mode_failure_snapshot_read
+            detail.startsWith("SNAPSHOT_PUBLISH:") -> R.string.work_mode_failure_snapshot_publish
+            detail.startsWith("SNAPSHOT_RESTORE:") -> R.string.work_mode_failure_snapshot_restore
+            detail == "APP_FACTS_UNKNOWN" -> R.string.work_mode_failure_snapshot_app
+            else -> R.string.work_mode_failure_snapshot
+        }
         code.contains("MOVE_") || code.contains("MATERIALIZE") -> R.string.work_mode_failure_move
         code.startsWith("VERIFY_") || code.startsWith("SUPERUSER_") -> R.string.work_mode_failure_verify
         code == ModeSwitchCodes.ROOT_UNAVAILABLE -> R.string.work_mode_failure_root

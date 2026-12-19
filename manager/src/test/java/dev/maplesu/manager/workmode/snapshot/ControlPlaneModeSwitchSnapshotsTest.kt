@@ -36,6 +36,7 @@ class ControlPlaneModeSwitchSnapshotsTest {
         override fun controlPlaneAvailable(): Boolean = available
 
         override fun listSnapshotRevisions(mode: WorkMode): List<Long>? {
+            if (!available) return null
             val directory = File(controlRoot, "snapshots/${mode.suffix}")
             if (!directory.isDirectory) return emptyList()
             return directory.listFiles().orEmpty().mapNotNull { file ->
@@ -202,6 +203,33 @@ class ControlPlaneModeSwitchSnapshotsTest {
         assertTrue(script.contains("mv "))
         assertTrue(script.contains(sha))
         assertFalse(script.contains("filesDir"))
+    }
+
+    @Test
+    fun firstSnapshotReadCreatesThePrivateControlDirectory() {
+        org.junit.Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+        val fresh = File(tempDirectory("snapshot-first-use"), "control")
+        val bridge = RootScriptSnapshotBridge(RootScriptRunner { script ->
+            val process = ProcessBuilder("sh", "-c", script.replace("/system/bin/", ""))
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            RootScriptResult(process.waitFor(), output)
+        }, snapshotsRoot = File(fresh, "snapshots").path, controlRoot = fresh.path)
+        assertEquals(emptyList<Long>(), bridge.listSnapshotRevisions(WorkMode.LITE))
+        assertTrue("first use must create the actual snapshot destination", File(fresh, "snapshots/A").isDirectory)
+    }
+
+    @Test
+    fun failedSnapshotReadKeepsTheActualRootReceipt() = runBlocking {
+        val bridge = RootScriptSnapshotBridge(RootScriptRunner {
+            RootScriptResult(23, "mkdir: Permission denied", "ROOT_COMMAND_EXIT:23")
+        })
+        val outcome = snapshots(bridge).preSwitchSnapshot(request())
+        assertFalse(outcome.ok)
+        assertEquals(ModeSwitchCodes.SNAPSHOT_FAILED, outcome.code)
+        assertTrue("outcome=$outcome", outcome.detail.contains("23"))
+        assertTrue("outcome=$outcome", outcome.detail.contains("Permission denied"))
+        assertTrue("outcome=$outcome", outcome.detail.contains("ROOT_COMMAND_EXIT:23"))
     }
 
     @Test

@@ -5,12 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.maplesu.core.R
+import com.maplesu.core.ui.component.InstallActionButton
 
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
 @Composable
@@ -26,7 +26,7 @@ fun ModeSwitchScreenMiuix(state: ModeSwitchUiState, actions: ModeSwitchActions) 
             if (state.phase == ModeSwitchPhase.RUNNING || state.phase == ModeSwitchPhase.ATTACHING ||
                 state.actionRunning) { InfiniteProgressIndicator(size = 24.dp) }
             if (state.phase == ModeSwitchPhase.FAILED && state.code.isNotBlank()) {
-                Text(fontSize = 14.sp, color = colorScheme.onSurfaceVariantSummary, text = stringResource(WorkModeStrings.failureRes(state.code)))
+                Text(fontSize = 14.sp, color = colorScheme.onSurfaceVariantSummary, text = stringResource(WorkModeStrings.failureRes(state.code, state.detail)))
             }
         }
         if (state.phase != ModeSwitchPhase.MISSING) {
@@ -50,13 +50,13 @@ fun ModeSwitchScreenMiuix(state: ModeSwitchUiState, actions: ModeSwitchActions) 
             }
         }
         WorkModeSectionMiuix {
-            if (state.rebootRequired && !state.blocksBack) { TextButton(text = stringResource(R.string.reboot), onClick = actions.onReboot, enabled = true, modifier = Modifier.fillMaxWidth()) }
-            if (state.canRetry) { TextButton(text = stringResource(R.string.work_mode_retry), onClick = actions.onRetry, enabled = true, modifier = Modifier.fillMaxWidth()) }
-            if (state.canAbort) { TextButton(text = stringResource(R.string.work_mode_abort), onClick = actions.onAbort, enabled = true, modifier = Modifier.fillMaxWidth()) }
-            if (state.canRollback && !state.blocksBack) { TextButton(text = stringResource(R.string.work_mode_rollback), onClick = actions.onRollback, enabled = true, modifier = Modifier.fillMaxWidth()) }
-            if (state.requiresExternalRecovery) { TextButton(text = stringResource(R.string.work_mode_open_recovery), onClick = actions.onOpenRecovery, enabled = true, modifier = Modifier.fillMaxWidth()) }
-            if (!state.blocksBack) { TextButton(text = stringResource(R.string.work_mode_open_diagnosis), onClick = actions.onSaveLog, enabled = true, modifier = Modifier.fillMaxWidth()) }
-            TextButton(text = stringResource(R.string.work_mode_back), onClick = actions.onBack, enabled = !state.blocksBack, modifier = Modifier.fillMaxWidth())
+            if (state.rebootRequired && !state.blocksBack) { InstallActionButton(text = stringResource(R.string.reboot), onClick = actions.onReboot, enabled = true, modifier = Modifier.fillMaxWidth()) }
+            if (state.canRetry) { InstallActionButton(text = stringResource(R.string.work_mode_retry), onClick = actions.onRetry, enabled = true, modifier = Modifier.fillMaxWidth()) }
+            if (state.canAbort) { InstallActionButton(text = stringResource(R.string.work_mode_abort), onClick = actions.onAbort, enabled = true, modifier = Modifier.fillMaxWidth()) }
+            if (state.canRollback && !state.blocksBack) { InstallActionButton(text = stringResource(R.string.work_mode_rollback), onClick = actions.onRollback, enabled = true, modifier = Modifier.fillMaxWidth()) }
+            if (state.requiresExternalRecovery) { InstallActionButton(text = stringResource(R.string.work_mode_open_recovery), onClick = actions.onOpenRecovery, enabled = true, modifier = Modifier.fillMaxWidth()) }
+            if (!state.blocksBack) { InstallActionButton(text = stringResource(R.string.work_mode_open_diagnosis), onClick = actions.onSaveLog, enabled = true, modifier = Modifier.fillMaxWidth()) }
+            InstallActionButton(text = stringResource(R.string.work_mode_back), onClick = actions.onBack, enabled = !state.blocksBack, modifier = Modifier.fillMaxWidth())
         }
         if (!state.blocksBack) WorkModeTechnicalInfoMiuix(buildList {
             add("switch.id=${state.switchId}; state=${state.stateWire}")

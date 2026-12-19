@@ -77,7 +77,7 @@ class DirectInstallSourceWiringTest {
         val selection = cli.substringAfter("val discoveredTarget =").substringBefore("val partitionResolution =")
         assertTrue(selection.contains("StockInstallPreflight.discoverTarget"))
         assertTrue(selection.contains("partition.isNullOrBlank()"))
-        assertTrue(selection.contains("requestedTarget == InstallTargetMode.NORMAL"))
+        assertFalse(selection.contains("requestedTarget == InstallTargetMode.NORMAL"))
         assertFalse(selection.contains("installedCarrierPartition("))
         assertFalse(selection.contains("capturePairedBoot"))
         assertFalse(selection.contains("initBootArtifact("))
@@ -94,6 +94,38 @@ class DirectInstallSourceWiringTest {
         assertTrue(client.contains("installedCarrierPartition(context, observed) ?: \"boot\""))
         assertTrue(client.contains("recovery.installedSpec(image, receipts) != null"))
         assertTrue(client.contains("recovery.generatedKernelWithDeployment(image, receipts) != null"))
+    }
+
+    @Test fun ultraPageUsesTheSharedDefaultAndOnlyAutomaticDirectInstallLeavesTheTargetUnspecified() {
+        val screen = source("com/maplesu/core/ui/screen/install/InstallScreen.kt")
+        val selected = screen.substringAfter("val partition =").substringBefore("LaunchedEffect(Unit)")
+        assertTrue(selected.contains("InstallPartitionPolicy.defaultFor(targetMode)"))
+        assertFalse(selected.contains("InstallPartition.BOOT"))
+        assertTrue(selected.contains("imagePartition!!"))
+        assertTrue(selected.contains("if (partitionTouched) storedPartition"))
+        val request = screen.substringAfter("InstallMethod.DirectInstall -> {\n                FlashIt.FlashBoot(")
+            .substringBefore("else -> return@onInstall")
+        assertTrue(request.contains("partition = requestedPartition.takeIf { mode != InstallTargetMode.ULTRA || partitionTouched || initBootKmi != null }"))
+        val fileRequest = screen.substringAfter("val request = when (method)")
+            .substringBefore("InstallMethod.DirectInstall ->")
+        assertTrue(fileRequest.contains("partition = requestedPartition"))
+        assertFalse(fileRequest.contains("takeIf"))
+        assertTrue(screen.contains("InstallPartitionSelection.select("))
+    }
+
+    @Test fun automaticUltraTopologyObservationUsesTheRequestedInstallerTransport() {
+        val preflight = source("dev/maplesu/manager/installer/StockInstallPreflight.kt")
+        val ultra = preflight.substringAfter("if (rootTarget == InstallTargetMode.ULTRA) {")
+            .substringBefore("return InstallerRootSession.open")
+        assertTrue(ultra.contains("InstallerServiceClient.observeBootChain(context, rootTarget = rootTarget)"))
+        assertTrue(ultra.contains("return InstallerBootTarget(snapshot.slotSuffix, snapshot.partitions.keys)"))
+        assertFalse(ultra.contains("InstallerRootSession.open"))
+        assertFalse(ultra.contains("initBootArtifact"))
+        assertFalse(ultra.contains("installedCarrierPartition"))
+        val client = source("dev/maplesu/manager/installer/InstallerServiceClient.kt")
+        val observation = client.substringAfter("fun observeBootChain(").substringBefore("fun analyzeCurrentBoot(")
+        assertTrue(observation.contains("rootTarget: InstallTargetMode? = null"))
+        assertTrue(observation.contains("withService(context, rootTarget = rootTarget)"))
     }
 
     @Test fun standardFileDispatchContainsOnlyTheImageAndKmiChoice() {

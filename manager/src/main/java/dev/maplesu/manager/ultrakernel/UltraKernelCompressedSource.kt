@@ -107,6 +107,21 @@ internal object UltraKernelCompressedSource {
         return start until stop
     }
 
+    /** Linker alignment after the complete init unwind table; source data only, before free_initmem. */
+    fun initTextPadding(kernel: ByteArray, symbols: UltraKernelSymbols): IntRange? {
+        fun boundary(vararg names: String) = names.flatMap(symbols::offsetsOf).distinct().singleOrNull()
+        val begin = boundary("__init_begin") ?: return null
+        val frameBegin = boundary("__eh_frame_start", "__pi___eh_frame_start") ?: return null
+        val start = boundary("__eh_frame_end", "__pi___eh_frame_end") ?: return null
+        val stop = boundary("__inittext_end", "__pi___inittext_end") ?: return null
+        if (boundary("__initdata_begin", "__pi___initdata_begin") != stop ||
+            begin < 0 || begin > frameBegin || frameBegin >= start || start >= stop || stop > kernel.size ||
+            start % 4 != 0 || stop % 65536 != 0 || stop - start >= 65536 ||
+            symbols.hasSymbolIn(start + 1, stop)) return null
+        for (at in start until stop) if (kernel[at] != 0.toByte()) return null
+        return start until stop
+    }
+
     /** Linker alignment after the last relocation table, live until free_initmem after our boot call. */
     fun initDataPadding(kernel: ByteArray, symbols: UltraKernelSymbols): IntRange? {
         fun boundary(vararg names: String) = names.flatMap(symbols::offsetsOf).distinct().singleOrNull()

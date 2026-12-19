@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.maplesu.core.R
+import com.maplesu.core.ui.component.InstallActionButton
 
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.*
@@ -22,7 +23,7 @@ fun ModeSwitchScreenMaterial(state: ModeSwitchUiState, actions: ModeSwitchAction
             if (state.phase == ModeSwitchPhase.RUNNING || state.phase == ModeSwitchPhase.ATTACHING ||
                 state.actionRunning) { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
             if (state.phase == ModeSwitchPhase.FAILED && state.code.isNotBlank()) {
-                Text(style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, text = stringResource(WorkModeStrings.failureRes(state.code)))
+                Text(style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, text = stringResource(WorkModeStrings.failureRes(state.code, state.detail)))
             }
         }
         if (state.phase != ModeSwitchPhase.MISSING) {
@@ -47,13 +48,13 @@ fun ModeSwitchScreenMaterial(state: ModeSwitchUiState, actions: ModeSwitchAction
             }
         }
         WorkModeSectionMaterial {
-            if (state.rebootRequired && !state.blocksBack) { OutlinedButton(onClick = actions.onReboot, enabled = true, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.reboot)) } }
-            if (state.canRetry) { OutlinedButton(onClick = actions.onRetry, enabled = true, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.work_mode_retry)) } }
-            if (state.canAbort) { OutlinedButton(onClick = actions.onAbort, enabled = true, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.work_mode_abort)) } }
-            if (state.canRollback && !state.blocksBack) { OutlinedButton(onClick = actions.onRollback, enabled = true, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.work_mode_rollback)) } }
-            if (state.requiresExternalRecovery) { OutlinedButton(onClick = actions.onOpenRecovery, enabled = true, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.work_mode_open_recovery)) } }
-            if (!state.blocksBack) { OutlinedButton(onClick = actions.onSaveLog, enabled = true, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.work_mode_open_diagnosis)) } }
-            OutlinedButton(onClick = actions.onBack, enabled = !state.blocksBack, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.work_mode_back)) }
+            if (state.rebootRequired && !state.blocksBack) { InstallActionButton(text = stringResource(R.string.reboot), onClick = actions.onReboot, enabled = true) }
+            if (state.canRetry) { InstallActionButton(text = stringResource(R.string.work_mode_retry), onClick = actions.onRetry, enabled = true) }
+            if (state.canAbort) { InstallActionButton(text = stringResource(R.string.work_mode_abort), onClick = actions.onAbort, enabled = true) }
+            if (state.canRollback && !state.blocksBack) { InstallActionButton(text = stringResource(R.string.work_mode_rollback), onClick = actions.onRollback, enabled = true) }
+            if (state.requiresExternalRecovery) { InstallActionButton(text = stringResource(R.string.work_mode_open_recovery), onClick = actions.onOpenRecovery, enabled = true) }
+            if (!state.blocksBack) { InstallActionButton(text = stringResource(R.string.work_mode_open_diagnosis), onClick = actions.onSaveLog, enabled = true) }
+            InstallActionButton(text = stringResource(R.string.work_mode_back), onClick = actions.onBack, enabled = !state.blocksBack)
         }
         if (!state.blocksBack) WorkModeTechnicalInfoMaterial(buildList {
             add("switch.id=${state.switchId}; state=${state.stateWire}")

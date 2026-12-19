@@ -18,6 +18,8 @@ import dev.maplesu.manager.workmode.switch.ModeSwitchCodes
 import dev.maplesu.manager.workmode.switch.ModeSwitchRequest
 import dev.maplesu.manager.workmode.switch.ModeSwitchSnapshots
 import java.io.File
+import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 回滚恢复 API（B）：供 r3 在 `ModeSwitchBindings.restoreAfterRollback` 接线。
@@ -68,25 +70,33 @@ class RootScriptSnapshotBridge(
         ).code == 0
     }.getOrDefault(false)
 
-    override fun listSnapshotRevisions(mode: WorkMode): List<Long>? = runCatching {
+    override fun listSnapshotRevisions(mode: WorkMode): List<Long> {
         val directory = "$snapshotsRoot/${mode.suffix}"
         val result = runner.run(
-            "set -u\n" +
-                "if [ -d ${quote(directory)} ]; then /system/bin/ls -1 ${quote(directory)}; fi\n" +
+            "set -eu\numask 077\n" +
+                "/system/bin/mkdir -p ${quote(directory)}\n" +
+                "/system/bin/ls -1 ${quote(directory)}\n" +
                 "/system/bin/printf 'LISTED\\n'\n",
         )
-        if (result.code != 0 || !result.out.contains("LISTED")) return null
-        result.out.lineSequence()
+        requireReceipt(result, "READ", "LISTED")
+        return result.out.lineSequence()
             .mapNotNull { line -> Regex("^rev-(\\d+)-${mode.suffix}$").find(line.trim()) }
             .mapNotNull { it.groupValues[1].toLongOrNull() }
             .toList()
-    }.getOrNull()
+    }
+
+    private fun requireReceipt(result: dev.maplesu.manager.workmode.superuser.RootScriptResult,
+                               phase: String, expected: String) {
+        if (result.code != 0 || expected !in result.out.lineSequence().map(String::trim)) {
+            throw IOException("SNAPSHOT_$phase:exit=${result.code};${result.detail};output=${result.out}")
+        }
+    }
 
     override fun publishSnapshot(
         localSnapshotDir: File,
         destination: String,
         expectedManifestSha256: String,
-    ): Boolean = runCatching {
+    ): Boolean {
         val temporary = "$snapshotsRoot/.tmp-${System.nanoTime()}"
         val script = buildString {
             appendLine("set -eu")
@@ -107,10 +117,11 @@ class RootScriptSnapshotBridge(
             appendLine("/system/bin/printf 'PUBLISHED:%s\\n' \"\$SHA\"")
         }
         val result = runner.run(script)
-        result.code == 0 && result.out.contains("PUBLISHED:$expectedManifestSha256")
-    }.getOrDefault(false)
+        requireReceipt(result, "PUBLISH", "PUBLISHED:$expectedManifestSha256")
+        return true
+    }
 
-    override fun materializeSnapshot(source: String, localSnapshotDir: File): Boolean = runCatching {
+    override fun materializeSnapshot(source: String, localSnapshotDir: File): Boolean {
         val script = buildString {
             appendLine("set -eu")
             appendLine("test -f ${quote("$source/manifest.json")}")
@@ -120,8 +131,9 @@ class RootScriptSnapshotBridge(
             appendLine("/system/bin/printf 'MATERIALIZED\\n'")
         }
         val result = runner.run(script)
-        result.code == 0 && result.out.contains("MATERIALIZED")
-    }.getOrDefault(false)
+        requireReceipt(result, "RESTORE", "MATERIALIZED")
+        return true
+    }
 
     companion object {
         fun snapshotDirectory(mode: WorkMode, revision: Long): String =
@@ -149,13 +161,11 @@ class ControlPlaneModeSwitchSnapshots(
 ) : ModeSwitchSnapshots, SwitchSnapshotsRestorer {
 
     override suspend fun preSwitchSnapshot(request: ModeSwitchRequest): GatewayOutcome {
-        if (!runCatching { bridge.controlPlaneAvailable() }.getOrDefault(false)) {
-            return failed(ModeSwitchCodes.SNAPSHOT_FAILED, "CONTROL_PLANE_UNAVAILABLE")
-        }
         val facts = runCatching { appFactsProvider() }.getOrNull()
             ?: return failed(ModeSwitchCodes.SNAPSHOT_FAILED, "APP_FACTS_UNKNOWN")
-        val revisions = runCatching { bridge.listSnapshotRevisions(request.fromMode) }.getOrNull()
-            ?: return failed(ModeSwitchCodes.SNAPSHOT_FAILED, "CONTROL_PLANE_UNREADABLE")
+        val revisions = runCatching { bridge.listSnapshotRevisions(request.fromMode) }.getOrElse { error ->
+            return failed(ModeSwitchCodes.SNAPSHOT_FAILED, snapshotError(error))
+        } ?: return failed(ModeSwitchCodes.SNAPSHOT_FAILED, "CONTROL_PLANE_UNREADABLE")
         val revision = (revisions.maxOrNull() ?: 0L) + 1
         val staging = File(stagingRoot, "switch-${request.switchId}")
         // 用显式 revision（控制面已有快照数 +1）写入 staging，发布后同一 revision 永不复用。
@@ -164,7 +174,8 @@ class ControlPlaneModeSwitchSnapshots(
         if (created !is SnapshotResult.Ok) {
             val detail = when (created) {
                 is SnapshotResult.Skipped -> "SNAPSHOT_SKIPPED:${created.reason}"
-                is SnapshotResult.Failed -> created.code.ifEmpty { ModeSwitchCodes.SNAPSHOT_FAILED }
+                is SnapshotResult.Failed -> created.code.ifEmpty { ModeSwitchCodes.SNAPSHOT_FAILED } +
+                    created.detail.takeIf(String::isNotBlank)?.let { ":$it" }.orEmpty()
                 else -> ModeSwitchCodes.SNAPSHOT_FAILED
             }
             runCatching { staging.deleteRecursively() }
@@ -174,10 +185,13 @@ class ControlPlaneModeSwitchSnapshots(
         val manifestSha = runCatching { Hashes.sha256(manifestFile.readBytes()) }.getOrNull()
             ?: return failed(ModeSwitchCodes.SNAPSHOT_FAILED, "MANIFEST_UNREADABLE")
         val destination = "${ControlPaths.SNAPSHOTS}/${request.fromMode.suffix}/${created.manifest.id}"
-        val published = runCatching {
+        val published = try {
             bridge.publishSnapshot(File(created.storePath), destination, manifestSha)
-        }.getOrDefault(false)
-        runCatching { staging.deleteRecursively() }
+        } catch (error: Exception) {
+            return failed(ModeSwitchCodes.SNAPSHOT_FAILED, snapshotError(error))
+        } finally {
+            runCatching { staging.deleteRecursively() }
+        }
         return if (published) GatewayOutcome(true, "", detail = destination)
         else failed(ModeSwitchCodes.SNAPSHOT_FAILED, "CONTROL_PLANE_PUBLISH_FAILED")
     }
@@ -192,11 +206,9 @@ class ControlPlaneModeSwitchSnapshots(
     }
 
     override suspend fun restoreForRollback(mode: WorkMode, revision: Long?): RestoreResult {
-        if (!runCatching { bridge.controlPlaneAvailable() }.getOrDefault(false)) {
-            return restoreFailure("CONTROL_PLANE_UNAVAILABLE")
-        }
-        val revisions = runCatching { bridge.listSnapshotRevisions(mode) }.getOrNull()
-            ?: return restoreFailure("CONTROL_PLANE_UNREADABLE")
+        val revisions = runCatching { bridge.listSnapshotRevisions(mode) }.getOrElse { error ->
+            return restoreFailure(snapshotError(error))
+        } ?: return restoreFailure("CONTROL_PLANE_UNREADABLE")
         val chosen = revision ?: revisions.maxOrNull()
             ?: return restoreFailure(SnapshotErrors.SNAPSHOT_NOT_FOUND)
         if (chosen !in revisions) return restoreFailure(SnapshotErrors.SNAPSHOT_NOT_FOUND)
@@ -208,7 +220,7 @@ class ControlPlaneModeSwitchSnapshots(
                 "${ControlPaths.SNAPSHOTS}/${mode.suffix}/$directoryName",
                 localSnapshot,
             )
-        }.getOrDefault(false)
+        }.getOrElse { error -> return restoreFailure(snapshotError(error)) }
         if (!materialized) return restoreFailure(SNAPSHOT_RESTORE_FAILED)
 
         val service = FileSnapshotService(
@@ -227,6 +239,15 @@ class ControlPlaneModeSwitchSnapshots(
                 revision = chosen,
             ),
         )
+    }
+
+    private fun snapshotError(error: Throwable): String {
+        if (error is CancellationException) throw error
+        if (error is InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CancellationException("SNAPSHOT_INTERRUPTED").also { it.initCause(error) }
+        }
+        return error.message.orEmpty().ifEmpty { error.javaClass.simpleName }
     }
 
     private fun failed(code: String, detail: String): GatewayOutcome =

@@ -11,7 +11,7 @@ import org.junit.Test
  * 目标分区策略（纯函数）契约。
  *
  * 用户口径：
- * - Ultra 使用双载体策略，自动模式无 bridge 能力时默认 `boot`，文件载体按内容识别；
+ * - Ultra 默认 `init_boot`，实际拓扑无该分区时使用 `boot`，文件载体按内容识别；
  * - Normal 可选 `init_boot`（默认）/ `boot`（与 KernelSU 一致）；
  * - 白名单之外的分区一律拒绝，不做猜测；
  * - 分区 + 槽位拼成真实块设备节点（`init_boot_a` / `boot_a`）。
@@ -60,12 +60,13 @@ class InstallPartitionTest {
     // ── 模式 → 可选分区 ───────────────────────────────────────────────────
 
     @Test
-    fun ultraHasExactlyOneFixedPartition() {
-        assertEquals(listOf(InstallPartition.BOOT), InstallPartitionPolicy.optionsFor(InstallTargetMode.ULTRA))
-        assertTrue(InstallPartitionPolicy.isFixed(InstallTargetMode.ULTRA))
-        assertEquals(InstallPartition.BOOT, InstallPartitionPolicy.ULTRA_FIXED)
-        // Ultra 下 init_boot **不可选**：尝试选它会被策略拒绝。
-        assertFalse(InstallPartitionPolicy.isSelectable(InstallTargetMode.ULTRA, InstallPartition.INIT_BOOT))
+    fun ultraDefaultsToInitBootAndStillAllowsExplicitBoot() {
+        assertEquals(listOf(InstallPartition.INIT_BOOT, InstallPartition.BOOT),
+            InstallPartitionPolicy.optionsFor(InstallTargetMode.ULTRA))
+        assertFalse(InstallPartitionPolicy.isFixed(InstallTargetMode.ULTRA))
+        assertEquals(InstallPartition.INIT_BOOT, InstallPartitionPolicy.defaultFor(InstallTargetMode.ULTRA))
+        assertTrue(InstallPartitionPolicy.isSelectable(InstallTargetMode.ULTRA, InstallPartition.INIT_BOOT))
+        assertTrue(InstallPartitionPolicy.isSelectable(InstallTargetMode.ULTRA, InstallPartition.BOOT))
     }
 
     @Test
@@ -112,11 +113,13 @@ class InstallPartitionTest {
 
     @Test
     fun ultraRoutesExplicitInitBootToTheProducer() {
-        // 空白/缺省 → 固定值。
+        // 空白/缺省 → init_boot；显式选择仍按原分区执行。
         assertEquals(
-            InstallPartitionResolution.Ready(InstallPartition.BOOT),
+            InstallPartitionResolution.Ready(InstallPartition.INIT_BOOT),
             InstallPartitionPolicy.resolve(InstallTargetMode.ULTRA, null),
         )
+        assertEquals(InstallPartitionResolution.Ready(InstallPartition.INIT_BOOT),
+            InstallPartitionPolicy.resolve(InstallTargetMode.ULTRA, "  "))
         assertEquals(
             InstallPartitionResolution.Ready(InstallPartition.BOOT),
             InstallPartitionPolicy.resolve(InstallTargetMode.ULTRA, "boot"),
@@ -184,19 +187,23 @@ class InstallPartitionTest {
     // ── 选择状态迁移（页面用这两个纯函数）────────────────────────────────
 
     @Test
-    fun ultraSelectionNeverChangesThePartition() {
-        // Ultra 的生效值恒为固定值，与"存了多少"无关。
+    fun ultraSelectionPreservesTheExplicitChoiceAndIgnoresChangesWhileLocked() {
         assertEquals(
-            InstallPartition.BOOT,
+            InstallPartition.INIT_BOOT,
             InstallPartitionSelection.effective(InstallTargetMode.ULTRA, InstallPartition.INIT_BOOT),
         )
-        // 尝试把 Ultra 改到 init_boot：存下来的值原样不动。
+        assertEquals(InstallPartition.BOOT,
+            InstallPartitionSelection.effective(InstallTargetMode.ULTRA, InstallPartition.BOOT))
+        assertEquals(InstallPartition.BOOT,
+            InstallPartitionSelection.select(InstallTargetMode.ULTRA,
+                stored = InstallPartition.INIT_BOOT, requested = InstallPartition.BOOT))
         assertEquals(
             InstallPartition.INIT_BOOT,
             InstallPartitionSelection.select(
                 InstallTargetMode.ULTRA,
                 stored = InstallPartition.INIT_BOOT,
-                requested = InstallPartition.INIT_BOOT,
+                requested = InstallPartition.BOOT,
+                locked = true,
             ),
         )
     }

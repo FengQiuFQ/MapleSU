@@ -136,7 +136,7 @@ fun InstallScreen(
     // 默认值"）。Normal 按实际分区和 KMI 选择；Ultra 按本次选择修补实际源镜像。
     var targetMode by rememberSaveable { mutableStateOf(initialTarget) }
     val ultraAction = UltraInstallAction.AUTOMATIC
-    var storedPartition by rememberSaveable { mutableStateOf(InstallPartitionPolicy.NORMAL_DEFAULT) }
+    var storedPartition by rememberSaveable { mutableStateOf(InstallPartitionPolicy.defaultFor(initialTarget)) }
     var partitionTouched by rememberSaveable { mutableStateOf(false) }
     var imagePartition by remember { mutableStateOf<InstallPartition?>(null) }
     // 事务进行中：选择器仍然可见但不可操作（`InstallTargetModePolicy` 是既有策略，纯函数）。
@@ -151,11 +151,8 @@ fun InstallScreen(
     var initBootKmi by rememberSaveable(targetMode) { mutableStateOf<String?>(null) }
     var initBootKmis by remember(targetMode) { mutableStateOf(emptyList<String>()) }
     val partition = if (installMethod is InstallMethod.SelectFile && imagePartition != null) imagePartition!!
-        else if (targetMode == InstallTargetMode.ULTRA) {
-            if (partitionTouched) storedPartition
-            else InstallPartition.BOOT
-        }
         else if (partitionTouched) storedPartition
+        else if (targetMode == InstallTargetMode.ULTRA) InstallPartitionPolicy.defaultFor(targetMode)
         else InstallPartitionPolicy.automaticNormal(null,
             dev.maplesu.manager.workmode.switch.ModeSwitchKmi.parse(deviceKernelRelease))
     LaunchedEffect(Unit) {
@@ -334,7 +331,7 @@ fun InstallScreen(
                 FlashIt.FlashBoot(
                     lkm = selectedLkm,
                     ota = false,
-                    partition = requestedPartition,
+                    partition = requestedPartition.takeIf { mode != InstallTargetMode.ULTRA || partitionTouched || initBootKmi != null },
                     targetMode = mode,
                     existingRootConflictAccepted = existingRootConflictAccepted,
                     restoreOriginalImage = restoreOriginalImage,
@@ -411,10 +408,9 @@ fun InstallScreen(
         bootFlow = bootFlow,
         targetMode = targetMode,
         partition = partition,
-        partitionOptions = if (targetMode == InstallTargetMode.ULTRA) {
-            if (installMethod is InstallMethod.SelectFile && imagePartition != null) listOf(imagePartition!!)
-            else InstallPartition.ALLOWED
-        } else InstallPartitionPolicy.optionsFor(targetMode),
+        partitionOptions = if (targetMode == InstallTargetMode.ULTRA &&
+            installMethod is InstallMethod.SelectFile && imagePartition != null) listOf(imagePartition!!)
+            else InstallPartitionPolicy.optionsFor(targetMode),
         targetSelectable = !selectionsLocked,
         normalDecision = normalDecision,
         migrationEntry = migrationEntry,
@@ -497,14 +493,11 @@ fun InstallScreen(
                 vivoBootWarning = true
                 return@InstallScreenActions
             }
-            // Ultra 按实际选项和当前操作选择；Normal 保留既有分区策略。
-            val next = if (targetMode == InstallTargetMode.ULTRA) {
-                if (!selectionsLocked && requested in state.partitionOptions && !state.partitionFixed) requested else storedPartition
-            } else InstallPartitionSelection.select(
+            val next = InstallPartitionSelection.select(
                 mode = targetMode,
                 stored = storedPartition,
                 requested = requested,
-                locked = selectionsLocked,
+                locked = selectionsLocked || state.partitionFixed,
             )
             if (next != storedPartition) {
                 sourceRequest++

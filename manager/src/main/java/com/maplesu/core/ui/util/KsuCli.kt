@@ -946,8 +946,7 @@ fun installBoot(
             dev.maplesu.manager.installer.InstallPartitionPolicy::imagePartition)
     }.getOrNull() }
     // Explicit targets reach the transaction without a separate discovery/root-token session.
-    val discoveredTarget = if (bootUri == null && partition.isNullOrBlank() &&
-        requestedTarget == InstallTargetMode.NORMAL) {
+    val discoveredTarget = if (bootUri == null && partition.isNullOrBlank()) {
         dev.maplesu.manager.installer.StockInstallPreflight.discoverTarget(ksuApp, requestedTarget)
     } else null
     val availablePartitions = discoveredTarget?.availablePartitions

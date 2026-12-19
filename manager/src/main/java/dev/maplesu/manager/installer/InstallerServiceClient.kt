@@ -77,8 +77,8 @@ internal object InstallerServiceClient {
         }
     }
 
-    fun observeBootChain(context: Context): InstallerSnapshot =
-        withService(context) { decode(observe(it)) }
+    fun observeBootChain(context: Context, rootTarget: InstallTargetMode? = null): InstallerSnapshot =
+        withService(context, rootTarget = rootTarget) { decode(observe(it)) }
 
     fun analyzeCurrentBoot(context: Context): InstallerSnapshot = analyzeCurrentPartition(context, "boot")
 

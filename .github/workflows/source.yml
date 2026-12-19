@@ -6,6 +6,23 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      raw_boot_art_test:
+        description: Replay the reported signed Beta on Android ART
+        type: boolean
+        default: false
+      raw_boot_qemu_test:
+        description: 'Boot and inspect the raw kernel carrier after free_initmem on hardened 6.12 QEMU'
+        type: boolean
+        default: false
+      raw_boot_fixture:
+        description: 'Exact original boot image fixture'
+        type: choice
+        options: [oppo-pad5pro-20261218, boot2-20261219]
+        default: oppo-pad5pro-20261218
+      raw_boot_test:
+        description: 'Run the exact OPPO 6.12 production boot kernel patch regression'
+        type: boolean
+        default: false
       ui_regression_test:
         description: 'Run the focused Manager operation presentation and continuation regressions'
         type: boolean
@@ -31,10 +48,141 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.ui_regression_test && '-ui' || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.ui_regression_test && '-ui' || '' }}${{ inputs.raw_boot_test && format('-raw-boot-{0}', inputs.raw_boot_fixture) || '' }}${{ inputs.raw_boot_qemu_test && '-qemu-raw' || '' }}${{ inputs.raw_boot_art_test && '-art-raw' || '' }}
   cancel-in-progress: true
 
 jobs:
+  raw-boot-qemu:
+    if: github.event_name == 'workflow_dispatch' && inputs.raw_boot_qemu_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GRADLE_USER_HOME: ${{ github.workspace }}/.build/raw-qemu-dependencies
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore exact production inputs and QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-system-arm
+          asset=$(jq -er .asset .github/release-inputs.json)
+          gh release download "$(jq -er .tag .github/release-inputs.json)" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$RUNNER_TEMP"
+          python tools/restore_release_inputs.py --archive "$RUNNER_TEMP/$asset" --github-env "$GITHUB_ENV"
+          python tools/prepare_host_dependencies.py
+      - name: Boot raw carrier and inspect READY after init memory release
+        run: python .github/scripts/raw_boot_qemu.py --out .build/raw-boot-qemu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: raw-boot-qemu-${{ github.sha }}-${{ github.run_attempt }}
+          path: .build/raw-boot-qemu
+          if-no-files-found: error
+          retention-days: 14
+  raw-boot-art:
+    if: github.event_name == 'workflow_dispatch' && inputs.raw_boot_art_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RAW_BOOT_FIXTURE: ${{ inputs.raw_boot_fixture || 'boot2-20261219' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore reported signed APK and exact original boot
+        run: |
+          tag=$(jq -er --arg id "$RAW_BOOT_FIXTURE" '.[$id].tag' .github/boot-regression-inputs.json)
+          asset=$(jq -er --arg id "$RAW_BOOT_FIXTURE" '.[$id].asset' .github/boot-regression-inputs.json)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$RUNNER_TEMP"
+          echo "RAW_BOOT_ASSET=$asset" >> "$GITHUB_ENV"
+          gh release download nightly-2026-12-18-2d016a0f --repo "$GITHUB_REPOSITORY" --pattern MapleSU-Beta-2026-12-18-2d016a0f.apk --dir "$RUNNER_TEMP"
+      - name: Prepare Android ART runtime and harness tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;37.0.0' 'system-images;android-36;google_apis;x86_64'
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name replay --package 'system-images;android-36;google_apis;x86_64' --force
+          sudo chmod 0666 /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd replay -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          for attempt in $(seq 1 80); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Invoke the signed APK production raw-boot preparation on ART
+        run: python .github/scripts/replay_signed_boot_art.py --apk "$RUNNER_TEMP/MapleSU-Beta-2026-12-18-2d016a0f.apk" --fixture "$RUNNER_TEMP/$RAW_BOOT_ASSET" --fixture-id "$RAW_BOOT_FIXTURE" --out .build/raw-boot-art
+      - name: Preserve Android runtime diagnostics
+        if: always()
+        run: |
+          mkdir -p .build/raw-boot-art
+          adb logcat -d > .build/raw-boot-art/logcat.log || true
+          cp "$RUNNER_TEMP/emulator.log" .build/raw-boot-art/emulator.log || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: raw-boot-art-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            .build/raw-boot-art/*.json
+            .build/raw-boot-art/*.log
+          if-no-files-found: error
+          retention-days: 14
+  raw-boot:
+    if: github.event_name == 'workflow_dispatch' && inputs.raw_boot_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GRADLE_USER_HOME: ${{ github.workspace }}/.build/raw-boot-dependencies
+      RAW_BOOT_FIXTURE: ${{ inputs.raw_boot_fixture || 'oppo-pad5pro-20261218' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Restore exact boot fixture and production inputs
+        run: |
+          fixture_tag=$(jq -er --arg id "$RAW_BOOT_FIXTURE" '.[$id].tag' .github/boot-regression-inputs.json)
+          fixture_asset=$(jq -er --arg id "$RAW_BOOT_FIXTURE" '.[$id].asset' .github/boot-regression-inputs.json)
+          gh release download "$fixture_tag" --repo "$GITHUB_REPOSITORY" --pattern "$fixture_asset" --dir "$RUNNER_TEMP"
+          echo "RAW_BOOT_ASSET=$fixture_asset" >> "$GITHUB_ENV"
+          asset=$(jq -er .asset .github/release-inputs.json)
+          gh release download "$(jq -er .tag .github/release-inputs.json)" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$RUNNER_TEMP"
+          python tools/restore_release_inputs.py --archive "$RUNNER_TEMP/$asset" --github-env "$GITHUB_ENV"
+          python tools/prepare_host_dependencies.py
+          python -m pip install -r requirements-native.txt
+      - name: Restore the exact reported Beta for comparison
+        run: |
+          gh release download nightly-2026-12-18-2d016a0f --repo "$GITHUB_REPOSITORY" --pattern MapleSU-Beta-2026-12-18-2d016a0f.apk --dir "$RUNNER_TEMP"
+      - name: Patch the exact boot using the production kernel generator
+        run: python .github/scripts/oppo_raw_boot_regression.py --fixture "$RUNNER_TEMP/$RAW_BOOT_ASSET" --fixture-id "$RAW_BOOT_FIXTURE" --comparison-apk "$RUNNER_TEMP/MapleSU-Beta-2026-12-18-2d016a0f.apk" --out .build/oppo-raw-boot
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: oppo-raw-boot-${{ github.sha }}-${{ github.run_attempt }}
+          path: .build/oppo-raw-boot
+          if-no-files-found: error
+          retention-days: 14
   ui:
     if: github.event_name == 'workflow_dispatch' && inputs.ui_regression_test
     runs-on: ubuntu-latest
@@ -62,6 +210,16 @@ jobs:
           bash gradlew :image-core:checkUltraInitBootProducerFixtures :image-core:checkBootRecoveryFixtures :image-core:checkRamdiskRecoveryFileFixtures :manager:testDebugUnitTest --dependency-verification strict \
             --no-build-cache --no-configuration-cache --max-workers=2 --console=plain \
             --tests 'com.maplesu.core.ui.screen.flash.*' \
+            --tests 'dev.maplesu.manager.workmode.snapshot.*' \
+            --tests dev.maplesu.manager.runtime.ultra.UltraBugreportDiagnosticsTest \
+            --tests dev.maplesu.manager.workmode.ui.WorkModeSheetModelTest \
+            --tests dev.maplesu.manager.workmode.ui.SwitchFlowUltraEnvBlockerTest \
+            --tests dev.maplesu.manager.installer.InstallPartitionTest \
+            --tests dev.maplesu.manager.installer.InstallTargetDispatchTest \
+            --tests dev.maplesu.manager.installer.DirectInstallSourceWiringTest \
+            --tests dev.maplesu.manager.installer.DirectInstallPreparationContractTest \
+            --tests dev.maplesu.manager.ultrakernel.UltraInitBootRoutingTest \
+            --tests 'com.maplesu.core.ui.screen.install.*' \
             --tests com.maplesu.core.ui.util.OperationErrorTextTest \
             --tests com.maplesu.core.ui.component.OperationErrorsTest \
             --tests dev.maplesu.manager.runtime.BoundedPageReadTest \
@@ -74,6 +232,11 @@ jobs:
             --tests dev.maplesu.manager.runtime.authorization.SuperuserSnapshotDetailedTest \
             --tests dev.maplesu.manager.modules.compat.UltraModuleInstallCompletionTest \
             --tests dev.maplesu.manager.modules.ModuleMutationFlowTest \
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelFragmentedCodeTest \
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelInitTextPaddingTest \
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelManagerClaimCarrierTest \
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelManagerClaimSourceFragmentsTest \
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelHeaderRetentionTest \
             --tests dev.maplesu.manager.ultrakernel.InstallerRecoveryMetadataTest \
             --tests dev.maplesu.manager.modules.ModuleInstallObservationTest \
             --tests dev.maplesu.manager.modules.ModuleOperationWiringTest \
@@ -252,7 +415,7 @@ jobs:
             .build/ultra-native-cloud/handoff/ULTRA-INIT-BUILD.json
             .build/ultra-native-cloud/handoff/maplesu-ultra-init
   host:
-    if: inputs.native_kmis == '' && inputs.native_source_run == '' && inputs.native_publication_run == '' && !inputs.native_cleanup_test && !inputs.ui_regression_test
+    if: inputs.native_kmis == '' && inputs.native_source_run == '' && inputs.native_publication_run == '' && !inputs.native_cleanup_test && !inputs.ui_regression_test && !inputs.raw_boot_test && !inputs.raw_boot_qemu_test && !inputs.raw_boot_art_test
     strategy:
       fail-fast: false
       matrix:
@@ -411,7 +574,7 @@ jobs:
         run: python -m unittest discover -s tools/tests -p "test_build_su_jni_shim.py" -v
 
   sdk:
-    if: inputs.native_kmis == '' && inputs.native_source_run == '' && inputs.native_publication_run == '' && !inputs.native_cleanup_test && !inputs.ui_regression_test
+    if: inputs.native_kmis == '' && inputs.native_source_run == '' && inputs.native_publication_run == '' && !inputs.native_cleanup_test && !inputs.ui_regression_test && !inputs.raw_boot_test && !inputs.raw_boot_qemu_test && !inputs.raw_boot_art_test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -455,6 +618,7 @@ jobs:
             --tests dev.maplesu.manager.installer.InstallerTaskPresentationTest \
             --tests dev.maplesu.manager.installer.DirectInstallSlotFallbackTest \
             --tests dev.maplesu.manager.installer.StockOriginalResolverTest \
+            --tests 'dev.maplesu.manager.workmode.snapshot.*' \
             --tests com.maplesu.core.ui.util.OperationErrorTextTest \
             --tests com.maplesu.core.ui.screen.settings.UltraEnvironmentPanelSchedulingTest \
             --tests dev.maplesu.manager.liteweb.daemon.DaemonManagerRecoveryReadinessTest \

@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OperationErrorTextTest {
+    @Test fun everyFragmentFailureHasAnExactChineseMeaningAndRetainsItsCode() {
+        for (suffix in listOf("INPUT", "CAPACITY", "TARGET", "INSTRUCTION", "ADDRESS", "UNLISTED_ENTRY", "OBJECT_SIZE", "CFI_PREFIX")) {
+            val code = "ULTRA_KERNEL_SUPPORT_FRAGMENT_$suffix"
+            val shown = OperationErrorText.localize(code)
+            assertTrue(shown.contains("内核引导组件"))
+            assertTrue(shown.contains("原始码：$code"))
+            assertFalse(shown.contains("具体原因请查看日志"))
+        }
+    }
+
+    @Test fun kernelSpaceFailureNamesTheActualConstraintAndKeepsPlacementDetails() {
+        val code = "ULTRA_KERNEL_GENERATE_CAVE_UNAVAILABLE"
+        val shown = OperationErrorText.localize("$code:MANAGER_CLAIM:need=3212:largest=1992:purpose=executable")
+        assertTrue(shown.contains("补丁空间不足"))
+        assertTrue(shown.contains("原始码：$code"))
+        assertTrue(shown.contains("need=3212:largest=1992:purpose=executable"))
+        assertFalse(shown.contains("组件当前不可用"))
+    }
+
     @Test fun normalStatesAndBuildIdentityAreNotGuessedToBeErrors() {
         assertEquals("SDK_BUILD_ID=maplesu-test-123", OperationErrorText.localize("SDK_BUILD_ID=maplesu-test-123"))
         assertTrue(OperationErrorText.description("REBOOT_REQUIRED").contains("重启"))

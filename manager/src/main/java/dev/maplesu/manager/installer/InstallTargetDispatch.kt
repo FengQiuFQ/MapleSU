@@ -97,7 +97,7 @@ data class InstallTargetRequest(
     /**
      * 用户/页面声明的目标分区（wire 值）。
      *
-     * - `null` / 空 → 该模式的默认值（Normal = `init_boot`，Ultra = `boot`）；
+     * - `null` / 空 → 默认 `init_boot`；实际拓扑缺席时用 `boot`，Normal 同时沿用其 KMI 规则；
      * - 白名单外 → 拒绝（[InstallPartitionPolicy.CODE_UNSUPPORTED]，不静默兜底）；
      * - Ultra 显式 init_boot 进入桥 producer；缺产物由执行链返回。
      */

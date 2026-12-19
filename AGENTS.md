@@ -239,13 +239,3 @@
 
 - Windows 的 `FileChannel.open(directory)` 返回 `AccessDeniedException`，不支持 Linux/Android 的目录 fsync 方式。跨平台 journal 夹具分别断言 Linux 的真实持久化成功与 Windows 的原始失败，并验证已写回执仍可恢复；不得为了主机测试放宽产品目录同步、吞掉异常或伪造 durable success。
 
-
-## 2026-12-18：恢复记录与安装按钮经验
-
-- 载体识别读取当前 ramdisk 的 SDK 文件事实，公开部署路径按实际 CPIO 条目、权限、格式与当前输入摘要读取；它们与完整原图 inverse 的验证分开。完整恢复继续校验原记录、当前组件与保存输入，不把目录 namespace 说成原厂或精确恢复证明。
-- 只残留 ramdisk 恢复记录且当前完整解析已无 SDK 路径时，安装按实际输入进入生产修补；新恢复记录保存本次精确输入，包括其旧 opaque record。当前仍有 SDK 路径、解析失败、取消/I/O 或真实损坏 inverse 的恢复失败保留，不吞错或猜测原 init。
-- 读取 kernel inverse 前先区分 ramdisk recovery 格式，避免将旧 ramdisk 记录交给 kernel decoder。A/B 源选择、实际修补与精确恢复分别保留语义。
-- 安装、修补与结果页的文字操作按钮统一为整行长条、纵向排列、至少48dp触控高度和12dp圆角；日志展开/收起、保存、返回、查询、恢复、重启及相关确认按钮同样处理，两主题一致，顶部导航图标保持导航用途。
-- 镜像回归复用真实 Java fixture 时，先在云端构建 testClasses 并明确测试运行时加载位置。ClassNotFound 等夹具装配失败与产品断言红例分别归档，不将前者当作已复现产品错误。
-
-- invalidate 后的新读取先登记当前 generation 的 query，再串行等待旧 worker；旧读者收尾不得以旧 lambda 抢占新代。等待后继续沿原 deadline，全部观察者退役时不发起后续 query；同 key 旧异常污染测试使用握手并多轮复核，保持实际 JNI 零重叠。

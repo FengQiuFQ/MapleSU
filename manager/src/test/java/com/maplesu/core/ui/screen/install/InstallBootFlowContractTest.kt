@@ -171,7 +171,8 @@ class InstallBootFlowContractTest {
         assertTrue(flashIt.contains("val generatedOnDevice: Boolean = false"))
         assertTrue(flashScreen().contains("generatedOnDevice = (flashIt as? FlashIt.FlashBoot)?.generatedOnDevice == true"))
         assertTrue(flashState().contains("val generatedOnDevice: Boolean = false"))
-        assertTrue(flashBanner().contains("R.string.install_boot_generated_notice"))
+        assertFalse(flashBanner().contains("R.string.install_boot_generated_notice"))
+        assertTrue(flashBanner().contains("val outcomeText = state.outcomeRes?.let"))
     }
 
     // ── 安装列表：目标模式、安装来源、按需出现的分区与检测信息 ──────────────────
@@ -344,8 +345,9 @@ class InstallBootFlowContractTest {
             assertTrue(actions.contains("R.string.install_boot_action_save"))
             assertTrue(actions.contains("actions.onSaveBoot"))
             assertTrue(actions.contains("if (state.canSaveBoot)"))
-            assertTrue(actions.contains("FloatingActionButton("))
-            assertTrue(actions.contains("if (!state.actionInProgress)"))
+            assertTrue(actions.contains("InstallActionButton("))
+            assertFalse(actions.contains("FloatingActionButton("))
+            assertTrue(actions.contains("busy = state.actionInProgress"))
             assertTrue(actions.contains("if (state.showRebootAction) actions.onReboot() else actions.onClose()"))
         }
         // 「保存 boot」导出的必须是**通过回读校验**的那一份：

@@ -160,11 +160,25 @@ jobs:
             --tests com.maplesu.core.ui.screen.module.ModuleRemovalStateTest `
             --tests com.maplesu.core.ui.screen.module.ModuleOperationScopeTest `
             --tests com.maplesu.core.ui.screen.module.FlashRecoveryActionContractTest `
+            --tests dev.maplesu.manager.runtime.ultra.UltraBugreportDiagnosticsTest `
+            --tests dev.maplesu.manager.workmode.ui.WorkModeSheetModelTest `
+            --tests dev.maplesu.manager.workmode.ui.SwitchFlowUltraEnvBlockerTest `
+            --tests dev.maplesu.manager.installer.InstallPartitionTest `
+            --tests dev.maplesu.manager.installer.InstallTargetDispatchTest `
+            --tests dev.maplesu.manager.installer.DirectInstallSourceWiringTest `
+            --tests dev.maplesu.manager.installer.DirectInstallPreparationContractTest `
+            --tests dev.maplesu.manager.ultrakernel.UltraInitBootRoutingTest `
+            --tests 'com.maplesu.core.ui.screen.install.*' `
             --tests 'com.maplesu.core.ui.screen.settings.UltraEnvironmentPanel*' `
             --tests dev.maplesu.manager.runtime.authorization.SuperuserEnabledOperationTest `
             --tests dev.maplesu.manager.runtime.authorization.SuperuserSnapshotDetailedTest `
             --tests dev.maplesu.manager.modules.compat.UltraModuleInstallCompletionTest `
             --tests dev.maplesu.manager.modules.ModuleMutationFlowTest `
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelFragmentedCodeTest `
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelInitTextPaddingTest `
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelManagerClaimCarrierTest `
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelManagerClaimSourceFragmentsTest `
+            --tests dev.maplesu.manager.ultrakernel.UltraKernelHeaderRetentionTest `
             --tests dev.maplesu.manager.ultrakernel.InstallerRecoveryMetadataTest `
             --tests dev.maplesu.manager.modules.ModuleInstallObservationTest `
             --tests dev.maplesu.manager.modules.ModuleOperationWiringTest `

@@ -20,7 +20,11 @@ class InstallSourceContractTest {
         val steps = source("InstallSteps")
         assertFalse(steps.contains("R.string.install_ultra_action"))
         assertFalse(steps.contains("R.string.settings_restore_stock_image"))
-        assertTrue(steps.contains("R.string.install_ultra_current_carrier"))
+        assertFalse(steps.contains("R.string.install_ultra_current_carrier"))
+        val status = steps.substringAfter("internal fun InstallUltraStatusSection(")
+            .substringBefore("internal fun InstallPartitionSection(")
+        assertTrue(status.contains("state.ultraRoute.blocker?.let"))
+        assertTrue(status.contains("R.string.install_step_kernel_unavailable"))
         for (theme in listOf("InstallMaterial", "InstallMiuix")) {
             assertTrue(source(theme).contains("InstallUltraStatusSection(uiState"))
             assertFalse(source(theme).contains("InstallUltraActionSection("))

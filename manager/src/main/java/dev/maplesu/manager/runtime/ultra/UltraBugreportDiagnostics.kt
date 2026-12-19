@@ -34,6 +34,8 @@ internal object UltraBugreportDiagnostics {
         fun rootCommand(command: String): NativeReceipt
         fun selfSu(): Pair<Int?, String?>
         fun installedHelperPath(): String? = null
+        fun installedHelperReadback(): NativeReceipt? = null
+        fun fullUid(): Int = android.os.Process.myUid()
     }
 
     fun collect(directory: File, enabled: Boolean, portProvider: () -> Port) {
@@ -135,7 +137,11 @@ internal object UltraBugreportDiagnostics {
             "ultra-vendor-boot.txt" to vendorBootDiagnostics(),
             "ultra-runtime-identity.txt" to runtimeIdentityDiagnostics(),
         )
-        val helper = runCatching { port.installedHelperPath() }.getOrNull()
+        val cachedHelper = runCatching { port.installedHelperPath() }.getOrNull()
+        val helper = cachedHelper ?: record("installed_helper", port::installedHelperReadback)?.let { receipt ->
+            if (receipt.succeeded) UltraInstalledIdentityProbe.parseOwnerReadback(receipt, port.fullUid())?.path
+            else null
+        }
         if (helper != null && helper.matches(Regex("/data/[A-Za-z0-9]{16}/init"))) {
             commands["ultra-environment-boot.txt"] = bootDiagnostics(helper)
         } else report.append("boot_diagnostics: HELPER_PATH_UNAVAILABLE\n")

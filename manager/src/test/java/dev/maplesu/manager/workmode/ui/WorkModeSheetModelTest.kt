@@ -50,6 +50,16 @@ class WorkModeSheetModelTest {
         assertNull(running.reduce(WorkModeEvent.ProgressOpened("real-id")).progressToOpen)
     }
 
+    @Test fun snapshotFailureDetailSurvivesIntoTheSelectionSheetNotice() {
+        val failed = ready.copy(
+            phase = WorkModePhase.FAILED,
+            failure = WorkModeFailure("SWITCH_SNAPSHOT_FAILED", "SNAPSHOT_READ:exit=23;Permission denied", rolledBack = true),
+        )
+        val notice = workModeSheetNotice(WorkMode.KSU, failed) as WorkModeSheetNotice.Failed
+        assertEquals("SNAPSHOT_READ:exit=23;Permission denied", notice.detail)
+
+    }
+
     @Test fun manualRecoveryIsOfferedOnlyWithAnActualId() {
         val failed = ready.copy(
             phase = WorkModePhase.FAILED,

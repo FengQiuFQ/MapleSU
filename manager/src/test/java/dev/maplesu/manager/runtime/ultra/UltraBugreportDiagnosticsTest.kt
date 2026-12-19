@@ -38,7 +38,14 @@ class UltraBugreportDiagnosticsTest {
         var oemReceipt: NativeReceipt? = null
         var rootReceipt: NativeReceipt? = null
         val commandReceipts = linkedMapOf<String, NativeReceipt>()
+        var helperReceipt: NativeReceipt? = null
+        var helperReads = 0
         override fun installedHelperPath() = helperPath
+        override fun fullUid() = 12345
+        override fun installedHelperReadback(): NativeReceipt? {
+            helperReads++
+            return helperReceipt
+        }
         override fun sdkBuildIdentity() = NativeReceipt.parse(
             JSONObject().put("backend", "maplesu_ultra").put("ok", sdkAvailable).put("sdkError", if (sdkAvailable) "OK" else "EIO")
                 .put("sdkErrorCode", if (sdkAvailable) 0 else -1)
@@ -123,6 +130,60 @@ class UltraBugreportDiagnosticsTest {
         assertFalse(script.contains("reboot"))
         assertTrue(File(directory, "ultra-authorization.txt").readText().contains("manager_no_key_su: uid=null"))
         assertTrue(File(directory, "ultra-authorization.txt").readText().contains("state=Fault"))
+    }
+
+    private fun ownerHelperReadback(change: JSONObject.() -> Unit = {}): NativeReceipt = NativeReceipt.parse(
+        JSONObject().put("schemaVersion", 1).put("backend", UltraRuntimeClient.BACKEND).put("bridgeVersion", 1)
+            .put("operation", "read_installed_helper").put("ok", true).put("sdkError", "OK").put("sdkErrorCode", 0)
+            .put("data", JSONObject().put("abiVersion", 1).put("complete", true).put("rootVerified", true)
+                .put("sha256", "c".repeat(64)).put("path", "/data/Abcd0123456789ef/init")
+                .put("size", 1_163_328L).put("bytesRead", 1_163_328L).put("normalizedOffset", 0L)
+                .put("ownerMode", true).put("namespaceRequested", true).put("namespaceResolved", true)
+                .put("ownerFullUid", 12345).put("ownerEpoch", 1L)
+                .put("ownerHostLow", "0000000000000001").put("ownerHostHigh", "0000000000000000")
+                .put("deployment", JSONObject().put("attempted", true).put("replyObserved", true)
+                    .put("completed", true).put("error", "0").put("command", 27).put("status", 0)
+                    .put("effects", 0).put("result", "0000000000000018").put("handle", "0000000000000000"))
+                .apply(change)).toString(),
+    )!!
+
+    @Test fun faultWithoutCachedHelperCollectsBootEvidenceFromActualOwnerReadback() {
+        val directory = temporary.newFolder()
+        val port = Port().apply { state = "Fault"; helperReceipt = ownerHelperReadback() }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertEquals(1, port.helperReads)
+        assertTrue(File(directory, "ultra-environment-boot.txt").isFile)
+        assertEquals(1, port.commands.count { it.contains(".boot_session.work") })
+        assertTrue(File(directory, "ultra-authorization.txt").readText()
+            .contains("installed_helper: ok=true sdkError=OK sdkErrorCode=0"))
+        assertFalse(port.commands.any { it.contains("find /data") || it.contains("rm ") })
+    }
+
+    @Test fun helperReadbackFailureKeepsNativeReceiptAndOtherDiagnosticsWithoutRetry() {
+        val directory = temporary.newFolder()
+        val port = Port().apply {
+            state = "Fault"
+            helperReceipt = NativeReceipt.parse("""{"backend":"maplesu_ultra","ok":false,"sdkError":"ERR_OPEN_FILE","sdkErrorCode":-19934,"data":{"rootCommand":{"phase":7,"systemError":13}}}""")!!
+        }
+        UltraBugreportDiagnostics.collect(directory, true) { port }
+        assertEquals(1, port.helperReads)
+        assertFalse(File(directory, "ultra-environment-boot.txt").exists())
+        assertTrue(File(directory, "packages.txt").isFile)
+        val report = File(directory, "ultra-authorization.txt").readText()
+        assertTrue(report.contains("installed_helper: ok=false sdkError=ERR_OPEN_FILE sdkErrorCode=-19934"))
+        assertTrue(report.contains("installed_helper.rootCommand.systemError=13"))
+    }
+
+    @Test fun unresolvedOrOtherUidHelperReadbacksNeverBecomeShellPaths() {
+        for ((field, value) in listOf("namespaceResolved" to false, "ownerFullUid" to 1012345,
+            "rootVerified" to false, "path" to "/data/Abcd0123456789ef/init; id")) {
+            val directory = temporary.newFolder()
+            val port = Port().apply { helperReceipt = ownerHelperReadback { put(field, value) } }
+            UltraBugreportDiagnostics.collect(directory, true) { port }
+            assertEquals(field, 1, port.helperReads)
+            assertFalse(field, File(directory, "ultra-environment-boot.txt").exists())
+            assertFalse(field, port.commands.any { it.contains(".boot_session.work") })
+        }
     }
 
     @Test fun failedBootReadRemainsAnErrorAndDoesNotSuppressOtherSdkEvidence() {

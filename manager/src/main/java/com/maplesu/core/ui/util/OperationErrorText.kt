@@ -105,6 +105,15 @@ object OperationErrorText {
     private val sdkNames = sdkErrors.toMap() +
         ("ERR_MAPLESU_ENV_UNPREPARED" to "SDK 工作环境尚未准备完成")
     private val exact = mapOf(
+        "ULTRA_KERNEL_GENERATE_CAVE_UNAVAILABLE" to "内核中满足用途与大小要求的补丁空间不足",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_INPUT" to "内核引导组件的分段输入或入口声明无效",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_CAPACITY" to "内核引导组件的分段空间或对齐不符合要求",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_TARGET" to "内核引导组件的分段跳转目标超出有效范围",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_INSTRUCTION" to "内核引导组件包含尚未支持的分段重定位指令",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_ADDRESS" to "内核引导组件的分段地址引用校验失败",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_UNLISTED_ENTRY" to "内核引导组件的间接调用入口缺少配套声明",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_OBJECT_SIZE" to "内核引导组件的完整数据对象超出可用代码空洞",
+        "ULTRA_KERNEL_SUPPORT_FRAGMENT_CFI_PREFIX" to "内核引导组件的调用入口与类型前缀位置不匹配",
         "ULTRA_INIT_BOOT_RECOVERY_CHECKSUM" to "启动镜像中的恢复记录与当前 ramdisk 校验不一致",
         "ULTRA_INIT_BOOT_RECOVERY_MISSING" to "当前镜像含 SDK 文件，但缺少对应恢复记录",
         "ULTRA_INIT_BOOT_RECOVERY_TARGET" to "镜像恢复记录与保存的原始 ramdisk 不匹配",

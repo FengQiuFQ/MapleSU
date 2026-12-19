@@ -40,6 +40,20 @@ class SwitchFlowUltraEnvBlockerTest {
     }
 
     @Test
+    fun snapshotFailureUsesTheActualRootPhaseWithoutChangingItsReceipt() {
+        val code = dev.maplesu.manager.workmode.switch.ModeSwitchCodes.SNAPSHOT_FAILED
+        val generic = WorkModeStrings.failureRes(code)
+        val read = WorkModeStrings.failureRes(code, "SNAPSHOT_READ:exit=23;Permission denied")
+        val publish = WorkModeStrings.failureRes(code, "SNAPSHOT_PUBLISH:exit=5;hash mismatch")
+        val restore = WorkModeStrings.failureRes(code, "SNAPSHOT_RESTORE:exit=1;read failed")
+        assertEquals(3, setOf(read, publish, restore).size)
+        assertEquals(3, setOf(read, publish, restore).minus(generic).size)
+        assertEquals(generic, WorkModeStrings.failureRes(code, "unrecognized native detail"))
+        assertEquals(WorkModeStrings.failureRes("WRITE_FAILED"),
+            WorkModeStrings.failureRes("WRITE_FAILED", "SNAPSHOT_READ:exit=1"))
+    }
+
+    @Test
     fun blockerCodesHaveDedicatedStrings() {
         // 三个 Ultra 环境 code 都必须有专属文案，不能落到 generic。
         val generic = WorkModeStrings.blockerRes(SwitchBlockerCodes.BACKEND_BLOCKED)

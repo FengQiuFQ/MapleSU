@@ -1,0 +1,26 @@
+{
+  "oppo-pad5pro-20261218": {
+    "schema": "maplesu-boot-regression-input/1",
+    "tag": "regression-oppo-pad5pro-20261218",
+    "asset": "OPPO_Pad5_Pro_17.0.1.200_boot.img.gz",
+    "bytes": 17959146,
+    "sha256": "32c75f9f3af976bc63434edb5d15a202ab35afdf0775a7bf6cbe397cd32cd00c",
+    "image": {
+      "name": "OPPO_Pad5_Pro_17.0.1.200_boot.img",
+      "bytes": 100663296,
+      "sha256": "cf06b7bb1cb680c8436aa1a7e80a0e7228e6f7985b74e4a39549abc1cb0d91f4"
+    }
+  },
+  "boot2-20261219": {
+    "schema": "maplesu-boot-regression-input/1",
+    "tag": "regression-boot2-20261219",
+    "asset": "boot2-20261219.img.gz",
+    "bytes": 17944255,
+    "sha256": "e190fbd2afc9f34bc7e7b88ec57c7e27637b8ce5f974a6b7c5ba5f07b56bd7bf",
+    "image": {
+      "name": "boot(2).img",
+      "bytes": 100663296,
+      "sha256": "672ad09b7979be847d8d1bb6b2ce75cbc3b48e6524120262ca186ffb35b18627"
+    }
+  }
+}

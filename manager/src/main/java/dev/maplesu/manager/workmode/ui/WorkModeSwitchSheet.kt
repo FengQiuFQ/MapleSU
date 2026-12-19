@@ -195,7 +195,7 @@ private fun sheetHint(
 
     is WorkModeSheetNotice.Failed -> WorkModeSheetHint(
         text = stringResource(
-            if (notice.needsManualRecovery) R.string.work_mode_switch_recovery_required else WorkModeStrings.failureRes(notice.code),
+            if (notice.needsManualRecovery) R.string.work_mode_switch_recovery_required else WorkModeStrings.failureRes(notice.code, notice.detail),
         ),
         isError = true,
         actionText = notice.recoverySwitchId?.let { stringResource(R.string.work_mode_open_recovery) },

@@ -32,7 +32,7 @@ sealed interface WorkModeSheetCta {
 /** 确认按钮上方的一行提示；null = 没有需要说明的内容。 */
 sealed interface WorkModeSheetNotice {
     /** 切换失败：[code] 经 `WorkModeStrings.failureRes` 转成人话；[recoverySwitchId] 非空时给恢复入口。 */
-    data class Failed(val code: String, val recoverySwitchId: String?, val needsManualRecovery: Boolean) : WorkModeSheetNotice
+    data class Failed(val code: String, val recoverySwitchId: String?, val needsManualRecovery: Boolean, val detail: String = "") : WorkModeSheetNotice
 
     /** 设备上有尚未结束的切换：给进度入口。 */
     data class Pending(val switchId: String) : WorkModeSheetNotice
@@ -67,7 +67,7 @@ fun workModeSheetNotice(selected: WorkMode?, state: WorkModeUiState): WorkModeSh
     val failure = state.failure
     return when {
         state.phase == WorkModePhase.FAILED && failure != null ->
-            WorkModeSheetNotice.Failed(failure.code, state.recoverySwitchId, state.needsManualRecovery)
+            WorkModeSheetNotice.Failed(failure.code, state.recoverySwitchId, state.needsManualRecovery, failure.detail.orEmpty())
 
         state.phase == WorkModePhase.RUNNING || state.phase == WorkModePhase.ANALYZING -> null
         state.pendingSwitchId != null -> WorkModeSheetNotice.Pending(state.pendingSwitchId)

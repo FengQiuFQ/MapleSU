@@ -19,6 +19,7 @@ internal data class UltraKernelManagerClaimPayload(
     val ksuCompatAbi: KsuCompatAbiFacts? = null,
     val sourceSupport: SourceSupport? = null,
     val retireWorkOffset: Int? = null,
+    val retirementCallbackOffset: Int? = null,
 ) {
     data class SourceSupport(val deploymentSourceBootEntryOffset: Int, val materializerSourceEntryOffset: Int,
         val anchorVersion: Int, val anchorBytes: Int, val bindingBytes: Int, val configBytes: Int,
@@ -3050,7 +3051,8 @@ internal data class UltraKernelManagerClaimPayload(
             }
             return UltraKernelManagerClaimPayload(bootstrap,
                 materializer, elf, reference, permissions, bootEntry, deploymentEntry, runtimeLayout, runtimeProfiles, sessionAbi, bootEventsAbi, ksuCompatAbi,
-                sourceSupport, retireWork)
+                sourceSupport, retireWork, bootstrapItem?.get("retirement")?.jsonObject
+                    ?.get("callbackOffset")?.jsonPrimitive?.int)
         }
     }
 }

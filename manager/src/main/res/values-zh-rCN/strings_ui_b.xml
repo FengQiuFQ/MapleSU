@@ -29,6 +29,10 @@
     <string name="work_mode_failure_write">写入系统分区时出错。</string>
     <string name="work_mode_failure_produce">生成目标镜像时出错。</string>
     <string name="work_mode_failure_snapshot">备份当前数据时出错。</string>
+    <string name="work_mode_failure_snapshot_read">创建或读取备份目录失败。</string>
+    <string name="work_mode_failure_snapshot_publish">保存当前数据备份失败。</string>
+    <string name="work_mode_failure_snapshot_restore">读取待还原的数据备份失败。</string>
+    <string name="work_mode_failure_snapshot_app">读取备份所需的当前应用信息失败。</string>
     <string name="work_mode_failure_move">整理模块和配置时出错。</string>
     <string name="work_mode_failure_verify">重启后的确认没有通过。</string>
     <string name="work_mode_failure_root">暂时无法获得需要的权限。</string>

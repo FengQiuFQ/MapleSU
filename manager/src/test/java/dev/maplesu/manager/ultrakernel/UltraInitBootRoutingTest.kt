@@ -10,6 +10,7 @@ import dev.maplesu.manager.installer.InstallTargetMode
 import dev.maplesu.manager.workmode.WorkMode
 import dev.maplesu.manager.workmode.switch.ModeSwitchPreflight
 import java.io.File
+import java.net.URLClassLoader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.serialization.json.Json
@@ -155,7 +156,10 @@ class UltraInitBootRoutingTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun componentFixture(boot: Boolean): Pair<File, UltraInitBootProducer.Artifact> {
-        val helpers = Class.forName("dev.maplesu.image.UltraInitBootProducerTest")
+        val classes = listOf(File("../image-core/build/classes/java/test"),
+            File("image-core/build/classes/java/test")).first { it.isDirectory }
+        return URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader).use { loader ->
+        val helpers = loader.loadClass("dev.maplesu.image.UltraInitBootProducerTest")
         val files = helpers.getDeclaredMethod("kmiBundle").apply { isAccessible = true }.invoke(null) as Map<String, ByteArray>
         val directory = temporary.newFolder()
         files.forEach { (path, bytes) -> File(directory, path).writeBytes(bytes) }
@@ -168,12 +172,14 @@ class UltraInitBootRoutingTest {
             .apply { isAccessible = true }.invoke(null, false, false) as ByteArray
         val bytes = helpers.getDeclaredMethod("image", ByteArray::class.java, ByteArray::class.java)
             .apply { isAccessible = true }.invoke(null, kernel, ramdisk) as ByteArray
-        return File(directory, if (boot) "boot.img" else "init_boot.img").also { it.writeBytes(bytes) } to artifact
+        File(directory, if (boot) "boot.img" else "init_boot.img").also { it.writeBytes(bytes) } to artifact
+        }
     }
 
-    @Test fun automaticUltraKeepsTheImplementedBootBackendOnBothTopologies() {
-        for (partitions in listOf(setOf("boot"), setOf("boot", "init_boot"))) {
-            assertEquals(InstallPartitionResolution.Ready(InstallPartition.BOOT),
+    @Test fun automaticUltraPrefersInitBootAndUsesBootOnlyWhenThePartitionIsAbsent() {
+        for ((partitions, target) in listOf(setOf("boot") to InstallPartition.BOOT,
+            setOf("boot", "init_boot") to InstallPartition.INIT_BOOT)) {
+            assertEquals(InstallPartitionResolution.Ready(target),
                 InstallPartitionPolicy.resolve(InstallTargetMode.ULTRA, null, partitions))
         }
         assertTrue(InstallPartitionPolicy.resolve(InstallTargetMode.ULTRA, "init_boot", setOf("boot"))

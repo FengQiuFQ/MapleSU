@@ -12,7 +12,7 @@ package dev.maplesu.manager.installer
  * 与 KernelSU 的关系（用户口径「与 KernelSU 一致」）：
  * - Normal（LKM）默认 `init_boot`（独立 init_boot 的 LKM 路线）；
  * - Normal 也允许 `boot`（没有独立 init_boot 的机型 / 用户显式选择）；
- * - Ultra 支持 `boot` / `init_boot` 双载体；无实际 bridge 能力时默认 `boot`，镜像按内容识别。
+ * - Ultra 默认 `init_boot`；实际拓扑没有该分区时用 `boot`，文件按镜像内容识别。
  */
 enum class InstallPartition(
     /** 传给 `ksud boot-patch --partition` 与刷写事务的规范值（一经发布不得修改）。 */
@@ -109,7 +109,7 @@ sealed interface InstallPartitionResolution {
 /**
  * 「目标模式 → 允许哪些分区」的**唯一**策略点（纯函数）。
  *
- * UI 继续保留既有默认项；执行时接受 boot/init_boot 的实际载体。
+ * Ultra 默认 init_boot；执行时接受 boot/init_boot 的实际载体。
  * 缺少独立 init_boot 的设备使用 boot；桥输入/加载合同由实际 producer 校验。
  * 白名单外一律拒绝，不静默替换用户镜像。
 
@@ -121,8 +121,8 @@ object InstallPartitionPolicy {
     /** 请求的分区不在白名单（`init_boot` / `boot`）内。 */
     const val CODE_UNSUPPORTED: String = "INSTALL_PARTITION_UNSUPPORTED"
 
-    /** Legacy UI default only. This is not the execution-time carrier restriction. */
-    val ULTRA_FIXED: InstallPartition = InstallPartition.BOOT
+    /** Ultra 默认分区；显式 boot 与文件实际载体继续独立处理。 */
+    val ULTRA_DEFAULT: InstallPartition = InstallPartition.INIT_BOOT
 
     /** Normal 可选分区（顺序 = 选择器展示顺序，`init_boot` 默认在前）。 */
     val NORMAL_SELECTABLE: List<InstallPartition> =
@@ -131,13 +131,13 @@ object InstallPartitionPolicy {
     /** Normal 默认分区（没选过 / 旧路由没带值）。 */
     val NORMAL_DEFAULT: InstallPartition = InstallPartition.INIT_BOOT
 
-    /** 该模式下的全部可选值（Ultra = 单元素列表，选择器据此决定"能不能点"）。 */
+    /** 两种模式均允许显式选择 boot；init_boot 在默认位置。 */
     fun optionsFor(mode: InstallTargetMode): List<InstallPartition> = when (mode) {
-        InstallTargetMode.ULTRA -> listOf(ULTRA_FIXED)
+        InstallTargetMode.ULTRA -> InstallPartition.ALLOWED
         InstallTargetMode.NORMAL -> NORMAL_SELECTABLE
     }
 
-    /** 该模式下这个分区是否可选（Ultra 下 `boot` 为 true、`init_boot` 为 false）。 */
+    /** 该模式下这个分区是否可选。 */
     fun isSelectable(mode: InstallTargetMode, partition: InstallPartition): Boolean =
         partition in optionsFor(mode)
 
@@ -153,7 +153,7 @@ object InstallPartitionPolicy {
      * 判定顺序有意如此：
      * 1. **非空但不在白名单** → [CODE_UNSUPPORTED]（不猜、不静默换成默认值）；
      * 2. Ultra 显式分区必须在已观测拓扑内；
-     * 3. 空/`null` → Ultra 默认采用现有 boot 后端；Normal 按实际节点和 KMI 选择。
+     * 3. 空/`null` → Ultra 优先 init_boot，实际拓扑缺席时使用 boot；Normal 按实际节点和 KMI 选择。
      */
     fun resolve(
         mode: InstallTargetMode,
@@ -170,9 +170,8 @@ object InstallPartitionPolicy {
         }
         return when (mode) {
             InstallTargetMode.ULTRA -> {
-                // With no concrete bridge input, keep the implemented boot producer. The execution
-                // entry supplies an installed carrier or a parsed artifact-backed target explicitly.
-                val selected = requestedPartition ?: InstallPartition.BOOT
+                val selected = requestedPartition ?: if (availablePartitions != null &&
+                    ULTRA_DEFAULT.wire !in availablePartitions) InstallPartition.BOOT else ULTRA_DEFAULT
                 if (availablePartitions != null && selected.wire !in availablePartitions) {
                     InstallPartitionResolution.Rejected(CODE_UNSUPPORTED,
                         "partition '${selected.wire}' absent in current-slot topology")
@@ -218,17 +217,15 @@ object InstallPartitionPolicy {
 /**
  * 分区选择的状态迁移 + 生效值（纯函数，页面只调这两个）。
  *
- * 为什么不做成一个带字段的状态类：页面本身用 Compose 的 `rememberSaveable` 持有"用户上次选的
- * Normal 分区"，Ultra 的生效值是**推导**出来的（[effective]），两者一旦各存一份就会不同步。
- * 两个纯函数是唯一入口，于是"固定不可改 / 锁定不可改 / 非法值不生效"都能在 JVM 上测死。
+ * 页面本身用 Compose 的 `rememberSaveable` 持有用户选择，纯函数只投影生效值。
+ * 锁定不可改与非法值不生效均在 JVM 回归中覆盖。
  */
 object InstallPartitionSelection {
 
     /**
      * 该模式下**真正生效**的分区。
      *
-     * Ultra → [InstallPartitionPolicy.ULTRA_FIXED]（与用户存储值无关：不可改）；
-     * Normal → [stored]（用户最后选中的合法值，默认 `init_boot`）。
+     * 两种模式均保留 [stored]；默认值由 [InstallPartitionPolicy.defaultFor] 提供。
      */
     fun effective(mode: InstallTargetMode, stored: InstallPartition): InstallPartition =
         if (InstallPartitionPolicy.isFixed(mode)) {
@@ -242,7 +239,7 @@ object InstallPartitionSelection {
      *
      * **不生效**的三种情况都返回 [stored]（= 什么也没发生）：
      * 1. [locked]（安装/切换进行中）；
-     * 2. 该模式的分区被固定（Ultra）；
+     * 2. 该模式的分区被固定；
      * 3. 请求值不在该模式的可选集合内。
      */
     fun select(

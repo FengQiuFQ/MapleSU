@@ -29,6 +29,10 @@
     <string name="work_mode_failure_write">Something went wrong while writing the system partition.</string>
     <string name="work_mode_failure_produce">Something went wrong while building the target image.</string>
     <string name="work_mode_failure_snapshot">Something went wrong while backing up your data.</string>
+    <string name="work_mode_failure_snapshot_read">The backup directory could not be created or read.</string>
+    <string name="work_mode_failure_snapshot_publish">Saving the data backup failed.</string>
+    <string name="work_mode_failure_snapshot_restore">Reading the saved backup for restoration failed.</string>
+    <string name="work_mode_failure_snapshot_app">Reading the current app information for backup failed.</string>
     <string name="work_mode_failure_move">Something went wrong while moving modules and settings.</string>
     <string name="work_mode_failure_verify">The check after reboot did not pass.</string>
     <string name="work_mode_failure_root">The required permission is not available right now.</string>

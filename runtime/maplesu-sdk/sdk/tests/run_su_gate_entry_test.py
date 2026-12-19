@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay current create_entries against paired 6.1 Image/table prologues."""
+"""Replay current create_entries against an Image and its matching symbol table."""
 import argparse
 import hashlib
 import json
@@ -27,13 +27,14 @@ def main():
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--image", type=Path, help="Patched copy of the paired 6.1 Image; symbols retain their original offsets")
+    parser.add_argument("--symbols", type=Path, help="Symbols decoded from the supplied Image")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     kernel = ROOT / "runtime/ultra/identity/kernel"
     reference = ROOT / "native-inputs/kernels/android14-6.1-71c55acc/Image"
     image_path = args.image.resolve() if args.image else reference
-    symbols_path = reference.with_name("symbols.tsv")
+    symbols_path = args.symbols.resolve() if args.symbols else reference.with_name("symbols.tsv")
     sources = [image_path, symbols_path, Path(__file__), HERE / "su_gate_entry_fixture.cpp",
                kernel / "manager_su_gate.c", kernel / "manager_su_runtime_factory.c",
                kernel / "manager_su_runtime_factory.h", kernel / "manager_su_runtime_target.c",
@@ -105,7 +106,7 @@ def main():
     report = dict(passed=unchanged and result is not None and result.returncode == 0,
         inputs=before, inputsUnchanged=unchanged, actualHooks=hooks, compileCommand=command,
         buildExitCode=built.returncode, exitCode=result.returncode if result else None,
-        scope="Exact production create_entries/gate predicate; real paired reference Image prologues and compat table; kernel reads/registration are fixtures; not the reported device Image")
+        scope="Exact production create_entries/gate predicate; supplied Image prologues and matching compat table; kernel reads/registration are fixtures; target kernel not executed")
     (out / "RESULT.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(dict(passed=report["passed"], hooks=len(hooks), output=result.stdout if result else built.stderr)))
     return 0 if report["passed"] else 1
