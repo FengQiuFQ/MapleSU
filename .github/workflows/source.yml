@@ -21,12 +21,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download manager-inputs-5.2.1-r48 --repo FengQiuFQ/MapleSU --pattern MapleSU-5.2.1-manager-inputs-r48.zip --dir .inputs/zygisk-next-r47-fixture
       - name: Run the real baseline validator and original fixture entry
-        run: python diagnostics/zygisk-next/optional_absent_preflight_green_r1.py
+        run: python diagnostics/zygisk-next/pairing_preflight_red_r1.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-next-optional-absent-green-r1-${{ github.sha }}
+          name: zygisk-next-pairing-proof-red-r1-${{ github.sha }}
           if-no-files-found: error
           path: |
-            .build/zygisk-next-optional-absent-green-r1/*.json
-            .build/zygisk-next-optional-absent-green-r1/*.log
+            .build/zygisk-next-pairing-proof-red-r1/*.json
+            .build/zygisk-next-pairing-proof-red-r1/*.log
