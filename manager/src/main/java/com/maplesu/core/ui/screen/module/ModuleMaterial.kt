@@ -2,7 +2,6 @@ package com.maplesu.core.ui.screen.module
 
 import android.annotation.SuppressLint
 import android.app.Activity.RESULT_OK
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -165,6 +164,7 @@ import com.maplesu.core.ui.component.material.TonalCard
 import com.maplesu.core.ui.util.ModuleCardArt
 import com.maplesu.core.ui.util.drawCardArt
 import com.maplesu.core.ui.util.reboot
+import com.maplesu.core.ui.util.SensitiveClipboard
 
 @SuppressLint("StringFormatInvalid")
 @Composable
@@ -639,7 +639,7 @@ private fun ModuleShortcutSheet(
     fun copyShortcutUrl() {
         val url = shortcutState.buildShortcutUrl() ?: return
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("MapleSU deep link", url))
+        clipboard.setPrimaryClip(SensitiveClipboard.clip("JellySU deep link", url))
         Toast.makeText(context, resources.getString(R.string.module_shortcut_scheme_copied), Toast.LENGTH_SHORT).show()
     }
 

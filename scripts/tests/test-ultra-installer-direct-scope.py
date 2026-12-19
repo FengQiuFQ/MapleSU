@@ -364,6 +364,8 @@ object SuperuserControl {
  fun migrate(context: Context, scope: UltraAuthorization.Scope): Result { Fixture.calls += "authority-migrate"; return Result(true) }
 }
 ''',
+        "DiagBoundary.kt": "package dev.maplesu.manager.runtime\nimport android.content.Context\nobject DurableLog { fun journal(context: Context, step: String, message: String, attemptId: String? = null) {} }\n",
+        "GateBoundary.kt": "package dev.maplesu.manager.runtime.ultra\nimport android.content.Context\ninternal object UltraHookAutoSetupGate { fun blocked(context: Context) = false; fun note(context: Context, path: String, detail: String = \"\") = \"\" }\n",
         "SdkStorageBoundary.kt": BOUNDARY,
         "UltraInstallerDirectScopeTest.kt": TESTS,
     }

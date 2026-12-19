@@ -19,7 +19,7 @@
 
     <!-- ══ Mode introduction ══ -->
     <string name="work_mode_intro_lite_impl">How it works: patches the kernel to provide SU. With no modules installed: 0 visible SELinux policy changes, 0 mounts and SELinux globally Enforcing, eliminating side-channel signatures from policy changes and mounts at the kernel level.</string>
-    <string name="work_mode_intro_lite_modules">Modules: supports all MapleSU modules and a subset of KernelSU modules that require no injection.</string>
+    <string name="work_mode_intro_lite_modules">Modules: supports all JellySU modules and a subset of KernelSU modules that require no injection.</string>
     <string name="work_mode_intro_lite_fit">Best for: geeks and users who care about a clean environment.</string>
     <string name="work_mode_intro_ksu_impl">How it works: built on KernelSU, with high compatibility.</string>
     <string name="work_mode_intro_ksu_modules">Modules: integrates with the KSU module ecosystem; Ultra native modules run in Ultra mode.</string>

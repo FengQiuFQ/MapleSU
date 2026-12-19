@@ -242,6 +242,23 @@
       "payloadKey": "plant-61258-690108013dcc"
     },
     {
+      "id": "plant-61258-925a103d123c",
+      "engine": "plant",
+      "releases": [
+        "6.12.58-android16-6-g925a103d123c-ab15898589-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.58",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "OPG07",
+        "OPPO Find X9"
+      ],
+      "runner": "plant-61258",
+      "payloadKey": "plant-61258-925a103d123c"
+    },
+    {
       "id": "plant-61223-41f4cb1fa7c7",
       "engine": "plant",
       "releases": [
@@ -294,12 +311,19 @@
       "kernelUapi": 6,
       "pageSize": "4k",
       "models": [
+        "CPH2649",
+        "CPH2653",
+        "OnePlus 13",
+        "PKB110",
+        "OPPO Find X8",
         "OPD2413",
         "OnePlus Pad2 Pro",
         "PKH110",
         "OPPO Find N5",
         "OPD2409",
-        "OPPO Pad4 Pro"
+        "OPPO Pad4 Pro",
+        "RMX5101",
+        "Realme 15 Pro 5G"
       ],
       "runner": "plant-66118",
       "payloadKey": "plant-66118-c4127a25dcf3"
@@ -337,6 +361,291 @@
       ],
       "runner": "plant-66118",
       "payloadKey": "plant-66118-a812a1946391"
+    },
+    {
+      "id": "plant-66118-g94150e51ff28",
+      "engine": "plant",
+      "releases": [
+        "6.6.127-android15-8-g94150e51ff28-ab16242081-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.127",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "I2405",
+        "iQOO Neo 10"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-g94150e51ff28"
+    },
+    {
+      "id": "plant-66118-a566bxxsfdzk1",
+      "engine": "plant",
+      "releases": [
+        "6.6.127-android15-8-abA566BXXSFDZK1-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.127",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "SM-A566B",
+        "Galaxy A56 5G",
+        "a56x"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-a566bxxsfdzk1"
+    },
+    {
+      "id": "plant-66118-b1422e39c313",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-gb1422e39c313-abogki552867473-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PJZ110",
+        "OnePlus 13 (CN)",
+        "PLQ110",
+        "OnePlus Ace6",
+        "PKB110",
+        "OPPO Find X8"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-b1422e39c313"
+    },
+    {
+      "id": "plant-66118-c901ea41aa32",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-gc901ea41aa32-ab15981388-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "VKJ-NX9",
+        "HONOR 600",
+        "PTP-N49",
+        "HONOR Magic7 Pro"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-c901ea41aa32"
+    },
+    {
+      "id": "plant-66118-0908354dac1b",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-g0908354dac1b-ab16143355-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "POCO F7",
+        "POCO F8 Pro",
+        "POCO X7 Pro",
+        "Xiaomi Pad 8"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-0908354dac1b"
+    },
+    {
+      "id": "plant-66118-e56cf6b09cca",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "dada",
+        "Xiaomi 15",
+        "POCO C75",
+        "Redmi 14C"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-e56cf6b09cca"
+    },
+    {
+      "id": "plant-66118-f72a02f47f4b",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "rodin",
+        "Redmi Turbo 4"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-f72a02f47f4b"
+    },
+    {
+      "id": "plant-66118-b9cc6ec16bc8",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-gb9cc6ec16bc8-abogki536571621-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "dash",
+        "Redmi Turbo 5 Max",
+        "POCO X8 Pro Max"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-b9cc6ec16bc8"
+    },
+    {
+      "id": "plant-61269-b1d12d482d76",
+      "engine": "plant",
+      "releases": [
+        "6.12.69-android16-6-gb1d12d482d76-ab16966461-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.69",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PMA110",
+        "OPPO Find X9 Ultra",
+        "CPH2841"
+      ],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-b1d12d482d76"
+    },
+    {
+      "id": "plant-61269-586bfab1b9c5",
+      "engine": "plant",
+      "releases": [
+        "6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.69",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-586bfab1b9c5"
+    },
+    {
+      "id": "plant-61269-014ca48a80ee",
+      "engine": "plant",
+      "releases": [
+        "6.12.69-android16-6-g014ca48a80ee-ab15889839-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.69",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "spinel",
+        "Redmi Note 15 4G"
+      ],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-014ca48a80ee"
+    },
+    {
+      "id": "plant-61269-0a1dc0413ec7",
+      "engine": "plant",
+      "releases": [
+        "6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.69",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "spinel",
+        "Redmi Note 15 4G",
+        "Xiaomi 17"
+      ],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-0a1dc0413ec7"
+    },
+    {
+      "id": "plant-61269-6e872b4863d6",
+      "engine": "plant",
+      "releases": [
+        "6.12.30-android16-5-g6e872b4863d6-ab13847919-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.30",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "tanzanite",
+        "Redmi Note 14 4G"
+      ],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-6e872b4863d6"
+    },
+    {
+      "id": "plant-61821-1d099fcb35e0",
+      "engine": "plant",
+      "releases": [
+        "6.18.21-android17-5-g1d099fcb35e0-abogki540753930-4k"
+      ],
+      "variant": "CVE-2026-98260-6.18",
+      "kmi": "android17-6.18",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "M610BB",
+        "hongkong",
+        "Xiaomi 18 Pro"
+      ],
+      "runner": "plant-61821",
+      "payloadKey": "plant-61821-1d099fcb35e0"
+    },
+    {
+      "id": "plant-61821-73d8f0bd19e0",
+      "engine": "plant",
+      "releases": [
+        "6.18.21-android17-5-g73d8f0bd19e0-ab16191870-4k"
+      ],
+      "variant": "CVE-2026-98260-6.18",
+      "kmi": "android17-6.18",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "2611FPNFAG",
+        "madrid",
+        "Xiaomi 18 Pro Max"
+      ],
+      "runner": "plant-61821",
+      "payloadKey": "plant-61821-73d8f0bd19e0"
+    },
+    {
+      "id": "plant-61821-edb80646c73d",
+      "engine": "plant",
+      "releases": [
+        "6.18.21-android17-5-gedb80646c73d-ab16663371-4k"
+      ],
+      "variant": "CVE-2026-98260-6.18",
+      "kmi": "android17-6.18",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "NX819J",
+        "REDMAGIC 12 Pro"
+      ],
+      "runner": "plant-61821",
+      "payloadKey": "plant-61821-edb80646c73d"
     }
   ],
   "declared": []

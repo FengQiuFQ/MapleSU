@@ -2,7 +2,6 @@ package com.maplesu.core.ui.screen.module
 
 import android.annotation.SuppressLint
 import android.app.Activity.RESULT_OK
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -136,6 +135,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.maplesu.core.ui.util.ModuleCardArt
+import com.maplesu.core.ui.util.SensitiveClipboard
 import com.maplesu.core.ui.util.drawCardArt
 import dev.maplesu.manager.modules.webui.ModuleWebUiPlan.ULTRA_ID_PREFIX
 import com.maplesu.core.ui.screen.maplemarket.MapleMarketInstallMenu
@@ -630,7 +630,7 @@ private fun ModuleShortcutDialog(
     fun copyShortcutUrl() {
         val url = shortcutState.buildShortcutUrl() ?: return
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("MapleSU deep link", url))
+        clipboard.setPrimaryClip(SensitiveClipboard.clip("JellySU deep link", url))
         Toast.makeText(context, resources.getString(R.string.module_shortcut_scheme_copied), Toast.LENGTH_SHORT).show()
     }
 

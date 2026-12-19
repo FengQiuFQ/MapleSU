@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.maplesu.core.BuildConfig
 import com.maplesu.core.R
+import com.maplesu.core.ui.util.SensitiveClipboard
 import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
 import com.maplesu.core.ui.theme.materialDialogColor
@@ -80,7 +81,7 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
                 val text = snapshot.text()
                 // Stay below Binder's clipboard transaction limit; the archive always keeps the full log.
                 context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("MapleSU logs", text.takeLast(160_000)))
+                    .setPrimaryClip(SensitiveClipboard.clip("JellySU logs", text.takeLast(160_000)))
                 Toast.makeText(context, if (text.length > 160_000) copiedTail else copied, Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 android.util.Log.w("JailbreakLogs", "Copy failed", error)
@@ -88,7 +89,7 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
             }
         }, onExport = {
             pendingScreenLog = JailbreakScreenLog(snapshot, ui.method.wireName, ui.rootTarget)
-            launcher.launch("MapleSU_jailbreak_${System.currentTimeMillis()}.tar.gz")
+            launcher.launch("JellySU_jailbreak_${System.currentTimeMillis()}.tar.gz")
         },
             onShare = {
                 val screenLog = JailbreakScreenLog(snapshot, ui.method.wireName, ui.rootTarget)
@@ -101,7 +102,7 @@ internal fun JailbreakLogSheet(ui: JailbreakSelectionState, onDismiss: () -> Uni
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "application/gzip"
                             putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = ClipData.newRawUri("MapleSU logs", uri)
+                            clipData = ClipData.newRawUri("JellySU logs", uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(Intent.createChooser(intent, share))

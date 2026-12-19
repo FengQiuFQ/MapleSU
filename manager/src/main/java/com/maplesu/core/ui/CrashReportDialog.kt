@@ -1,6 +1,5 @@
 package com.maplesu.core.ui
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
@@ -25,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import com.maplesu.core.CrashReporter
+import com.maplesu.core.ui.util.SensitiveClipboard
 
 /** 等后台抓取落盘的最长等待：轮询次数 × 间隔 = 20 秒。 */
 private const val REPORT_POLL_TIMES = 20
@@ -89,7 +89,7 @@ fun CrashReportDialog() {
                 onClick = {
                     runCatching {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("MapleSU-crash", text))
+                        clipboard?.setPrimaryClip(SensitiveClipboard.clip("JellySU-crash", text))
                     }
                     runCatching {
                         Toast.makeText(context, "已复制，去粘贴发给我们即可", Toast.LENGTH_SHORT).show()

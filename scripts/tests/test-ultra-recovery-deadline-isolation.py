@@ -121,6 +121,7 @@ object InstallerServiceClient {
 ''')
     write("Deployment.kt", '''package dev.maplesu.manager.runtime
 object RuntimeDeployment { fun resumeBootSdk(context: Any) { dev.maplesu.manager.runtime.ultra.Edge.resumes++ } }
+object DurableLog { fun journal(context: Any?, step: String, message: String, attemptId: String? = null) {} }
 ''')
     write("SdkEdges.kt", '''package dev.maplesu.manager.runtime.ultra
 import dev.maplesu.manager.runtime.PageReadDeadline

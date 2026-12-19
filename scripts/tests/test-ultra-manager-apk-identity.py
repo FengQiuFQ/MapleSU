@@ -12,7 +12,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PIN = "30bafb57e3604afe93da13a1285516e043feb82b56a861a157b53ccaa27c3506"
+PIN = "02413b70a9ff82f9e6b9e45c12aa2912c797ee2901b8e62303ab2aceb532412a"
 
 
 def lp(data):
@@ -83,7 +83,7 @@ def inside(build):
     verify = library.msu_manager_apk_identity
     verify.argtypes = [ctypes.POINTER(Source), ctypes.POINTER(Pin), ctypes.POINTER(ctypes.c_uint32)]
     verify.restype = ctypes.c_int
-    cert = (b"MapleSU parser fixture\0" * 40)[:772]
+    cert = (b"MapleSU parser fixture\0" * 62)[:1403]
     (build / "fixture.cert").write_bytes(cert)
     pin = Pin(len(cert), (ctypes.c_ubyte * 32).from_buffer_copy(hashlib.sha256(cert).digest()), 2)
     tested = []
@@ -200,8 +200,8 @@ def inside(build):
     for reference in sorted(build.glob("reference-*.apk")):
         raw = reference.read_bytes()
         certificate = certificate_from_apk(raw)
-        official = len(certificate) == 772 and hashlib.sha256(certificate).hexdigest() == PIN
-        reference_pin = Pin(772, (ctypes.c_ubyte * 32).from_buffer_copy(bytes.fromhex(PIN)), 2)
+        official = len(certificate) == 1403 and hashlib.sha256(certificate).hexdigest() == PIN
+        reference_pin = Pin(1403, (ctypes.c_ubyte * 32).from_buffer_copy(bytes.fromhex(PIN)), 2)
         check(reference.name + " release pin", raw, 2 if official else 0, reference_pin, retain=False)
         actual.append({"apk": reference.name, "sha256": hashlib.sha256(raw).hexdigest(),
                        "officialReleasePinAccepted": official, "passed": True})

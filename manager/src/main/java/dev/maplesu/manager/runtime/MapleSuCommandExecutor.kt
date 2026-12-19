@@ -22,7 +22,7 @@ class MapleSuCommandExecutor(context: Context) {
         try {
             val opened = Shell.Builder.create().setContext(applicationContext).setTimeout(10).build(process)
             shell = opened
-            check(opened.isAlive && opened.isRoot) { "MapleSU management shell is unavailable" }
+            check(opened.isAlive && opened.isRoot) { "JellySU management shell is unavailable" }
             accepted = true
             return opened
         } finally {
@@ -59,7 +59,7 @@ class MapleSuCommandExecutor(context: Context) {
         require(command.isNotEmpty() && command[0].startsWith("/") && command.all { '\u0000' !in it }) {
             "Expected absolute executable and literal arguments"
         }
-        check(executable.isFile && executable.canExecute()) { "MapleSU runtime is unavailable for this ABI" }
+        check(executable.isFile && executable.canExecute()) { "JellySU runtime is unavailable for this ABI" }
         return ProcessBuilder(listOf(executable.absolutePath, mode, "--") + command).apply {
             if (directory != null) directory(directory)
             if (moduleEnvironment != null) ModuleTaskEnvironment.replace(environment(), moduleEnvironment)

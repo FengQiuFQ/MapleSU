@@ -159,9 +159,9 @@ object Stealth {
         // 「内核不是 7kimisu」和「内核是我们的但太旧」以前会被混成同一句"内核太旧"。
         return when {
             kernelHasStealthFeature() ->
-                "${action}隐身失败:本 App 现在没被内核认主。请重启设备,或卸载另一个 MapleSU 管理器后再试"
+                "${action}隐身失败:本 App 现在没被内核认主。请重启设备,或卸载另一个 JellySU 管理器后再试"
             kernelLooksOurs() -> "内核太旧,不支持隐身模式"
-            else -> "内核不是 MapleSU(当前 root 由别的方案提供):请重启设备,或卸载另一个 root 管理器后再试"
+            else -> "内核不是 JellySU(当前 root 由别的方案提供):请重启设备,或卸载另一个 root 管理器后再试"
         }
     }
 

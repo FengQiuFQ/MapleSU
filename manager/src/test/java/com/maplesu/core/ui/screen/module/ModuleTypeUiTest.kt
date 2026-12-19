@@ -119,7 +119,7 @@ class ModuleTypeUiTest {
     fun dialogCarriesLocalizedLabelKeyAndEvidence() {
         val ev = evidence(ModuleType.MAPLESU, listOf("ultra-descriptor-elf:libmodule_maplesu.so"))
         val model = ModuleTypeUi.dialogModel(ev, WorkMode.LITE)
-        assertTrue(model.typeLabelResKey.contains("MapleSU"))
+        assertTrue(model.typeLabelResKey.contains("JellySU"))
         assertEquals(listOf("ultra-descriptor-elf:libmodule_maplesu.so"), model.evidence)
         assertTrue(model.installEnabled)
     }

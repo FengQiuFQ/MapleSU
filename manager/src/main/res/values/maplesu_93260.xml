@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="maplesu_jailbreak_93260">MapleSU_98260</string>
+    <string name="maplesu_jailbreak_93260">JellySU_98260</string>
     <string name="maplesu_jailbreak_93260_summary">Run after pairing with Shizuku. Supports jailbreak privilege escalation on all Orange 7 devices.</string>
-    <string name="maplesu_jailbreak_93260_kernel">MapleSU_98260 has no packaged escalation profile for this exact kernel build. Check the detected kernel above; a matching build must be packaged first.</string>
+    <string name="maplesu_jailbreak_93260_kernel">JellySU_98260 has no packaged escalation profile for this exact kernel build. Check the detected kernel above; a matching build must be packaged first.</string>
     <string name="maplesu_jailbreak_93260_profile_missing">The 98260 escalation variant for this kernel build is recognised, but this version does not package its payload. Update the app.</string>
     <string name="maplesu_jailbreak_93260_detect_title">Detected</string>
     <string name="maplesu_jailbreak_93260_detected">Device %1$s · kernel %2$s</string>

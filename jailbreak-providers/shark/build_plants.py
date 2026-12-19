@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -31,10 +32,17 @@ TARGET = "aarch64-linux-android31"
 REQUIRED_NDK = "28.2.13676358"
 FLAGS = ("-O2", "-fPIC", "-fno-stack-protector", "-D_GNU_SOURCE", "-pthread",
          "-Wl,-z,max-page-size=16384")
+# uname -r literals the compiled profile_check() tables dispatch on.
+RELEASE_LITERAL = re.compile(rb"\d+\.\d+\.\d+-android\d+-\d+-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?-4k")
 
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def release_literals(data: bytes) -> set[str]:
+    """Every exact kernel release string embedded in a source or ELF image."""
+    return {match.group(0).decode("ascii") for match in RELEASE_LITERAL.finditer(data)}
 
 
 def fail(message: str) -> "NoReturn":
@@ -115,6 +123,14 @@ def main() -> int:
             command = [str(clang), "--target=" + TARGET, *FLAGS,
                        "-o", str(target), str(source)]
             subprocess.run(command, check=True)
+            # A source-only profile is advertised but unusable on-device: the
+            # binary's profile_check() would reject the running uname -r. Keep the
+            # distributed catalog and the artifact that serves it in lockstep.
+            missing = sorted(release_literals(source.read_bytes())
+                             - release_literals(target.read_bytes()))
+            if missing:
+                fail(target.name + " lacks release literals from " + source.name + ": "
+                     + ", ".join(missing))
         records.append({
             "name": target.name,
             "source": source.relative_to(HERE).as_posix(),

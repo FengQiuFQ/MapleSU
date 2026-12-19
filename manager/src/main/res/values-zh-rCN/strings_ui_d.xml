@@ -71,7 +71,7 @@
     <string name="ui_d_video_portrait_empty">选择静音循环播放的竖屏视频</string>
     <string name="ui_d_video_landscape_empty">选择静音循环播放的横屏视频</string>
     <string name="ui_d_selfcheck_entry_summary">查看网页服务与恢复链接</string>
-    <string name="ui_d_env_title">MapleSU_Ultra工作环境</string>
+    <string name="ui_d_env_title">JellySU_Ultra工作环境</string>
     <string name="ui_d_env_attention">需要处理</string>
     <string name="ui_d_env_refresh">刷新工作环境状态</string>
     <string name="ui_d_env_checking">正在读取工作环境状态</string>
@@ -120,8 +120,8 @@
     <string name="ui_d_env_install_action">安装</string>
     <string name="ui_d_env_install_done">请重启设备以完成安装</string>
     <string name="ui_d_env_install_failed">安装遇到问题，请查看详情</string>
-    <string name="ui_d_env_install_kernel_channel">当前未检测到可用的 MapleSU Ultra 内核通道，请先安装匹配的 Ultra 镜像并重启，再安装工作环境</string>
-    <string name="ui_d_env_install_key_mismatch">本机凭据与当前内核镜像不匹配，请刷入匹配的 MapleSU Ultra 镜像并重启</string>
+    <string name="ui_d_env_install_kernel_channel">当前未检测到可用的 JellySU Ultra 内核通道，请先安装匹配的 Ultra 镜像并重启，再安装工作环境</string>
+    <string name="ui_d_env_install_key_mismatch">本机凭据与当前内核镜像不匹配，请刷入匹配的 JellySU Ultra 镜像并重启</string>
     <string-array name="ui_d_gravity_modes">
         <item>正常</item><item>左右翻转</item><item>上下翻转</item><item>反转 180 度</item>
     </string-array>

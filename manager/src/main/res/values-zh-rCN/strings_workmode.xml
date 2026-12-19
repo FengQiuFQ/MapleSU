@@ -6,8 +6,8 @@
     <!-- ══ 工作模式入口 ══ -->
     <string name="work_mode">工作模式</string>
     <string name="work_mode_entry_summary">当前：%1$s</string>
-    <string name="work_mode_lite" translatable="false">MapleSU_Ultra</string>
-    <string name="work_mode_ksu">MapleSU_Normal</string>
+    <string name="work_mode_lite" translatable="false">JellySU_Ultra</string>
+    <string name="work_mode_ksu">JellySU_Normal</string>
     <string name="work_mode_open">查看工作模式</string>
     <string name="work_mode_settings_row_summary">查看当前模式，或切换到另一种模式</string>
     <string name="work_mode_install_entry_summary">查看或切换当前工作模式</string>
@@ -35,7 +35,7 @@
     <string name="work_mode_state_a_unbound_title">模式暂时不可用</string>
     <string name="work_mode_state_a_unbound_summary">已经安装，但当前无法连接，重新安装即可恢复</string>
     <string name="work_mode_state_foreign_title">检测到其他 Root 管理器</string>
-    <string name="work_mode_state_foreign_summary">可以迁移到 MapleSU 后继续使用</string>
+    <string name="work_mode_state_foreign_summary">可以迁移到 JellySU 后继续使用</string>
     <string name="work_mode_state_none_title">还没有安装</string>
     <string name="work_mode_state_none_summary">安装完成后即可选择工作模式</string>
     <string name="work_mode_state_indeterminate_title">暂时无法确认</string>
@@ -79,8 +79,8 @@
     <string name="work_mode_switch_log_pending">可以在恢复页或诊断页导出诊断信息</string>
     <string name="work_mode_blocker_stealth">当前状态下无法切换工作模式</string>
     <string name="work_mode_blocker_hidden">当前状态下无法切换工作模式</string>
-    <string name="work_mode_blocker_not_installed">还没有安装 MapleSU，请先完成安装</string>
-    <string name="work_mode_blocker_foreign">检测到其他 Root 管理器，请先迁移到 MapleSU</string>
+    <string name="work_mode_blocker_not_installed">还没有安装 JellySU，请先完成安装</string>
+    <string name="work_mode_blocker_foreign">检测到其他 Root 管理器，请先迁移到 JellySU</string>
     <string name="work_mode_blocker_a_unbound">当前模式暂时不可用，请先重新安装</string>
     <string name="work_mode_blocker_b_kernel_only">当前模式的运行组件不完整，请先修复</string>
     <string name="work_mode_blocker_same_mode">暂时没有可切换的模式</string>
@@ -142,6 +142,6 @@
     <string name="install_target_blocker_normal_download">下载的镜像不能用于这个模式，请改用「选择文件并修补」。</string>
     <string name="install_target_blocker_kmi_unparseable">暂时无法识别本机内核版本，这个模式无法继续安装。</string>
     <string name="install_target_blocker_kmi_not_in_matrix">这个模式暂不支持本机内核，请选择另一种模式。</string>
-    <string name="install_target_blocker_kmi_artifact_missing">这个版本的 MapleSU 没有适配本机内核，请更新后再试，或选择另一种模式。</string>
+    <string name="install_target_blocker_kmi_artifact_missing">这个版本的 JellySU 没有适配本机内核，请更新后再试，或选择另一种模式。</string>
     <string name="install_target_blocker_kmi_mismatch">设备内核与平台信息不一致，请确认当前内核适用于此设备。</string>
 </resources>

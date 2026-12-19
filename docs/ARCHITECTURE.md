@@ -1,6 +1,6 @@
 # Architecture
 
-MapleSU is an Android root manager with two work modes. **Normal** builds on KernelSU and its module ecosystem. **Ultra** prepares a kernel patch for the device's own kernel and grants SU through a dedicated runtime. The Manager separates UI, mode detection and routing, image preparation, installation transactions, root sessions and mode backends. Material and Miuix share one orchestration layer; mode routing selects the backend, and SDK operations use their actual receipts rather than cached health as admission criteria.
+JellySU is a display-name-only fork of the MapleSU Android root manager with two work modes. **Normal** builds on KernelSU and its module ecosystem. **Ultra** prepares a kernel patch for the device's own kernel and grants SU through a dedicated runtime. The Manager separates UI, mode detection and routing, image preparation, installation transactions, root sessions and mode backends. Material and Miuix share one orchestration layer; mode routing selects the backend, and SDK operations use their actual receipts rather than cached health as admission criteria.
 
 This page is the map. The guides in the [documentation index](README.md) go deeper. `python tools/check_architecture.py` checks the rules stated here, so the map and the code cannot drift apart unnoticed.
 
@@ -187,7 +187,7 @@ The subsystem reports requested settings alongside the active backend state. Mou
 
 ### Temporary-root providers
 
-`jailbreak-providers/` supplies an additional Ultra root path for compatible targets. The provider creates a privileged process and hands it to MapleSU through an authenticated, current-boot lease. The consumer verifies peer identity and an attempt-specific nonce, then supervises command streams and process lifetime.
+`jailbreak-providers/` supplies an additional Ultra root path for compatible targets. The provider creates a privileged process and hands it to JellySU through an authenticated, current-boot lease. The consumer verifies peer identity and an attempt-specific nonce, then supervises command streams and process lifetime.
 
 The provider workflow covers admission, privileged lease handover, environment restoration and daemon publication. Firmware, kernel and profile inputs and the selected provider determine the execution path. Installation and boot follow the device's partition-access, bootloader and verified-boot requirements.
 

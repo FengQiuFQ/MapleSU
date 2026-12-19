@@ -1,7 +1,8 @@
 # 逐内核 plant（由保留的上游源码自行构建）
 
-来源：公开项目 [Shark](https://github.com/Yunnijian/Shark) `v2.2.2`（commit
-`2af72cb8959fae5f1c7f929a649db5e546334cef`，GPL-3.0）。
+来源：公开项目 [Shark-en](https://github.com/kpgc10kai/Shark-en) `main`（commit
+`d76ae543afb1d605b6666d7befde2e11f8825afc`，GPL-3.0）；保留少量旧 Shark `v2.2.2`
+源码以维持既有的 vivo / HONOR 内核档位。
 
 本目录**不分发上游发布的 runner 二进制**。这里只保留：
 
@@ -51,13 +52,24 @@ exec /system/bin/sh /data/local/tmp/maplesu-93260/batch.sh "$@"
 
 | plant | 覆盖的完整 `uname -r` |
 | --- | --- |
-| `plant-61821` | `6.18.21-android17-5-gf957accaf563-ab15926176-4k`<br>`6.18.21-android17-5-g7fcbffcad3e1-ab16353812-4k` |
-| `plant-61269` | `6.12.69-android16-6-g242e1a07f878-ab15865446-4k`<br>`6.12.69-android16-6-g5fd39602326e-ab16372235-4k` |
+| `plant-61821` | `6.18.21-android17-5-gf957accaf563-ab15926176-4k`<br>`6.18.21-android17-5-g7fcbffcad3e1-ab16353812-4k`<br>`6.18.21-android17-5-g1d099fcb35e0-abogki540753930-4k`<br>`6.18.21-android17-5-g73d8f0bd19e0-ab16191870-4k`<br>`6.18.21-android17-5-gedb80646c73d-ab16663371-4k` |
+| `plant-61269` | `6.12.69-android16-6-g242e1a07f878-ab15865446-4k`<br>`6.12.69-android16-6-g5fd39602326e-ab16372235-4k`<br>`6.12.69-android16-6-gb1d12d482d76-ab16966461-4k`<br>`6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k`<br>`6.12.69-android16-6-g014ca48a80ee-ab15889839-4k`<br>`6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k`<br>`6.12.30-android16-5-g6e872b4863d6-ab13847919-4k` |
 | `plant-61238` | `6.12.38-android16-5-g844001fb8721-ab14552068-4k` |
-| `plant-61258` | `6.12.58-android16-6-g7704a1ae279b-ab15213644-4k`<br>`6.12.58-android16-6-g0a092cc0037a-abogki521987229-4k`<br>`6.12.58-android16-6-g690108013dcc-abogki576129896-4k` |
+| `plant-61258` | `6.12.58-android16-6-g7704a1ae279b-ab15213644-4k`<br>`6.12.58-android16-6-g0a092cc0037a-abogki521987229-4k`<br>`6.12.58-android16-6-g690108013dcc-abogki576129896-4k`<br>`6.12.58-android16-6-g925a103d123c-ab15898589-4k` |
 | `plant-61223` | `6.12.23-android16-5-g41f4cb1fa7c7-abogki465038634-4k` |
-| `plant-66118` | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k`<br>`6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`<br>`6.6.118-android15-8-ga812a1946391-abogki576098434-4k` |
+| `plant-66118` | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k`<br>`6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`<br>`6.6.118-android15-8-ga812a1946391-abogki576098434-4k`<br>`6.6.127-android15-8-g94150e51ff28-ab16242081-4k`<br>`6.6.127-android15-8-abA566BXXSFDZK1-4k`<br>`6.6.118-android15-8-gb1422e39c313-abogki552867473-4k`<br>`6.6.118-android15-8-gc901ea41aa32-ab15981388-4k`<br>`6.6.118-android15-8-g0908354dac1b-ab16143355-4k`<br>`6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k`<br>`6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k`<br>`6.6.118-android15-8-gb9cc6ec16bc8-abogki536571621-4k` |
 | `plant-66127` | `6.6.127-android15-8-gd489d4ad2a70-abogki567717946-4k` |
+
+总目录见 [`profiles.json`](../maplesu-93260/profiles.json)。`plant-66118` 已包含 OnePlus 13
+（CPH2649/CPH2653 的 `gc4127…` 与 CN PJZ110 的 `gb1422…`）两个档位；前者也在
+`OPPO Find X8` 的机型提示中保留，OnePlus 13 是这条 Shark-en 路线的优先验证对象。
+`plant-66118` 的实物二进制已包含表中全部 11 个 release literal（包括 Samsung A566 的
+大写后缀），可直接解析；机型提示只用于展示，准入仍只认完整 `uname -r`。
+
+`plant-61258` 的仓库内二进制尚未重编，只包含旧的四条 release（其中 `gdd6fd…` 是 retained
+档位）；新加的 OPG07 `g925a1…` 只在源码与目录中，须经 Actions 的
+`build_plants.py` 重编后才可运行。脚本现在会在编译后核对二进制的 release literal，
+缺少任一源码档位立即失败；该编译验证不等于实机验收。
 
 PD2546 的 `6.12.58-…-gdd6fd…` 仍走原来的 `louise` 引擎，行为不变。
 

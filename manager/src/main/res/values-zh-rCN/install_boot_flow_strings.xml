@@ -14,10 +14,10 @@
     <string name="install_partition_fixed">此模式下固定：%1$s</string>
     <string name="install_target_normal_ready">修补 %1$s · KernelSU %2$s</string>
     <string name="install_target_information">安装信息</string>
-    <string name="install_kernel_pairing_required_title">需要 MapleSU 配对</string>
-    <string name="install_kernel_pairing_required">请先完成 MapleSU 配对，然后重新打开安装页。</string>
+    <string name="install_kernel_pairing_required_title">需要 JellySU 配对</string>
+    <string name="install_kernel_pairing_required">请先完成 JellySU 配对，然后重新打开安装页。</string>
     <string name="install_kernel_image_unreadable">请重新选择完整的原厂 boot 镜像。</string>
-    <string name="install_kernel_unavailable_hint">请选择适用于当前设备的原厂 boot 镜像，或更新 MapleSU 后重试。</string>
+    <string name="install_kernel_unavailable_hint">请选择适用于当前设备的原厂 boot 镜像，或更新 JellySU 后重试。</string>
     <string name="install_kernel_boot_image_hint">请确认您选择的是 boot 镜像，而非 init_boot。</string>
 
     <!-- 直装：从当前设备分区读源镜像（不需要用户先选文件） -->
@@ -84,7 +84,7 @@
     <string name="install_progress_step_existing">镜像已修补</string>
     <string name="install_progress_step_counter">%1$d / %2$d</string>
     <string name="install_progress_hint_prepare_direct">正在准备目标分区与原始镜像。</string>
-    <string name="install_progress_hint_prepare_environment">正在更新 MapleSU 运行环境。</string>
+    <string name="install_progress_hint_prepare_environment">正在更新 JellySU 运行环境。</string>
     <string name="install_progress_hint_read">正在读取所选镜像，并核对大小与摘要。</string>
     <string name="install_progress_hint_patch">正在匹配内核、生成补丁并校验镜像。</string>
     <string name="install_progress_hint_write">正在提交事务、写入分区，并在完成后读回确认。</string>

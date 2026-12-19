@@ -8,8 +8,8 @@
     <!-- ══ Work mode entry ══ -->
     <string name="work_mode">Work mode</string>
     <string name="work_mode_entry_summary">Current: %1$s</string>
-    <string name="work_mode_lite" translatable="false">MapleSU_Ultra</string>
-    <string name="work_mode_ksu">MapleSU_Normal</string>
+    <string name="work_mode_lite" translatable="false">JellySU_Ultra</string>
+    <string name="work_mode_ksu">JellySU_Normal</string>
     <string name="work_mode_open">View work mode</string>
     <string name="work_mode_settings_row_summary">View the current mode or switch to the other one</string>
     <string name="work_mode_install_entry_summary">View or switch the current work mode</string>
@@ -37,7 +37,7 @@
     <string name="work_mode_state_a_unbound_title">This mode is unavailable right now</string>
     <string name="work_mode_state_a_unbound_summary">It is installed but cannot be reached. Reinstall to restore it.</string>
     <string name="work_mode_state_foreign_title">Another root manager was detected</string>
-    <string name="work_mode_state_foreign_summary">Migrate to MapleSU to keep using this device.</string>
+    <string name="work_mode_state_foreign_summary">Migrate to JellySU to keep using this device.</string>
     <string name="work_mode_state_none_title">Not installed yet</string>
     <string name="work_mode_state_none_summary">Choose a work mode after installing.</string>
     <string name="work_mode_state_indeterminate_title">Cannot confirm yet</string>
@@ -81,8 +81,8 @@
     <string name="work_mode_switch_log_pending">Export diagnostics from the recovery or diagnostics page.</string>
     <string name="work_mode_blocker_stealth">The work mode cannot be switched right now.</string>
     <string name="work_mode_blocker_hidden">The work mode cannot be switched right now.</string>
-    <string name="work_mode_blocker_not_installed">MapleSU is not installed yet. Install it first.</string>
-    <string name="work_mode_blocker_foreign">Another root manager was detected. Migrate to MapleSU first.</string>
+    <string name="work_mode_blocker_not_installed">JellySU is not installed yet. Install it first.</string>
+    <string name="work_mode_blocker_foreign">Another root manager was detected. Migrate to JellySU first.</string>
     <string name="work_mode_blocker_a_unbound">The current mode is unavailable. Reinstall it first.</string>
     <string name="work_mode_blocker_b_kernel_only">Some components of the current mode are missing. Repair them first.</string>
     <string name="work_mode_blocker_same_mode">There is no other mode to switch to right now.</string>
@@ -143,6 +143,6 @@
     <string name="install_target_blocker_normal_download">Downloaded images cannot be used for this mode. Use \"Select a file and patch\" instead.</string>
     <string name="install_target_blocker_kmi_unparseable">This device\'s kernel version cannot be identified, so this mode cannot be installed.</string>
     <string name="install_target_blocker_kmi_not_in_matrix">This mode does not support this device\'s kernel yet. Choose the other mode.</string>
-    <string name="install_target_blocker_kmi_artifact_missing">This version of MapleSU has no build for this device\'s kernel. Update it, or choose the other mode.</string>
+    <string name="install_target_blocker_kmi_artifact_missing">This version of JellySU has no build for this device\'s kernel. Update it, or choose the other mode.</string>
     <string name="install_target_blocker_kmi_mismatch">The kernel and platform information differ. Check that this kernel is intended for this device.</string>
 </resources>

@@ -63,7 +63,7 @@
     <string name="failed_to_update_app_profile">Falha ao atualizar o Perfil do Aplicativo para %s</string>
     <string name="settings_umount_modules_default">Desmontar módulos por padrão</string>
     <string name="settings_umount_modules_default_summary">O valor padrão global para \"Desmontar módulos\" em Perfil do Aplicativo. Se ativado, ele removerá todas as modificações do módulo no sistema para apps que não possuem um perfil definido.</string>
-    <string name="profile_umount_modules_summary">Ativar esta opção permitirá que o MapleSU restaure quaisquer arquivos modificados pelos módulos para este app.</string>
+    <string name="profile_umount_modules_summary">Ativar esta opção permitirá que o JellySU restaure quaisquer arquivos modificados pelos módulos para este app.</string>
     <string name="profile_selinux_domain">Domínio</string>
     <string name="profile_selinux_rules">Regras</string>
     <string name="module_update">Atualizar</string>
@@ -123,9 +123,9 @@
     <string name="settings_uninstall_temporary">Desinstalar temporariamente</string>
     <string name="settings_uninstall_permanent">Desinstalar permanentemente</string>
     <string name="settings_restore_stock_image">Restaurar imagem de fábrica</string>
-    <string name="settings_restore_stock_image_message">Restaure a imagem de fábrica (se existir um backup), geralmente usada antes do OTA. Se você precisar desinstalar o MapleSU, use \"Desinstalar permanentemente\".</string>
-    <string name="settings_uninstall_temporary_message">Desinstale temporariamente o MapleSU e restaure ao estado original após a próxima reinicialização.</string>
-    <string name="settings_uninstall_permanent_message">Desinstale o MapleSU (root e todos os módulos) completamente e permanentemente.</string>
+    <string name="settings_restore_stock_image_message">Restaure a imagem de fábrica (se existir um backup), geralmente usada antes do OTA. Se você precisar desinstalar o JellySU, use \"Desinstalar permanentemente\".</string>
+    <string name="settings_uninstall_temporary_message">Desinstale temporariamente o JellySU e restaure ao estado original após a próxima reinicialização.</string>
+    <string name="settings_uninstall_permanent_message">Desinstale o JellySU (root e todos os módulos) completamente e permanentemente.</string>
     <string name="selected_lkm">LKM selecionado: %s</string>
     <string name="flash_failed">Flash falhou</string>
     <string name="flashing">Flashando</string>
@@ -142,7 +142,7 @@
     <string name="settings_sucompat_summary">Permite que aplicativos com permissão de Superusuário no Perfil do App obtenham um shell de superusuário executando /system/bin/su; efetivo apenas para novos processos.</string>
     <string name="settings_kernel_umount">Desmontar kernel</string>
     <string name="settings_kernel_umount_summary">Comportamento de desmontagem no nível do kernel controlado pelo KernelSU</string>
-    <string name="profile_flags_desc_no_new_privs">Impede uma escalada adicional de privilégios via MapleSU no contexto deste perfil root.</string>
+    <string name="profile_flags_desc_no_new_privs">Impede uma escalada adicional de privilégios via JellySU no contexto deste perfil root.</string>
     <string name="install_force_backup">Fazer backup como imagem original</string>
     <string name="install_force_backup_summary">Certifique-se de que a imagem de boot selecionada seja a imagem original</string>
 </resources>

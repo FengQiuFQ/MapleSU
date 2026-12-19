@@ -14,7 +14,7 @@ data class ModuleTypeEvidence(
 ) {
     val label: String
         get() = when (type) {
-            ModuleType.MAPLESU -> "MapleSU_Ultra 模块"
+            ModuleType.MAPLESU -> "JellySU_Ultra 模块"
             ModuleType.KERNELSU -> "KernelSU 脚本模块"
             ModuleType.AMBIGUOUS -> "混合特征（需确认）"
             ModuleType.UNKNOWN -> "无法识别"
@@ -138,7 +138,7 @@ object ModuleInstallRouter {
         mode == WorkMode.KSU && type == ModuleType.KERNELSU ->
             ModuleRouting(true, ModuleInstallBackend.KSU_DAEMON)
         mode == WorkMode.KSU && type == ModuleType.MAPLESU ->
-            ModuleRouting(false, code = UNSUPPORTED_IN_MODE, reason = "MapleSU_Ultra module is not supported in KSU mode")
+            ModuleRouting(false, code = UNSUPPORTED_IN_MODE, reason = "JellySU_Ultra module is not supported in KSU mode")
         else -> ModuleRouting(false, code = UNKNOWN_TYPE)
     }
 }

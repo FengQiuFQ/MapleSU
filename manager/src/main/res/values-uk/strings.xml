@@ -63,7 +63,7 @@
     <string name="failed_to_update_app_profile">Не вдалося оновити профіль додатка для %s</string>
     <string name="settings_umount_modules_default">Розмонтування модулів за замовчуванням</string>
     <string name="settings_umount_modules_default_summary">Загальне значення за замовчуванням для \"Розмонтувати модулі\" у профілях додатків. Якщо ввімкнено, буде видалено всі модифікації модулів у системі для додатків, які не мають встановленого профілю.</string>
-    <string name="profile_umount_modules_summary">Увімкнення цієї опції дозволить MapleSU відновити будь-які змінені файли модулями для цієї програми.</string>
+    <string name="profile_umount_modules_summary">Увімкнення цієї опції дозволить JellySU відновити будь-які змінені файли модулями для цієї програми.</string>
     <string name="profile_selinux_domain">Домен</string>
     <string name="profile_selinux_rules">Правила</string>
     <string name="module_update">Оновити</string>
@@ -122,14 +122,14 @@
     <string name="settings_uninstall_temporary">Тимчасово видалити</string>
     <string name="settings_uninstall_permanent">Видалити назавжди</string>
     <string name="settings_restore_stock_image">Відновити стокове зображення</string>
-    <string name="settings_uninstall_temporary_message">Тимчасово видалити MapleSU, відновити початковий стан після наступного перезавантаження.</string>
+    <string name="settings_uninstall_temporary_message">Тимчасово видалити JellySU, відновити початковий стан після наступного перезавантаження.</string>
     <string name="settings_uninstall">Видалити</string>
     <string name="flashing">Прошивка</string>
     <string name="flash_success">Прошивку виконано</string>
     <string name="flash_failed">Прошивка не виконана</string>
     <string name="selected_lkm">Вибраний ЛКМ: %s</string>
-    <string name="settings_uninstall_permanent_message">Повне та остаточне видалення MapleSU (root та всіх модулів).</string>
-    <string name="settings_restore_stock_image_message">Відновити стоковий заводський образ (якщо є резервна копія), зазвичай використовується перед OTA; якщо вам потрібно видалити MapleSU, використовуйте \"Назавжди видалити\".</string>
+    <string name="settings_uninstall_permanent_message">Повне та остаточне видалення JellySU (root та всіх модулів).</string>
+    <string name="settings_restore_stock_image_message">Відновити стоковий заводський образ (якщо є резервна копія), зазвичай використовується перед OTA; якщо вам потрібно видалити JellySU, використовуйте \"Назавжди видалити\".</string>
     <string name="save_log">Зберегти Журнали</string>
     <string name="module_install_prompt_with_name">Будуть встановлені такі модулі: %1$s</string>
     <string name="module_sort_action_first">Дія спочатку</string>
@@ -184,7 +184,7 @@
     <string name="tab_releases">Релізи</string>
     <string name="tab_info">Інформація</string>
     <string name="safe_mode_module_disabled">Встановлення модулів вимкнено в безпечному режимі</string>
-    <string name="profile_flags_desc_no_new_privs">Запобігає подальшому підвищенню привілеїв через MapleSU у контексті цього root-профілю.</string>
+    <string name="profile_flags_desc_no_new_privs">Запобігає подальшому підвищенню привілеїв через JellySU у контексті цього root-профілю.</string>
     <string name="install_force_backup">Зберегти резервну копію як оригінальний образ</string>
     <string name="install_force_backup_summary">Будь ласка, переконайтеся, що вибраний образ boot є оригінальним образом</string>
 </resources>

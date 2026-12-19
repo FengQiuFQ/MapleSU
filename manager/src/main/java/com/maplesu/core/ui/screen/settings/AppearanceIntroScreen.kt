@@ -151,7 +151,7 @@ private fun BoxScope.AppearancePhonePreview(mode: UiMode, primary: Color, surfac
         Column(Modifier.requiredSize(220.dp, 480.dp).graphicsLayer { scaleX = scale; scaleY = scale }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).clip(RoundedCornerShape(4.dp)).background(text.copy(alpha = .22f)))
             Spacer(Modifier.height(6.dp))
-            IntroText("MapleSU", mode, text, 23, FontWeight.Medium)
+            IntroText("JellySU", mode, text, 23, FontWeight.Medium)
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (miuix) 22.dp else 14.dp))
                 .background(if (miuix) Brush.linearGradient(listOf(primary.copy(alpha = .22f), primary.copy(alpha = .08f))) else Brush.linearGradient(listOf(surface, surface)))
             ) {

@@ -1,4 +1,4 @@
-# Releasing MapleSU
+# Releasing JellySU
 
 The Manager, module catalog and theme catalog have separate release processes.
 Pin the source revision and build inputs, review component attribution and input

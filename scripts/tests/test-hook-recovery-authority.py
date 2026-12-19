@@ -63,6 +63,10 @@ fun carrierBindsAttempt(status:JailbreakStatus):Boolean = status.carrier?.let {
 ''',
     'native.kt': '''package dev.maplesu.manager.runtime
 import java.io.File
+object DurableLog {
+    fun journal(context: android.content.Context, step: String, message: String, attemptId: String? = null) {}
+    fun syncDirectory(directory: File?) {}
+}
 object NativeSu {
  const val FALLBACK_NAME="su"
  data class Result(val code:Int,val out:String)

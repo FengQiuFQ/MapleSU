@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render MapleSU brand banners for documentation.
+"""Render JellySU brand banners for documentation.
 
 The ULTRA, NORMAL and MAPLE banners are a line-by-line port of the Manager's renderer
 (manager/src/main/java/com/maplesu/core/ui/component/maple/BrandBannerArt.kt,
@@ -8,7 +8,7 @@ BrandBanner.kt, UltraBrandTokens.kt, UltraPixelField.kt) to Pillow: the same tok
 palettes, glyph coverage, motion field and seeded noise. Each one is the settled frame
 the Manager shows when system animations are disabled (t = STILL_TIME_SECONDS,
 reveal = 1), on a transparent background, in the dark and the light palette with the
-Miuix glow. The MapleSU wordmark's travelling sheen is left out, because a frozen
+Miuix glow. The JellySU wordmark's travelling sheen is left out, because a frozen
 sheen reads as a faded patch rather than a highlight.
 
 The community card (the About dialog's channel line) and the repository social
@@ -75,7 +75,7 @@ TWINKLE_WAVELENGTH, TWINKLE_SPEED = 23.0, 96.0
 
 TRACKING_EM = 0.02
 NOISE_SEED = 0x4D61706C
-CREDIT_RIBBON = "MapleAutumn · 小酒 · 晚风 · FinaSU · KernelSU · 7kimisu · KernelPatch · "
+CREDIT_RIBBON = "JellySU · "
 
 # Masks are drawn at this multiple of the output size and box-filtered down.
 SUPERSAMPLE = 4
@@ -693,7 +693,7 @@ def dot_banner(kind: str, width: int, height: int, px_per_dp: float, dark: bool,
     return Image.alpha_composite(out, art)
 
 
-# ── MapleSU wordmark with microprinted credits ──────────────────────────────────
+# ── JellySU wordmark with microprinted credits ──────────────────────────────────
 
 
 def leaf_points(cx: float, cy: float, size: float, degrees: float) -> list[tuple[float, float]]:
@@ -777,7 +777,7 @@ def maple_banner(width: int, height: int, px_per_dp: float, dark: bool, soft: bo
     leaf_size = h * LEAF_SIZE_RATIO
     leaf_gap = h * LEAF_GAP_RATIO
     leaf_ink = leaf_size * 0.72
-    word = place_word("MapleSU", fonts.heavy, w * 0.9 - leaf_ink - leaf_gap, h * 0.88, w - leaf_ink - leaf_gap, h)
+    word = place_word("JellySU", fonts.heavy, w * 0.9 - leaf_ink - leaf_gap, h * 0.88, w - leaf_ink - leaf_gap, h)
     gradient = horizontal_gradient(width, height, palette.stops)
 
     glyphs = word_mask(word, width, height)

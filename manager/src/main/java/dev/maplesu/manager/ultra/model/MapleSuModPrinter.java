@@ -7,7 +7,7 @@ import android.text.TextUtils;
 public final class MapleSuModPrinter {
     public static String buildModuleMeta(MapleSuModInstalledItem m) {
         StringBuilder sb = new StringBuilder(256);
-        sb.append("----- MapleSU 模块详情 -----\n");
+        sb.append("----- JellySU 模块详情 -----\n");
         sb.append("名称：").append(nvl(m.getName())).append('\n');
         sb.append("版本：").append(nvl(m.getVer())).append('\n');
         sb.append("描述：").append(nvl(m.getDesc())).append('\n');

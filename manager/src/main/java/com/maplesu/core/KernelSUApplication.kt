@@ -448,8 +448,11 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         fun <T> stage(name: String, action: () -> T): T {
             recoveryContext.ensureActive()
             val started = android.os.SystemClock.elapsedRealtime()
+            dev.maplesu.manager.runtime.DurableLog.journal(this, "ultra-startup:stage:begin", name)
             return try { action() } finally {
                 val now = android.os.SystemClock.elapsedRealtime()
+                dev.maplesu.manager.runtime.DurableLog.journal(this, "ultra-startup:stage:end",
+                    "$name elapsedMs=${now - started}")
                 Log.i(TAG, "Ultra startup phase=$name elapsedMs=${now - started} " +
                     "startupElapsedMs=${now - ultraStartupTriggeredAt.get()} requestElapsedMs=${now - requestedAt}")
             }
@@ -617,6 +620,8 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
             throw error
         } finally {
             val ended = android.os.SystemClock.elapsedRealtime()
+            dev.maplesu.manager.runtime.DurableLog.journal(this, "ultra-startup:terminal",
+                "ready=$startupReady kind=$startupKind reason=$terminalReason passMs=${ended - passStarted}")
             Log.i(TAG, "Ultra startup terminal ready=$startupReady kind=$startupKind reason=$terminalReason " +
                 "passMs=${ended - passStarted} requestElapsedMs=${ended - requestedAt} " +
                 "startupElapsedMs=${ended - ultraStartupTriggeredAt.get()}")

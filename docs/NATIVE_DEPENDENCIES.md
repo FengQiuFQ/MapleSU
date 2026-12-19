@@ -13,7 +13,7 @@ The complete Manager build uses the native inputs retained in this repository. T
 | Image and installation | `image-core/`, `installer-core/`, `patch-engine/` | Image containers, patch plans, write transactions and recovery |
 | Normal backend | `third_party/kernelsu/` | KernelSU adaptation, userspace tools and kernel contract |
 
-The application AAR and Ultra native module ABI have separate versioning. Native callbacks, symbols, descriptors and storage layouts retain their established ABI. MapleSU errors use `MAPLESU_*` identifiers; compatibility parsers preserve numeric results and success conditions.
+The application AAR and Ultra native module ABI have separate versioning. Native callbacks, symbols, descriptors and storage layouts retain their established ABI. JellySU errors retain the existing `MAPLESU_*` identifiers; compatibility parsers preserve numeric results and success conditions.
 
 ## Retained build inputs
 
@@ -47,7 +47,7 @@ The SDK identity check validates the archive, embedded helper, paired backend, c
 
 `scripts/build-pro-manager-claim.py` builds the six family-specific `claim.so` files from `runtime/pro/identity/kernel/` and the freestanding `bootstrap.bin` and `materializer.bin`. The adjacent `manifest.json` records the thirteen source hashes, all eight binary sizes and SHA-256 values, imports, entry offsets and relocation counts. `release/native-inputs.json` pins these eight binaries and the manifest together for the source-export checks. Source hashes cover the exact input bytes; preserve their recorded line endings when reproducing a build.
 
-Publish a complete set with `python scripts/build-pro-manager-claim.py --out work/manager-claim-candidate --assets manager/src/main/assets/ultra-manager-claim`. The build requires the retained DDK images and the prepared 6.18 kernel inputs named in the script; inspect its build report before refreshing the nine retained-input records. The certificate policy in `manager_claim_entry.c` pins a 772-byte Manager certificate with SHA-256 `30bafb57e3604afe93da13a1285516e043feb82b56a861a157b53ccaa27c3506` and generation 2 or later. Compare that pin with `apksigner verify --print-certs` on the signed release APK whenever updating these assets.
+Publish a complete set with `python scripts/build-pro-manager-claim.py --out work/manager-claim-candidate --assets manager/src/main/assets/ultra-manager-claim`. The build requires the retained DDK images and the prepared 6.18 kernel inputs named in the script; inspect its build report before refreshing the nine retained-input records. The certificate policy in `manager_claim_entry.c` pins a 1403-byte Manager certificate with SHA-256 `02413b70a9ff82f9e6b9e45c12aa2912c797ee2901b8e62303ab2aceb532412a` and generation 2 or later. Compare that pin with `apksigner verify --print-certs` on the signed release APK whenever updating these assets.
 
 ## Update the policy backend
 

@@ -58,6 +58,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maplesu.core.R
+import com.maplesu.core.ui.windowPrivacyOptions
 import com.maplesu.core.ui.component.dialog.rememberLoadingDialog
 import com.maplesu.core.ui.component.miuix.SendLogDialog
 import com.maplesu.core.ui.component.uninstalldialog.UninstallDialog
@@ -235,6 +236,23 @@ fun SettingPagerMiuix(
                     item(key = "ultra-kernel-update") {
                         SettingsCardMiuix(Modifier.animateItem(fadeInSpec = tween(120), placementSpec = tween(160), fadeOutSpec = null)) {
                             InstalledUltraUpgradeRowMiuix()
+                        }
+                    }
+                }
+
+                if (windowPrivacyOptions.isNotEmpty()) {
+                    item(key = "window-privacy") {
+                        SettingsCardMiuix(Modifier.animateItem()) {
+                            windowPrivacyOptions.forEach { option ->
+                                option.Row { checked, change ->
+                                    SwitchRowMiuix(
+                                        title = stringResource(option.title),
+                                        summary = stringResource(option.summary),
+                                        icon = Icons.Rounded.Shield,
+                                        checked = checked, onCheckedChange = change,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

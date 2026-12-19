@@ -5,7 +5,7 @@ import java.io.File
 import java.util.Locale
 
 data class ThemeMetadata(
-    val name: String = "MapleSU", val type: String = "phone", val version: String = "1",
+    val name: String = "JellySU", val type: String = "phone", val version: String = "1",
     val author: String = "", val description: String = "",
 ) {
     fun write(json: JSONObject) {
@@ -13,7 +13,7 @@ data class ThemeMetadata(
             .put("meta_author", author).put("meta_description", description)
     }
     companion object {
-        fun read(j: JSONObject) = ThemeMetadata(j.optString("meta_name", "MapleSU"),
+        fun read(j: JSONObject) = ThemeMetadata(j.optString("meta_name", "JellySU"),
             j.optString("meta_type", "phone"), j.optString("meta_version", "1"),
             j.optString("meta_author"), j.optString("meta_description"))
     }

@@ -135,6 +135,9 @@ object JailbreakController {
         val request = JailbreakRequest.create(method, rootBackend).copy(softReboot = softReboot)
         runCatching { JailbreakDiagnostics.begin(context.filesDir, request) }
             .onFailure { android.util.Log.w("JailbreakDiagnostics", "Attempt log initialization failed", it) }
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "jailbreak:run",
+            "method=${method.wireName} backend=$rootBackend softReboot=$softReboot bootId=${request.bootId}",
+            request.attemptId)
         val outcome = try {
             runAttempt(context, method, rootBackend, request)
         } catch (error: Exception) {
@@ -143,6 +146,8 @@ object JailbreakController {
         }.let { it.copy(attemptId = it.attemptId ?: request.attemptId) }
         runCatching { JailbreakDiagnostics.recordOutcome(context.filesDir, request, outcome) }
             .onFailure { android.util.Log.w("JailbreakDiagnostics", "Caller outcome snapshot failed", it) }
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "jailbreak:outcome",
+            "stage=${outcome.stage} failure=${outcome.failure} message=${outcome.message}", request.attemptId)
         return outcome
     }
 
@@ -154,6 +159,10 @@ object JailbreakController {
          * only when there is no usable carrier is the old record cleared.
          */
         val persisted = JailbreakStatus.read(context)
+        dev.maplesu.manager.runtime.DurableLog.journal(context, "jailbreak:run-attempt",
+            "backend=$rootBackend persistedStage=${persisted?.stage} " +
+                "persistedBackend=${persisted?.rootBackend} persistedBoot=${persisted?.bootId}",
+            request.attemptId)
         if (persisted != null && rootBackend == JailbreakRequest.BACKEND_HOOK &&
             persisted.rootBackend == JailbreakRequest.BACKEND_HOOK &&
             !request.bootId.isNullOrBlank() && persisted.bootId == request.bootId) {
@@ -176,6 +185,9 @@ object JailbreakController {
                 null
             }
             val observed = prepared ?: JailbreakStatus.read(context)
+            dev.maplesu.manager.runtime.DurableLog.journal(context, "jailbreak:prepared",
+                "stage=${observed?.stage} failure=${observed?.failure} message=${observed?.message}",
+                request.attemptId)
             // The trusted process writes DAEMON_READY only after the lease of this
             // attempt produced the endpoint. Anything else is reported as what it
             // is instead of being relabelled here.
@@ -200,11 +212,18 @@ object JailbreakController {
              * caller as an Outcome; persisting it is the provider's decision, because
              * only the provider may write `status.json`.
              */
+            dev.maplesu.manager.runtime.DurableLog.journal(context, "jailbreak:failed",
+                "stage=${failed.stage} failure=${failed.failure} error=${error.javaClass.simpleName}",
+                request.attemptId)
             Outcome(failed.stage, reason, failed.failure)
         }
     }
 
     private fun completed(context: Context, outcome: Outcome): Outcome {
+        runCatching {
+            dev.maplesu.manager.runtime.DurableLog.journal(context, "jailbreak:completed",
+                "stage=${outcome.stage} failure=${outcome.failure}", outcome.attemptId)
+        }
         runCatching {
             if (outcome.stage == JailbreakStatus.STAGE_DAEMON_READY && outcome.failure == null)
                 dev.maplesu.manager.workmode.backend.KsuBackendRegistry.prepareJailbreakManager(context)
@@ -218,8 +237,14 @@ object JailbreakController {
                 dev.maplesu.manager.workmode.boot.ModeBootstrap.retryEnvironmentDetection()
             }, prepare = {
                 if (dev.maplesu.manager.runtime.HookRootExecutor.production(context).available()) {
-                    val result = dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.ensure(context)
-                    android.util.Log.i("MapleSUJailbreak", "Ultra environment setup: $result")
+                    if (dev.maplesu.manager.runtime.ultra.UltraHookAutoSetupGate.blocked(context)) {
+                        val reason = dev.maplesu.manager.runtime.ultra.UltraHookAutoSetupGate.note(
+                            context, "jailbreak:completed", "stage=${outcome.stage}")
+                        android.util.Log.i("MapleSUJailbreak", "Ultra environment setup gated: $reason")
+                    } else {
+                        val result = dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.ensure(context)
+                        android.util.Log.i("MapleSUJailbreak", "Ultra environment setup: $result")
+                    }
                 }
             })
         }.onFailure { android.util.Log.w("MapleSUJailbreak", "environment refresh deferred", it) }

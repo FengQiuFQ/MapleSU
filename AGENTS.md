@@ -1,5 +1,15 @@
 # Project execution rules
 
+## JellySU: current PC handoff
+
+- Working branch: `pin-and-update-url`, pushed only to `origin` (`ayyko-wewe/MapleSU`); never touch, merge or push `main`. Local builds on the PC (Gradle/APK/UI/native) are explicitly allowed by the owner (2026-12-19). The earlier "Actions only / no local builds" restriction applies only to Android on-device work, not to the PC. GitHub Actions runs remain opt-in by explicit request, and on-device install/exploit/flash/reboot still requires separate authorization.
+- Read `../AGENTS.md` when present in the transfer workspace for the full continuation checklist and verified results. Preserve the technical rules below.
+- Display rebrand, raster banners and privacy controls are committed (`7744aa3`, `041c0ec`, `629d67c`); Shark-en integration is `a8fd520`.
+- Shark-en port: the catalog exposes all 30 plant profiles from the pinned source. OnePlus 13 global `plant-66118-c4127a25dcf3` and CN `plant-66118-b1422e39c313` cover the OPPO Find X8 priority path. Read-only ADB on the attached PKB110 (`OP5A3DL1`, `PKB110_17.0.0.120(CN01)`, Android 17) observed `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`; this matches the global profile already embedded in checked-in `plant-66118`. No exploit, install, flash or reboot was performed.
+- `MapleSu93260Attempt` scans the complete plant log for credential/failure sentinels instead of a fixed 60-line tail. `jailbreak-providers/shark/build_plants.py` now rejects a freshly compiled plant that omits any source release literal.
+- OPPO Find X9 / OPG07: GitHub Actions run `50446263557` (`build-manager.yml`, `variant=debug`, ref `pin-and-update-url`, head `a8fd520ba2efb588964a3c2ae9d687da43ee7b94`) completed **success** on 2026-12-19. The downloaded artifact `MapleSU-debug-a8fd520ba2efb588964a3c2ae9d687da43ee7b94` contains rebuilt `plant-61258` (91584 bytes, SHA-256 `4391f9a5b33292519cb8b80607efccd58c2677dea1a601db3174bae04dda94a6`) with the `g925a103d123c` release literal, plus debug APK `JellySU-debug-a8fd520.apk` (94484588 bytes, SHA-256 `9e1f007cf8586b935982e186954d24b3b89ffb2eec931c2811abe9219c16d5c3`). The checked-in `plant-61258` remains the older 91288-byte binary until refreshed separately; the built APK and CI artifact carry the rebuilt one. No device install/exploit was run.
+- The clone is intentionally shallow at `39d6b888bfaecaad39488917cf8b3764031766f3`: the transfer bundle lacks a parent object. Current edits are not blocked. Do not delete the shallow boundary or reset/rewrite branches to repair it. Do not touch, merge or push `main`.
+
 - 优先依据固定 KernelSU 基线的实际实现源码及本项目真实调用链解决同类问题，不以 README 或新增强架构假设代替实施。
 - 普通应用未请求或未获授权时，不新增可见的全局 SELinux 修改、挂载/命名空间变化、系统属性或额外常驻判定进程；授权后行为与普通应用基线分开。
 - 不把 ROM/framework 源码、PMS 内存事务同步屏障或其他上游没有的更强机制自加为 SU、模块、免 Key、无 Manager 冷启的前置。确需比固定基线更强的合同，先说明对应功能与必要性，再确认。
@@ -229,27 +239,3 @@
 
 - Windows 的 `FileChannel.open(directory)` 返回 `AccessDeniedException`，不支持 Linux/Android 的目录 fsync 方式。跨平台 journal 夹具分别断言 Linux 的真实持久化成功与 Windows 的原始失败，并验证已写回执仍可恢复；不得为了主机测试放宽产品目录同步、吞掉异常或伪造 durable success。
 
-
-## 2026-12-18：恢复记录与安装按钮经验
-
-- 载体识别读取当前 ramdisk 的 SDK 文件事实，公开部署路径按实际 CPIO 条目、权限、格式与当前输入摘要读取；它们与完整原图 inverse 的验证分开。完整恢复继续校验原记录、当前组件与保存输入，不把目录 namespace 说成原厂或精确恢复证明。
-- 只残留 ramdisk 恢复记录且当前完整解析已无 SDK 路径时，安装按实际输入进入生产修补；新恢复记录保存本次精确输入，包括其旧 opaque record。当前仍有 SDK 路径、解析失败、取消/I/O 或真实损坏 inverse 的恢复失败保留，不吞错或猜测原 init。
-- 读取 kernel inverse 前先区分 ramdisk recovery 格式，避免将旧 ramdisk 记录交给 kernel decoder。A/B 源选择、实际修补与精确恢复分别保留语义。
-- 安装、修补与结果页的文字操作按钮统一为整行长条、纵向排列、至少48dp触控高度和12dp圆角；日志展开/收起、保存、返回、查询、恢复、重启及相关确认按钮同样处理，两主题一致，顶部导航图标保持导航用途。
-- 镜像回归复用真实 Java fixture 时，先在云端构建 testClasses 并明确测试运行时加载位置。ClassNotFound 等夹具装配失败与产品断言红例分别归档，不将前者当作已复现产品错误。
-
-- invalidate 后的新读取先登记当前 generation 的 query，再串行等待旧 worker；旧读者收尾不得以旧 lambda 抢占新代。等待后继续沿原 deadline，全部观察者退役时不发起后续 query；同 key 旧异常污染测试使用握手并多轮复核，保持实际 JNI 零重叠。
-
-
-## 2026-12-18：密集 6.12 boot 内核载体放置经验
-
-- 空洞容量按永久可执行、保留只读数据、启动期源数据分别统计；分配失败的 largest 仅来自该请求的真实 eligible 集合，并保留 need 与 purpose。EFI 头部的数据容量不推导为可执行容量；映射检查返回空修改列表不推导为任意权限结论。
-- 先用用户原始 IMG 与正式配套组件走 App 同源 generator/builder 复现，再验证完整镜像和逐字恢复。首个连续代码分配通过后仍核对权限适配器、续接代码、描述符、重定位、压缩源与全部表项，保留不可分块代码优先分配的顺序。 连续/分段选择同时预算 bootstrap、materializer、permissions 与 continuation；前两个单独放得下不代表后续适配器仍有空间。 等容量可执行碎片优先在低位紧凑放置，避免 materializer 的严格 loader 包络夹住全部剩余元数据空洞；回归同时包含没有 EFI 数据洞的可修补输入。
-- 对构建配套的 tiny-model A64 支持代码分段时，绑定全部已校验入口，特别是 retirement.callbackOffset 与旧 raw retireWorkOffset 的不同字段。代码与常量对象分开处理；跨段分支、ADR、LR、寄存器及 NZCV 语义保持，未知 PC-relative/间接控制流真实失败。KCFI 前缀与入口保持相邻且逐字不变，分段后的原生 loader 范围仍覆盖所有代码片段。
-- 初始化展开表后到 __inittext_end/__initdata_begin 的新增候选只在边界唯一、顺序正确、无内部符号且整段全零时作为启动期源数据使用；不作为常驻或临时可执行代码。源缓冲的既有解压、CRC、只读、回滚、释放和 quarantine 语义保持。
-- 分段回归执行实际配套 A64 二进制，覆盖有效装载、损坏 CRC/源/重定位、输出不足、已发布读取、真实退休完成/等待/权限回退及错误 KCFI 前缀。QEMU 读取实际 .config，分别记录 CFI、PAC、BTI；固定 DDK 的 BTI_KERNEL 关闭时不记作 BTI 开启验收。通过已确认的 QMP stop 后再用 GDB 读取物理 resident slot，区分通信失败与内核运行失败。
-## 2026-12-19：Ultra 默认 init_boot 与显式载体
-
-- Ultra 页面、状态模型和公共分区策略统一默认 `init_boot`；`boot` 保持可选。用户显式分区、手选 init_boot KMI 与文件头识别的真实载体优先，不以默认值覆盖或将 boot 文件标成 init_boot。
-- 仅未指定目标的自动直装读取实际分区拓扑；存在 init_boot 时优先它，实际缺席时使用 boot。观察沿本次安装目标的真实 Root Service 通道，不借当前模式缓存或另一个健康探针决定准入；PRE、目标槽、实际修补及未知提交沿原合同处理。
-- 页面与策略变更同步真实调用接线和源约束测试，两条云端 UI/Release 门均包含分区策略、dispatch、页面状态、直装和 init_boot producer 回归。旧默认的断言红例、修复后的测试结果与设备启动效果分别记录，不把默认调整计为 raw boot 安全模式根因修复。

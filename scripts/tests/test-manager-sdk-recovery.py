@@ -179,6 +179,7 @@ class Binder { val isBinderAlive=true }
 object NativeSuDiscovery { fun peek(uid:Int)=Binder() }
 data class SuAuditEvent(val backend:String,val event:String,val decision:String,val detail:String="")
 object SuAuditLog { fun append(context:Context,event:SuAuditEvent){} }
+object DurableLog { fun journal(context:Context,step:String,message:String,attemptId:String?=null){} }
 object RuntimeDeployment {
  data class Status(val clientPath:String?=null,val standardPath:String?=null,
   val brokerReady:Boolean=false,val error:String?=null)

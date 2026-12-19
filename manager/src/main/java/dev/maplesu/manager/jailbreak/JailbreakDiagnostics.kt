@@ -1,5 +1,6 @@
 package dev.maplesu.manager.jailbreak
 
+import dev.maplesu.manager.runtime.DurableLog
 import java.io.File
 import org.json.JSONObject
 
@@ -32,7 +33,7 @@ object JailbreakDiagnostics {
     /** Bind the live reader before admission or a provider process has produced status. */
     fun begin(filesDirectory: File, request: JailbreakRequest) {
         val directory = attemptDirectory(filesDirectory, request.attemptId)
-        File(directory, "request.json").writeText(JSONObject().apply {
+        DurableLog.write(File(directory, "request.json"), JSONObject().apply {
             put("attemptId", request.attemptId)
             put("method", request.method)
             put("rootBackend", request.rootBackend ?: JSONObject.NULL)
@@ -45,9 +46,9 @@ object JailbreakDiagnostics {
     @Synchronized
     fun progress(filesDirectory: File, request: JailbreakRequest, step: String, message: String) {
         runCatching {
-            File(attemptDirectory(filesDirectory, request.attemptId), "progress.jsonl").appendText(
-                JSONObject().put("updatedAtMillis", System.currentTimeMillis())
-                    .put("step", step).put("message", message).toString() + "\n")
+            val line = JSONObject().put("updatedAtMillis", System.currentTimeMillis())
+                .put("step", step).put("message", message).toString() + "\n"
+            DurableLog.append(File(attemptDirectory(filesDirectory, request.attemptId), "progress.jsonl"), line)
         }.onFailure { android.util.Log.w("JailbreakDiagnostics", "Progress log failed", it) }
     }
 
@@ -63,20 +64,20 @@ object JailbreakDiagnostics {
             put("failure", outcome.failure ?: JSONObject.NULL)
             put("completedAtMillis", System.currentTimeMillis())
         }
-        File(attemptDirectory(filesDirectory, request.attemptId), "caller-outcome.json").writeText(document.toString())
+        DurableLog.write(File(attemptDirectory(filesDirectory, request.attemptId), "caller-outcome.json"), document.toString())
     }
 
     fun record(protectedDirectory: File, filesDirectory: File, status: JailbreakStatus, json: String) {
         val attempt = status.attemptId ?: return
         val directory = attemptDirectory(filesDirectory, attempt)
-        File(directory, "status.json").writeText(json)
-        File(directory, "status-history.jsonl").appendText(json.trim() + "\n")
+        DurableLog.write(File(directory, "status.json"), json)
+        DurableLog.append(File(directory, "status-history.jsonl"), json.trim() + "\n")
         // Early admission runs before old fixed-path evidence is cleared.
         if (status.stage == JailbreakStatus.STAGE_IDLE || status.stage == JailbreakStatus.STAGE_TARGET_CHECKED) return
         liveFiles.forEach { (source, name) ->
             val file = File(protectedDirectory, source)
             if (file.isFile && file.lastModified() >= status.startedAtMillis) {
-                runCatching { file.copyTo(File(directory, name), overwrite = true) }
+                runCatching { DurableLog.copy(file, File(directory, name)) }
             }
         }
     }

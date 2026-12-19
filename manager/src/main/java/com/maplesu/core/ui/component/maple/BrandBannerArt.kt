@@ -75,7 +75,7 @@ private fun mapleBannerPalette(dark: Boolean) = if (dark) MapleDark else MapleLi
 // ── 字形 ─────────────────────────────────────────────────────────
 
 /** 微缩文字的内容：放大后能读到的署名。 */
-private const val CREDIT_RIBBON = "MapleAutumn · 小酒 · 晚风 · FinaSU · KernelSU · 7kimisu · KernelPatch · "
+private const val CREDIT_RIBBON = "JellySU · "
 
 private const val HEAVY = 800
 private const val BOLD = 700
@@ -450,7 +450,7 @@ private class MapleBannerArt(
         val leafGap = h * BrandBannerTokens.LEAF_GAP_RATIO
         // 枫叶只有叶身占视觉宽度，叶尖可以探出去一点。
         val leafInk = leafSize * 0.72f
-        val placed = placeWord("MapleSU", HEAVY, w * 0.9f - leafInk - leafGap, h * 0.88f, w - leafInk - leafGap, h)
+        val placed = placeWord("JellySU", HEAVY, w * 0.9f - leafInk - leafGap, h * 0.88f, w - leafInk - leafGap, h)
         val gradient = LinearGradient(
             0f, 0f, w, 0f,
             IntArray(palette.stops.size) { palette.stops[it].toArgb() },

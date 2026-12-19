@@ -6,7 +6,7 @@
     <string name="home_click_to_install">点击安装</string>
     <!-- P0（冷启动闪烁修复）：工作模式还在判定时的状态卡占位。这不是「未安装」，不得按未安装渲染。 -->
     <string name="home_status_checking">正在检查环境</string>
-    <string name="home_status_checking_summary">正在确认 MapleSU 运行环境，请稍候</string>
+    <string name="home_status_checking_summary">正在确认 JellySU 运行环境，请稍候</string>
     <string name="home_environment_previous_status">上次已确认：%1$s。当前启动的环境尚待确认。</string>
     <!-- 第二事实源（2026-11-02 重启回归）：真实 SU 探针返回 uid 0，但安装记录缺失或来自上一次
          boot。这不是「未安装」：它不激活任何后端、本身不授予 root。 -->
@@ -14,13 +14,13 @@
     <string name="home_manager_not_recognized_title">内核未就绪</string>
     <string name="home_can_install">可以安装了</string>
     <string name="home_can_install_summary">已拿到 root 权限 —— 点这里安装内核，装完重启即可</string>
-    <string name="home_manager_not_recognized_detail">MapleSU 尚未确认已配对的 Root 权限。\n\n· 从其他 Root 管理器（KernelSU / APatch / 面具）迁移：\n先在原管理器内授予 MapleSU Root，再使用直接安装。\n\n· 卸载重装或仅恢复了 APK：\n安装数据可能缺失。请重新完成 MapleSU 安装流程，并保留原厂 boot 镜像用于恢复。</string>
+    <string name="home_manager_not_recognized_detail">JellySU 尚未确认已配对的 Root 权限。\n\n· 从其他 Root 管理器（KernelSU / APatch / 面具）迁移：\n先在原管理器内授予 JellySU Root，再使用直接安装。\n\n· 卸载重装或仅恢复了 APK：\n安装数据可能缺失。请重新完成 JellySU 安装流程，并保留原厂 boot 镜像用于恢复。</string>
     <string name="home_working">工作中</string>
     <string name="home_working_version">版本：%s</string>
     <string name="home_lkm_update_available">内嵌 LKM 有可用更新，点击更新</string>
     <string name="home_lkm_custom">自定义</string>
     <string name="home_unsupported">不支持</string>
-    <string name="home_unsupported_reason">此内核的 MapleSU 修补兼容性尚未验证，请导入原厂 boot 镜像进行检查。</string>
+    <string name="home_unsupported_reason">此内核的 JellySU 修补兼容性尚未验证，请导入原厂 boot 镜像进行检查。</string>
     <string name="home_device_model">设备型号</string>
     <string name="home_kernel">内核版本</string>
     <string name="home_manager_version">管理器版本</string>
@@ -55,7 +55,7 @@
     <string name="module_repo_update_available">可更新</string>
     <string name="module_repo_installed">已安装</string>
     <string name="module_repo_using_cache">无法刷新模块仓库，正在显示上次获取的内容</string>
-    <string name="module_repo_unsupported_schema">模块仓库使用了更新的数据格式，请更新 MapleSU 管理器</string>
+    <string name="module_repo_unsupported_schema">模块仓库使用了更新的数据格式，请更新 JellySU 管理器</string>
     <string name="module_repo_load_failed">加载模块仓库失败</string>
     <string name="module_repo_empty">暂无模块</string>
     <string name="module_repo_not_in_index">该模块当前不在模块仓库索引中，无法从此处安装</string>
@@ -134,7 +134,7 @@
     <string name="require_kernel_version_gki">需要更新内核</string>
     <string name="settings_umount_modules_default">默认卸载模块</string>
     <string name="settings_umount_modules_default_summary">App Profile 中「卸载模块」的全局默认值，如果启用，会将未自定义 Profile 的应用移除所有模块针对系统的修改</string>
-    <string name="profile_umount_modules_summary">启用该选项后将允许 MapleSU 为本应用还原被模块修改过的文件</string>
+    <string name="profile_umount_modules_summary">启用该选项后将允许 JellySU 为本应用还原被模块修改过的文件</string>
     <string name="profile_selinux_domain">域</string>
     <string name="profile_selinux_rules">规则</string>
     <string name="recently_installed">最近安装</string>
@@ -210,9 +210,9 @@
     <string name="settings_uninstall_temporary">临时卸载</string>
     <string name="settings_uninstall_permanent">永久卸载</string>
     <string name="settings_restore_stock_image">恢复原厂镜像</string>
-    <string name="settings_uninstall_temporary_message">临时卸载 MapleSU，下次重启后恢复至原始状态</string>
-    <string name="settings_uninstall_permanent_message">完全并永久卸载 MapleSU（Root 权限和所有模块）</string>
-    <string name="settings_restore_stock_image_message">恢复原厂镜像（若存在备份），一般在 OTA 前使用；如果你需要卸载 MapleSU，请使用「永久卸载」</string>
+    <string name="settings_uninstall_temporary_message">临时卸载 JellySU，下次重启后恢复至原始状态</string>
+    <string name="settings_uninstall_permanent_message">完全并永久卸载 JellySU（Root 权限和所有模块）</string>
+    <string name="settings_restore_stock_image_message">恢复原厂镜像（若存在备份），一般在 OTA 前使用；如果你需要卸载 JellySU，请使用「永久卸载」</string>
     <string name="flashing">刷写中</string>
     <string name="flash_success">刷写完成</string>
     <string name="flash_failed">刷写失败</string>
@@ -329,7 +329,7 @@
     <string name="download_install">安装</string>
     <string name="settings_adb_root_summary">以 Root 权限运行 adbd 守护进程</string>
     <string name="settings_shell_su_adb_only">限制 Shell 仅可通过 ADB 获取 Root</string>
-    <string name="settings_shell_su_adb_only_summary">授权 Shell 后的额外检查：仅由 adbd 或 MapleSU Root 进程（如 ADB 模块）启动的 shell 进程可获取 Root，防止应用提权到 shell 后进一步获取 Root</string>
+    <string name="settings_shell_su_adb_only_summary">授权 Shell 后的额外检查：仅由 adbd 或 JellySU Root 进程（如 ADB 模块）启动的 shell 进程可获取 Root，防止应用提权到 shell 后进一步获取 Root</string>
     <string name="settings_selinux_hide">隐藏 SELinux 修改</string>
     <string name="settings_selinux_hide_summary">阻止应用检测 SELinux 修改</string>
     <string name="settings_selinux_hide_reboot_required">重启后生效</string>
@@ -341,13 +341,13 @@
     <string name="sort_by_install_time">安装时间</string>
     <string name="sort_by_update_time">更新时间</string>
     <string name="sort_reverse">倒序</string>
-    <string name="profile_flags_desc_no_new_privs">禁止从此 Root Profile 的上下文中通过 MapleSU 进一步提升权限</string>
+    <string name="profile_flags_desc_no_new_privs">禁止从此 Root Profile 的上下文中通过 JellySU 进一步提升权限</string>
     <string name="module_shortcut_copy_scheme">复制 URL Scheme</string>
     <string name="module_shortcut_scheme_copied">已复制 URL Scheme</string>
     <string name="install_force_backup">备份为原厂镜像</string>
     <string name="install_force_backup_summary">请确保你选择的 boot 镜像是原厂镜像</string>
     <string name="settings_sulog">SU 日志</string>
-    <string name="settings_sulog_summary">将 Root 相关事件记录到 MapleSU 的 SU 日志文件中</string>
+    <string name="settings_sulog_summary">将 Root 相关事件记录到 JellySU 的 SU 日志文件中</string>
     <string name="sulog_log_files">日志文件</string>
     <string name="sulog_failed_to_load">加载 SU 日志失败</string>
     <string name="sulog_disabled_title">SU 日志未启用</string>
@@ -374,9 +374,9 @@
     <!-- 🟡4(v2.4)：拨号密令关隐身失败时，四种状态各说一句真话（内核不是 7kimisu ≠ 内核太旧） -->
     <string name="stealth_restore_disabled">已关闭隐身模式</string>
     <string name="stealth_restore_not_enabled">隐身模式未开启</string>
-    <string name="stealth_restore_foreign_kernel">内核不是 MapleSU（当前 root 由别的方案提供）：请重启设备，或卸载另一个 root 管理器后再试。</string>
+    <string name="stealth_restore_foreign_kernel">内核不是 JellySU（当前 root 由别的方案提供）：请重启设备，或卸载另一个 root 管理器后再试。</string>
     <string name="stealth_restore_kernel_too_old">内核太旧，不支持隐身模式</string>
-    <string name="stealth_restore_not_recognized">本 App 现在没被内核认主：请重启设备，或卸载另一个 MapleSU 管理器后再试。</string>
+    <string name="stealth_restore_not_recognized">本 App 现在没被内核认主：请重启设备，或卸载另一个 JellySU 管理器后再试。</string>
 
     <!-- ══ 网页管理器（v2.13：加了专属链接鉴权）══ -->
     <string name="webadmin_title">网页管理器</string>
@@ -437,7 +437,7 @@
     <string name="work_mode_images_boot_optional">选择 boot（可选）</string>
     <string name="work_mode_images_use_current">使用当前 boot</string>
     <string name="work_mode_images_read_failed">镜像读取失败，请重新选择文件。</string>
-    <string name="home_safe_mode_title">MapleSU（安全模式）</string>
+    <string name="home_safe_mode_title">JellySU（安全模式）</string>
     <string name="home_safe_mode_banner_title">已触发安全模式</string>
     <string name="home_safe_mode_banner_summary">环境尚未确认本次启动成功，未安装用户模块时也可能出现。可在「设置 → Ultra 工作环境 → 修复工作环境」中保留数据重新准备环境。若近期修改过模块，请先核查相关模块。</string>
     <string name="home_safe_mode_manage_modules">管理模块</string>

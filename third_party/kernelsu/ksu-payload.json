@@ -55,9 +55,9 @@
     "managerGenAssetStatus": "历史产物记录未确认 Manager generation 资源；最终打包状态以对应产物核验为准",
     "ksuVersionPin": 32650,
     "isPrBuild": 0,
-    "expectedSize": 772,
-    "expectedHash": "30bafb57e3604afe93da13a1285516e043feb82b56a861a157b53ccaa27c3506",
-    "expectedNote": "默认绑定 Maple 发行证书公开 DER（772 字节）；build_lkm.sh 可通过 KSU_EXPECTED_SIZE/KSU_EXPECTED_HASH 显式覆盖构建身份"
+    "expectedSize": 1403,
+    "expectedHash": "02413b70a9ff82f9e6b9e45c12aa2912c797ee2901b8e62303ab2aceb532412a",
+    "expectedNote": "默认绑定 Maple 发行证书公开 DER（1403 字节）；build_lkm.sh 可通过 KSU_EXPECTED_SIZE/KSU_EXPECTED_HASH 显式覆盖构建身份"
   },
   "uapi": {
     "version": 7,

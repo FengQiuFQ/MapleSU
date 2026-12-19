@@ -159,6 +159,8 @@ object RuntimeDeployment {
             val mode = SuEntryMode.read(application)
             val publishClient = mode == SuEntryMode.Mode.TRADITIONAL_COMPAT
             Log.i("MapleSU", "SU_ENTRY_MODE:${mode.wire} publishClient=$publishClient")
+            dev.maplesu.manager.runtime.DurableLog.journal(application, "deployment:worker:start",
+                "mode=${mode.wire} publishClient=$publishClient")
             try {
                 // Traditional Hook exec uses the SDK UID redirect;
                 // cooperative clients retain the broker.
@@ -169,6 +171,8 @@ object RuntimeDeployment {
                         prepareEnvironment = expectedSession == null)
                     if (!publicationCurrent(application, retry, expectedSession) ||
                         SuEntryMode.read(application) != mode) return@execute
+                    dev.maplesu.manager.runtime.DurableLog.journal(application, "deployment:publish:result",
+                        "brokerReady=${published.brokerReady} standardPath=${published.standardPath} error=${published.error}")
                     current = published
                     brokerReady = current.brokerReady
                     ready = brokerReady
@@ -190,6 +194,8 @@ object RuntimeDeployment {
                 }
             } catch (error: Exception) {
                 Log.e("MapleSU", "Native su deployment failed", error)
+                dev.maplesu.manager.runtime.DurableLog.journal(application, "deployment:error",
+                    "hook=$hook error=${error.message}")
                 ready = false
                 val message = error.message.orEmpty().take(240)
                 val reason = message.substringBefore(':').takeIf {

@@ -3,9 +3,16 @@
     {
       "id": "mapleautumn",
       "name": "MapleAutumn",
-      "group": "author",
+      "group": "thanks",
       "tags": ["UI", "Kotlin"],
       "signature": "『时光流转，愿你能与珍爱之人再度重逢』🍁"
+    },
+    {
+      "id": "owner",
+      "name": "JellySU",
+      "group": "author",
+      "role": "Владелец JellySU",
+      "role_en": "JellySU owner"
     },
     {
       "id": "wanfeng",

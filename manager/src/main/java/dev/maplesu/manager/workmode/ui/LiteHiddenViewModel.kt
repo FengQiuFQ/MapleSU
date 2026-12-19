@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import com.maplesu.core.ui.util.SensitiveClipboard
 import dev.maplesu.manager.liteweb.LiteWebAdminController
 import dev.maplesu.manager.liteweb.RecoveryWebUiControl
 import dev.maplesu.manager.liteweb.RecoveryWebUiState
@@ -694,7 +695,7 @@ class LiteHiddenViewModel : ViewModel() {
         }
         runCatching {
             val cm = ksuApp.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("MapleSU", link))
+            cm.setPrimaryClip(SensitiveClipboard.clip("JellySU", link))
         }.onSuccess {
             _uiState.update { it.copy(recoveryLinkSaved = true) }
         }.onFailure {

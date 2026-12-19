@@ -43,8 +43,8 @@
     <string name="maplesu_jailbreak_admission_warning">提示：%1$s</string>
     <string name="maplesu_jailbreak_soft_reboot">成功后软重启</string>
     <string name="maplesu_jailbreak_target_title">选择目标模式</string>
-    <string name="maplesu_jailbreak_target_normal">MapleSU_Normal（玩机兼容模式）</string>
-    <string name="maplesu_jailbreak_target_ultra">MapleSU_Ultra（无痕模式）</string>
+    <string name="maplesu_jailbreak_target_normal">JellySU_Normal（玩机兼容模式）</string>
+    <string name="maplesu_jailbreak_target_ultra">JellySU_Ultra（无痕模式）</string>
     <string name="maplesu_jailbreak_method_title">选择方式</string>
     <string name="maplesu_jailbreak_dirtyfrag_summary">无需选择 boot 镜像</string>
     <string name="maplesu_jailbreak_ghostlock_summary">使用与当前内核匹配的配置</string>
@@ -52,7 +52,7 @@
     <string name="maplesu_jailbreak_ghostlock_setup_description">当前内核还没有匹配配置。粘贴系统更新包直链，或选择本机的 boot.img。</string>
     <string name="maplesu_jailbreak_after_success_title">激活后</string>
     <string name="maplesu_jailbreak_progress_preparing">正在准备激活…</string>
-    <string name="maplesu_jailbreak_progress_connecting">正在连接 MapleSU…</string>
+    <string name="maplesu_jailbreak_progress_connecting">正在连接 JellySU…</string>
     <string name="maplesu_jailbreak_progress_complete">激活完成</string>
     <string name="maplesu_jailbreak_progress_cancelled">本次尝试已取消</string>
     <string name="maplesu_jailbreak_progress_expired">激活已失效，请重试。</string>

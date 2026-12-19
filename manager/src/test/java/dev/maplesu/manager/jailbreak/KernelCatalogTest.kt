@@ -56,7 +56,7 @@ class KernelCatalogTest {
     @Test fun everyPlantProfileIsRunnableAndCarriesNoAddressTable() {
         val catalog = catalog()
         val plants = catalog.profiles.filter { it.engine == KernelEngine.PLANT }
-        assertEquals(13, plants.size)
+        assertEquals(30, plants.size)
         for (profile in plants) {
             assertNotNull(profile.runner)
             assertNull(profile.addresses)
@@ -81,6 +81,22 @@ class KernelCatalogTest {
         assertEquals(KernelEngine.PLANT, profile.engine)
         assertEquals("android15-6.6", profile.kmi)
         assertNull(profile.addresses)
+    }
+
+    @Test fun onePlusThirteenProfilesServeTheOppoFindX8PriorityPath() {
+        val profiles = catalog().profiles
+        val global = profiles.first { "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k" in it.releases }
+        assertEquals("plant-66118-c4127a25dcf3", global.id)
+        assertEquals("plant-66118", global.runner)
+        assertTrue(global.models.contains("OnePlus 13"))
+        assertTrue(global.models.contains("OPPO Find X8"))
+        val cn = profiles.first { "6.6.118-android15-8-gb1422e39c313-abogki552867473-4k" in it.releases }
+        assertEquals("plant-66118-b1422e39c313", cn.id)
+        assertEquals("plant-66118", cn.runner)
+        assertTrue(cn.models.any { it.startsWith("OnePlus 13") })
+        assertTrue(cn.models.contains("OPPO Find X8"))
+        assertTrue(KernelProfiles.resolve(global.releases.first(), catalog()) is KernelResolution.Packaged)
+        assertTrue(KernelProfiles.resolve(cn.releases.first(), catalog()) is KernelResolution.Packaged)
     }
 
     @Test fun honorPlantRequiresTheExactCommitBuildAndPageSize() {

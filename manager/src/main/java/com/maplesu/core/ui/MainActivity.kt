@@ -224,6 +224,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        observeWindowPrivacy()
         t3.attach(t3ForegroundOwner)
         lifecycleScope.launch {
             t3.secondsRemaining.collect { seconds ->

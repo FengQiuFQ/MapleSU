@@ -69,6 +69,10 @@ object ModeRuntime { val activation=Any() }
 object UltraIdleEnvironmentRecovery { fun submittedThisBoot(context:Context)=false }
 object UltraRootKeyStore { fun clearLegacy(context:Context) {} }
 object UltraEnvironmentProbe { fun invalidateAvailability() {} }
+object UltraHookAutoSetupGate {
+ fun blocked(context:Context)=false
+ fun note(context:Context,path:String,detail:String="")=""
+}
 object Fixture {
  var boot="boot-write";var installs=0;var verifies=0;var prepares=0;var protected=true
  var verifyHook:((()->Boolean)->UltraEnvironmentUpgrade.Result)?=null

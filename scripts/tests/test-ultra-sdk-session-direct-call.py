@@ -227,6 +227,10 @@ internal object UltraEnvironmentAutoSetup {
     fun currentBootId() = Fixture.boot
     fun blockedReason(context: Context, bootSession: Boolean): String? = null
 }
+internal object UltraHookAutoSetupGate {
+    fun blocked(context: Context) = false
+    fun note(context: Context, path: String, detail: String = "") = ""
+}
 internal object UltraEnvironmentProbe {
     data class Snapshot(val managerOwnerIdentity: UltraRuntimeClient.ManagerOwnerIdentity? = Fixture.ownerIdentity)
     fun currentSnapshot(context: Context? = null) = Snapshot(Fixture.ownerIdentity)

@@ -41,7 +41,7 @@
     <string name="profile_selinux_context">SELinux-kontext</string>
     <string name="profile_umount_modules">Afmonteret moduler</string>
     <string name="settings_umount_modules_default">Afmontere moduler</string>
-    <string name="profile_umount_modules_summary">Hvis denne indstilling aktiveres, kan MapleSU gendanne alle ændrede filer af modulerne til denne app.</string>
+    <string name="profile_umount_modules_summary">Hvis denne indstilling aktiveres, kan JellySU gendanne alle ændrede filer af modulerne til denne app.</string>
     <string name="module_update">Opdatering</string>
     <string name="module_downloading">Downloader modulet: %s</string>
     <string name="new_version_available">Ny version %s er tilgængelig, klik for at opgradere!</string>
@@ -127,9 +127,9 @@
     <string name="settings_uninstall_temporary">Afinstaller midlertidigt</string>
     <string name="settings_uninstall_permanent">Afinstaller permanent</string>
     <string name="settings_restore_stock_image">Gendan systemets standardbillede</string>
-    <string name="settings_uninstall_temporary_message">Afinstaller MapleSU midlertidigt, og gendan til den oprindelige tilstand efter næste genstart.</string>
-    <string name="settings_uninstall_permanent_message">Afinstallation af MapleSU (root og alle moduler) fuldstændigt og permanent.</string>
-    <string name="settings_restore_stock_image_message">Gendan det originale fabriksbillede (hvis en sikkerhedskopi eksisterer), hvilket normalt bruges før en OTA-opdatering; hvis du skal afinstallere MapleSU, skal du bruge \"Afinstaller permanent\".</string>
+    <string name="settings_uninstall_temporary_message">Afinstaller JellySU midlertidigt, og gendan til den oprindelige tilstand efter næste genstart.</string>
+    <string name="settings_uninstall_permanent_message">Afinstallation af JellySU (root og alle moduler) fuldstændigt og permanent.</string>
+    <string name="settings_restore_stock_image_message">Gendan det originale fabriksbillede (hvis en sikkerhedskopi eksisterer), hvilket normalt bruges før en OTA-opdatering; hvis du skal afinstallere JellySU, skal du bruge \"Afinstaller permanent\".</string>
     <string name="flashing">Flashing</string>
     <string name="flash_success">Flash-succes</string>
     <string name="flash_failed">Flash mislykkedes</string>
@@ -147,7 +147,7 @@
     <string name="refresh_release">Slip for at opdatere</string>
     <string name="refresh_refresh">Opdaterer…</string>
     <string name="refresh_complete">Opdateret</string>
-    <string name="profile_flags_desc_no_new_privs">Forhindrer yderligere priviligeringseskalering via MapleSU inden for konteksten af denne root-profil.</string>
+    <string name="profile_flags_desc_no_new_privs">Forhindrer yderligere priviligeringseskalering via JellySU inden for konteksten af denne root-profil.</string>
     <string name="install_force_backup">Sikkerhedskopiér som originalt image</string>
     <string name="install_force_backup_summary">Sørg for, at det valgte boot-image er det originale image</string>
 </resources>

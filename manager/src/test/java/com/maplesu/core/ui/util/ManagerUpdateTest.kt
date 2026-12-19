@@ -17,7 +17,7 @@ import org.junit.Test
 import java.io.IOException
 
 class ManagerUpdateTest {
-    private val download = "https://github.com/FengQiuFQ/MapleSU/releases/download/v5.1.10/MapleSU.apk"
+    private val download = "https://github.com/ayyko-wewe/MapleSU/releases/download/v5.1.10/MapleSU.apk"
 
     @Test fun usesMapleSuReleaseEndpointAndReadsKsuStyleAsset() {
         val requests = mutableListOf<String>()
@@ -86,7 +86,7 @@ class ManagerUpdateTest {
     @Test fun nightlyOnlyUsesBoundArchiveAssetFromTheMapleSuRepository() {
         for (url in listOf("", nightlyDownload.replace("https:", "http:"),
             nightlyDownload.replace("github.com", "example.com"),
-            nightlyDownload.replace("FengQiuFQ/MapleSU", "OTHER/MapleSU"),
+            nightlyDownload.replace("ayyko-wewe/MapleSU", "OTHER/MapleSU"),
             nightlyDownload.replace("nightly-2026-12-05-abcdef01", "nightly"),
             nightlyDownload.replace("MapleSU.apk", "other.apk"),
             "$nightlyDownload?redirect=other", "$nightlyDownload#fragment",
@@ -98,7 +98,7 @@ class ManagerUpdateTest {
 
     @Test fun stableFallbackAlsoRejectsOffRepositoryOrNonApkDownloadUrls() {
         for (url in listOf(download.replace("github.com", "example.com"),
-            download.replace("FengQiuFQ/MapleSU", "OTHER/MapleSU"),
+            download.replace("ayyko-wewe/MapleSU", "OTHER/MapleSU"),
             download.replace(".apk", ".zip"), "$download?redirect=other")) {
             assertEquals(LatestVersionInfo(), parseManagerRelease(release(url = url)))
         }
@@ -164,7 +164,7 @@ class ManagerUpdateTest {
         .toString()
 
     private val nightlyDownload =
-        "https://github.com/FengQiuFQ/MapleSU/releases/download/nightly-2026-12-05-abcdef01/MapleSU.apk"
+        "https://github.com/ayyko-wewe/MapleSU/releases/download/nightly-2026-12-05-abcdef01/MapleSU.apk"
 
     private fun nightly() = JSONObject()
         .put("schemaVersion", 1).put("channel", "nightly").put("branch", "main")

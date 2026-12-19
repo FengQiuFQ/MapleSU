@@ -294,6 +294,7 @@ data class JailbreakStatus(
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(staging.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
+            dev.maplesu.manager.runtime.DurableLog.syncDirectory(file.parentFile)
         }
 
         private fun JailbreakStatus.toJson(): JSONObject = JSONObject().apply {

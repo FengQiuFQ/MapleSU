@@ -10,8 +10,8 @@
     <string name="installer_task_continue">继续安装</string>
     <string name="installer_task_reboot_failed">重启请求失败，请手动重启设备以完成操作。</string>
     <string name="installer_task_observation_failed">任务状态读取失败，点击重试</string>
-    <string name="installer_task_verified">重启验证通过，MapleSU Root 正常</string>
-    <string name="installer_task_runtime_failed">已确认安装镜像，MapleSU Root 尚待确认</string>
+    <string name="installer_task_verified">重启验证通过，JellySU Root 正常</string>
+    <string name="installer_task_runtime_failed">已确认安装镜像，JellySU Root 尚待确认</string>
     <string name="installer_task_recovery">安装已中断，可恢复安装前状态</string>
     <string name="installer_task_restart">镜像写入校验完成，需要重启</string>
     <string name="installer_task_working">安装正在执行</string>

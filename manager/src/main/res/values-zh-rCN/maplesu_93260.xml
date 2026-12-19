@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="maplesu_jailbreak_93260">MapleSU_98260</string>
+    <string name="maplesu_jailbreak_93260">JellySU_98260</string>
     <string name="maplesu_jailbreak_93260_summary">通过 Shizuku 配对后即可运行，支持橘子7全设备越狱提权。</string>
-    <string name="maplesu_jailbreak_93260_kernel">MapleSU_98260 没有为当前内核构建内置提权方案。请核对上方检测到的内核版本；需要先内置匹配的构建。</string>
+    <string name="maplesu_jailbreak_93260_kernel">JellySU_98260 没有为当前内核构建内置提权方案。请核对上方检测到的内核版本；需要先内置匹配的构建。</string>
     <string name="maplesu_jailbreak_93260_profile_missing">已识别当前内核的 98260 提权方案，但本版本未内置对应载荷。请更新应用。</string>
     <string name="maplesu_jailbreak_93260_detect_title">检测结果</string>
     <string name="maplesu_jailbreak_93260_detected">设备 %1$s · 内核 %2$s</string>

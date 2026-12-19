@@ -97,6 +97,9 @@ object UltraEnvironmentAutoSetup {
     fun ensure(context: Context): Result = ensure(context) { true }
 
     internal fun ensure(context: Context, current: () -> Boolean): Result {
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            return Result(false, false, UltraHookAutoSetupGate.note(context, "auto-setup:ensure"))
+        }
         if (!current()) return Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
         val bootId = currentBootId()
         val result = ensureForBoot(context, bootId, current)
@@ -106,7 +109,7 @@ object UltraEnvironmentAutoSetup {
                 .putString("lastObservedBoot", bootId)
                 .putLong("lastObservedAt", System.currentTimeMillis())
                 .putString("lastResult", "attempted=${result.attempted} installed=${result.installed} reason=${result.reason}")
-                .apply()
+                .commit()
         }
         return if (current()) result else result.copy(
             installed = false,
@@ -122,6 +125,9 @@ object UltraEnvironmentAutoSetup {
     internal fun reconcileStartupSubmission(context: Context, current: () -> Boolean): Result? {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "ULTRA_AUTO_SETUP_BACKGROUND_THREAD_REQUIRED"
+        }
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            return Result(false, false, UltraHookAutoSetupGate.note(context, "auto-setup:reconcile-submission"))
         }
         val appContext = context.applicationContext
         val bootId = currentBootId() ?: return null
@@ -140,7 +146,7 @@ object UltraEnvironmentAutoSetup {
         if (reconciled && scopeCurrent()) runCatching {
             prefs.edit().putString("lastObservedBoot", bootId)
                 .putLong("lastObservedAt", System.currentTimeMillis())
-                .putString("lastResult", "attempted=false installed=true reason=${result.reason}").apply()
+                .putString("lastResult", "attempted=false installed=true reason=${result.reason}").commit()
         }
         return if (scopeCurrent()) result else result.copy(installed = false, reason = "SDK_IDENTITY_SCOPE_CHANGED")
     }
@@ -160,6 +166,9 @@ object UltraEnvironmentAutoSetup {
     internal fun ensureForBoot(context: Context, bootId: String?, current: () -> Boolean): Result {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "ULTRA_AUTO_SETUP_BACKGROUND_THREAD_REQUIRED"
+        }
+        if (UltraHookAutoSetupGate.blocked(context)) {
+            return Result(false, false, UltraHookAutoSetupGate.note(context, "auto-setup:ensure-for-boot", "bootId=$bootId"))
         }
         val appContext = context.applicationContext
         if (!current()) return Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
@@ -259,7 +268,7 @@ object UltraEnvironmentAutoSetup {
                 }
             }
             override fun recordAttempt() {
-                if (current()) prefs.edit().putString(KEY_LAST_BOOT, bootId).apply()
+                if (current()) prefs.edit().putString(KEY_LAST_BOOT, bootId).commit()
             }
             override fun alreadySubmitted() = submitted(appContext, bootId) ||
                 UltraIdleEnvironmentRecovery.submitted(appContext, bootId)

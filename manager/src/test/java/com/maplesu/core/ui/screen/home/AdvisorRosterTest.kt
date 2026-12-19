@@ -99,11 +99,13 @@ class AdvisorRosterTest {
         assertEquals(listOf(AdvisorGroup.BETA), advisor("y", AdvisorGroup.BETA).badges)
     }
 
-    @Test fun bothAboutDialogsShowTheWallAfterTheSpecialThanksLine() {
+    @Test fun bothAboutDialogsShowTheOwnerCenteredWallWithoutLegacyCreditBlocks() {
         for ((skin, call) in listOf("Miuix" to "AdvisorWallMiuix(", "Material" to "AdvisorWallMaterial(")) {
             val source = File("src/main/java/com/maplesu/core/ui/screen/home/AboutMapleDialog$skin.kt").readText()
-            val thanks = source.indexOf("JailbreakSpecialThanks(textRes = R.string.about_maple_special_thanks)")
-            assertTrue(thanks >= 0 && source.indexOf(call) > thanks)
+            assertTrue(source.contains(call))
+            assertTrue(!source.contains("Credits$skin("))
+            assertTrue(!source.contains("about_maple_special_thanks"))
+            assertTrue(!source.contains("about_maple_developers"))
         }
     }
 

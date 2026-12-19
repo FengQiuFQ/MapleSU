@@ -8,3 +8,6 @@ object HookRootExecutor {
 object RuntimeDeployment {
     fun resumeBootSdk(context: Context) { Fixture.calls += "resume-boot-sdk" }
 }
+object DurableLog {
+    fun journal(context: Context, step: String, message: String, attemptId: String? = null) {}
+}

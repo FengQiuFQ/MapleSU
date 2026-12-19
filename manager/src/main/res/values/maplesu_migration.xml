@@ -5,12 +5,12 @@
 -->
 <resources>
     <string name="migration_entry_title">Migrate to this kernel manager (recommended)</string>
-    <string name="migration_entry_summary">Another root manager was detected. A backup comes first, then MapleSU takes over this device.</string>
+    <string name="migration_entry_summary">Another root manager was detected. A backup comes first, then JellySU takes over this device.</string>
     <string name="migration_entry_action">Review migration</string>
     <string name="migration_entry_install_note">A backup comes first. Supported modules and grants move with you, and the device reboots when done.</string>
-    <string name="migration_page_title">Migrate to MapleSU</string>
-    <string name="migration_target_lite" translatable="false">MapleSU_Ultra</string>
-    <string name="migration_target_ksu">MapleSU_Normal</string>
+    <string name="migration_page_title">Migrate to JellySU</string>
+    <string name="migration_target_lite" translatable="false">JellySU_Ultra</string>
+    <string name="migration_target_ksu">JellySU_Normal</string>
     <string name="migration_recommended">Recommended</string>
     <string name="migration_target_unavailable">This mode is not supported on this device yet</string>
     <string name="migration_confirm_title">Confirm migration</string>
@@ -98,7 +98,7 @@
     <string name="migration_blocker_layout">This device\'s partition layout is not supported yet</string>
     <string name="migration_blocker_candidate">The target image cannot be generated for this device yet</string>
     <string name="migration_blocker_clean_image">This target needs a stock image. Prepare one first.</string>
-    <string name="migration_blocker_own_manager">MapleSU already manages this device. Switch the work mode instead.</string>
+    <string name="migration_blocker_own_manager">JellySU already manages this device. Switch the work mode instead.</string>
     <string name="migration_blocker_unknown">Migration is unavailable right now. Try again later.</string>
 
     <!-- stage keys (MigrationStageKeys) -->

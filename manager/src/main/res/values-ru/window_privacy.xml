@@ -1,0 +1,8 @@
+<resources>
+    <string name="block_overlays">Блокировать наложения</string>
+    <string name="block_overlays_summary">Не давать другим приложениям перекрывать кнопки JellySU. Плавающие панели могут исчезнуть.</string>
+    <string name="private_recents">Скрывать превью в недавних</string>
+    <string name="private_recents_summary">Скрывать содержимое JellySU при переключении приложений. Скриншоты по-прежнему разрешены.</string>
+    <string name="block_capture">Блокировать скриншоты и запись экрана</string>
+    <string name="block_capture_summary">Защищать все экраны JellySU от захвата. При демонстрации и записи экрана изображение может быть чёрным.</string>
+</resources>
