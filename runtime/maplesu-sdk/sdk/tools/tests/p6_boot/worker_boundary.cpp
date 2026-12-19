@@ -13,6 +13,7 @@ uint64_t auth_state;
 pid_t session_process, boot_process, rooted_process;
 unsigned close_calls;
 std::string failure;
+std::string current_domain = "u:r:init:s0", exec_domain;
 maplesu::storage::StorageScope* current_scope;
 }
 namespace boot_fixture {
@@ -22,6 +23,8 @@ void reset(const char* fail) {
     close_calls = 0;
     current_scope = nullptr;
     failure = fail;
+    current_domain = "u:r:init:s0";
+    exec_domain.clear();
     unlink("/tmp/helper-workers");
 }
 void event(const char* name) {
@@ -33,6 +36,10 @@ bool root_held() {
     return !kernel_module::maplesu_request_helper_mode() || rooted_process == getpid();
 }
 bool session_active() { return session_process == getpid(); }
+void context(const std::string& current) { current_domain = current; }
+std::string current_context() { return current_domain; }
+std::string exec_context() { return exec_domain; }
+bool fails(const char* name) { return failure == name; }
 bool fail_lock_close() { return failure == "lock-close" && boot_process && boot_process != getpid(); }
 std::string events() {
     std::ifstream stream("/tmp/helper-workers");
@@ -86,6 +93,18 @@ KModErr maplesu_request_owner_deployment(RequestDeploymentNamespace& out) {
     out.binding.actual_uid = getuid();
     return KModErr::OK;
 }
+KModErr maplesu_request_owner_procattr(uint32_t attribute, const char* value, uint32_t length) {
+    if (session_process != getpid() || rooted_process != getpid() || !value ||
+        length != std::strlen(value) + 1) return KModErr::ERR_MODULE_PARAM;
+    const char* stage = attribute == MAPLESU_PROCATTR_CURRENT ? "context-current" : "context-exec";
+    boot_fixture::event(attribute == MAPLESU_PROCATTR_CURRENT ?
+        "context-current-request" : "context-exec-request");
+    if (failure == stage) { errno = ESTALE; return KModErr::ERR_MODULE_ROOT_KEY; }
+    if (attribute == MAPLESU_PROCATTR_CURRENT) current_domain = value;
+    else if (attribute == MAPLESU_PROCATTR_EXEC) exec_domain = value;
+    else return KModErr::ERR_MODULE_PARAM;
+    return KModErr::OK;
+}
 CleanupReceiptScope::CleanupReceiptScope() noexcept
     : saved_errno_(errno), saved_process_(getpid()), saved_reply_{} {}
 CleanupReceiptScope::~CleanupReceiptScope() noexcept { errno = saved_errno_; }
@@ -102,6 +121,8 @@ KModErr set_current_root(bool privileged) {
          failure == (boot_process == getpid() ? "boot-root" : "shell-root")))
         return KModErr::ERR_MODULE_PARAM;
     rooted_process = getpid();
+    // The production module_root worker contract selects shell for its own work.
+    current_domain = exec_domain = "u:r:shell:s0";
     return KModErr::OK;
 }
 }
