@@ -8,4 +8,8 @@ bool root_held();
 bool session_active();
 bool fail_lock_close();
 std::string events();
+void context(const std::string& current);
+std::string current_context();
+std::string exec_context();
+bool fails(const char* name);
 }
