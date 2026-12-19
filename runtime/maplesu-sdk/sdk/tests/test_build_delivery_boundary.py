@@ -733,5 +733,71 @@ class NdkAliasBoundaryTests(FileCase):
             self.backend(drift=True)
 
 
+@unittest.skipUnless(sys.platform == "win32", "real Windows command-line ABI")
+class FinalArchiveWindowsArgumentsTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.backend_build = self.root / "backend/cmake"
+        self.backend_build.mkdir(parents=True)
+        (self.root / "backend/logs").mkdir()
+        self.old = self.root / "bootstrap/libkernel_module_kit_static.a"
+        self.old.parent.mkdir()
+        self.old.write_bytes(b"bootstrap")
+        self.final = self.root / "final/libkernel_module_kit_static.a"
+        self.final.parent.mkdir()
+        self.final.write_bytes(b"complete")
+        self.sysroot = self.root / "Program Files (x86)/ndk/sysroot"
+        self.sysroot.mkdir(parents=True)
+        self.compiler = self.root / "Program Files (x86)/ndk/clang++.exe"
+        self.link = self.root / "backend/logs/link-commands.stdout.txt"
+        inner = ('"' + str(self.compiler) + '" --sysroot="' + str(self.sysroot) +
+                 '" -shared -o original.so "' + str(self.old) + '"')
+        self.link.write_text('cmd.exe /C "cd . && ' + inner + ' && cd ."\n')
+        self.calls = []
+        self.backend = dict(out="backend/cmake/original.so",
+            identity=dict(sha256=hashlib.sha256(b"backend").hexdigest()))
+        self.helper = dict(sdkArchive=dict(source=str(self.old)),
+            linkCommand=[str(self.compiler), "-shared", "-o", "original-helper", str(self.old)],
+            surface=dict(sha256=hashlib.sha256(b"helper").hexdigest()))
+
+    def run_link(self, argv, cwd):
+        self.calls.append(list(map(str, argv)))
+        if "--strip-all" not in argv:
+            name = "backend" if cwd == self.backend_build else "helper"
+            Path(argv[argv.index("-o") + 1]).write_bytes(name.encode())
+            trace = next(value.split("=", 1)[1] for value in argv if value.startswith("-Wl,--why-extract="))
+            Path(trace).write_text("libkernel_module_kit_static.a(core.o)\n")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def invoke(self):
+        with patch.object(SB.S, "REPO_ROOT", self.root), patch.object(SB.S, "run", self.run_link):
+            return SB.verify_final_archive(SimpleNamespace(bin_dir=self.compiler.parent),
+                self.backend, self.helper, self.final, {"payload-installer.o"}, self.root / "paired")
+
+    def test_embedded_sysroot_quotes_stay_one_argument_in_real_final_entry(self):
+        result = self.invoke()
+        self.assertTrue(result["passed"])
+        self.assertEqual(self.calls[0][0], str(self.compiler))
+        self.assertIn("--sysroot=" + str(self.sysroot), self.calls[0])
+        self.assertNotIn("Files", self.calls[0])
+        self.assertEqual(self.calls[0].count(str(self.final)), 1)
+        self.assertTrue(result["backend"]["identical"] and result["helper"]["identical"])
+
+    def test_original_wrapper_rejection_precedes_any_link(self):
+        self.link.write_text('cmd.exe /C "changed-wrapper"\n')
+        with self.assertRaisesRegex(ValueError, "unexpected backend linker wrapper"):
+            self.invoke()
+        self.assertFalse(self.calls)
+
+    def test_duplicate_bootstrap_archive_still_rejects_before_link(self):
+        raw = self.link.read_text()
+        self.link.write_text(raw.replace(' && cd ."', ' "' + str(self.old) + '" && cd ."'))
+        with self.assertRaisesRegex(ValueError, "does not select its source bootstrap archive once"):
+            self.invoke()
+        self.assertFalse(self.calls)
+
+
 if __name__ == "__main__":
     unittest.main()
