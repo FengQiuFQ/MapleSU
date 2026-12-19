@@ -1,0 +1,6 @@
+id=maplesu_next_acceptance
+name=MapleSU Next callback acceptance
+version=r1
+versionCode=1
+author=MapleSU
+description=Temporary fixture: records only the controlled SU acceptance app post-specialization callback.

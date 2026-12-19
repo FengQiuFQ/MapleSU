@@ -1,0 +1,46 @@
+{
+  "schema": "maplesu-focused-diagnostic-source/1",
+  "base": "e4870a32651d81aaa623fe1d39c49cb0461179b7",
+  "timeUtc": "2026-12-19T16:54:04.433168+00:00",
+  "inputs": [
+    {
+      "path": ".github/scripts/zygisk_callback/callback.cpp",
+      "bytes": 3625,
+      "sha256": "5094eb3792dadabbd1db03eb991a81e1a949655a03a8d8dc0c965f77f6c02dc3"
+    },
+    {
+      "path": ".github/scripts/zygisk_callback/customize.sh",
+      "bytes": 67,
+      "sha256": "b21f8d590bb35ace43abbb7e49e654d181dda00fc9e52df638495d3fd8483b72"
+    },
+    {
+      "path": ".github/scripts/zygisk_callback/module.prop",
+      "bytes": 212,
+      "sha256": "2b53ab3d373d4a53e564c2a9134833b17702d2d5a32b79bbba1e1825ab38d221"
+    },
+    {
+      "path": ".github/scripts/zygisk_callback/zygisk.hpp",
+      "bytes": 15934,
+      "sha256": "f8d55e8b4f89d418c5941afe62ce6a09ddec1f4afd9a1b0a01eb40a93310dd28"
+    },
+    {
+      "path": ".github/workflows/source.yml",
+      "bytes": 3959,
+      "sha256": "413c230f289ff65df608e6d973ca751ad64132aa5c71f973abf0d1e7961dfb5c"
+    }
+  ],
+  "compileOnlyInActions": true,
+  "deviceInstallNotYetPerformed": true,
+  "scope": "Independent callback fixture for existing UID10553 acceptance app only; no hooks, global policy or production SDK changes",
+  "upstreamHeader": {
+    "upstream": "https://github.com/topjohnwu/zygisk-module-sample",
+    "commit": "8ce26128f81baaed0b969aaf7f52f886b61af4ab",
+    "path": "module/jni/zygisk.hpp",
+    "blob": "9749755fbc61d167fd2e0a2bd84a7cb63e821c7f",
+    "bytes": 15934,
+    "sha256": "f8d55e8b4f89d418c5941afe62ce6a09ddec1f4afd9a1b0a01eb40a93310dd28",
+    "api": 5,
+    "headerUnmodified": true,
+    "scope": "Public module ABI header for controlled callback fixture; no production SDK change"
+  }
+}
