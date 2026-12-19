@@ -1,4 +1,4 @@
-name: Zygisk Next file-backed native call observation
+name: Zygisk Next descriptor transfer observation
 on:
   workflow_dispatch:
 permissions:
@@ -26,12 +26,18 @@ jobs:
           grep -q 'invalid_libc result=-1 errno=3' "$out/observed.log"
           grep -q 'target=999999999.*result=-1 errno=3' "$out/observer.log"
           grep -q 'observer loaded' "$out/observer.log"
+          cc -O2 -Wall -Wextra -Werror tools/fixtures/next-fd-transfer-probe.c -o "$out/fd-transfer"
+          "$out/fd-transfer" | tee "$out/fd-original.log"
+          MAPLESU_NEXT_API_LOG="$out/fd-observer.log" LD_PRELOAD="$out/libnext-observer-linux.so" "$out/fd-transfer" | tee "$out/fd-observed.log"
+          grep -q 'FD_TRANSFER_PASS bytes=0' "$out/fd-observed.log"
+          grep -q 'sendmsg .*result=0 errno=' "$out/fd-observer.log"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
           compiler="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           "$compiler" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 tools/fixtures/next-api-observer.c -ldl -o "$out/libnext-api-observer.so"
           "$compiler" -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o "$out/owned-child-android"
+          "$compiler" -O2 -Wall -Wextra -Werror tools/fixtures/next-fd-transfer-probe.c -o "$out/fd-transfer-android"
           git rev-parse HEAD > "$out/source-commit.txt"
-          sha256sum tools/fixtures/next-api-observer.c tools/fixtures/zygisk-ptrace-probe.c "$out"/*.so "$out/owned-child-android" > "$out/SHA256SUMS"
+          sha256sum tools/fixtures/next-api-observer.c tools/fixtures/zygisk-ptrace-probe.c tools/fixtures/next-fd-transfer-probe.c "$out"/*.so "$out/owned-child-android" "$out/fd-transfer-android" > "$out/SHA256SUMS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

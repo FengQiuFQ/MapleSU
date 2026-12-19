@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ptrace.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -44,7 +45,16 @@ static void event(const char *format, ...) {
 }
 
 __attribute__((constructor)) static void observer_loaded(void) {
-    event("observer loaded; native return values and errno preserved");
+    int saved = errno;
+    char context[200] = {0};
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/attr/current", O_RDONLY | O_CLOEXEC, 0);
+    if (fd >= 0) {
+        long length = syscall(SYS_read, fd, context, sizeof(context) - 1);
+        if (length > 0 && context[length - 1] == '\n') context[length - 1] = 0;
+        syscall(SYS_close, fd);
+    }
+    event("observer loaded context=%s; native return values and errno preserved", context);
+    errno = saved;
 }
 
 long ptrace(PTRACE_REQUEST request, ...) {
@@ -67,10 +77,12 @@ long ptrace(PTRACE_REQUEST request, ...) {
         const struct iovec *iov = data;
         if (iov->iov_base && iov->iov_len == 272) {
             const uint64_t *regs = iov->iov_base;
-            event("registers req=%u bytes=%zu x0=%lld x8=%llu pc=%llx sp=%llx",
+            event("registers req=%u bytes=%zu x0=%lld x8=%llu pc=%llx sp=%llx x1=%llx x2=%llx x3=%llx x4=%llx x5=%llx",
                   (unsigned)request, iov->iov_len, (long long)regs[0],
                   (unsigned long long)regs[8], (unsigned long long)regs[32],
-                  (unsigned long long)regs[31]);
+                  (unsigned long long)regs[31], (unsigned long long)regs[1],
+                  (unsigned long long)regs[2], (unsigned long long)regs[3],
+                  (unsigned long long)regs[4], (unsigned long long)regs[5]);
         }
     }
 #endif
@@ -89,11 +101,60 @@ ssize_t name(pid_t pid, const struct iovec *local, unsigned long local_count, \
     event(#name " target=%d remote=%p size=%zu count=%lu result=%zd errno=%d", \
           pid, remote_count ? remote[0].iov_base : NULL, \
           remote_count ? remote[0].iov_len : 0, remote_count, result, saved); \
+    if (strcmp(#name, "process_vm_readv") == 0 && pid == 1 && local_count == 1 && \
+        local[0].iov_len == sizeof(struct msghdr) && result == (ssize_t)sizeof(struct msghdr)) { \
+        const struct msghdr *message = local[0].iov_base; \
+        event("remote msghdr name=%p namelen=%u iov=%p iovlen=%zu control=%p controllen=%zu flags=%x", \
+              message->msg_name, message->msg_namelen, message->msg_iov, \
+              (size_t)message->msg_iovlen, message->msg_control, \
+              (size_t)message->msg_controllen, message->msg_flags); \
+    } \
     errno = saved; \
     return result; \
 }
 VM_OBSERVER(process_vm_readv)
 VM_OBSERVER(process_vm_writev)
+
+static void message_metadata(const char *stage, const struct msghdr *message) {
+    if (!message) return;
+    event("%s iovlen=%zu controllen=%zu flags=%x", stage,
+          (size_t)message->msg_iovlen, (size_t)message->msg_controllen, message->msg_flags);
+    if (!message->msg_control || message->msg_controllen > 4096) return;
+    unsigned int count = 0;
+    for (struct cmsghdr *control = CMSG_FIRSTHDR(message); control && count++ < 8;
+         control = CMSG_NXTHDR((struct msghdr *)message, control)) {
+        int transferred = -1;
+        if (control->cmsg_level == SOL_SOCKET && control->cmsg_type == SCM_RIGHTS &&
+            control->cmsg_len >= CMSG_LEN(sizeof(int)))
+            memcpy(&transferred, CMSG_DATA(control), sizeof(transferred));
+        event("%s cmsg level=%d type=%d bytes=%zu fd=%d", stage,
+              control->cmsg_level, control->cmsg_type, (size_t)control->cmsg_len, transferred);
+    }
+}
+
+ssize_t sendmsg(int fd, const struct msghdr *message, int flags) {
+    int incoming = errno;
+    ssize_t (*original)(int, const struct msghdr *, int) = dlsym(RTLD_NEXT, "sendmsg");
+    message_metadata("sendmsg before", message);
+    errno = incoming;
+    ssize_t result = original(fd, message, flags);
+    int saved = errno;
+    event("sendmsg fd=%d flags=%x result=%zd errno=%d", fd, flags, result, saved);
+    errno = saved;
+    return result;
+}
+
+ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
+    int incoming = errno;
+    ssize_t (*original)(int, struct msghdr *, int) = dlsym(RTLD_NEXT, "recvmsg");
+    errno = incoming;
+    ssize_t result = original(fd, message, flags);
+    int saved = errno;
+    event("recvmsg fd=%d flags=%x result=%zd errno=%d", fd, flags, result, saved);
+    if (result >= 0) message_metadata("recvmsg after", message);
+    errno = saved;
+    return result;
+}
 
 int open(const char *path, int flags, ...) {
     int incoming = errno;
