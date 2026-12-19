@@ -1,4 +1,4 @@
-name: Zygisk runtime diagnosis
+name: Zygisk remote call diagnosis
 on:
   workflow_dispatch:
 permissions:
@@ -6,48 +6,31 @@ permissions:
 jobs:
   diagnostic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Prepare fixed ARM64 diagnostic compiler
+      - name: Prepare fixed ARM64 diagnostic compilers
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y gcc-aarch64-linux-gnu autoconf automake
-      - name: Build the owned-child ptrace diagnostic
-        run: |
-          set -euo pipefail
-          mkdir -p .build/zygisk-diagnostic
-          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o .build/zygisk-diagnostic/zygisk-ptrace-probe
-          gcc -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o .build/zygisk-diagnostic/host-ptrace-probe
-          sha256sum tools/fixtures/zygisk-ptrace-probe.c .build/zygisk-diagnostic/zygisk-ptrace-probe > .build/zygisk-diagnostic/SHA256SUMS.txt
-          git rev-parse HEAD > .build/zygisk-diagnostic/SOURCE-COMMIT.txt
-          .build/zygisk-diagnostic/host-ptrace-probe | tee .build/zygisk-diagnostic/host-result.log
-      - name: Build the same diagnostic with Android Bionic
-        run: |
-          set -euo pipefail
+          sudo apt-get install -y gcc-aarch64-linux-gnu
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
-          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o .build/zygisk-diagnostic/zygisk-ptrace-probe-bionic
-          sha256sum .build/zygisk-diagnostic/zygisk-ptrace-probe-bionic >> .build/zygisk-diagnostic/SHA256SUMS.txt
-      - name: Build pinned strace for the original daemon startup
+      - name: Build and verify owned-child remote calls
         run: |
           set -euo pipefail
-          git init "$RUNNER_TEMP/strace"
-          git -C "$RUNNER_TEMP/strace" remote add origin https://github.com/strace/strace.git
-          git -C "$RUNNER_TEMP/strace" fetch --depth 1 origin dd0afd1c9cfc4e4040fe18db40345a227df12d03
-          git -C "$RUNNER_TEMP/strace" checkout --detach FETCH_HEAD
-          cd "$RUNNER_TEMP/strace"
-          ./bootstrap
-          ./configure --host=aarch64-linux-gnu --enable-mpers=no --disable-stacktrace LDFLAGS=-static
-          make -j4
-          cp src/strace "$GITHUB_WORKSPACE/.build/zygisk-diagnostic/strace-arm64"
-          git rev-parse HEAD > "$GITHUB_WORKSPACE/.build/zygisk-diagnostic/STRACE-SOURCE.txt"
-          cd "$GITHUB_WORKSPACE"
-          sha256sum .build/zygisk-diagnostic/strace-arm64 >> .build/zygisk-diagnostic/SHA256SUMS.txt
+          mkdir -p .build/zygisk-remote-call
+          source=tools/fixtures/zygisk-remote-call-probe.c
+          gcc -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-remote-call/host-probe
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-remote-call/remote-call-probe-static
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-remote-call/remote-call-probe-bionic
+          git rev-parse HEAD > .build/zygisk-remote-call/SOURCE-COMMIT.txt
+          sha256sum "$source" .build/zygisk-remote-call/*probe* > .build/zygisk-remote-call/SHA256SUMS.txt
+          timeout 15s .build/zygisk-remote-call/host-probe | tee .build/zygisk-remote-call/host-result.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-diagnostic-${{ github.sha }}
-          path: .build/zygisk-diagnostic
+          name: zygisk-remote-call-${{ github.sha }}
+          path: .build/zygisk-remote-call
           if-no-files-found: error
