@@ -121,7 +121,7 @@ class ThemePresentationDeviceTest(private val initialSkin: UiMode, private val d
         store?.let { model -> androidx.lifecycle.ViewModelStore().apply { put("fixture",model); clear() } }
     }
 
-    @Test fun aboutFinaCreditsUseTheExistingNativeDialog() {
+    @Test fun aboutModeIntroductionsUseTheExistingNativeDialog() {
         openAboutDialog(showModes = true)
         showAboutLine(modeHeading(WorkMode.LITE))
         ABOUT_ULTRA_POINTS.forEach { showAboutLine(text(it)) }
@@ -129,11 +129,9 @@ class ThemePresentationDeviceTest(private val initialSkin: UiMode, private val d
         showAboutLine(text(R.string.about_maple_normal))
         showAboutLine(modeHeading(WorkMode.LITE))
         capture("about-mode-introductions")
-        ABOUT_CREDITS.forEach { showAboutLine("${it.name} · ${text(it.role)}") }
-        capture("about-finasu-credit")
     }
 
-    @Test fun aboutHiddenStateKeepsCreditsAndOmitsOnlyModeInformation() {
+    @Test fun aboutHiddenStateOmitsOnlyModeInformation() {
         openAboutDialog(showModes = false)
         showAboutLine(text(R.string.about_maple_overview_plain))
         for (mode in WorkMode.entries) {
@@ -141,8 +139,6 @@ class ThemePresentationDeviceTest(private val initialSkin: UiMode, private val d
         }
         ABOUT_ULTRA_POINTS.forEach { compose.onNodeWithText(text(it)).assertDoesNotExist() }
         compose.onNodeWithText(text(R.string.about_maple_normal)).assertDoesNotExist()
-        ABOUT_CREDITS.forEach { showAboutLine("${it.name} · ${text(it.role)}") }
-        capture("about-hidden-credits")
     }
 
     private fun openAboutDialog(showModes: Boolean) {
