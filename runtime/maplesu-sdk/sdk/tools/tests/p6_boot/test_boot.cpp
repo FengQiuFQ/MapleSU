@@ -60,6 +60,11 @@ static void check(bool ok, const char* name) {
     }
 }
 static int open_path(const char* path, helper_u32 flags, helper_u32 mode) {
+    if (strcmp(path, "/proc/thread-self/attr/current") == 0) {
+        if (boot_fixture::fails("context-read")) return HELPER_E_ACCES;
+        std::ofstream("/tmp/helper-context-current") << boot_fixture::current_context() << '\0';
+        return open("/tmp/helper-context-current", O_RDONLY | O_CLOEXEC);
+    }
     if (!boot_fixture::root_held()) return HELPER_E_ACCES;
     if (fail_kernel_publish && strstr(path, HELPER_SUFFIX_BOOT_KERNEL)) return HELPER_E_NOSPC;
     if (strstr(path, HELPER_SUFFIX_LOCK)) boot_fixture::event("lock-open");
@@ -108,6 +113,9 @@ static int boot_id(char* out, helper_u32, helper_u32* length) {
 static int execute(const char* path, char* const args[], char* const env[]) {
     boot_fixture::event("exec");
     if (strcmp(path, "/system/bin/sh") == 0 && !boot_fixture::root_held()) return HELPER_E_ACCES;
+    if (strcmp(path, "/system/bin/sh") == 0)
+        std::ofstream("/tmp/helper-event-context") << boot_fixture::current_context() << '|'
+            << boot_fixture::exec_context() << '|' << boot_fixture::session_active();
     for (int fd = 3; fd < 128; ++fd) {
         char name[64], target[HELPER_PATH_MAX]{};
         snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
@@ -166,6 +174,8 @@ int main() {
     chmod(dispatcher.c_str(), 0755);
     char* args[] = {const_cast<char*>(self), const_cast<char*>("--boot-event"), const_cast<char*>("post-fs-data"), nullptr};
     check(helper_run_boot(&ops, 3, args, nullptr) == 17, "event preserves dispatcher exit code");
+    check(get("/tmp/helper-event-context") == "u:r:init:s0|u:r:init:s0|0",
+          "boot event retains the established caller domain after ROOT and checked CLOSE");
     check(get(std::string(self) + HELPER_SUFFIX_SAFE_FLAG) == "2", "script nonzero does not turn SDK bootstrap into protection");
     check(get("/tmp/native-init") == "core\npost-fs-data\nmodules\n", "actual early dispatcher completes before native modules");
     check(get("/tmp/helper-mode") == "true|50201|lkm|boot", "early dispatcher receives actual persisted boot mode and SDK facts");
@@ -214,6 +224,36 @@ int main() {
     check(flow.find("unlock:" + boot_pid) < flow.rfind("close:" + boot_pid),
           "boot worker releases lock before its checked session close");
     check(get(std::string(self) + HELPER_SUFFIX_SAFE_FLAG) == "2", "helper worker commits real completion receipt");
+
+    boot_fixture::reset();
+    boot_fixture::context("u:r:shell:s0");
+    args[2] = const_cast<char*>("service");
+    check(helper_run_boot(&ops, 3, args, nullptr) == 0 &&
+          get("/tmp/helper-event-context") == "u:r:shell:s0|u:r:shell:s0|0",
+          "boot event preserves a non-init caller instead of inventing an init transition");
+    for (const char* failed : {"context-read", "context-current", "context-exec"}) {
+        boot_fixture::reset(failed);
+        check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_ENVIRONMENT,
+              "context capture or restoration failure reaches the original helper caller");
+        check(boot_fixture::events().find("exec:") == std::string::npos,
+              "context failure never executes the dispatcher");
+        if (strcmp(failed, "context-read") != 0) {
+            const auto failed_flow = boot_fixture::events();
+            const auto attr = failed_flow.find(std::string(failed) + ':');
+            check(attr != std::string::npos && failed_flow.find("close:", attr) != std::string::npos,
+                  "restoration failure still checked-closes its own worker session");
+        }
+    }
+    boot_fixture::reset();
+    check(is_ok(kernel_module::maplesu_request_set_auth_mode(kernel_module::RequestAuthMode::EarlyHelper)),
+          "plain worker selects its real helper generation");
+    {
+        maplesu::storage::WorkerScope plain;
+        check(is_ok(plain.root()) && boot_fixture::current_context() == "u:r:shell:s0" &&
+              boot_fixture::exec_context() == "u:r:shell:s0",
+              "ordinary worker ROOT still uses its existing shell contract");
+        check(is_ok(plain.close_checked()), "plain worker retains checked CLOSE");
+    }
 
     boot_fixture::reset("shell-root");
     args[2] = const_cast<char*>("service");
