@@ -1,7 +1,9 @@
 """Exercise the real source SDK validator using isolated copies of a candidate."""
 import argparse
 import copy
+import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -9,8 +11,19 @@ import tempfile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+CORPUS = None
+if '--isolated-corpus' in sys.argv:
+    index = sys.argv.index('--isolated-corpus')
+    assert index + 1 < len(sys.argv) and sys.argv.count('--isolated-corpus') == 1
+    CORPUS = json.loads(Path(sys.argv[index + 1]).read_bytes())
+    assert CORPUS['schema'] == 'maplesu-isolated-source-sdk-corpus/1'
+    assert sys.platform == 'win32' and os.environ.get('GITHUB_ACTIONS') == 'true'
+    assert CORPUS['producerRun'] == os.environ['GITHUB_RUN_ID']
+    assert CORPUS['producerCommit'] == os.environ['GITHUB_SHA']
+    assert CORPUS['restoredDisposableJob'] == os.environ['GITHUB_JOB']
+    ROOT = Path(CORPUS['root']).resolve()
 sys.path.insert(0, str(ROOT / 'scripts'))
-from source_sdk_delivery import checked, record, source_inputs, verify_source_delivery
+from source_sdk_delivery import checked, record, selected_policy_bundle_inputs, source_inputs, verify_source_delivery
 
 
 def records(value):
@@ -56,6 +69,12 @@ def build_directory(manifest):
 
 def retained_inputs(manifest):
     retained = json.loads(checked(manifest['sourceBuild']['retainedRelease'], ROOT).read_text(encoding='utf-8-sig'))
+    if 'sourceBuild' in retained:
+        # A staged source release keeps historical helper paths unchanged. The
+        # production consumer binds the copied entry files, not that old helper
+        # identity to the current helper at the same historical stage path.
+        yield from manifest['sourceBuild']['retainedEntry']
+        return
     helper = checked(retained['helper'], ROOT)
     yield retained['helper']
     for path in sorted((helper.parents[1] / 'maintenance/entry').rglob('*')):
@@ -121,16 +140,20 @@ class Fixture:
         retained_item = self.manifest['sourceBuild']['retainedRelease']
         retained_path = ROOT / retained_item['path']
         retained = remap(json.loads(retained_path.read_text(encoding='utf-8-sig')), paths)
-        assert checked(retained['helper'], ROOT).is_relative_to(self.directory)
+        if 'sourceBuild' not in retained:
+            assert checked(retained['helper'], ROOT).is_relative_to(self.directory)
         retained_path.write_text(json.dumps(retained, indent=2) + '\n', encoding='utf-8')
         retained_item.update(record(retained_path, ROOT))
 
     def write(self, item, data):
         path = (ROOT / item['path']).resolve()
-        assert path.is_relative_to(self.directory), 'Test attempted to write outside its fixture'
+        assert self.writable(path), 'Test attempted to write outside its fixture'
         self.changed.setdefault(path, path.read_bytes() if path.is_file() else None)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+
+    def writable(self, path):
+        return path.is_relative_to(self.directory)
 
     def corrupt(self, item, refresh=False):
         data = bytearray((ROOT / item['path']).read_bytes())
@@ -155,13 +178,31 @@ class Fixture:
                 path.unlink(missing_ok=True)
             else:
                 path.write_bytes(data)
+                assert path.read_bytes() == data, 'Fixture restoration failed: ' + str(path)
         self.changed.clear()
 
 
+class CorpusFixture(Fixture):
+    """Mutate only exact restored files in a disposable, original-path corpus."""
+    def __init__(self, candidate, manifest, directory):
+        self.directory = directory.resolve()
+        self.changed = {}
+        self.manifest = copy.deepcopy(manifest)
+        self.allowed = {Path(row['path']).resolve() for row in CORPUS['files']
+                        if Path(row['path']).resolve().is_relative_to(ROOT)}
+        assert candidate in self.allowed or candidate / 'SDK-RELEASE.json' in self.allowed
+
+    def writable(self, path):
+        return path in self.allowed or path.is_relative_to(self.directory)
+
+
 def main():
+    global checked
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--isolated-corpus', type=Path,
+                        help='Exact restored disposable Windows corpus; preserve original receipt paths')
     args = parser.parse_args()
     candidate = args.candidate.resolve()
     output = args.output.resolve()
@@ -172,6 +213,14 @@ def main():
     original_build_root = build_directory(manifest)
     original_build = json.loads(checked(manifest['sourceBuild']['buildReport'], ROOT,
                                         original_build_root).read_text(encoding='utf-8'))
+    if CORPUS is not None:
+        # Only fixture enumeration gets the real producer's qualified external
+        # rows. The product verifier and its checked() remain unchanged.
+        delivery_checked = checked
+        qualified = selected_policy_bundle_inputs(original_build, ROOT, original_build_root)
+        checked = lambda item, root, build_root=None: delivery_checked(item, root, build_root, qualified)
+        assert all(record(Path(row['path']), ROOT)['sha256'] == row['sha256'] and
+                   Path(row['path']).stat().st_size == row['size'] for row in CORPUS['files'])
     original_retained = list(retained_inputs(manifest))
     original_optional = original_build.get('provenance', {}).get('optional_inputs', [])
     original = {item['path']: record(checked(item, ROOT, original_build_root), ROOT)
@@ -180,7 +229,8 @@ def main():
     temporary_root = ROOT / '.tmp'
     temporary_root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='source-sdk-contract-', dir=temporary_root) as temporary:
-        fixture = Fixture(candidate, manifest, Path(temporary))
+        fixture_type = CorpusFixture if CORPUS is not None else Fixture
+        fixture = fixture_type(candidate, manifest, Path(temporary))
 
         def check(name, mutate=None):
             test = copy.deepcopy(fixture.manifest)
@@ -208,7 +258,16 @@ def main():
                     failure_root = output.parent / (output.stem + '-fixtures')
                     failure_root.mkdir(parents=True, exist_ok=True)
                     saved = Path(tempfile.mkdtemp(prefix=name + '-', dir=failure_root))
-                    shutil.copytree(fixture.directory, saved / 'fixture')
+                    if CORPUS is None:
+                        shutil.copytree(fixture.directory, saved / 'fixture')
+                    else:
+                        changed = []
+                        for index, path in enumerate(fixture.changed):
+                            target = saved / ('changed-' + str(index))
+                            if path.is_file():
+                                shutil.copyfile(path, target)
+                            changed.append(dict(originalPath=str(path), savedPath=str(target), exists=path.is_file()))
+                        (saved / 'changed.json').write_text(json.dumps(changed, indent=2) + '\n')
                     (saved / 'manifest.json').write_text(json.dumps(test, indent=2) + '\n', encoding='utf-8')
                     results[-1].update(fixture=saved.as_posix(), originalFixture=fixture.directory.as_posix())
                 fixture.restore()
@@ -500,12 +559,17 @@ def main():
                               path=(Path(outside) / 'absent-optional.json').as_posix(), role='build_rule', present=False))))
 
     optional_preserved = all((ROOT / item['path']).is_file() == item['present'] for item in original_optional)
-    preserved = optional_preserved and all(record(checked(item, ROOT, original_build_root), ROOT) == item for item in original.values())
+    corpus_preserved = CORPUS is None or all(
+        Path(row['path']).stat().st_size == row['size'] and
+        hashlib.sha256(Path(row['path']).read_bytes()).hexdigest() == row['sha256']
+        for row in CORPUS['files'])
+    preserved = optional_preserved and corpus_preserved and all(record(checked(item, ROOT, original_build_root), ROOT) == item for item in original.values())
     report = dict(passed=preserved and all(item['passed'] for item in results),
                   cases=len(results), results=results, candidate=candidate.relative_to(ROOT).as_posix(),
                   manifestSha256=record(release_path, ROOT)['sha256'], originalInputsPreserved=preserved,
                   retainedOriginalInputs=[original[item['path']] for item in original_retained],
                   optionalOriginalInputs=original_optional, optionalInputStatesPreserved=optional_preserved,
+                  isolatedCorpus=CORPUS is not None, isolatedCorpusBytesPreserved=corpus_preserved,
                   provenanceSchema=original_build.get('provenance', {}).get('schema'),
                   translationUnits=len(original_build.get('provenance', {}).get('translation_units', [])),
                   deviceAccess=False, machineCodeExecuted=False)
