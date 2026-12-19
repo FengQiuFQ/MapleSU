@@ -1,0 +1,23 @@
+{
+  "schema": "maplesu-focused-diagnostic-source/1",
+  "base": "e4870a32651d81aaa623fe1d39c49cb0461179b7",
+  "timeUtc": "2026-12-19T17:08:39.218593+00:00",
+  "inputs": [
+    {
+      "path": ".github/scripts/next_acceptance_inputs.py",
+      "bytes": 6379,
+      "sha256": "f327bedb235cd7a40f5972881db0bee283f3e0daad172a12049a4a741c7bbe1d"
+    },
+    {
+      "path": ".github/scripts/test_next_acceptance_inputs.py",
+      "bytes": 6911,
+      "sha256": "d719fcf02bc17dee41072b430a59371504437ff3e0c9162cd54e46e0cb00e137"
+    },
+    {
+      "path": ".github/workflows/source.yml",
+      "bytes": 1677,
+      "sha256": "d1b59f8c42c9951cc7868145d549af584d75db08ad266bd221c3aef4d5c974af"
+    }
+  ],
+  "scope": "Input-boundary unit tests only; no keys, no actual signing/SDK/device actions"
+}
