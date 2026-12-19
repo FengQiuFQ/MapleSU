@@ -887,10 +887,11 @@ static int msu_auth_one_store_once(struct msu_auth_catalog *catalog,u32 manager,
     struct msu_su_saved_grant *grant)
 {
     struct msu_auth_document *documents,*locator,*directory,*binary,*journal;
-    struct msu_su_saved_grant selected = {0}; struct msu_auth_journal state;
+    struct msu_su_saved_grant *selected; struct msu_auth_journal state;
     char path[128]; bool found = false,pair_read = false; int error;
     documents = kcalloc(4,sizeof(*documents),GFP_KERNEL);
-    if (!documents) return -ENOMEM;
+    selected = kzalloc(sizeof(*selected),GFP_KERNEL);
+    if (!documents || !selected) { kfree(documents); kfree(selected); return -ENOMEM; }
     locator = documents; directory = documents + 1; binary = documents + 2; journal = documents + 3;
     error = msu_auth_selected(catalog,manager / 100000U,&manager,locator,directory);
     if (error) goto out;
@@ -910,15 +911,15 @@ static int msu_auth_one_store_once(struct msu_auth_catalog *catalog,u32 manager,
     if (error) goto out;
     if (!binary->file && state.max_profile_revision) { error = -EBADMSG; goto out; }
     if (binary->file) {
-        error = msu_auth_binary_scan(binary,journal,wanted,installation,uids,capacity,count,&selected);
+        error = msu_auth_binary_scan(binary,journal,wanted,installation,uids,capacity,count,selected);
         if (error && error != -ENOENT) goto out;
         if (!error && wanted != ~0U) found = true;
     } else if (uids) *count = 0;
     if (wanted != ~0U && !found && state.decision_present) {
         /* The existing journal's newer denial remains authority even after a
          * partial/failed binary update removed its old row. */
-        selected.full_uid = wanted;
-        if (installation) memcpy(selected.installation_id,installation->installation_id,sizeof(selected.installation_id));
+        selected->full_uid = wanted;
+        if (installation) memcpy(selected->installation_id,installation->installation_id,sizeof(selected->installation_id));
         found = true;
     }
     error = 0;
@@ -932,9 +933,9 @@ out:
          * stable malformed authority. Do not turn its parser error durable. */
         if (changed) error = changed;
     }
-    if (!error && wanted != ~0U) { if (!found) error = -ENOENT; else *grant = selected; }
+    if (!error && wanted != ~0U) { if (!found) error = -ENOENT; else *grant = *selected; }
     msu_auth_drop(locator); msu_auth_drop(directory); msu_auth_drop(binary); msu_auth_drop(journal);
-    kfree(documents); return error;
+    kfree(selected); kfree(documents); return error;
 }
 static int msu_auth_one_store(struct msu_auth_catalog *catalog,u32 manager,u32 wanted,
     const struct msu_su_verified_install *installation,u32 *uids,u32 capacity,u32 *count,
@@ -950,17 +951,19 @@ static int msu_auth_one_store(struct msu_auth_catalog *catalog,u32 manager,u32 w
 static int msu_auth_modern_read(const struct msu_su_verified_install *installation,
     u32 *uids,u32 capacity,u32 *count,struct msu_su_saved_grant *grant)
 {
-    struct msu_auth_catalog catalog; struct msu_su_saved_grant *scratch,*selected,*candidate;
-    u32 store,used = 0,claims = 0,i; int error = msu_auth_catalog_read(&catalog);
-    if (error == -ENOENT) return -ENODATA;
-    if (error) return error;
+    struct msu_auth_catalog *catalog; struct msu_su_saved_grant *scratch = NULL,*selected,*candidate;
+    u32 store,used = 0,claims = 0,i; int error;
+    catalog = kzalloc(sizeof(*catalog),GFP_KERNEL);
+    if (!catalog) return -ENOMEM;
+    error = msu_auth_catalog_read(catalog);
+    if (error) { if (error == -ENOENT) error = -ENODATA; goto out; }
     scratch = kcalloc(2,sizeof(*scratch),GFP_KERNEL);
-    if (!scratch) { msu_auth_catalog_drop(&catalog); return -ENOMEM; }
+    if (!scratch) { error = -ENOMEM; goto out; }
     selected = scratch; candidate = scratch + 1;
-    for (store = 0; store < catalog.count; ++store) {
+    for (store = 0; store < catalog->count; ++store) {
         u32 added = 0;
-        if (store && catalog.uids[store-1] / 100000U == catalog.uids[store] / 100000U) continue;
-        error = msu_auth_one_store(&catalog,catalog.uids[store],installation ? installation->full_uid : ~0U,
+        if (store && catalog->uids[store-1] / 100000U == catalog->uids[store] / 100000U) continue;
+        error = msu_auth_one_store(catalog,catalog->uids[store],installation ? installation->full_uid : ~0U,
             installation,uids ? uids + used : NULL,capacity-used,&added,candidate);
         if (error == -ENOENT && installation) continue;
         if (error) goto out;
@@ -976,22 +979,22 @@ static int msu_auth_modern_read(const struct msu_su_verified_install *installati
          * enabled grants. Resolve each proposed UID against every real store. */
         for (i = 0; i < used; ++i) {
             u32 owners = 0;
-            for (store = 0; store < catalog.count; ++store) {
-                if (store && catalog.uids[store-1] / 100000U == catalog.uids[store] / 100000U) continue;
-                error = msu_auth_one_store(&catalog,catalog.uids[store],uids[i],NULL,NULL,0,NULL,candidate);
+            for (store = 0; store < catalog->count; ++store) {
+                if (store && catalog->uids[store-1] / 100000U == catalog->uids[store] / 100000U) continue;
+                error = msu_auth_one_store(catalog,catalog->uids[store],uids[i],NULL,NULL,0,NULL,candidate);
                 if (error == -ENOENT) continue;
                 if (error) goto out;
                 if (++owners > 1) { error = -EUCLEAN; goto out; }
             }
         }
     }
-    error = msu_auth_catalog_unchanged(&catalog);
+    error = msu_auth_catalog_unchanged(catalog);
     if (!error) {
         if (installation) { if (!claims) error = -ENOENT; else *grant = *selected; }
         else *count = used;
     }
 out:
-    kfree(scratch); msu_auth_catalog_drop(&catalog); return error;
+    kfree(scratch); msu_auth_catalog_drop(catalog); kfree(catalog); return error;
 }
 int msu_su_modern_authority_list(u32 *uids,u32 capacity,u32 *count)
 {
@@ -1006,10 +1009,8 @@ int msu_su_modern_authority_list(u32 *uids,u32 capacity,u32 *count)
 int msu_su_modern_authority_grant(const struct msu_su_verified_install *installation,
     struct msu_su_saved_grant *grant)
 {
-    struct msu_su_saved_grant candidate; int error;
     if (!installation || !installation->pin || !installation->members ||
         !installation->member_count || !grant) return -EINVAL;
-    error = msu_auth_modern_read(installation,NULL,0,NULL,&candidate);
-    if (!error) *grant = candidate;
-    return error;
+    /* modern_read publishes only after every store and source revalidation. */
+    return msu_auth_modern_read(installation,NULL,0,NULL,grant);
 }

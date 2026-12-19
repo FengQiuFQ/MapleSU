@@ -318,19 +318,25 @@ static int view_begin(struct msu_su_runtime_readback *view,
 int msu_su_runtime_sync_held(u32 full_uid, maplesu_response_owner_v3 *response,
     int (*validate)(void *), void *context, struct msu_su_observed_sync_receipt *detail)
 {
-    struct msu_su_observed_sync_receipt local;
-    struct msu_su_runtime_readback view;
+    struct msu_su_observed_sync_receipt *local = NULL;
+    struct msu_su_runtime_readback *view;
     u64 unchanged_revision = 0;
     const char *stage = "factory-sync-view";
     int error, post_error = 0;
     if (!response) return -EINVAL;
     memset(response, 0, sizeof(*response));
-    if (!detail) detail = &local;
+    view = kzalloc(sizeof(*view), GFP_KERNEL);
+    if (!view) return response->status = -ENOMEM;
+    if (!detail) {
+        local = kzalloc(sizeof(*local), GFP_KERNEL);
+        if (!local) { kfree(view); return response->status = -ENOMEM; }
+        detail = local;
+    }
     memset(detail, 0, sizeof(*detail)); detail->full_uid = full_uid;
-    error = view_begin(&view, validate, context);
+    error = view_begin(view, validate, context);
     if (error) goto out;
     stage = "factory-sync-observed";
-    error = msu_su_observed_sync(runtime.provider, full_uid, view_validate, &view, detail);
+    error = msu_su_observed_sync(runtime.provider, full_uid, view_validate, view, detail);
     response->metadata_length = detail->effects;
     response->result = detail->committed_revision;
     if (!error && !detail->committed_revision) {
@@ -345,10 +351,10 @@ int msu_su_runtime_sync_held(u32 full_uid, maplesu_response_owner_v3 *response,
         if (!error) unchanged_revision = metadata.content_revision;
         msu_uid_snapshot_put(snapshot);
     }
-    post_error = view_validate(&view);
+    post_error = view_validate(view);
     if (!error) { error = post_error; stage = "factory-sync-post"; }
     if (!error && !detail->committed_revision) response->result = unchanged_revision;
-    view_drop(&view);
+    view_drop(view);
 out:
     detail->status = response->status = error;
     if (error == -EINPROGRESS) response->metadata_length |= MAPLESU_EFFECT_PENDING;
@@ -358,6 +364,7 @@ out:
             stage,msu_runtime_layout_ready() ? (int)MSU_DYN_FIELD(current,task_struct,pid) : -1,
             MAPLESU_REQUEST_UID_COMMIT,full_uid,error,response->metadata_length,post_error,
             detail->scanned_uids,detail->failed_uid);
+    kfree(local); kfree(view);
     return error;
 }
 struct standalone_manager { u32 full_uid, epoch; };

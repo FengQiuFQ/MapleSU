@@ -4021,10 +4021,13 @@ static void msu_management_uid_failure(const char *stage,u32 command,u32 full_ui
 static int msu_management_runtime_uid_sync(struct msu_management_session *session,
     u32 full_uid, maplesu_response_owner_v3 *response)
 {
-    struct msu_su_observed_sync_receipt detail = {0};
+    struct msu_su_observed_sync_receipt *detail;
     maplesu_response_owner_v3 receipt = {0};
-    int error = msu_su_runtime_sync_held(full_uid, &receipt,
-        msu_management_validate_credentials, session, &detail);
+    int error;
+    detail = kzalloc(sizeof(*detail), GFP_KERNEL);
+    if (!detail) return -ENOMEM;
+    error = msu_su_runtime_sync_held(full_uid, &receipt,
+        msu_management_validate_credentials, session, detail);
     /* Preserve the outer R02 request identity and expose only real producer
      * effects. The HOST owns every retained candidate and its final receipt. */
     response->result = receipt.result;
@@ -4034,23 +4037,24 @@ static int msu_management_runtime_uid_sync(struct msu_management_session *sessio
         msu_management_uid_failure("sync-detail",MAPLESU_REQUEST_UID_COMMIT,full_uid,
             error,response->metadata_length);
         pr_warn("MapleSU native UID stage=sync-observed-detail pid=%d uid=%u native_status=%d detail_status=%d effects=0x%x scanned=%u failed_uid=%u revoke_attempted=%u revoke_error=%d inflight=%u refresh_attempted=%u refresh_error=%d unchanged=%u\n",
-            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,receipt.status,detail.status,
-            detail.effects,detail.scanned_uids,detail.failed_uid,detail.revoke_attempted,
-            detail.revoke_status,detail.revoke.inflight,detail.refresh_attempted,
-            detail.refresh_status,detail.unchanged);
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,receipt.status,detail->status,
+            detail->effects,detail->scanned_uids,detail->failed_uid,detail->revoke_attempted,
+            detail->revoke_status,detail->revoke.inflight,detail->refresh_attempted,
+            detail->refresh_status,detail->unchanged);
         pr_warn("MapleSU native UID stage=sync-previous pid=%d uid=%u error=%d prepare_attempted=%u prepare_error=%d prepare_effects=0x%x commit_attempted=%u commit_error=%d commit_effects=0x%x cancel_attempted=%u cancel_error=%d cancel_effects=0x%x cleanup=%d uncertain=%u\n",
-            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,detail.previous.status,
-            detail.previous.prepare_attempted,detail.previous.prepare.status,detail.previous.prepare.metadata_length,
-            detail.previous.commit_attempted,detail.previous.commit.status,detail.previous.commit.metadata_length,
-            detail.previous.cancel_attempted,detail.previous.cancel.status,detail.previous.cancel.metadata_length,
-            detail.previous.cleanup_error,detail.previous.uncertain);
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,detail->previous.status,
+            detail->previous.prepare_attempted,detail->previous.prepare.status,detail->previous.prepare.metadata_length,
+            detail->previous.commit_attempted,detail->previous.commit.status,detail->previous.commit.metadata_length,
+            detail->previous.cancel_attempted,detail->previous.cancel.status,detail->previous.cancel.metadata_length,
+            detail->previous.cleanup_error,detail->previous.uncertain);
         pr_warn("MapleSU native UID stage=sync-publication pid=%d uid=%u error=%d prepare_attempted=%u prepare_error=%d prepare_effects=0x%x commit_attempted=%u commit_error=%d commit_effects=0x%x cancel_attempted=%u cancel_error=%d cancel_effects=0x%x cleanup=%d uncertain=%u\n",
-            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,detail.publication.status,
-            detail.publication.prepare_attempted,detail.publication.prepare.status,detail.publication.prepare.metadata_length,
-            detail.publication.commit_attempted,detail.publication.commit.status,detail.publication.commit.metadata_length,
-            detail.publication.cancel_attempted,detail.publication.cancel.status,detail.publication.cancel.metadata_length,
-            detail.publication.cleanup_error,detail.publication.uncertain);
+            (int)MSU_DYN_FIELD(current,task_struct,pid),full_uid,detail->publication.status,
+            detail->publication.prepare_attempted,detail->publication.prepare.status,detail->publication.prepare.metadata_length,
+            detail->publication.commit_attempted,detail->publication.commit.status,detail->publication.commit.metadata_length,
+            detail->publication.cancel_attempted,detail->publication.cancel.status,detail->publication.cancel.metadata_length,
+            detail->publication.cleanup_error,detail->publication.uncertain);
     }
+    kfree(detail);
     if (error > 0 || error < -4095 || receipt.status != error || receipt.metadata_version) {
         msu_management_uid_failure("sync-receipt",MAPLESU_REQUEST_UID_COMMIT,full_uid,
             -EIO,response->metadata_length);

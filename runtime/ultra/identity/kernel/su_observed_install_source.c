@@ -259,7 +259,9 @@ out:
     fput(directory);
     return error;
 }
-static int msu_observed_capture(u32 uid, struct msu_observed_pin **output)
+/* Capture completes before authority I/O; do not retain its document/path
+ * workspace in the later scan frame across F2FS and OEM scheduler calls. */
+static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **output)
 {
     static const char *const list_paths[] = {"/data/system/packages.list"};
     static const char *const global_paths[] = {"/data/system/packages-backup.xml",
