@@ -1,4 +1,4 @@
-name: Zygisk paired tracer diagnosis
+name: Zygisk Next native call observation
 on:
   workflow_dispatch:
 permissions:
@@ -6,25 +6,34 @@ permissions:
 jobs:
   diagnostic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Prepare fixed Android compiler
+      - name: Verify transparent owned-child calls and build Android observer
+        shell: bash
         run: |
           set -euo pipefail
+          mkdir -p .build/next-api-observer
+          out="$PWD/.build/next-api-observer"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tools/fixtures/next-api-observer.c -ldl -o "$out/libnext-observer-linux.so"
+          cc -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o "$out/owned-child"
+          "$out/owned-child" | tee "$out/original.log"
+          LD_PRELOAD="$out/libnext-observer-linux.so" "$out/owned-child" 2>"$out/observer.log" | tee "$out/observed.log"
+          grep -q OWNED_PTRACE_PASS "$out/original.log"
+          grep -q OWNED_PTRACE_PASS "$out/observed.log"
+          grep -q 'invalid_libc result=-1 errno=3' "$out/observed.log"
+          grep -q 'target=999999999.*result=-1 errno=3' "$out/observer.log"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
-      - name: Verify matching sources and build diagnostic tracers
-        run: |
-          set -euo pipefail
-          python3 tools/fixtures/zygisk-tracer-diagnostic-build.py 2>&1 | tee tracer-build.log
+          compiler="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          "$compiler" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 tools/fixtures/next-api-observer.c -ldl -o "$out/libnext-api-observer.so"
+          "$compiler" -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o "$out/owned-child-android"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          sha256sum tools/fixtures/next-api-observer.c tools/fixtures/zygisk-ptrace-probe.c "$out"/*.so "$out/owned-child-android" > "$out/SHA256SUMS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-paired-tracer-${{ github.sha }}
-          path: |
-            .build/zygisk-tracer-diagnostic/zygisk-ptrace*-diagnostic
-            .build/zygisk-tracer-diagnostic/BUILD-RECEIPT.json
-            tracer-build.log
+          name: next-api-observer-${{ github.sha }}
+          path: .build/next-api-observer
           if-no-files-found: error
