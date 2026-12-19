@@ -1,4 +1,4 @@
-name: Zygisk remote call diagnosis
+name: Zygisk init access diagnosis
 on:
   workflow_dispatch:
 permissions:
@@ -17,20 +17,20 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y gcc-aarch64-linux-gnu
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
-      - name: Build and verify owned-child remote calls
+      - name: Build and verify read-only process memory access
         run: |
           set -euo pipefail
-          mkdir -p .build/zygisk-remote-call
-          source=tools/fixtures/zygisk-remote-call-probe.c
-          gcc -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-remote-call/host-probe
-          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-remote-call/remote-call-probe-static
-          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-remote-call/remote-call-probe-bionic
-          git rev-parse HEAD > .build/zygisk-remote-call/SOURCE-COMMIT.txt
-          sha256sum "$source" .build/zygisk-remote-call/*probe* > .build/zygisk-remote-call/SHA256SUMS.txt
-          timeout 15s .build/zygisk-remote-call/host-probe | tee .build/zygisk-remote-call/host-result.log
+          mkdir -p .build/zygisk-init-access
+          source=tools/fixtures/zygisk-init-access-probe.c
+          gcc -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-init-access/host-probe
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-init-access/init-access-probe-static
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-init-access/init-access-probe-bionic
+          git rev-parse HEAD > .build/zygisk-init-access/SOURCE-COMMIT.txt
+          sha256sum "$source" .build/zygisk-init-access/*probe* > .build/zygisk-init-access/SHA256SUMS.txt
+          timeout 15s .build/zygisk-init-access/host-probe --self | tee .build/zygisk-init-access/host-result.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-remote-call-${{ github.sha }}
-          path: .build/zygisk-remote-call
+          name: zygisk-init-access-${{ github.sha }}
+          path: .build/zygisk-init-access
           if-no-files-found: error
