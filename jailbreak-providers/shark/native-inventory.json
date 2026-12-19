@@ -1,0 +1,483 @@
+{
+    "schemaVersion":  1,
+    "apk":  {
+                "name":  "Shark-en_2.6.4.apk",
+                "sha256":  "0e2733ddce143a828638d0fddaa4732f13b2542cf1b0472a0c66fcdd322ef62f"
+            },
+    "abi":  "arm64-v8a",
+    "note":  "kind: source-built = built by exploit/build-all.sh from vendored sources; pinned = only ELF in the 2.6.4 APK, no source; source-present-unwired = C source exists in exploit/src but 2.6.4 build-all.sh does not produce this exact .so; support/support-optional = infrastructure, not an exploit chain; excluded = foreign root manager, never ship.",
+    "entries":  [
+                    {
+                        "name":  "libadb.so",
+                        "bytes":  95144,
+                        "sha256":  "8fc980ce5805173630823b8908efda42fab18e95d3d73d9e135a9c32b4111895",
+                        "kind":  "support",
+                        "chain":  "infra",
+                        "engine":  "native",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "libandroidx.graphics.path.so",
+                        "bytes":  9952,
+                        "sha256":  "17ee8d0a8f3c2a7b7b2f0b4e1a93c09e4fbdd1c9bfb335fee238c2767c2c03c1",
+                        "kind":  "support",
+                        "chain":  "infra",
+                        "engine":  "native",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "libcph2841.so",
+                        "bytes":  473152,
+                        "sha256":  "1fcffdffcd443a34e4a977057c40acbeaadbad0a48dad29c30f85a1471d8a745",
+                        "kind":  "source-built",
+                        "chain":  "cph2841",
+                        "engine":  "rust-kplant",
+                        "feature":  "cph2841",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CPH2841"
+                                         ]
+                    },
+                    {
+                        "name":  "libflourite.so",
+                        "bytes":  2391488,
+                        "sha256":  "4fe6fd9d8a7845b885fb36f761a1850deda59a8fb1f2981712dcb5369ad798a0",
+                        "kind":  "pinned",
+                        "chain":  "flourite-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_FLOURITE"
+                                         ]
+                    },
+                    {
+                        "name":  "libflourite308.so",
+                        "bytes":  2391864,
+                        "sha256":  "b8ca9de612493309e728cf9e49e378037408b376ea9b159706ca38e981d25f74",
+                        "kind":  "pinned",
+                        "chain":  "flourite308-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_FLOURITE_308"
+                                         ]
+                    },
+                    {
+                        "name":  "libhybridmount.so",
+                        "bytes":  390952,
+                        "sha256":  "1a0802b09d1cf7460a45821e42b5474e0a48b3ee7b888eb7b8a2205f95159c73",
+                        "kind":  "support",
+                        "chain":  "vfs",
+                        "engine":  "lkm",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "libk61157.so",
+                        "bytes":  2579856,
+                        "sha256":  "335312e8b67e2ea07ccc7f6c5e0df7c234b0c2ab0d42c3b2c13ce1008ad9d047",
+                        "kind":  "pinned",
+                        "chain":  "k61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61157k80.so",
+                        "bytes":  2391864,
+                        "sha256":  "75297ca29de347cfd3c73b4562d3f26b80f5502dda7698dba9d651fb4ad853eb",
+                        "kind":  "pinned",
+                        "chain":  "k61157-k80",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_K80"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61238.so",
+                        "bytes":  441328,
+                        "sha256":  "e19db9bfc11ae56a10bc86954d37bdd53a60ffce52fa6623de7f2261100bf1a5",
+                        "kind":  "source-built",
+                        "chain":  "k61238",
+                        "engine":  "rust-kplant",
+                        "feature":  "k61238",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61238"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61258.so",
+                        "bytes":  442032,
+                        "sha256":  "e420efc0183671d74a99bc05b6dd318bb3de60a0ca4c35d0b9267052339d128a",
+                        "kind":  "source-built",
+                        "chain":  "k61258",
+                        "engine":  "rust-kplant",
+                        "feature":  "k61258",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61258"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61269.so",
+                        "bytes":  447240,
+                        "sha256":  "c3caad9532b8e26faca56ffc4161ce14962a16a35ea9e13db470e2da74fec075",
+                        "kind":  "source-built",
+                        "chain":  "k61269",
+                        "engine":  "rust-kplant-legacy",
+                        "feature":  "k61269",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61269",
+                                             "CVE61269_NOTE15"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61821.so",
+                        "bytes":  442880,
+                        "sha256":  "01b709e8a2025d31be35f67d88628fba8ee8345e5cb0303fc239f987861a6845",
+                        "kind":  "source-built",
+                        "chain":  "k61821",
+                        "engine":  "rust-k61821",
+                        "feature":  null,
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61821"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61821g805.so",
+                        "bytes":  444816,
+                        "sha256":  "782a842b32f69fb65f69e8789085782d9379e55d1187894b46b66256caa5125c",
+                        "kind":  "source-present-unwired",
+                        "chain":  "k61821-g805",
+                        "engine":  "c-plant",
+                        "feature":  null,
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61821"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61821g805b.so",
+                        "bytes":  442176,
+                        "sha256":  "a88182e7bfada72025007bb6a1f484d9fac14c4aa86fa44d0a1eeea3a67abd59",
+                        "kind":  "source-present-unwired",
+                        "chain":  "k61821-g805b",
+                        "engine":  "c-plant",
+                        "feature":  null,
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61821"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61821p.so",
+                        "bytes":  449888,
+                        "sha256":  "369256996ee06b1ca31f9f587a90b0b663f379d0f06a84c8757ff1b9bcd4ff0a",
+                        "kind":  "source-present-unwired",
+                        "chain":  "k61821-p",
+                        "engine":  "c-plant",
+                        "feature":  null,
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61821"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61821p553.so",
+                        "bytes":  442176,
+                        "sha256":  "2e314e84d25de66c4dac9bf398244ae76db9de1fc05267cf5814cbb7dd9a840c",
+                        "kind":  "source-present-unwired",
+                        "chain":  "k61821-p553",
+                        "engine":  "c-plant",
+                        "feature":  null,
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61821"
+                                         ]
+                    },
+                    {
+                        "name":  "libk61821r.so",
+                        "bytes":  2305832,
+                        "sha256":  "747753cd15716533f43982eb49e310f2b1ce589553487dc10fec98e327c8e7ea",
+                        "kind":  "pinned",
+                        "chain":  "k61821r",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "--mode=real_cred"
+                                     ],
+                        "exploitKinds":  [
+                                             "WACOM61821R"
+                                         ]
+                    },
+                    {
+                        "name":  "libk66118.so",
+                        "bytes":  451232,
+                        "sha256":  "85cd138691604557096ceb0217efbbb69e78a8c11d98a03698bdb1205140a37b",
+                        "kind":  "source-built",
+                        "chain":  "k66118",
+                        "engine":  "rust-kplant",
+                        "feature":  "k66118",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE66118",
+                                             "CVE66118_X8PROMAX",
+                                             "CVE66118_X7PRO",
+                                             "CVE66118_F7",
+                                             "CVE66118_PADMINI",
+                                             "CVE66118_HYPEROS4",
+                                             "CVE66118_ANNIBALE"
+                                         ]
+                    },
+                    {
+                        "name":  "libkace5.so",
+                        "bytes":  2391256,
+                        "sha256":  "a78b2a09fbd80bc1aae5fddf0dff725fcc6ff408058643cb3c08ff21e21424c3",
+                        "kind":  "pinned",
+                        "chain":  "ace5-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_ACE5"
+                                         ]
+                    },
+                    {
+                        "name":  "libksud_universal.so",
+                        "bytes":  12652520,
+                        "sha256":  "d14f50dfb36fd27c83cf6ef51ee5193224a5bfff99f0bc3e2e7d6667a11867fd",
+                        "kind":  "excluded",
+                        "chain":  "foreign-manager",
+                        "engine":  "foreign-ksud",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "liblapis.so",
+                        "bytes":  2391704,
+                        "sha256":  "26704216d89cbbb8a95aed5f9fd157b72fac2f1bd4be26a4e7978cd24d5c4e91",
+                        "kind":  "pinned",
+                        "chain":  "lapis-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_LAPIS"
+                                         ]
+                    },
+                    {
+                        "name":  "libnote14pro.so",
+                        "bytes":  2391656,
+                        "sha256":  "d743075cf9c910a0274e49675a034d4fa4a3a33d22769987ce1da9c21aa9dd3e",
+                        "kind":  "pinned",
+                        "chain":  "note14pro-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_NOTE14PRO"
+                                         ]
+                    },
+                    {
+                        "name":  "libop12g00d.so",
+                        "bytes":  2391992,
+                        "sha256":  "65f8fe23347e535a86fc0e055061e52d4b4af1b2ee5ee141ea813da91a74d2af",
+                        "kind":  "pinned",
+                        "chain":  "op12g00d-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_OP12G00D"
+                                         ]
+                    },
+                    {
+                        "name":  "libpadgo2.so",
+                        "bytes":  2391864,
+                        "sha256":  "6fdbae447ca5c58237528c5ac24f07c771e0e951e9ed155b43b3d251c0aff6bd",
+                        "kind":  "pinned",
+                        "chain":  "padgo2-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_PADGO2"
+                                         ]
+                    },
+                    {
+                        "name":  "libstarter.so",
+                        "bytes":  18872,
+                        "sha256":  "084313cdbcc52bc7ec0cafa2273e44b37761220603a4846c2a91742b2739cc69",
+                        "kind":  "support",
+                        "chain":  "infra",
+                        "engine":  "native",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "libsusfs_guard_lkm.so",
+                        "bytes":  3456440,
+                        "sha256":  "4c944d3f84b386bb03c0aadb4527c4ec74c12fe511c5511884073160c3a88304",
+                        "kind":  "support-optional",
+                        "chain":  "susfs-guard",
+                        "engine":  "lkm",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "libsusfs_guard_lkm_612.so",
+                        "bytes":  3258016,
+                        "sha256":  "1f50330ad2597a527ea200dd7f2a5aa21c1b3eb5a845e176b9efbc3322266214",
+                        "kind":  "support-optional",
+                        "chain":  "susfs-guard",
+                        "engine":  "lkm",
+                        "feature":  null,
+                        "launcher":  [
+
+                                     ],
+                        "exploitKinds":  [
+
+                                         ]
+                    },
+                    {
+                        "name":  "libv2502.so",
+                        "bytes":  1008256,
+                        "sha256":  "d65eb3cff244a805e2fd80fe6e14a6cd2e7f0633f0a3b0d89de0c88a51344d5a",
+                        "kind":  "source-built",
+                        "chain":  "v2502",
+                        "engine":  "rust-kplant",
+                        "feature":  "v2502",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61258_X300PRO"
+                                         ]
+                    },
+                    {
+                        "name":  "libv2502w.so",
+                        "bytes":  3505696,
+                        "sha256":  "070cfd1648e289f54f8a20f493a3c1128913d6e4dc5672c1a9882b1e1cf4afc4",
+                        "kind":  "source-built",
+                        "chain":  "v2502w",
+                        "engine":  "rust-kplant",
+                        "feature":  "v2502w",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE99491_X300PRO"
+                                         ]
+                    },
+                    {
+                        "name":  "libv2562.so",
+                        "bytes":  2890280,
+                        "sha256":  "7d78b1e0a87f4a7e96b8078bc0616a1a322362700537e945c971beaa807182e8",
+                        "kind":  "source-built",
+                        "chain":  "v2562",
+                        "engine":  "rust-kplant",
+                        "feature":  "v2562",
+                        "launcher":  [
+                                         "run"
+                                     ],
+                        "exploitKinds":  [
+                                             "V2562"
+                                         ]
+                    },
+                    {
+                        "name":  "libxiaomi14tpro.so",
+                        "bytes":  2391784,
+                        "sha256":  "46f66f3aea045684d4d166d3f2a07de4727612cfe1a835a3de5f74ead2177df9",
+                        "kind":  "pinned",
+                        "chain":  "xiaomi14tpro-61157",
+                        "engine":  "pinned-native",
+                        "feature":  null,
+                        "launcher":  [
+                                         "ksu"
+                                     ],
+                        "exploitKinds":  [
+                                             "CVE61157_XIAOMI14TPRO"
+                                         ]
+                    }
+                ]
+}

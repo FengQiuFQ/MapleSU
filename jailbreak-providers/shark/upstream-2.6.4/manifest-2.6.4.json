@@ -1,0 +1,217 @@
+{
+    "schemaVersion":  1,
+    "upstream":  {
+                     "project":  "Shark-en",
+                     "commit":  "18f974c93cb0e28f760ff56d3c36d571c4a66c3f",
+                     "apkSha256":  "0e2733ddce143a828638d0fddaa4732f13b2542cf1b0472a0c66fcdd322ef62f",
+                     "license":  "GPL-3.0",
+                     "note":  "Unmodified snapshot. Never edit these files; derive changes in derived/."
+                 },
+    "files":  [
+                  {
+                      "path":  "exploit/build-all.sh",
+                      "sha256":  "e1912d5233ef78839eed627bdcc46476aa30195b5317633a58f1f86788d1425d",
+                      "bytes":  2039
+                  },
+                  {
+                      "path":  "exploit/rust-kplant/Cargo.toml",
+                      "sha256":  "574d946da31ea9c6d046413e33cdbd1a44cc6a3eeb509d36ea68cca51adef4b7",
+                      "bytes":  367
+                  },
+                  {
+                      "path":  "exploit/rust-kplant/Cargo.lock",
+                      "sha256":  "df9de00c1131c92c75c239f304185f26d0193e2ef4bfa565a029478b8c2293ba",
+                      "bytes":  150
+                  },
+                  {
+                      "path":  "exploit/rust-kplant/build.rs",
+                      "sha256":  "5df99e04458562870e5a30ad9a830f3581e7695c50dd3e684773ab5b5870644f",
+                      "bytes":  3966
+                  },
+                  {
+                      "path":  "exploit/rust-kplant/.cargo/config.toml",
+                      "sha256":  "f982540b51004c08db176558425d851e7aee60560d00161f427f3ca685725b5c",
+                      "bytes":  208
+                  },
+                  {
+                      "path":  "exploit/rust-kplant/src/main.rs",
+                      "sha256":  "7cbbdbc015aed817f034b32d9758fe80f26245e6a9656e77b2c7b3a8560abad4",
+                      "bytes":  61190
+                  },
+                  {
+                      "path":  "exploit/rust-kplant/src/v2502w.rs",
+                      "sha256":  "63c14b7f34eae543ebe1b650c78547a3b36b7a65394d9e200e857d41afb2f761",
+                      "bytes":  4412
+                  },
+                  {
+                      "path":  "exploit/rust-k61821/Cargo.toml",
+                      "sha256":  "317081fbfe92d541a2df7a939bf6beb2e1a40d0b2fe1e1588fb9c85444399b1e",
+                      "bytes":  217
+                  },
+                  {
+                      "path":  "exploit/rust-k61821/Cargo.lock",
+                      "sha256":  "7ea00ab833b70e8b2b104e79dfed606bd42a0f1c8d9a53e87b1ea7e18e4b8c5a",
+                      "bytes":  150
+                  },
+                  {
+                      "path":  "exploit/rust-k61821/build.rs",
+                      "sha256":  "2898fa84e00e796a7edac851a2e5a7ee30dab38a8fd247b1a593ea0b1f011aef",
+                      "bytes":  1597
+                  },
+                  {
+                      "path":  "exploit/rust-k61821/.cargo/config.toml",
+                      "sha256":  "f982540b51004c08db176558425d851e7aee60560d00161f427f3ca685725b5c",
+                      "bytes":  208
+                  },
+                  {
+                      "path":  "exploit/rust-k61821/src/main.rs",
+                      "sha256":  "9e9c2b56fdc894d7ebff30c59d6727c650c1e9b43f0b5451e534cfd58524c383",
+                      "bytes":  23138
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/Cargo.toml",
+                      "sha256":  "93035dd45a6f77ecbee2fbc8f46f3de85c827fc5771c27024424be5c0d9905c4",
+                      "bytes":  333
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/Cargo.lock",
+                      "sha256":  "df9de00c1131c92c75c239f304185f26d0193e2ef4bfa565a029478b8c2293ba",
+                      "bytes":  150
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/build.rs",
+                      "sha256":  "6511013f2a5aeaecf717498bd0e58c87414ed1f5e9c735f82c5be3a5469ae111",
+                      "bytes":  3460
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/rust-toolchain.toml",
+                      "sha256":  "87bc07791537724a83e25252084184b0575745b4c641a1a2ced68b0437ab3d06",
+                      "bytes":  88
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/README.md",
+                      "sha256":  "9895c0da1a11e3fc7a7f34edf0ec063edc9615946dd443e2fb31568cc031e279",
+                      "bytes":  1110
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/.cargo/config.toml",
+                      "sha256":  "f982540b51004c08db176558425d851e7aee60560d00161f427f3ca685725b5c",
+                      "bytes":  208
+                  },
+                  {
+                      "path":  "exploit/rust-kplant-legacy/src/main.rs",
+                      "sha256":  "9b76abae23c02f1480a1d3eaa38468233a2567ddc61c9992b564cb20fadb79b9",
+                      "bytes":  56751
+                  },
+                  {
+                      "path":  "exploit/src/CPH2841_plant.c",
+                      "sha256":  "c5649df10ac39ce9000aac56e1e1f3198866411aa22fe31b6d2deee5d2391267",
+                      "bytes":  95968
+                  },
+                  {
+                      "path":  "exploit/src/K61238_plant.c",
+                      "sha256":  "2fbc799438b7df3531545c242358e47ffe6ba32b7a3a909c6fd9adc2db890395",
+                      "bytes":  803
+                  },
+                  {
+                      "path":  "exploit/src/K61258_plant.c",
+                      "sha256":  "2567956144dfb9d9139db6009077f56b5d6fc91390a59bd5694110e5ded7484b",
+                      "bytes":  2898
+                  },
+                  {
+                      "path":  "exploit/src/K61269_plant.c",
+                      "sha256":  "3ed3dac906178e60caa87089b3d700e68e1b7b9b6f691227d11598591645f526",
+                      "bytes":  5129
+                  },
+                  {
+                      "path":  "exploit/src/K61821G805B_plant.c",
+                      "sha256":  "21555bae20d8b724444f9f98ec9b917b9cf68efba8b147fbbc5dfe382fb5bed7",
+                      "bytes":  1062
+                  },
+                  {
+                      "path":  "exploit/src/K61821G805_plant.c",
+                      "sha256":  "315d6602acdc16e36523a226ff942d93eab676aab569ae69680dcd3277b68797",
+                      "bytes":  1243
+                  },
+                  {
+                      "path":  "exploit/src/K61821P553_plant.c",
+                      "sha256":  "28851b971dbd5f3acce104afb715b28d675693acbb9ea6d5d471eabe493a8029",
+                      "bytes":  1059
+                  },
+                  {
+                      "path":  "exploit/src/K61821P_plant.c",
+                      "sha256":  "5a74dd4de26fcc98281f4d5c3d23119878ec3633e30835d7946ac034e1d7b8e3",
+                      "bytes":  950
+                  },
+                  {
+                      "path":  "exploit/src/K61821_plant.c",
+                      "sha256":  "3de4238fc6a69cbcccac9b09198e4bd7e3d64a804777d49e76abd6aca986a344",
+                      "bytes":  48839
+                  },
+                  {
+                      "path":  "exploit/src/K66118_plant.c",
+                      "sha256":  "fbfc8a7fae7b15e889d5cdb9e599a7ba8c29f81b01504214353c67ac0fb0b954",
+                      "bytes":  5614
+                  },
+                  {
+                      "path":  "exploit/src/V2502_99491_plant.c",
+                      "sha256":  "085f6c164125ed0bb5ac6295b8d3282481884f5e83ad754202911a5301baf583",
+                      "bytes":  54958
+                  },
+                  {
+                      "path":  "exploit/src/V2502_plant.c",
+                      "sha256":  "c511d10619db954639837ff691b8c7834823d0599d7cba66b61f82f5d0b61417",
+                      "bytes":  137343
+                  },
+                  {
+                      "path":  "exploit/src/V2562_plant.c",
+                      "sha256":  "ea83d4b60e63d4b261912cd2ae4053a6fcb6affbcd20365a7700e1a38a80b327",
+                      "bytes":  69320
+                  },
+                  {
+                      "path":  "exploit/src/kernel_profile.h",
+                      "sha256":  "87290df2e5721f1564931b90217d744f3226f12890c524f4029c50ee81e16d3b",
+                      "bytes":  4083
+                  },
+                  {
+                      "path":  "exploit/src/ko_patch.inc",
+                      "sha256":  "90786d80173fb0a4d6beb885aecd2d88e818216479c3e8185784738f1139c51e",
+                      "bytes":  33055
+                  },
+                  {
+                      "path":  "exploit/src/lifecycle.h",
+                      "sha256":  "724319bec7f22a741078b1dcb1a74e911487f7c0af215d9ade3bd0e801dc69b1",
+                      "bytes":  7508
+                  },
+                  {
+                      "path":  "exploit/src/plant_core.inc",
+                      "sha256":  "a072b0f404036af9aaa7262ac08d9708d459405de4a1bef64de56ba60c9e4873",
+                      "bytes":  115032
+                  },
+                  {
+                      "path":  "exploit/src/trace_ids.h",
+                      "sha256":  "eacb97a469c5a14e2cd1e1398f6f4ce13991693cb30caf744d22cefda30de678",
+                      "bytes":  29120
+                  },
+                  {
+                      "path":  "exploit/src/vuln_precheck.h",
+                      "sha256":  "a1bd9e4485e7fbf0dfa2036977ef823e79492437db2d21e1012b75fd52f830ea",
+                      "bytes":  6878
+                  },
+                  {
+                      "path":  "LICENSE",
+                      "sha256":  "e46f3f7214b7e1f4ed20cedf3741e884e84121900ebe37d787f92a0fba000eea",
+                      "bytes":  35309
+                  },
+                  {
+                      "path":  "NOTICE",
+                      "sha256":  "c3eccfa48285b459b7e93d9176783c4757a35b54d871f340a231fda8aab42713",
+                      "bytes":  6166
+                  },
+                  {
+                      "path":  "exploit/src/v2502/ko_patch.c",
+                      "sha256":  "0ed115bcda9123a07834430e9fe3221ee9e76e64779e4ae319cd96329d042447",
+                      "bytes":  29592
+                  }
+              ]
+}
