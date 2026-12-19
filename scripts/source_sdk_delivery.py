@@ -860,7 +860,9 @@ def verify_keyless_source_gate(build, root, build_root, *, gate_root=None, gate_
                 if line.endswith(')') and '(' in line and Path(line.split('(', 1)[0]).resolve() == archive]
     assert selected == [member['name'] for member in members] and len(members) == 260, 'SOURCE_SDK_KEYLESS_LINK_MEMBERS'
     providers = {tool_input(item) for item in link['providers']}
-    actual = {Path(line.split('(', 1)[0]).resolve() for line in trace if Path(line.split('(', 1)[0]).is_file()} - {archive}
+    trace_paths = [Path(member[1] if (member := re.fullmatch(r'(.+\.a)\(([^()]+)\)', line)) else line)
+                   for line in trace]
+    actual = {path.resolve() for path in trace_paths if path.is_file()} - {archive}
     assert actual == providers and providers, 'SOURCE_SDK_KEYLESS_LINK_PROVIDERS'
     symbols = json.loads(checked(validation['symbols'], root, build_root).read_text(encoding='utf-8'))
     raw_symbols = set().union(*(set(symbols[field]) for field in ('defined', 'undefined', 'weak_defined', 'weak_undefined')))

@@ -1799,7 +1799,8 @@ def stage_source_validation_archive(tc: S.Toolchain, report: dict[str, Any]) -> 
     trace.write_text(completed.stdout, encoding="utf-8")
     providers = {}
     for line in completed.stdout.splitlines():
-        candidate = Path(line.split("(", 1)[0]).resolve()
+        member = re.fullmatch(r"(.+\.a)\(([^()]+)\)", line)
+        candidate = Path(member[1] if member else line).resolve()
         if candidate == ARCHIVE_OUT.resolve() or not candidate.is_file():
             continue
         if not candidate.is_relative_to(tc.ndk.resolve()):
