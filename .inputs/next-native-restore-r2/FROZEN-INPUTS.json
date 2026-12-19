@@ -1,0 +1,13 @@
+{
+  "parent": "d30a821493af8b0240b474b0cef0db6f99d04513",
+  "inputs": [
+    {
+      "path": ".github/scripts/test_restore_next_native_assets.py",
+      "bytes": 5121,
+      "sha256": "0aef12104c7d1e187bdc3a33e1c9068c54892714288eb4e4ee6628b90c245c16"
+    }
+  ],
+  "scope": "Fixture-only raw ZIP name preservation; unchanged product restorer, same six tests and real r48 asset replay",
+  "originalRun": 50517741672,
+  "timeUtc": "2026-12-19T17:33:23.177306+00:00"
+}

@@ -41,6 +41,10 @@ class RestoreAssets(unittest.TestCase):
             with zipfile.ZipFile(self.archive, 'w') as packed:
                 for name, raw in self.members if members is None else members:
                     item = zipfile.ZipInfo(name)
+                    if item.filename != name:
+                        print('Fixture writer normalization:', repr(name), repr(item.filename))
+                    # Serialize the intended malformed name, including on Windows.
+                    item.filename = item.orig_filename = name
                     if link:
                         item.external_attr = 0o120777 << 16
                     packed.writestr(item, raw)
