@@ -466,8 +466,7 @@ def verify_final_archive(tc: S.Toolchain, backend: dict, helper: dict, archive: 
         prefix, suffix = 'cmd.exe /C "cd . && ', ' && cd ."'
         if not link.startswith(prefix) or not link.endswith(suffix):
             raise ValueError('unexpected backend linker wrapper')
-        raw = shlex.split(link[len(prefix):-len(suffix)], posix=False)
-        backend_argv = [value[1:-1] if value.startswith('"') and value.endswith('"') else value for value in raw]
+        backend_argv = command_arguments({'command': link[len(prefix):-len(suffix)]})
     else:
         link = link.removeprefix(': && ').removesuffix(' && :')
         backend_argv = shlex.split(link)
