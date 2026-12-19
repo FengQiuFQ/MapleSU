@@ -1,5 +1,15 @@
 # Project execution rules
 
+## JellySU: current PC handoff
+
+- Working branch: `pin-and-update-url`, pushed only to `origin` (`ayyko-wewe/MapleSU`); never touch, merge or push `main`. Builds run through GitHub Actions only; do not run local Gradle/APK/UI/native builds.
+- Read `../AGENTS.md` when present in the transfer workspace for the full continuation checklist and verified results. Preserve the technical rules below.
+- Display rebrand, raster banners and privacy controls are committed (`7744aa3`, `041c0ec`, `629d67c`).
+- Shark-en port: the catalog exposes all 30 plant profiles from the pinned source. OnePlus 13 global `plant-66118-c4127a25dcf3` and CN `plant-66118-b1422e39c313` cover the OPPO Find X8 priority path. Read-only ADB on the attached PKB110 (`OP5A3DL1`, `PKB110_17.0.0.120(CN01)`, Android 17) observed `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`; this matches the global profile already embedded in checked-in `plant-66118`. No exploit, install, flash or reboot was performed.
+- `MapleSu93260Attempt` scans the complete plant log for credential/failure sentinels instead of a fixed 60-line tail. `jailbreak-providers/shark/build_plants.py` now rejects a freshly compiled plant that omits any source release literal.
+- OPPO Find X9 / OPG07 `g925a103d123c` is still source-only: the checked-in `plant-61258` has not been rebuilt locally. The `build-manager.yml` workflow rebuilds all plants from retained source before Gradle packaging; verify the actual run and artifact before claiming Find X9 support.
+- The clone is intentionally shallow at `39d6b888bfaecaad39488917cf8b3764031766f3`: the transfer bundle lacks a parent object. Current edits are not blocked. Do not delete the shallow boundary or reset/rewrite branches to repair it. Do not touch, merge or push `main`.
+
 - 优先依据固定 KernelSU 基线的实际实现源码及本项目真实调用链解决同类问题，不以 README 或新增强架构假设代替实施。
 - 普通应用未请求或未获授权时，不新增可见的全局 SELinux 修改、挂载/命名空间变化、系统属性或额外常驻判定进程；授权后行为与普通应用基线分开。
 - 不把 ROM/framework 源码、PMS 内存事务同步屏障或其他上游没有的更强机制自加为 SU、模块、免 Key、无 Manager 冷启的前置。确需比固定基线更强的合同，先说明对应功能与必要性，再确认。

@@ -341,4 +341,28 @@ class MapleSu93260Test {
         val plant = MapleSu93260Attempt.batch(home, request, receipt, 1, kallsymsEnv = false)
         assertTrue("plant must reuse the same helper call:\n" + plant, plant.contains(invocation))
     }
+
+    @Test fun plantCredentialsWinEvenWhenTheParkedMarkerIsAlsoPresent() {
+        assertEquals(PlantLogSignal.CREDENTIALS,
+            plantLogSignal("noise\nPLANT_CRED_OK child=42\nPARKED=1\n"))
+        assertEquals(PlantLogSignal.CREDENTIALS,
+            plantLogSignal("PLANT_CRED_OK child=42\nroot batch FAIL=0 is not a plant failure"))
+    }
+
+    @Test fun plantFailureMarkersAreRecognizedWithoutCredentialSuccess() {
+        for (marker in listOf("PARKED=1", "parking without reap", "PLANT_FAIL",
+                "FAIL=cred", "cred leak failed")) {
+            assertEquals("marker: $marker", PlantLogSignal.FAILED, plantLogSignal("log\n$marker\n"))
+        }
+        assertEquals(PlantLogSignal.NONE, plantLogSignal("still running\n"))
+        assertEquals(PlantLogSignal.NONE, plantLogSignal(""))
+    }
+
+    @Test fun plantCredentialMarkerSurvivesThousandsOfHandoverLines() {
+        // The native poll greps the complete log; this guards the signal parser's
+        // half of the contract against a marker outside any fixed-length tail.
+        val noise = (1..5_000).joinToString("\n") { "[handover] batch output line $it" }
+        val log = noise + "\nPLANT_CRED_OK child=77\n" + noise
+        assertEquals(PlantLogSignal.CREDENTIALS, plantLogSignal(log))
+    }
 }

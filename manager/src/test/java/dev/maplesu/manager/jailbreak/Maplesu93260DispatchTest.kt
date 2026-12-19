@@ -91,4 +91,17 @@ class Maplesu93260DispatchTest {
         assertEquals("CVE-2026-98260-6.6.118", assessment.methodLabel)
         assertEquals("android15-6.6", assessment.kmi)
     }
+
+    @Test fun onePlusThirteenIsAdmittedAsTheFindX8Counterpart() {
+        for ((release, id) in listOf(
+            "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k" to "plant-66118-c4127a25dcf3",
+            "6.6.118-android15-8-gb1422e39c313-abogki552867473-4k" to "plant-66118-b1422e39c313",
+        )) {
+            val assessment = assess(release)
+            assertTrue("blockers: " + assessment.blockers, assessment.canStart)
+            assertEquals(id, assessment.profileKey)
+            assertEquals("CVE-2026-98260-6.6.118", assessment.methodLabel)
+            assertEquals("android15-6.6", assessment.kmi)
+        }
+    }
 }

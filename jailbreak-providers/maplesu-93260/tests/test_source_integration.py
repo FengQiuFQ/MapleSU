@@ -14,6 +14,9 @@ ROOT = PROVIDER.parent
 spec = importlib.util.spec_from_file_location("provider_package", ROOT / "package.py")
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
+spec = importlib.util.spec_from_file_location("shark_build_plants", ROOT / "shark/build_plants.py")
+build_plants = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build_plants)
 
 
 def profiles_document():
@@ -21,18 +24,41 @@ def profiles_document():
 
 
 class SourceIntegrationTest(unittest.TestCase):
+    @staticmethod
+    def function(text, name):
+        start = text.index("    private suspend fun " + name + "(")
+        following = re.search(r"\n    private (?:suspend )?fun ", text[start + 1:])
+        return text[start:start + 1 + following.start()] if following else text[start:]
+
+    @staticmethod
+    def without_comments(text):
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        return "\n".join(line.strip() for line in text.splitlines()
+                         if line.strip() and not line.strip().startswith("//"))
+
     def test_acquisition_functions_match_supplied_source(self):
         rel = "me/yuki/fina/adbroot/flow/RootFlow.kt"
         upstream = (PROVIDER / "upstream/app/src/main/java" / rel).read_text(encoding="utf-8")
         derived = (PROVIDER / "src/main/kotlin" / rel).read_text(encoding="utf-8")
         for name in ("checkKernel", "checkManager", "waitBoot", "pushFiles", "ensureTmpWritable",
                      "startFake", "stepTracepoint", "stepKprobe", "stepNotifier", "kallsyms"):
-            def function(text):
-                start = text.index("    private suspend fun " + name + "(")
-                following = re.search(r"\n    private (?:suspend )?fun ", text[start + 1:])
-                return text[start:start + 1 + following.start()] if following else text[start:]
             with self.subTest(function=name):
-                self.assertEqual(function(upstream), function(derived))
+                if name == "pushFiles":
+                    # Acquisition bytes are unchanged; only the local staging comment
+                    # explains why no global directory repair is attempted.
+                    self.assertEqual(self.without_comments(self.function(upstream, name)),
+                                     self.without_comments(self.function(derived, name)))
+                elif name == "ensureTmpWritable":
+                    # Derived intentionally drops upstream's chmod/restorecon/su repair
+                    # of shared /data/local/tmp. It may only create and remove its own
+                    # unique probe file, preserving the shared directory untouched.
+                    ours = self.function(derived, name)
+                    for marker in ("TOUCH_OK", "TOUCH_FAIL", "ENV_DONE", "mktemp ${Device.TMP}/.rf_wtest.XXXXXX"):
+                        self.assertIn(marker, ours)
+                    for forbidden in ("chmod 777", "restorecon", "chown shell:shell", "su -c"):
+                        self.assertNotIn(forbidden, ours)
+                else:
+                    self.assertEqual(self.function(upstream, name), self.function(derived, name))
         self.assertLess(derived.index("if (!kallsyms(payloadDir, slide))"), derived.index("handover?.let"))
         self.assertLess(derived.index("handover?.let"), derived.index("if (!lateLoad())"))
 
@@ -81,7 +107,7 @@ class SourceIntegrationTest(unittest.TestCase):
             for field in package.MAPLESU93260_ADDRESS_FIELDS:
                 self.assertRegex(default["addresses"][field], r"^[0-9a-f]{1,16}$")
             plants = [item for item in inventory["profiles"] if item["engine"] == "plant"]
-            self.assertEqual(14, len(plants))
+            self.assertEqual(30, len(plants))
             self.assertEqual([], inventory["declared"])
             for profile in plants:
                 self.assertRegex(profile["runner"], r"^plant-\d{5}$")
@@ -112,7 +138,7 @@ class SourceIntegrationTest(unittest.TestCase):
     def test_plants_are_built_from_the_retained_source(self):
         document = json.loads((package.SHARK_MANIFEST).read_text(encoding="utf-8"))
         self.assertEqual("GPL-3.0", document["license"])
-        self.assertEqual("2af72cb8959fae5f1c7f929a649db5e546334cef", document["commit"])
+        self.assertEqual("d76ae543afb1d605b6666d7befde2e11f8825afc", document["commit"])
         records = document["plants"]
         self.assertEqual(7, len(records))
         for item in records:
@@ -165,6 +191,63 @@ class SourceIntegrationTest(unittest.TestCase):
                 continue
             self.assertEqual(package.MAPLESU93260_DEVICE_NAMES,
                              set(profile["payload"]["files"].values()))
+
+    def test_oneplus13_profiles_are_exposed_for_oppo_find_x8_parity(self):
+        # Shark-en's practical route for the OPPO Find X8 is the OnePlus 13 kernel
+        # profile. Both the global (c4127...) and CN (b1422...) builds must be
+        # admitted and both are already embedded in the checked-in plant-66118.
+        by_id = {item["id"]: item for item in profiles_document()["profiles"]}
+        expected = {
+            "plant-66118-c4127a25dcf3":
+                "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k",
+            "plant-66118-b1422e39c313":
+                "6.6.118-android15-8-gb1422e39c313-abogki552867473-4k",
+        }
+        binary = (package.SHARK_PLANTS / "plant-66118").read_bytes()
+        for profile_id, release in expected.items():
+            with self.subTest(profile=profile_id):
+                profile = by_id[profile_id]
+                self.assertEqual("plant-66118", profile["runner"])
+                self.assertEqual([release], profile["releases"])
+                self.assertIn("OnePlus 13", " ".join(profile["models"]))
+                self.assertIn("OPPO Find X8", profile["models"])
+                # Observed on the attached PKB110 (OP5A3DL1), ColorOS 17.0.0.120.
+                self.assertIn("PKB110", profile["models"])
+                self.assertIn(release.encode("ascii"), binary)
+
+    def test_every_upstream_source_profile_is_in_the_catalog(self):
+        sources = sorted((package.SHARK_DIR / "upstream/exploit/src").glob("K*_plant.c"))
+        self.assertEqual(7, len(sources))
+        upstream = set()
+        for source in sources:
+            upstream |= build_plants.release_literals(source.read_bytes())
+        catalog = {release for profile in profiles_document()["profiles"]
+                   for release in profile["releases"]}
+        self.assertEqual(upstream, catalog)
+
+    def test_only_ci_pending_profiles_are_absent_from_checked_in_plants(self):
+        # build_plants.py compiles fresh artifacts in CI before packaging. The
+        # checked-in binary files are only refreshed with an authorized build, so
+        # this source-only profile is knowingly pending that rebuild.
+        pending = {
+            "plant-61258-925a103d123c",  # OPPO Find X9 (OPG07)
+        }
+        missing = set()
+        for profile in profiles_document()["profiles"]:
+            if profile.get("engine") != "plant":
+                continue
+            binary = package.SHARK_PLANTS / profile["runner"]
+            embedded = build_plants.release_literals(binary.read_bytes())
+            if set(profile["releases"]) - embedded:
+                missing.add(profile["id"])
+        self.assertEqual(pending, missing)
+
+    def test_build_release_literal_guard_detects_a_stale_binary(self):
+        literal = "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"
+        self.assertEqual({literal}, build_plants.release_literals(
+            b"\x00" + literal.encode("ascii") + b"\x00"))
+        self.assertEqual({literal}, build_plants.release_literals(literal.encode("ascii")))
+        self.assertEqual(set(), build_plants.release_literals(b"NO_PROFILE=1\x00"))
 
 
 if __name__ == "__main__":

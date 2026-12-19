@@ -112,8 +112,19 @@ class TmpStagingHygieneTest(unittest.TestCase):
     def test_undispatched_attempt_cleans_from_the_shell_context(self):
         finally_at = self.attempt.index("} finally {")
         tail = self.attempt[finally_at:]
-        self.assertIn("if (!dispatched) {", tail)
+        # A stale-plant refusal is not an undispatched ordinary failure: that
+        # attempt must leave the existing credential-holder staging untouched.
+        self.assertIn("if (!dispatched && !preserveStaging) {", tail)
         self.assertIn("raw.exec(Device.cleanupScript(rootContext = false), 20_000)", tail)
+
+    def test_stale_plant_preserves_staging_before_any_delete(self):
+        plant = self.attempt.index("private suspend fun runPortedPlant(")
+        scan = self.attempt.index("STALE_PLANT_SCAN", plant)
+        stale = self.attempt.index("MAPLESU_93260_STALE_PLANT", scan)
+        delete = self.attempt.index("rm -rf $dir", stale)
+        self.assertIn("onStalePlant()", self.attempt[scan:delete])
+        self.assertLess(scan, stale)
+        self.assertLess(stale, delete)
 
     # -- what deliberately stays out of the automatic cleanup -------------- #
     def test_no_broad_globs_in_the_cleanup(self):
