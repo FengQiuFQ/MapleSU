@@ -2,6 +2,18 @@
 
 <h1>JellySU</h1>
 
+<pre>
+          .-""""""-.
+        .'          '.
+       /   o      o   \        J E L L Y S U
+      |                |
+      |       __       |
+       \      \/      /
+        '.          .'
+          '-......-'
+      ~~~ squish ~~~ squish ~~~
+</pre>
+
 ### Kernel-level control. Two work modes. A real kernel manager.
 
 Ultra grants SU through kernel patches; Normal carries the KernelSU module ecosystem. One manager runs both, and you switch between them as you need.
@@ -12,7 +24,7 @@ Ultra grants SU through kernel patches; Normal carries the KernelSU module ecosy
 [![GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-8B5CF6?style=flat-square)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-@KernelMapleSU-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/KernelMapleSU)
 
-[简体中文](README.md) · **English**
+[简体中文](README.md) · **English** · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
 [Documentation](docs/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Build](docs/BUILD.md) · [SDK](docs/SDK.md) · [Modules](docs/MODULES.md) · [Contributing](CONTRIBUTING.md)
 

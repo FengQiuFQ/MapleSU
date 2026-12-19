@@ -15,6 +15,18 @@
 | 上传并维护主题 | [主题仓库指南](THEME_REPOSITORY.md) |
 | 上传并维护模块 | [模块仓库指南](MODULE_REPOSITORY.md) |
 | 阅读架构、依赖规则与代码来源构成 | [架构说明](ARCHITECTURE.md) · `python tools/check_architecture.py` |
+| 查阅 Shark-en 2.6.4 移植矩阵 | [SHARK 移植矩阵](SHARK_PORT_MATRIX.md) |
+| 规划独立的 TEE 兼容模块 | [TEE 模块计划](TEE_MODULE_PLAN.md) |
+| 规划内置 Zygisk 与 mount 隐藏 | [Zygisk/Mount 计划](ZYGISK_MOUNT_PLAN.md) |
+| 核查 OPLUS secureguard | [OPLUS secureguard 笔记](OPLUS_SECUREGUARD_NOTES.md) |
+| 品牌视觉方向 | [品牌方向](BRAND.md) |
+| Java 与 Kotlin 迁移盘点 | [Java 项目盘点](JAVA_KOTLIN_INVENTORY.md) |
+| JNI 冻结清单 | [JNI 冻结清单](JNI_PROTECTED_SYMBOLS.md) |
+| 终端风格 UI 设计 | [UI 设计索引](ui/README.md) · [终端 UI](ui/TERMINAL_UI.md) · [吉祥物](ui/MASCOT.md) · [调色板](ui/PALETTE.md) · [图标](ui/ICON.md) · [文案](ui/COPY.md) |
+| 代理技能清单 | [代理技能](AGENT_SKILLS.md) |
+| 构建与验收 | [构建验证](BUILD_VERIFICATION.md) |
+| Zygisk 来源映射 | [Zygisk 来源](ZYGISK_SOURCE_MAP.md) |
+| ELF 内嵌脚本 | [ELF 脚本](ELF_STAGE_SCRIPTS.md) |
 | 调查内核 Panic 与移交专项 | [Panic 调查交接](PANIC-INVESTIGATION-HANDOFF-2026-11-23.md) |
 | 接入联想设备的 AVB 签名 | [联想 AVB 镜像签名](LENOVO_AVB_SIGNING.md) |
 | 维护原生后端与构建输入 | [后端依赖与维护](NATIVE_DEPENDENCIES.md) |

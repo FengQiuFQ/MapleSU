@@ -2,6 +2,18 @@
 
 <h1>JellySU</h1>
 
+<pre>
+          .-""""""-.
+        .'          '.
+       /   o      o   \        J E L L Y S U
+      |                |
+      |       __       |
+       \      \/      /
+        '.          .'
+          '-......-'
+      ~~~ squish ~~~ squish ~~~
+</pre>
+
 ### 内核级掌控 · 双工作模式 · 真正的内核管理器
 
 Ultra 以内核补丁实现 SU 授权，Normal 承载 KernelSU 模块生态；两种模式共用一个管理器，按需切换。
@@ -12,7 +24,7 @@ Ultra 以内核补丁实现 SU 授权，Normal 承载 KernelSU 模块生态；�
 [![GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-8B5CF6?style=flat-square)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-@KernelMapleSU-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/KernelMapleSU)
 
-**简体中文** · [English](README.en.md)
+**简体中文** · [English](README.en.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
 [文档](docs/README.md) · [架构](docs/ARCHITECTURE.md) · [构建](docs/BUILD.md) · [SDK](docs/SDK.md) · [模块](docs/MODULES.md) · [贡献](CONTRIBUTING.md)
 

@@ -1,0 +1,42 @@
+JellySU mascot - character-art source
+Monochrome first; the ANSI gradient is an optional accent on the mascot and app icon.
+idle, blink and squish are 8 rows on one 22-cell canvas; mini and tui are separate inline marks.
+
+IDLE
+        .-──────-.
+      .'          '.
+     /    ░░         \
+    |    ░░░░        |
+    |    ░░   ▄▄  ▄▄ |
+    |           ▁▁   |
+     \    ▓▓▓▓▓▓▓▓   /
+      '-.________.-'
+
+BLINK
+        .-──────-.
+      .'          '.
+     /    ░░         \
+    |    ░░░░        |
+    |    ░░   ──  ── |
+    |           ▁▁   |
+     \    ▓▓▓▓▓▓▓▓   /
+      '-.________.-'
+
+SQUISH
+        .-──────────-.
+      .'            '.
+     /    ░░         \
+    |    ░░░░ ▄▄  ▄▄ |
+    |          ▁▁    |
+    |   ▓▓▓▓▓▓▓▓▓▓   |
+     \               /
+      '-.__________.-'
+
+MINI
+▐▄█▄█▄▌
+
+TUI
+    ▄▄▄▄▄
+   █ ● ● █
+   █▄▄▄▄▄█
+     ▀ ▀
