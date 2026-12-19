@@ -1,11 +1,10 @@
-name: Verify exact NDK alias fix and replay the real backend closure
+name: Actual Windows SDK closure boundary
 on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
-  trace:
+  corpus:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -15,31 +14,22 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Prepare the same fixed production tools
+      - name: Prepare fixed real Windows consumer tools
         shell: pwsh
         run: |
           & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'ndk;26.1.10909125' 'cmake;3.22.1'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pip install -r requirements-native.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Keep the original alias red and all existing boundary cases
-        run: python diagnostics/zygisk-next/ndk_alias_contract.py
-      - name: Download only the original failed generation artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 50502922437 --repo FengQiuFQ/MapleSU --name zygisk-next-complete-sdk-0724e7585f2844b6ce339afdbfe2dfd272d8182f --dir .inputs/zygisk-next-sdk-r3-artifact
-      - name: Restore the unchanged policy proof
+      - name: Restore original policy proof bytes
         run: python diagnostics/zygisk-next/bundle_preflight.py
-      - name: Replay the actual backend and preserve the actual rejection
-        run: python diagnostics/zygisk-next/backend_dependency_trace_green.py
+      - name: Run exact Windows serializer and original-path restore CLI boundaries
+        run: python diagnostics/zygisk-next/test_sdk_corpus.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-next-backend-trace-${{ github.sha }}
+          name: zygisk-next-corpus-contract-${{ github.sha }}
           if-no-files-found: error
           path: |
-            .build/zygisk-next-ndk-alias-contract/*.log
-            .build/zygisk-next-ndk-alias-contract/RESULT.json
-            .build/zygisk-next-bundle-preflight/RESULT.json
-            .build/zygisk-next-backend-trace-green-r1/*.json
-            .build/zygisk-next-backend-trace-green-r1/backend/logs/*.txt
+            .build/zygisk-next-corpus-contract/*.json
+            .build/zygisk-next-corpus-contract/*.log
