@@ -47,7 +47,7 @@ def capture(root, out, input_directory):
     if release is not None:
         for item in release['sourceBuild']['inputs']:
             add(root / item['path'], item)
-    for prefix in ('build', 'sdk', 'toolchain-check'):
+    for prefix in ('build', 'sdk', 'base', 'toolchain-check'):
         for path in sorted((out / prefix).rglob('*')):
             if path.is_file():
                 add(path)
