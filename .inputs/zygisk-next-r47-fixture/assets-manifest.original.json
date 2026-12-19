@@ -1,0 +1,153 @@
+{
+  "schema": "maplesu-sdk-assets-stage/1",
+  "generated_by": "runtime/maplesu-sdk/sdk/build.py --assets",
+  "freeze": {
+    "snapshot": "runtime/maplesu-sdk/maintenance/freeze/freeze-maplesu-pro-5.2.0-su-uid-isolation-20261114-20261114",
+    "archive_sha256": "49df399288a2fc08d38c7c20e0632fbb21525fb05723a3443cb14fabd350b1e9",
+    "helper_sha256": "6d270d39bc65165c2dec54e8f6923b2a405325c5ffe63c958ce35e138bff7c31"
+  },
+  "helper": {
+    "path": ".build/sdk-closeout-r4/out/helper/autorun_bootstrap",
+    "out": ".build/sdk-closeout-r4/out/helper/autorun_bootstrap",
+    "bytes": 6078880,
+    "sha256": "f28a65ba60c49b173b7e8710b80a1835bc77ca5279b5c805753dd5d4d1fdb26c",
+    "builtFromSource": true,
+    "origin": "source-built",
+    "selected_for_runtime": true,
+    "readiness": "source-candidate-unvalidated-device",
+    "report": {
+      "path": ".build/sdk-closeout-r4/report/helper-build.json",
+      "size": 134392,
+      "sha256": "f08bf62d444d8cae927d02ac6f72e375c8e3d807fbddb1bc93332b7ca022d2ec"
+    }
+  },
+  "assets": [
+    {
+      "asset": "autorun_bootstrap.bin",
+      "out": ".build/sdk-closeout-r4/out/assets/autorun_bootstrap.bin",
+      "bytes": 6078880,
+      "sha256": "f28a65ba60c49b173b7e8710b80a1835bc77ca5279b5c805753dd5d4d1fdb26c",
+      "origin": "source-built",
+      "source_dir": "runtime/maplesu-sdk/sdk/src/helper",
+      "matches_payload_manifest": true,
+      "reference": {
+        "available": true,
+        "member": "skroot_autorun_bootstrap_install.o",
+        "symbol": "skroot_env::autorun_bootstrap_file_data",
+        "declared_bytes": 1351120,
+        "declared_sha256": "6d270d39bc65165c2dec54e8f6923b2a405325c5ffe63c958ce35e138bff7c31",
+        "bytes": 1351120,
+        "sha256": "6d270d39bc65165c2dec54e8f6923b2a405325c5ffe63c958ce35e138bff7c31"
+      }
+    },
+    {
+      "asset": "resetprop_file.bin",
+      "out": ".build/sdk-closeout-r4/out/assets/resetprop_file.bin",
+      "bytes": 278344,
+      "sha256": "295aa2a5b9b1d922e25adc9581fdfedd6b20c0dac3ac67cb8062cb1ea787ce70",
+      "origin": "source-built",
+      "source_dir": "runtime/maplesu-sdk/sdk/src/payload/resetprop",
+      "matches_payload_manifest": true,
+      "reference": {
+        "available": true,
+        "member": "skroot_unsafe_resetprop_install.o",
+        "symbol": "skroot_env::resetprop_file_data",
+        "declared_bytes": 400568,
+        "declared_sha256": "70558e6d6199fa5a961b7bafeb8f96d8157cc63810db8df2a3cded1881763697",
+        "bytes": 400568,
+        "sha256": "70558e6d6199fa5a961b7bafeb8f96d8157cc63810db8df2a3cded1881763697"
+      }
+    },
+    {
+      "asset": "su.bin",
+      "out": ".build/sdk-closeout-r4/out/assets/su.bin",
+      "bytes": 221528,
+      "sha256": "c9a5e2349370ee088d5d354af5d18747f4b50fe3bea8d0c1787d032afe8c95d1",
+      "origin": "source-built",
+      "source_dir": "runtime/maplesu-sdk/sdk/src/payload/su",
+      "matches_payload_manifest": true,
+      "reference": {
+        "available": true,
+        "member": "skroot_unsafe_su_install.o",
+        "symbol": "skroot_env::su_data",
+        "declared_bytes": 741912,
+        "declared_sha256": "7c6b48a392608252a03e2addcb21acc2bdd43afa981042ef102e0e95816569ed",
+        "bytes": 741912,
+        "sha256": "7c6b48a392608252a03e2addcb21acc2bdd43afa981042ef102e0e95816569ed"
+      }
+    },
+    {
+      "asset": "webui_loader.bin",
+      "out": ".build/sdk-closeout-r4/out/assets/webui_loader.bin",
+      "bytes": 868800,
+      "sha256": "7023f3d7b0dae040a55ecbfd023b83d20bf0631a7be7a00cd937cfa688aa6331",
+      "origin": "source-built",
+      "source_dir": "runtime/maplesu-sdk/sdk/src/payload/webui_loader",
+      "matches_payload_manifest": true,
+      "reference": {
+        "available": true,
+        "member": "skroot_unsafe_webui_loader_install.o",
+        "symbol": "skroot_env::webui_loader_data",
+        "declared_bytes": 766320,
+        "declared_sha256": "9f6557d3e09a223ff82d2adb10b6f865afe5fd3aa71cc3f0d856c7c22ed39cd8",
+        "bytes": 766320,
+        "sha256": "9f6557d3e09a223ff82d2adb10b6f865afe5fd3aa71cc3f0d856c7c22ed39cd8"
+      }
+    }
+  ],
+  "backend": [
+    {
+      "source": ".build/sdk-closeout-r4/backend/pairing/libmaplesu_policy_boot.bbb168d469674a2978dda6f5078101a871cb72880a2cf1ddf7103e58d967c0bc.so",
+      "out": ".build/sdk-closeout-r4/out/assets/libmaplesu_policy_boot.bbb168d469674a2978dda6f5078101a871cb72880a2cf1ddf7103e58d967c0bc.so",
+      "bytes": 4245664,
+      "sha256": "bbb168d469674a2978dda6f5078101a871cb72880a2cf1ddf7103e58d967c0bc"
+    }
+  ],
+  "embedded": {
+    "status": "ok",
+    "install_members_present": [
+      "maplesu_unsafe_su_install.o",
+      "maplesu_unsafe_resetprop_install.o",
+      "maplesu_unsafe_webui_loader_install.o",
+      "maplesu_autorun_bootstrap_install.o"
+    ],
+    "exit": 0,
+    "dir": ".build/sdk-closeout-r4/out/assets/embedded",
+    "stderr_tail": []
+  },
+  "payloads": "source-built",
+  "reference_assets": [
+    {
+      "asset": "assets/su.bin",
+      "source": "runtime/maplesu-sdk/sdk/assets/su.bin",
+      "bytes": 741912,
+      "sha256": "7c6b48a392608252a03e2addcb21acc2bdd43afa981042ef102e0e95816569ed",
+      "declared_sha256": "7c6b48a392608252a03e2addcb21acc2bdd43afa981042ef102e0e95816569ed",
+      "matches_declared": true
+    },
+    {
+      "asset": "assets/resetprop_file.bin",
+      "source": "runtime/maplesu-sdk/sdk/assets/resetprop_file.bin",
+      "bytes": 400568,
+      "sha256": "70558e6d6199fa5a961b7bafeb8f96d8157cc63810db8df2a3cded1881763697",
+      "declared_sha256": "70558e6d6199fa5a961b7bafeb8f96d8157cc63810db8df2a3cded1881763697",
+      "matches_declared": true
+    },
+    {
+      "asset": "assets/webui_loader.bin",
+      "source": "runtime/maplesu-sdk/sdk/assets/webui_loader.bin",
+      "bytes": 766320,
+      "sha256": "9f6557d3e09a223ff82d2adb10b6f865afe5fd3aa71cc3f0d856c7c22ed39cd8",
+      "declared_sha256": "9f6557d3e09a223ff82d2adb10b6f865afe5fd3aa71cc3f0d856c7c22ed39cd8",
+      "matches_declared": true
+    },
+    {
+      "asset": "assets/autorun_bootstrap.bin",
+      "source": "runtime/maplesu-sdk/sdk/assets/autorun_bootstrap.bin",
+      "bytes": 1351120,
+      "sha256": "6d270d39bc65165c2dec54e8f6923b2a405325c5ffe63c958ce35e138bff7c31",
+      "declared_sha256": "6d270d39bc65165c2dec54e8f6923b2a405325c5ffe63c958ce35e138bff7c31",
+      "matches_declared": true
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "maplesu-original-stage-output/1",
+  "file": "assets-manifest.original.json",
+  "originalTarget": "C:\\Users\\Maple\\.codex\\worktrees\\issues-closeout-20261215\\MapleSU\\.build\\sdk-closeout-r4\\out\\assets\\assets-manifest.json",
+  "size": 6316,
+  "sha256": "092a8aaf9130b82005ba0b0905c80d1e2381f6a276f82416b54febaa5fe5a1c9",
+  "boundReport": {
+    "path": "C:\\Users\\Maple\\.codex\\worktrees\\issues-closeout-20261215\\MapleSU\\.build\\sdk-closeout-r4\\report\\build-report.json",
+    "size": 33817013,
+    "sha256": "585b3757ab33e65fcca6c0eca3e5f1e8e41ca8ac8ae251863f6b0af233b93132"
+  },
+  "boundJsonPointer": "$.assets",
+  "producer": {
+    "path": "C:\\Users\\Maple\\.codex\\worktrees\\issues-closeout-20261215\\MapleSU\\runtime\\maplesu-sdk\\sdk\\build.py",
+    "size": 153843,
+    "sha256": "04820e0565895b912c6f92e2d7975b28f961cd43b2bf1fd1b7e8348ded0b79ca"
+  },
+  "serializer": {
+    "path": "C:\\Users\\Maple\\.codex\\worktrees\\issues-closeout-20261215\\MapleSU\\runtime\\maplesu-sdk\\sdk\\tools\\sdk_common.py",
+    "size": 33345,
+    "sha256": "468b4280af6623a999d3d6bb4023e25aecc5438a4782e1953fcef5154212a86c"
+  },
+  "rawFileEqualsOriginalProducerSerialization": true,
+  "reportRewritten": false,
+  "compilerInvoked": false
+}
