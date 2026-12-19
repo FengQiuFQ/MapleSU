@@ -37,9 +37,8 @@ class SpecialThanksTextTest {
     }
 
     @Test fun contributorLinkReusesTheProjectCreditStyle() {
-        val project = aboutCreditText(ABOUT_CREDITS.first(), "role", Color.Red)
-            .getLinkAnnotations(0, 7).single().item
-        val contributor = specialThanksText("佐佐鱼", Color.Red).getLinkAnnotations(0, 3).single().item
+        val project = aboutCreditLink("https://example.com", Color.Red)
+        val contributor = specialThanksText("佐佐鱼", Color.Red).getLinkAnnotations(0, 3).single().item as LinkAnnotation.Url
         assertEquals(project.styles, contributor.styles)
     }
 

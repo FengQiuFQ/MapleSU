@@ -48,54 +48,9 @@ internal fun aboutModeHeading(mode: WorkMode): String = stringResource(
     stringResource(WorkModeStrings.modeTaglineRes(mode)),
 )
 
-/** 致谢的一行。项目名是链接，所以不随语言翻译。 */
-internal data class AboutCredit(val name: String, val url: String, @StringRes val role: Int)
-
 internal const val ABOUT_TELEGRAM_URL = "https://t.me/KernelMapleSU"
 
-internal val ABOUT_CREDITS = listOf(
-    AboutCredit(
-        name = "FinaSU",
-        url = "https://github.com/LyraVoid/FinaSU",
-        role = R.string.about_maple_credit_finasu,
-    ),
-    AboutCredit(
-        name = "KernelSU",
-        url = "https://github.com/tiann/KernelSU",
-        role = R.string.about_maple_credit_kernelsu,
-    ),
-    AboutCredit(
-        name = "7kimisu",
-        url = "https://github.com/hartgerinktarcila-design/7kimisu",
-        role = R.string.about_maple_credit_7kimisu,
-    ),
-    AboutCredit(
-        name = "KernelPatch",
-        url = "https://github.com/bmax121/KernelPatch/",
-        role = R.string.about_maple_credit_kernelpatch,
-    ),
-    AboutCredit(
-        name = "SKRoot",
-        url = "https://github.com/abcz316/SKRoot-linuxKernelRoot",
-        role = R.string.about_maple_credit_sdk,
-    ),
-)
 
-internal fun aboutCreditText(credit: AboutCredit, role: String, linkColor: Color): AnnotatedString =
-    buildAnnotatedString {
-        withLink(aboutCreditLink(credit.url, linkColor)) { append(credit.name) }
-        append(" · ")
-        append(role)
-    }
-
-internal fun aboutCreditLink(url: String, linkColor: Color): LinkAnnotation.Url =
-    LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))
-
-internal fun aboutCommunityText(label: String, linkColor: Color): AnnotatedString = buildAnnotatedString {
-    append(label)
-    append('\n')
-    withLink(aboutCreditLink(ABOUT_TELEGRAM_URL, linkColor)) { append("Telegram · @KernelMapleSU") }
-}
 
 /** 特别致谢里有主页的成员，链接与 README、CREDITS 一致；名字不随语言翻译。 */
 internal val SPECIAL_THANKS_LINKS = listOf(
