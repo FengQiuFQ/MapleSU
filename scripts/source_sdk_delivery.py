@@ -819,7 +819,7 @@ def verify_keyless_source_gate(build, root, build_root, *, gate_root=None, gate_
     gate = build['gate']
     assert (gate['status'] == 'PASS' and gate['exit_code'] == 0 and gate['problems'] == []
             and gate['reference_equivalence'] is False and gate['runtime_acceptance'] is False), 'SOURCE_SDK_KEYLESS_GATE'
-    assert build['final_archive_stability']['passed'] is True, 'SOURCE_SDK_KEYLESS_PAIRING'
+    assert 'final_archive_stability' in build and build['final_archive_stability']['passed'] is True, 'SOURCE_SDK_KEYLESS_PAIRING'
     assert 'link_sample' not in build['stages_run'] and 'verify' not in build['stages_run'], 'SOURCE_SDK_KEYLESS_REFERENCE_RESIDUAL'
     tools = gate_tools or root / 'runtime/maplesu-sdk/sdk/tools'
     spec = importlib.util.spec_from_file_location('source_sdk_keyless_gate', tools / 'keyless_gate.py')
