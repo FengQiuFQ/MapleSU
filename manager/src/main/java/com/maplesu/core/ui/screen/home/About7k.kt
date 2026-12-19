@@ -52,6 +52,15 @@ internal const val ABOUT_TELEGRAM_URL = "https://t.me/KernelMapleSU"
 
 
 
+internal fun aboutCreditLink(url: String, linkColor: Color): LinkAnnotation.Url =
+    LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))
+
+internal fun aboutCommunityText(label: String, linkColor: Color): AnnotatedString = buildAnnotatedString {
+    append(label)
+    append('\n')
+    withLink(aboutCreditLink(ABOUT_TELEGRAM_URL, linkColor)) { append("Telegram · @KernelMapleSU") }
+}
+
 /** 特别致谢里有主页的成员，链接与 README、CREDITS 一致；名字不随语言翻译。 */
 internal val SPECIAL_THANKS_LINKS = listOf(
     "有希" to "https://github.com/matsuzaka-yuki",
