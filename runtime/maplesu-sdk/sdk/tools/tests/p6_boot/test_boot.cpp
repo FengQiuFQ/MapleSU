@@ -1,5 +1,6 @@
 #include "private/bootstrap_runtime.h"
 #include "worker_boundary.h"
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -18,6 +19,8 @@ static int checks;
 static KModErr core_failure = KModErr::OK, module_failure = KModErr::OK;
 static int kernel_mode;
 static bool fail_kernel_publish;
+static int context_fd = -1;
+static unsigned context_reads;
 extern "C" int klogctl(int action, char* out, int capacity) noexcept {
     std::ofstream("/tmp/kernel-reads", std::ios::app) << action << '\n';
     if (action != 3 || capacity != 256 * 1024) std::abort();
@@ -60,6 +63,12 @@ static void check(bool ok, const char* name) {
     }
 }
 static int open_path(const char* path, helper_u32 flags, helper_u32 mode) {
+    if (strcmp(path, "/proc/thread-self/attr/current") == 0) {
+        if (boot_fixture::fails("context-open")) return HELPER_E_ACCES;
+        std::ofstream("/tmp/helper-context-current") << boot_fixture::current_context() << '\0';
+        context_reads = 0;
+        return context_fd = open("/tmp/helper-context-current", O_RDONLY | O_CLOEXEC);
+    }
     if (!boot_fixture::root_held()) return HELPER_E_ACCES;
     if (fail_kernel_publish && strstr(path, HELPER_SUFFIX_BOOT_KERNEL)) return HELPER_E_NOSPC;
     if (strstr(path, HELPER_SUFFIX_LOCK)) boot_fixture::event("lock-open");
@@ -80,15 +89,25 @@ static int stat_fd(int fd, helper_stat_info* out) {
     out->is_reg = S_ISREG(st.st_mode); out->is_dir = S_ISDIR(st.st_mode);
     return 0;
 }
-static long long read_fd(int fd, void* out, helper_u32 n) { const auto r = read(fd, out, n); return r < 0 ? -errno : r; }
+static long long read_fd(int fd, void* out, helper_u32 n) {
+    if (fd == context_fd) {
+        if (boot_fixture::fails("context-read")) return HELPER_E_IO;
+        if (boot_fixture::fails("context-interrupt") && context_reads++) return HELPER_E_INTR;
+        if (boot_fixture::fails("context-short") || boot_fixture::fails("context-interrupt"))
+            n = std::min(n, 2U);
+    }
+    const auto r = read(fd, out, n); return r < 0 ? -errno : r;
+}
 static long long write_fd(int fd, const void* in, helper_u32 n) { const auto r = write(fd, in, n); return r < 0 ? -errno : r; }
 static int close_fd(int fd) {
     char name[64], target[HELPER_PATH_MAX]{};
     snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
     const auto size = readlink(name, target, sizeof(target) - 1);
     const bool injected = size > 0 && strstr(target, HELPER_SUFFIX_LOCK) && boot_fixture::fail_lock_close();
+    const bool context_close = fd == context_fd && boot_fixture::fails("context-close");
+    if (fd == context_fd) context_fd = -1;
     const int result = close(fd) ? -errno : 0;
-    return injected ? HELPER_E_IO : result;
+    return injected || context_close ? HELPER_E_IO : result;
 }
 static int sync_fd(int fd) { return fsync(fd) ? -errno : 0; }
 static int lock_fd(int fd, helper_u32 flags) {
@@ -108,6 +127,9 @@ static int boot_id(char* out, helper_u32, helper_u32* length) {
 static int execute(const char* path, char* const args[], char* const env[]) {
     boot_fixture::event("exec");
     if (strcmp(path, "/system/bin/sh") == 0 && !boot_fixture::root_held()) return HELPER_E_ACCES;
+    if (strcmp(path, "/system/bin/sh") == 0)
+        std::ofstream("/tmp/helper-event-context") << boot_fixture::current_context() << '|'
+            << boot_fixture::exec_context() << '|' << boot_fixture::session_active();
     for (int fd = 3; fd < 128; ++fd) {
         char name[64], target[HELPER_PATH_MAX]{};
         snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
@@ -166,6 +188,8 @@ int main() {
     chmod(dispatcher.c_str(), 0755);
     char* args[] = {const_cast<char*>(self), const_cast<char*>("--boot-event"), const_cast<char*>("post-fs-data"), nullptr};
     check(helper_run_boot(&ops, 3, args, nullptr) == 17, "event preserves dispatcher exit code");
+    check(get("/tmp/helper-event-context") == "u:r:init:s0|u:r:init:s0|0",
+          "boot event retains the established caller domain after ROOT and checked CLOSE");
     check(get(std::string(self) + HELPER_SUFFIX_SAFE_FLAG) == "2", "script nonzero does not turn SDK bootstrap into protection");
     check(get("/tmp/native-init") == "core\npost-fs-data\nmodules\n", "actual early dispatcher completes before native modules");
     check(get("/tmp/helper-mode") == "true|50201|lkm|boot", "early dispatcher receives actual persisted boot mode and SDK facts");
@@ -215,6 +239,56 @@ int main() {
           "boot worker releases lock before its checked session close");
     check(get(std::string(self) + HELPER_SUFFIX_SAFE_FLAG) == "2", "helper worker commits real completion receipt");
 
+    boot_fixture::reset();
+    boot_fixture::context("u:r:shell:s0");
+    args[2] = const_cast<char*>("service");
+    check(helper_run_boot(&ops, 3, args, nullptr) == 0 &&
+          get("/tmp/helper-event-context") == "u:r:shell:s0|u:r:shell:s0|0",
+          "boot event preserves a non-init caller instead of inventing an init transition");
+    boot_fixture::reset("context-short");
+    check(helper_run_boot(&ops, 3, args, nullptr) == 0 &&
+          get("/tmp/helper-event-context") == "u:r:init:s0|u:r:init:s0|0",
+          "short context reads preserve all original bytes across real worker dispatch");
+    for (const char* failed : {"context-open", "context-read", "context-interrupt", "context-close",
+                             "context-current", "context-exec"}) {
+        boot_fixture::reset(failed);
+        const auto log_start = get(std::string(self) + ".log").size();
+        check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_ENVIRONMENT,
+              "context capture or restoration failure reaches the original helper caller");
+        check(boot_fixture::events().find("exec:") == std::string::npos,
+              "context failure never executes the dispatcher");
+        if (strcmp(failed, "context-current") == 0 || strcmp(failed, "context-exec") == 0) {
+            const auto failed_flow = boot_fixture::events();
+            const auto attr = failed_flow.find(std::string(failed) + ':');
+            check(attr != std::string::npos && failed_flow.find("close:", attr) != std::string::npos,
+                  "restoration failure still checked-closes its own worker session");
+            const auto own_log = get(std::string(self) + ".log").substr(log_start);
+            check(own_log.find(std::string("boot-event-") + failed + " rc=-19997") != std::string::npos &&
+                  own_log.find("boot-event-context errno=116") != std::string::npos,
+                  "restoration keeps the actual native code and errno in this operation's log");
+        } else {
+            check(boot_fixture::events().find("helper-open:") == std::string::npos,
+                  "context capture failure does not start Root or an installation session");
+        }
+    }
+    for (const auto& invalid : {std::string(), std::string("u:r:init:s0\0extra", 17), std::string(4096, 'x')}) {
+        boot_fixture::reset();
+        boot_fixture::context(invalid);
+        check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_ENVIRONMENT &&
+              boot_fixture::events().find("exec:") == std::string::npos,
+              "empty, embedded-NUL and overflowing context inputs are not truncated or dispatched");
+    }
+    boot_fixture::reset();
+    check(is_ok(kernel_module::maplesu_request_set_auth_mode(kernel_module::RequestAuthMode::EarlyHelper)),
+          "plain worker selects its real helper generation");
+    {
+        maplesu::storage::WorkerScope plain;
+        check(is_ok(plain.root()) && boot_fixture::current_context() == "u:r:shell:s0" &&
+              boot_fixture::exec_context() == "u:r:shell:s0",
+              "ordinary worker ROOT still uses its existing shell contract");
+        check(is_ok(plain.close_checked()), "plain worker retains checked CLOSE");
+    }
+
     boot_fixture::reset("shell-root");
     args[2] = const_cast<char*>("service");
     check(helper_run_boot(&ops, 3, args, nullptr) == HELPER_EXIT_ENVIRONMENT,
@@ -241,7 +315,7 @@ int main() {
 
     // Real original-target exec keeps option-like argv and the exact env vector.
     self = "/data/fedcba9876543210/init";
-    boot_fixture::reset();
+    boot_fixture::reset("context-open");
     const char* original = "/system/bin/original-fixture";
     put(original, "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$#\" \"$1\" \"$2\" \"$P6_SENTINEL\" > /tmp/original-vector\nexit 23\n");
     chmod(original, 0755);
