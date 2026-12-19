@@ -1,0 +1,19 @@
+{
+  "schema": "maplesu-focused-diagnostic-source/1",
+  "timeUtc": "2026-12-19T16:07:42.737687+00:00",
+  "base": "e4870a32651d81aaa623fe1d39c49cb0461179b7",
+  "inputs": [
+    {
+      "path": ".github/scripts/next_fd_context_probe.c",
+      "bytes": 6669,
+      "sha256": "a9fbe08149b0b1e30fa5ac517a19cc5444ee31feb152a454cd83566b58367a02"
+    },
+    {
+      "path": ".github/workflows/source.yml",
+      "bytes": 1770,
+      "sha256": "5f705b81b232d969eef3591b7fda8dad71fbc43edf84e45fc6b9ba653b0e3cf1"
+    }
+  ],
+  "compileAndHostExecution": "GitHub Actions only",
+  "scope": "Owned peers and per-process contexts only; no init/zygote tracing, no SELinux policy edit, no SDK/Manager replacement"
+}
