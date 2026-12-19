@@ -1,0 +1,24 @@
+{
+  "schema": "maplesu-r47-fixture-runtime-dependencies/1",
+  "files": [
+    {
+      "path": "D:\\Maple_Env\\Android\\Sdk\\ndk\\26.1.10909125\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\libwinpthread-1.dll",
+      "size": 86016,
+      "sha256": "0fe54448812a8e27e1bfe24f70c694ea0cb6de6490e7ec91a626a2075e38d039",
+      "file": "libwinpthread-1.dll"
+    }
+  ],
+  "imports": [
+    "KERNEL32.dll",
+    "api-ms-win-crt-private-l1-1-0.dll",
+    "api-ms-win-crt-runtime-l1-1-0.dll",
+    "api-ms-win-crt-convert-l1-1-0.dll",
+    "api-ms-win-crt-stdio-l1-1-0.dll",
+    "api-ms-win-crt-environment-l1-1-0.dll",
+    "api-ms-win-crt-string-l1-1-0.dll",
+    "api-ms-win-crt-time-l1-1-0.dll",
+    "api-ms-win-crt-heap-l1-1-0.dll"
+  ],
+  "reason": "actual llvm-nm.exe PE import libwinpthread-1.dll; system imports remain provided by Windows",
+  "binaryExecutedLocally": false
+}

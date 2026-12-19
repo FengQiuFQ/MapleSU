@@ -1,0 +1,66 @@
+{
+  "schema": "maplesu-r47-real-source-fixture-capsule/1",
+  "file": "r47-fixture-inputs.tar.xz",
+  "bytes": 303159532,
+  "sha256": "57633a8ee7033994e27a86ffe58701eed062e8864e3a7942432ceaa49a0e2a66",
+  "manifestSha256": "6b5ef27805b69f19484845c15143d7712c7e4c9106c185ae3629f36ec739b9f3",
+  "uniqueObjects": 5063,
+  "uniqueBytes": 1207639545,
+  "referencedFiles": 6906,
+  "declaredBytes": 1409739141,
+  "originalRoot": "C:\\Users\\Maple\\.codex\\worktrees\\issues-closeout-20261215\\MapleSU",
+  "localCompilation": false,
+  "localHostTests": false,
+  "chunks": [
+    {
+      "name": "0000.part",
+      "bytes": 33554432,
+      "sha256": "b941d5753f99c0e69cb3510e6d147a89aa4b8578bc9bbc9a587d6bb6e47935ff"
+    },
+    {
+      "name": "0001.part",
+      "bytes": 33554432,
+      "sha256": "b8a93d84d14b599f7d41ef862d332a6cf342cb2b377da250cc8f2016a2ca3741"
+    },
+    {
+      "name": "0002.part",
+      "bytes": 33554432,
+      "sha256": "b754c43156f3cda718c9d02bb77e24754463b307408daef55a2f3f90c28b0332"
+    },
+    {
+      "name": "0003.part",
+      "bytes": 33554432,
+      "sha256": "e00fbd25a9f6c3929a9a228bf82d4cc7f43b3fc214c07d6eafaf9d52795fbf36"
+    },
+    {
+      "name": "0004.part",
+      "bytes": 33554432,
+      "sha256": "bd27c3b5942574afbc7d8c15d05e4e52216e588a2b432270afc991cdfda8cc08"
+    },
+    {
+      "name": "0005.part",
+      "bytes": 33554432,
+      "sha256": "fc48b5e31a9806689052285b94c95e26c987b26b07ff00febc7879148a8c0c37"
+    },
+    {
+      "name": "0006.part",
+      "bytes": 33554432,
+      "sha256": "e2072f34b15a6fba7eac80958cda494059dd6355663421274055620df75ade4a"
+    },
+    {
+      "name": "0007.part",
+      "bytes": 33554432,
+      "sha256": "6d1123099f7dd93281132eac8fcd88563e622287ce67f372ad5ce411ce511213"
+    },
+    {
+      "name": "0008.part",
+      "bytes": 33554432,
+      "sha256": "02da0e1c882a609db5380d76a6f0f332c00b7c7790b53cb42986ac9240155402"
+    },
+    {
+      "name": "0009.part",
+      "bytes": 1169644,
+      "sha256": "7c99276732c3b00061c580b31b4d4abb506b5227e78d73d28cdcddaf752c04dc"
+    }
+  ]
+}

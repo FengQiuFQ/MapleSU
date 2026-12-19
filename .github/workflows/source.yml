@@ -1,13 +1,12 @@
-name: Verify exact NDK alias fix and replay the real backend closure
+name: Original retained SDK full fixture entry preflight
 on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
-  trace:
+  original:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -15,31 +14,19 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Prepare the same fixed production tools
-        shell: pwsh
-        run: |
-          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'ndk;26.1.10909125' 'cmake;3.22.1'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install -r requirements-native.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Keep the original alias red and all existing boundary cases
-        run: python diagnostics/zygisk-next/ndk_alias_contract.py
-      - name: Download only the original failed generation artifact
+      - name: Prepare the actual fixture reader dependencies
+        run: python -m pip install -r requirements-native.txt
+      - name: Download the exact retained SDK package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 50502922437 --repo FengQiuFQ/MapleSU --name zygisk-next-complete-sdk-0724e7585f2844b6ce339afdbfe2dfd272d8182f --dir .inputs/zygisk-next-sdk-r3-artifact
-      - name: Restore the unchanged policy proof
-        run: python diagnostics/zygisk-next/bundle_preflight.py
-      - name: Replay the actual backend and preserve the actual rejection
-        run: python diagnostics/zygisk-next/backend_dependency_trace_green.py
+        run: gh release download manager-inputs-5.2.1-r48 --repo FengQiuFQ/MapleSU --pattern MapleSU-5.2.1-manager-inputs-r48.zip --dir .inputs/zygisk-next-r47-fixture
+      - name: Run the real baseline validator and original fixture entry
+        run: python diagnostics/zygisk-next/r47_fixture_preflight.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-next-backend-trace-${{ github.sha }}
+          name: zygisk-next-r47-fixture-original-${{ github.sha }}
           if-no-files-found: error
           path: |
-            .build/zygisk-next-ndk-alias-contract/*.log
-            .build/zygisk-next-ndk-alias-contract/RESULT.json
-            .build/zygisk-next-bundle-preflight/RESULT.json
-            .build/zygisk-next-backend-trace-green-r1/*.json
-            .build/zygisk-next-backend-trace-green-r1/backend/logs/*.txt
+            .build/zygisk-next-r47-fixture-preflight/*.json
+            .build/zygisk-next-r47-fixture-preflight/*.log
