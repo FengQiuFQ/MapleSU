@@ -1,4 +1,4 @@
-name: Zygisk init access diagnosis
+name: Zygisk paired tracer diagnosis
 on:
   workflow_dispatch:
 permissions:
@@ -6,31 +6,25 @@ permissions:
 jobs:
   diagnostic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Prepare fixed ARM64 diagnostic compilers
+      - name: Prepare fixed Android compiler
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y gcc-aarch64-linux-gnu
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
-      - name: Build and verify read-only process memory access
+      - name: Verify matching sources and build diagnostic tracers
         run: |
           set -euo pipefail
-          mkdir -p .build/zygisk-init-access
-          source=tools/fixtures/zygisk-init-access-probe.c
-          gcc -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-init-access/host-probe
-          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-init-access/init-access-probe-static
-          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" -O2 -Wall -Wextra -Werror "$source" -o .build/zygisk-init-access/init-access-probe-bionic
-          git rev-parse HEAD > .build/zygisk-init-access/SOURCE-COMMIT.txt
-          sha256sum "$source" .build/zygisk-init-access/*probe* > .build/zygisk-init-access/SHA256SUMS.txt
-          timeout 15s .build/zygisk-init-access/host-probe --self | tee .build/zygisk-init-access/host-result.log
+          python3 tools/fixtures/zygisk-tracer-diagnostic-build.py 2>&1 | tee tracer-build.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-init-access-${{ github.sha }}
-          path: .build/zygisk-init-access
+          name: zygisk-paired-tracer-${{ github.sha }}
+          path: |
+            .build/zygisk-tracer-diagnostic/zygisk-ptrace*-diagnostic
+            .build/zygisk-tracer-diagnostic/BUILD-RECEIPT.json
+            tracer-build.log
           if-no-files-found: error

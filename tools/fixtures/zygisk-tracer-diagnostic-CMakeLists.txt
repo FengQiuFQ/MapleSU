@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.22)
+project(maplesu_zygisk_tracer_diagnostic LANGUAGES C CXX)
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/source")
+set(LOADER "${SOURCE_ROOT}/third_party/rezygisk/loader/src")
+add_compile_definitions(_GNU_SOURCE ANDROID ZKSU_VERSION="MapleSU-Zygisk-5.1.5-runtime-diagnostic")
+add_compile_options(-ffunction-sections -fdata-sections -fvisibility=hidden
+    -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.
+    -fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.
+    -Wall -Wextra -Wno-unused-parameter)
+add_link_options(-Wl,--gc-sections -Wl,-z,relro,-z,now -Wl,-z,max-page-size=16384)
+add_library(common STATIC ${LOADER}/common/daemon.c ${LOADER}/common/elf_util.c
+    ${LOADER}/common/misc.c ${LOADER}/common/socket_utils.c)
+target_include_directories(common PUBLIC ${LOADER}/include)
+target_link_libraries(common PUBLIC log)
+add_library(module-scan STATIC ${SOURCE_ROOT}/zygisk/native/module_scan.c)
+target_include_directories(module-scan PUBLIC ${SOURCE_ROOT}/zygisk/native)
+add_library(module-policy-state STATIC ${SOURCE_ROOT}/zygisk/native/module_policy_mode.cpp
+    ${SOURCE_ROOT}/runtime/pro/policy/module_policy_config.cpp)
+target_include_directories(module-policy-state PUBLIC ${SOURCE_ROOT}/zygisk/native)
+add_executable(zygisk-ptrace ${LOADER}/ptracer/main.c ${LOADER}/ptracer/monitor.c
+    ${LOADER}/ptracer/ptracer.c ${LOADER}/ptracer/remote_csoloader.c
+    ${LOADER}/ptracer/utils.c ${SOURCE_ROOT}/zygisk/native/early_modules.c)
+target_link_libraries(zygisk-ptrace PRIVATE common module-scan module-policy-state log m)
