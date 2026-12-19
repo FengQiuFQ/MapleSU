@@ -1,0 +1,23 @@
+{
+  "schema": "maplesu-r47-fixture-output-capsule/1",
+  "file": "r47-output-supplement.tar.xz",
+  "bytes": 2744268,
+  "sha256": "39176d3b41c45d9ebb7b7737aaad18a02860fc0bfa56c230607d3533e0a55ba1",
+  "manifestSha256": "968fd2c8104e1513eeb83bc831f018b8ebb1ab706e05d13f2c341530d4da2ae2",
+  "referencedFiles": 60,
+  "uniqueObjects": 59,
+  "declaredBytes": 22344656,
+  "originalRoot": "C:\\Users\\Maple\\.codex\\worktrees\\issues-closeout-20261215\\MapleSU",
+  "unchangedOriginalCapsule": true,
+  "sourceReceiptsRewritten": false,
+  "staticArchiveMemberCrossChecks": [
+    {
+      "stage": "bootstrap",
+      "members": 256
+    },
+    {
+      "stage": "final",
+      "members": 260
+    }
+  ]
+}
