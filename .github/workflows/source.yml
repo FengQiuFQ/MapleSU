@@ -21,52 +21,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-next-r5-parser-boundaries-${{ github.sha }}
+          name: zygisk-next-r5-parser-boundaries-r2-${{ github.sha }}
           if-no-files-found: error
           path: |
             .build/zygisk-next-ndk-alias-contract/*.json
             .build/zygisk-next-ndk-alias-contract/*.log
-  remaining:
-    runs-on: windows-latest
-    timeout-minutes: 70
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: da76a3c79db3c2785b96cac43ca348605ea052d2
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          path: .build/diag-source
-          sparse-checkout: |
-            diagnostics/zygisk-next/diagnose_r5_remaining_chain.py
-            runtime/maplesu-sdk/sdk/tools/source_backend.py
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version: '3.12'
-      - name: Prepare the same fixed original toolchain
-        shell: pwsh
-        run: |
-          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'ndk;26.1.10909125' 'cmake;3.22.1'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install -r requirements-native.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50522379227
-          name: zygisk-next-complete-sdk-da76a3c79db3c2785b96cac43ca348605ea052d2
-          path: .build/r5-derived/input
-      - name: Original final-link red then diagnostic final pairing, assets, gate, stage, Helper pair
-        run: python .build/diag-source/diagnostics/zygisk-next/diagnose_r5_remaining_chain.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: zygisk-next-r5-derived-chain-${{ github.sha }}
-          if-no-files-found: error
-          path: |
-            .build/r5-derived/receipts/*.json
-            .build/r5-derived/receipts/*.log
-            .build/r5-derived/receipts/original-final-link/*.log
-            .build/r5-derived/receipts/derived-final-link/*.log

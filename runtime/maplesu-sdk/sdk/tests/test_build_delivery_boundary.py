@@ -762,7 +762,7 @@ class FinalArchiveWindowsArgumentsTests(unittest.TestCase):
             linkCommand=[str(self.compiler), "-shared", "-o", "original-helper", str(self.old)],
             surface=dict(sha256=hashlib.sha256(b"helper").hexdigest()))
 
-    def run_link(self, argv, cwd):
+    def run_link(self, argv, cwd=None):
         self.calls.append(list(map(str, argv)))
         if "--strip-all" not in argv:
             name = "backend" if cwd == self.backend_build else "helper"
