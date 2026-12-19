@@ -140,13 +140,16 @@ class SourceIntegrationTest(unittest.TestCase):
         self.assertEqual("GPL-3.0", document["license"])
         self.assertEqual("d76ae543afb1d605b6666d7befde2e11f8825afc", document["commit"])
         records = document["plants"]
-        self.assertEqual(7, len(records))
+        self.assertEqual(8, len(records))
         for item in records:
             built = package.SHARK_PLANTS / item["name"]
             self.assertRegex(item["name"], r"^plant-[0-9]{5}$")
             self.assertEqual(item["sha256"], hashlib.sha256(built.read_bytes()).hexdigest())
-            self.assertEqual(item["sourceSha256"],
-                             hashlib.sha256((package.SHARK_DIR / item["source"]).read_bytes()).hexdigest())
+            if item["name"] == "plant-26618":
+                self.assertIn("official Shark-en 2.6.4", item["origin"])
+            else:
+                self.assertEqual(item["sourceSha256"],
+                                 hashlib.sha256((package.SHARK_DIR / item["source"]).read_bytes()).hexdigest())
         self.assertIn("compiler", document["build"])
         self.assertEqual("aarch64-linux-android31", document["build"]["target"])
         # The upstream release binaries are not part of this distribution.
@@ -203,11 +206,11 @@ class SourceIntegrationTest(unittest.TestCase):
             "plant-66118-b1422e39c313":
                 "6.6.118-android15-8-gb1422e39c313-abogki552867473-4k",
         }
-        binary = (package.SHARK_PLANTS / "plant-66118").read_bytes()
+        binary = (package.SHARK_PLANTS / "plant-26618").read_bytes()
         for profile_id, release in expected.items():
             with self.subTest(profile=profile_id):
                 profile = by_id[profile_id]
-                self.assertEqual("plant-66118", profile["runner"])
+                self.assertEqual("plant-26618", profile["runner"])
                 self.assertEqual([release], profile["releases"])
                 self.assertIn("OnePlus 13", " ".join(profile["models"]))
                 self.assertIn("OPPO Find X8", profile["models"])

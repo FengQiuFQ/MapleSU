@@ -26,6 +26,7 @@ MANIFEST = HERE / "manifest.json"
 SOURCE_ROOT = HERE / "upstream/exploit/src"
 OUTPUT = HERE / "plants/arm64-v8a"
 VERSIONS = ("61821", "61269", "61238", "61258", "61223", "66118", "66127")
+PINNED_RUNNERS = ("plant-26618",)
 TARGET = "aarch64-linux-android31"
 # Pinned so two machines produce the same bytes; NDK 28.2 is what the recorded
 # artifacts were built with (same generation as the upstream build inputs).
@@ -150,6 +151,21 @@ def main() -> int:
         MANIFEST.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     for record in records:
         print(record["name"], record["bytes"], record["sha256"])
+    # plant-26618 is the official Shark-en 2.6.4 Rust runner for the OPLUS
+    # 6.6.118 profiles. It is kept byte-identical instead of rebuilding the
+    # older C-only snapshot over it.
+    for name in PINNED_RUNNERS:
+        item = recorded.get(name)
+        target = OUTPUT / name
+        if item is None or not target.is_file():
+            fail("missing pinned runner: " + name)
+        if item.get("bytes") != target.stat().st_size or item.get("sha256") != sha(target):
+            fail("pinned runner drift: " + name)
+        if not item.get("origin"):
+            fail("pinned runner has no origin record: " + name)
+    if not args.check:
+        document["plants"] = records + [recorded[name] for name in PINNED_RUNNERS]
+        MANIFEST.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     return 0
 
 

@@ -291,11 +291,14 @@ internal object MapleSu93260Attempt {
             if (!staged.ok || !staged.text.contains("PLANT_STAGED"))
                 throw IOException("MAPLESU_93260_PLANT_STAGE_FAILED")
             onDispatched()
+            // The official 2.6.4 Rust runner strips its __plant dispatch argument
+            // before entering the C core; the older self-built C plants take --auto directly.
+            val plantArgs = if (profile.runner == "plant-26618") "__plant --auto" else "--auto"
             val started = shell.exec(
                 "cd $dir && PYB110_KSUD=$dir/src.sh " +
                     "PYB110_MANAGER_PKG=${context.packageName} " +
                     "PYB110_KMI=${profile.kmi} PYB110_FILES_DIR=$dir " +
-                    "setsid sh -c 'nohup ./plant --auto > $dir/plant.log 2>&1 < /dev/null &' ; " +
+                    "setsid sh -c 'nohup ./plant $plantArgs > $dir/plant.log 2>&1 < /dev/null &' ; " +
                     "echo PLANT_STARTED", 30_000)
             if (!started.ok || !started.text.contains("PLANT_STARTED"))
                 throw IOException("MAPLESU_93260_PLANT_START_FAILED")

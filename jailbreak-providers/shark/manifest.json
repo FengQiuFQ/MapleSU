@@ -188,6 +188,12 @@
       "sourceSha256": "1eef36990f8d50f2473060dc42dff1eb83a37267908e3cb03f43b1a471bdd8b7",
       "sha256": "8b95a5d95fda5d40e191a9476922ce86e2d8292574f03bad74a036bfb50c0fd8",
       "bytes": 88296
+    },
+    {
+      "name": "plant-26618",
+      "origin": "official Shark-en 2.6.4 libk66118.so (release APK SHA-256 0e2733ddce143a828638d0fddaa4732f13b2542cf1b0472a0c66fcdd322ef62f; source commit 18f974c93cb0e28f760ff56d3c36d571c4a66c3f)",
+      "sha256": "85cd138691604557096ceb0217efbbb69e78a8c11d98a03698bdb1205140a37b",
+      "bytes": 451232
     }
   ],
   "binarySource": "built by jailbreak-providers/shark/build_plants.py",

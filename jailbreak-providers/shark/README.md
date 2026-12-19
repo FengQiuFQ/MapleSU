@@ -60,11 +60,7 @@ exec /system/bin/sh /data/local/tmp/maplesu-93260/batch.sh "$@"
 | `plant-66118` | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k`<br>`6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`<br>`6.6.118-android15-8-ga812a1946391-abogki576098434-4k`<br>`6.6.127-android15-8-g94150e51ff28-ab16242081-4k`<br>`6.6.127-android15-8-abA566BXXSFDZK1-4k`<br>`6.6.118-android15-8-gb1422e39c313-abogki552867473-4k`<br>`6.6.118-android15-8-gc901ea41aa32-ab15981388-4k`<br>`6.6.118-android15-8-g0908354dac1b-ab16143355-4k`<br>`6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k`<br>`6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k`<br>`6.6.118-android15-8-gb9cc6ec16bc8-abogki536571621-4k` |
 | `plant-66127` | `6.6.127-android15-8-gd489d4ad2a70-abogki567717946-4k` |
 
-总目录见 [`profiles.json`](../maplesu-93260/profiles.json)。`plant-66118` 已包含 OnePlus 13
-（CPH2649/CPH2653 的 `gc4127…` 与 CN PJZ110 的 `gb1422…`）两个档位；前者也在
-`OPPO Find X8` 的机型提示中保留，OnePlus 13 是这条 Shark-en 路线的优先验证对象。
-`plant-66118` 的实物二进制已包含表中全部 11 个 release literal（包括 Samsung A566 的
-大写后缀），可直接解析；机型提示只用于展示，准入仍只认完整 `uname -r`。
+总目录见 [`profiles.json`](../maplesu-93260/profiles.json)。OnePlus 13 的 `gc4127…`（含 `OPPO Find X8` 机型提示）与 CN `gb1422…` 等 10 个 OPLUS 6.6.118/6.6.127 档位现在路由到 `plant-26618`：这是 **Shark-en 2.6.4 官方 `libk66118.so` 的原字节**（451232 字节，SHA-256 `85cd138691604557096ceb0217efbbb69e78a8c11d98a03698bdb1205140a37b`，上游提交 `18f974c93cb0e28f760ff56d3c36d571c4a66c3f`），保留 Rust runner 的原生 `__plant --auto` 调度。它覆盖目录中这 10 个精确 release literal；旧的 C-only `plant-66118` 仅保留给其源码快照支持的 HONOR `ga812…` 档位。构建脚本把官方 runner 作为带来源记录的 pinned 资产校验，不用旧源码覆盖它。机型提示只用于展示，准入仍只认完整 `uname -r`。
 
 `plant-61258` 的仓库内二进制尚未重编，只包含旧的四条 release（其中 `gdd6fd…` 是 retained
 档位）；新加的 OPG07 `g925a1…` 只在源码与目录中，须经 Actions 的
