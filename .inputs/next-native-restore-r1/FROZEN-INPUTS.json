@@ -1,0 +1,28 @@
+{
+  "schema": "maplesu-focused-diagnostic-source/1",
+  "parent": "e4870a32651d81aaa623fe1d39c49cb0461179b7",
+  "timeUtc": "2026-12-19T17:31:26.837388+00:00",
+  "inputs": [
+    {
+      "path": ".github/scripts/restore_next_native_assets.py",
+      "bytes": 4006,
+      "sha256": "4ea023b16f2c69e0755cb0e535bc1444be5fdb07d7c4f0eee952a2074e7da492"
+    },
+    {
+      "path": ".github/scripts/test_restore_next_native_assets.py",
+      "bytes": 4834,
+      "sha256": "34c97eb8211c54a3ca285e22d6e392b679b1f4624c7b64dbf7221c7fc8793c7c"
+    },
+    {
+      "path": ".github/workflows/source.yml",
+      "bytes": 3145,
+      "sha256": "fbbc3bd8e0dd740c81c062a1eb2c759365a423ce270eac407cb8b282fbdc5e9c"
+    },
+    {
+      "path": ".inputs/next-native-r48/NATIVE-PUBLICATION.json",
+      "bytes": 806,
+      "sha256": "9944142cedfb545095df227b8155bcba884194d22963700ea3a67961ea16f011"
+    }
+  ],
+  "scope": "Units and real inherited r48 native asset restoration; no source compile, signing, device action or public release"
+}

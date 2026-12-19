@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "sourceSelection": {
+    "path": "/home/runner/work/MapleSU/MapleSU/.build/ultra-native-cloud/CURRENT-SOURCE-SELECTION.json",
+    "bytes": 202449,
+    "sha256": "cd9367ce78a1b6eb01b7c12d76cb84b73dff5bb4e61ec8a8f6b03981966938e7"
+  },
+  "manifest": {
+    "path": "/home/runner/work/MapleSU/MapleSU/.build/ultra-native-cloud/assets/ultra-manager-claim/manifest.json",
+    "bytes": 57474,
+    "sha256": "c7a4b8f301248e9f74495d8d902fa3e054cd1e2aa0030cb1fc85708e6f6796e0"
+  },
+  "catalog": {
+    "path": "/home/runner/work/MapleSU/MapleSU/.build/ultra-native-cloud/catalog/catalog-kmi.json",
+    "bytes": 1686,
+    "sha256": "f2f98e9a8434beb995f43ff3f6acb32cb2fcfc68b43e4b043058856768e512b4"
+  },
+  "commit": "8d70cf78bca59e8fab59be2ddac3b073441de469",
+  "moduleSourceRun": "50486045186"
+}
