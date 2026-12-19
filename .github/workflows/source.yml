@@ -51,14 +51,15 @@ jobs:
           python diagnostics/device-init-replay/run_art.py
       - name: Preserve emulator diagnostics
         if: always()
+        timeout-minutes: 2
         run: |
           mkdir -p .build/r48-cloud-art
-          "$ANDROID_HOME/platform-tools/adb" logcat -d > .build/r48-cloud-art/logcat.log || true
           cp "$RUNNER_TEMP/emulator.log" .build/r48-cloud-art/emulator.log || true
+          timeout 20s "$ANDROID_HOME/platform-tools/adb" logcat -d > .build/r48-cloud-art/logcat.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: r48-signed-init-boot-art-r5-${{ github.sha }}
+          name: r48-signed-init-boot-art-r6-${{ github.sha }}
           if-no-files-found: error
           path: |
             .build/r48-cloud-art/RESULT.json
