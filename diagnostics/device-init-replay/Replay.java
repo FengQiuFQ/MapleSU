@@ -84,13 +84,45 @@ public final class Replay extends Instrumentation {
                         notices.append(String.valueOf(args[0])).append("\n");
                     return null;
                 });
-            Object prepared = prepare.invoke(flow, input, "generated", null, null, listener);
+            Class<?> producer = Class.forName(required("producerClass"), true, loader);
+            Object deployment = null;
+            File currentImage = null;
+            String currentSha = null;
+            byte[] currentRecord = null;
+            Method readNamespace = null;
+            if (arguments.containsKey("namespaceImage")) {
+                currentImage = new File(required("namespaceImage"));
+                currentSha = sha(currentImage);
+                if (!currentSha.equals(required("namespaceImageSha"))) throw new IOException("CURRENT_INPUT_CHANGED");
+                readNamespace = producer.getDeclaredMethod(required("namespaceReadMethod"), File.class);
+                readNamespace.setAccessible(true);
+                currentRecord = (byte[])readNamespace.invoke(null, currentImage);
+                if (currentRecord == null) throw new IOException("CURRENT_PUBLIC_NAMESPACE_MISSING");
+                Class<?> companion = Class.forName(required("namespaceCompanionClass"), true, loader);
+                Class<?> namespace = prepare.getParameterTypes()[3];
+                Object owner = null;
+                for (Field value : namespace.getDeclaredFields()) {
+                    if (Modifier.isStatic(value.getModifiers()) && value.getType() == companion) {
+                        value.setAccessible(true);
+                        if (owner != null) throw new IOException("AMBIGUOUS_NAMESPACE_COMPANION");
+                        owner = value.get(null);
+                    }
+                }
+                if (owner == null) throw new IOException("PRODUCTION_NAMESPACE_COMPANION_MISSING");
+                Method decode = companion.getDeclaredMethod(required("namespaceDecodeMethod"), byte[].class);
+                decode.setAccessible(true);
+                deployment = decode.invoke(owner, (Object)currentRecord);
+                if (!namespace.isInstance(deployment)) throw new IOException("PRODUCTION_NAMESPACE_DECODE_TYPE");
+            }
+            Object prepared = prepare.invoke(flow, input, "generated", null, deployment, listener);
             Object candidate = field(prepared.getClass(), required("candidateField")).get(prepared);
             if (candidate == null) throw new IOException("EMPTY_PRODUCTION_CANDIDATE");
             File image = (File)field(candidate.getClass(), required("imageField")).get(candidate);
             String origin = (String)field(prepared.getClass(), required("planField")).get(prepared);
             if (!"INIT_BOOT_KMI_COMPONENT".equals(origin)) throw new IOException("UNEXPECTED_PLAN_ORIGIN:" + origin);
-            Class<?> producer = Class.forName(required("producerClass"), true, loader);
+            if (currentImage != null && (!currentSha.equals(sha(currentImage)) ||
+                    !java.util.Arrays.equals(currentRecord, (byte[])readNamespace.invoke(null, image))))
+                throw new IOException("CURRENT_NAMESPACE_OR_INPUT_CHANGED");
             Method restore = null;
             for (Method method : producer.getDeclaredMethods()) {
                 Class<?>[] types = method.getParameterTypes();
@@ -117,6 +149,8 @@ public final class Replay extends Instrumentation {
             report.put("restoreMethod", restore.toGenericString());
             report.put("deviceKernel", android.system.Os.uname().release);
             report.put("partitionWritten", false); report.put("sdkCalled", false);
+            report.put("currentNamespaceRetained", currentImage != null);
+            if (currentImage != null) report.put("currentImageSha256", currentSha);
         } catch (Throwable error) {
             while (error instanceof InvocationTargetException && error.getCause() != null) error = error.getCause();
             StringWriter trace = new StringWriter(); error.printStackTrace(new PrintWriter(trace));
