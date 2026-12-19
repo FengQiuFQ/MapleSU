@@ -1,12 +1,13 @@
-name: Frozen complete source SDK and Helper Next candidate
+name: Original r4 nm command identity inspection
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  sdk:
+  inspect:
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -14,90 +15,22 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Prepare the pinned production toolchain
+      - name: Install the exact original Windows NDK
         shell: pwsh
         run: |
-          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'ndk;26.1.10909125' 'cmake;3.22.1'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install -r requirements-native.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Verify the new SDK packaging path and lineage contract
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path .build/zygisk-next-preflight-r4 -Force | Out-Null
-          python diagnostics/zygisk-next/test_packaging_contract.py *> .build/zygisk-next-preflight-r4/packaging-contract.log
-          $code = $LASTEXITCODE
-          Get-Content -LiteralPath .build/zygisk-next-preflight-r4/packaging-contract.log
-          exit $code
-      - name: Preserve the real NDK alias red and all existing boundary cases
-        run: python diagnostics/zygisk-next/ndk_alias_contract.py
-      - name: Download the exact r48 baseline and native acceptance
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $plan = Get-Content -LiteralPath .inputs/zygisk-next-sdk-r4/BUILD-PLAN.json -Raw | ConvertFrom-Json
-          gh release download $plan.baseline.tag --repo FengQiuFQ/MapleSU --pattern $plan.baseline.asset --dir .inputs/zygisk-next-sdk-r4
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh release download $plan.baseline.tag --repo FengQiuFQ/MapleSU --pattern $plan.baseline.acceptance.asset --dir .inputs/zygisk-next-sdk-r4
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Revalidate the unchanged original policy compiler proof
-        run: python diagnostics/zygisk-next/bundle_preflight.py
-      - name: Build all source members, backend, Helper and four payloads through strict production gates
-        run: python diagnostics/zygisk-next/formal_sdk_build_r4.py
-      - name: Preserve original build objects and receipts
-        if: always()
-        run: python diagnostics/zygisk-next/formal_sdk_evidence_r4.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: zygisk-next-complete-sdk-${{ github.sha }}
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            .build/zygisk-next-sdk-r4/*.json
-            .build/zygisk-next-sdk-r4/*.log
-            .build/zygisk-next-sdk-r4/*.zip
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: zygisk-next-complete-sdk-preflight-${{ github.sha }}
-          if-no-files-found: error
-          path: |
-            .build/zygisk-next-preflight-r4/*.log
-            .build/zygisk-next-ndk-alias-contract/*.json
-            .build/zygisk-next-ndk-alias-contract/*.log
-            .build/zygisk-next-bundle-preflight/RESULT.json
-  negatives:
-    needs: sdk
-    runs-on: windows-latest
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version: '3.12'
-      - name: Prepare the same fixed read-only consumer toolchain
-        shell: pwsh
-        run: |
-          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'ndk;26.1.10909125' 'cmake;3.22.1'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install -r requirements-native.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'ndk;26.1.10909125'
+          exit $LASTEXITCODE
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: zygisk-next-complete-sdk-${{ github.sha }}
-          path: .build/zygisk-next-sdk-r4
-      - name: Restore exact producer bytes and run every original source SDK delivery case
-        run: python diagnostics/zygisk-next/formal_sdk_negative_r4.py
+          github-token: ${{ github.token }}
+          run-id: 50520234070
+          name: zygisk-next-complete-sdk-8eb7bdfd9571e69a58ef4da9991ef42843ba25a5
+          path: .build/inspect-r4/producer
+      - name: Inspect original command and exact physical executable identity only
+        run: python diagnostics/zygisk-next/inspect_r4_nm_command.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: zygisk-next-complete-sdk-delivery-${{ github.sha }}
+          name: zygisk-next-r4-nm-command-${{ github.sha }}
           if-no-files-found: error
-          path: |
-            .build/zygisk-next-sdk-r4-negatives/*.json
-            .build/zygisk-next-sdk-r4-negatives/*.log
-            .build/zygisk-next-sdk-r4-negatives/SOURCE-SDK-DELIVERY-TESTS-fixtures/**
+          path: .build/inspect-r4/receipts/*
