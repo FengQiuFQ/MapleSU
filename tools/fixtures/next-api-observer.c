@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ptrace.h>
 #include <sys/syscall.h>
@@ -32,10 +33,18 @@ static void event(const char *format, ...) {
         size_t size = (size_t)prefix + (size_t)length;
         if (size >= sizeof(line)) size = sizeof(line) - 1;
         line[size++] = '\n';
-        syscall(SYS_write, STDERR_FILENO, line, size);
+        const char *path = getenv("MAPLESU_NEXT_API_LOG");
+        int fd = path && *path ? (int)syscall(SYS_openat, AT_FDCWD, path,
+                O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600) : -1;
+        syscall(SYS_write, fd >= 0 ? fd : STDERR_FILENO, line, size);
+        if (fd >= 0) syscall(SYS_close, fd);
     }
     errno = saved;
     logging = 0;
+}
+
+__attribute__((constructor)) static void observer_loaded(void) {
+    event("observer loaded; native return values and errno preserved");
 }
 
 long ptrace(PTRACE_REQUEST request, ...) {
@@ -98,6 +107,24 @@ int open(const char *path, int flags, ...) {
     int saved = errno;
     if (strncmp(path, "/proc/", 6) == 0 || strstr(path, "libpayload") || strstr(path, "libzn_loader"))
         event("open path=%s flags=%x result=%d errno=%d", path, flags, result, saved);
+    errno = saved;
+    return result;
+}
+
+int openat(int directory, const char *path, int flags, ...) {
+    int incoming = errno;
+    mode_t mode = 0;
+    if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
+        va_list args; va_start(args, flags); mode = (mode_t)va_arg(args, int); va_end(args);
+    }
+    int (*original)(int, const char *, int, ...) = dlsym(RTLD_NEXT, "openat");
+    errno = incoming;
+    int result = original(directory, path, flags, mode);
+    int saved = errno;
+    if (result < 0 || strncmp(path, "/proc/", 6) == 0 ||
+        strstr(path, "libpayload") || strstr(path, "libzn_loader"))
+        event("openat directory=%d path=%s flags=%x result=%d errno=%d",
+              directory, path, flags, result, saved);
     errno = saved;
     return result;
 }

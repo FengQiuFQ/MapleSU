@@ -1,4 +1,4 @@
-name: Zygisk Next native call observation
+name: Zygisk Next file-backed native call observation
 on:
   workflow_dispatch:
 permissions:
@@ -20,11 +20,12 @@ jobs:
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tools/fixtures/next-api-observer.c -ldl -o "$out/libnext-observer-linux.so"
           cc -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o "$out/owned-child"
           "$out/owned-child" | tee "$out/original.log"
-          LD_PRELOAD="$out/libnext-observer-linux.so" "$out/owned-child" 2>"$out/observer.log" | tee "$out/observed.log"
+          MAPLESU_NEXT_API_LOG="$out/observer.log" LD_PRELOAD="$out/libnext-observer-linux.so" "$out/owned-child" 2>"$out/observer-stderr.log" | tee "$out/observed.log"
           grep -q OWNED_PTRACE_PASS "$out/original.log"
           grep -q OWNED_PTRACE_PASS "$out/observed.log"
           grep -q 'invalid_libc result=-1 errno=3' "$out/observed.log"
           grep -q 'target=999999999.*result=-1 errno=3' "$out/observer.log"
+          grep -q 'observer loaded' "$out/observer.log"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
           compiler="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           "$compiler" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 tools/fixtures/next-api-observer.c -ldl -o "$out/libnext-api-observer.so"
