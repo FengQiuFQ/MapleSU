@@ -165,19 +165,14 @@ public final class Replay extends Instrumentation {
             if (currentImage != null && (!currentSha.equals(sha(currentImage)) ||
                     !java.util.Arrays.equals(currentRecord, (byte[])readNamespace.invoke(null, image))))
                 throw new IOException("CURRENT_NAMESPACE_OR_INPUT_CHANGED");
-            Method restore = null;
-            for (Method method : producer.getDeclaredMethods()) {
-                Class<?>[] types = method.getParameterTypes();
-                if (Modifier.isStatic(method.getModifiers()) && method.getName().equals(required("restoreMethod")) &&
-                        types.length == 3 && types[0] == File.class && types[1] == File.class) {
-                    if (restore != null) throw new IOException("AMBIGUOUS_PRODUCTION_RESTORE");
-                    restore = method;
-                }
-            }
-            if (restore == null) throw new NoSuchMethodException("EXACT_SIGNED_APK_RESTORE");
+            // This pinned APK's classes.dex method 26195 has residual (File,File)V;
+            // R8 removed the always-null Checkpoint and unused File return value.
+            Method restore = producer.getDeclaredMethod(required("restoreMethod"), File.class, File.class);
+            if (!Modifier.isStatic(restore.getModifiers()) || restore.getReturnType() != Void.TYPE)
+                throw new IOException("EXACT_SIGNED_APK_RESTORE_DESCRIPTOR_CHANGED");
             restore.setAccessible(true);
             File restored = new File(work, "exact-input-restored.img");
-            restore.invoke(null, image, restored, null);
+            restore.invoke(null, image, restored);
             if (!inputSha.equals(sha(input)) || !inputSha.equals(sha(restored)) ||
                     !java.util.Arrays.equals(Files.readAllBytes(input.toPath()), Files.readAllBytes(restored.toPath())))
                 throw new IOException("EXACT_RECOVERY_OR_INPUT_CHANGED");

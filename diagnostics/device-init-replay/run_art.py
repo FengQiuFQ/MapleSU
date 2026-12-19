@@ -33,6 +33,7 @@ assert identity['commit']['sha'] == SOURCE and identity['branch'] == 'main'
 apks = list(SIGNED.rglob('*.apk'))
 assert len(apks) == 1
 apk = apks[0]
+assert hashlib.sha256(apk.read_bytes()).hexdigest() == '627207d2deec8fce84db5a39d112924924a5a37c3e53ad190569d6a81bb375f1'
 mapping = next(SIGNED.rglob('mapping.txt'))
 lines = mapping.read_text(encoding='utf8').splitlines()
 entries, original, actual = [], '', ''
