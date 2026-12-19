@@ -1,0 +1,18 @@
+{
+  "schema": "maplesu-focused-diagnostic-source/1",
+  "parent": "1d822ca4ba06ccff7679b1933eb9304975c60feb",
+  "timeUtc": "2026-12-19T17:16:59.182588+00:00",
+  "files": [
+    {
+      "path": ".github/workflows/source.yml",
+      "bytes": 2351,
+      "sha256": "450233744f25c94b305c25893e10769cdcb02fd009f801780b2d79afcae30970"
+    }
+  ],
+  "reusedHelper": {
+    "source": "1d822ca4ba06ccff7679b1933eb9304975c60feb",
+    "path": ".github/scripts/next_acceptance_inputs.py",
+    "sha256": "f327bedb235cd7a40f5972881db0bee283f3e0daad172a12049a4a741c7bbe1d"
+  },
+  "scope": "Actual accepted r48 archive binding and unchanged native validator only; no signing or SDK build"
+}

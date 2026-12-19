@@ -1,41 +1,52 @@
-name: Acceptance input source and artifact boundaries
+name: Acceptance input binding with accepted r48 archive
+
 on:
   workflow_dispatch:
+    inputs:
+      expected_source:
+        description: Exact frozen source commit
+        required: true
+        type: string
+
 permissions:
   contents: read
+  actions: read
+
 jobs:
-  boundaries:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2022]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+  inputs:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_SOURCE: ${{ inputs.expected_source }}
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Test exact source and completed artifact binding without signing
-        shell: python
+      - name: Restore only the exact completed r48 accepted inputs
         run: |
-          from pathlib import Path
-          import json, subprocess, sys
-          output = Path('.build/acceptance-input-boundaries')
-          output.mkdir(parents=True, exist_ok=False)
-          command = [sys.executable, '.github/scripts/test_next_acceptance_inputs.py', '-v']
-          with (output / 'tests.log').open('xb') as log:
-              result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
-          (output / 'RESULT.json').write_text(json.dumps(dict(command=command, exitCode=result.returncode,
-              scope='input-boundary-units-no-key-no-real-SDK-or-device'), indent=2))
-          print((output / 'tests.log').read_text(errors='replace'))
-          sys.exit(result.returncode)
+          python .github/scripts/next_acceptance_inputs.py --source $env:EXPECTED_SOURCE restore --run 50488610254 --artifact 17309873459 --output "$env:GITHUB_WORKSPACE/.build/next-acceptance-inputs-preflight" --github-env $env:GITHUB_ENV
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run the unchanged native acceptance validator on the complete checkout
+        run: |
+          python tools/check_release_acceptance.py --archive $env:MAPLESU_CANDIDATE_INPUTS --acceptance $env:MAPLESU_RELEASE_ACCEPTANCE --output .build/next-acceptance-inputs-preflight/NATIVE-ACCEPTANCE-VERIFIED.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import json,pathlib; p=pathlib.Path('.build/next-acceptance-inputs-preflight/RESULT.json'); p.write_text(json.dumps(dict(passed=True, scope='real r48 archive input binding only; no new SDK, build, signing or device acceptance', producerRun=50488610254, artifact=17309873459, published=False), indent=2)+'\n')"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: acceptance-input-boundaries-${{ matrix.os }}-${{ github.sha }}
-          path: .build/acceptance-input-boundaries
-          if-no-files-found: error
-          retention-days: 7
+          name: acceptance-input-r48-real-${{ github.sha }}
+          path: |
+            .build/next-acceptance-inputs-preflight/INPUTS-RESTORED.json
+            .build/next-acceptance-inputs-preflight/NATIVE-ACCEPTANCE-VERIFIED.json
+            .build/next-acceptance-inputs-preflight/RESULT.json
+          if-no-files-found: warn
+          retention-days: 14
