@@ -97,7 +97,7 @@ int main(void) {
         printf("detach result=%ld errno=%d\n", detached, errno);
         passed = passed && detached == 0;
     }
-    (void)write(pipefd[1], "1", 1);
+    if (write(pipefd[1], "1", 1) != 1) passed = 0;
     close(pipefd[1]);
     int final = bounded_wait(child, &status, __WALL, 1200);
     printf("exit_wait result=%d status=%x\n", final, status);

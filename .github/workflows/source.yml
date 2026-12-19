@@ -21,9 +21,9 @@ jobs:
           mkdir -p .build/zygisk-diagnostic
           aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o .build/zygisk-diagnostic/zygisk-ptrace-probe
           gcc -O2 -Wall -Wextra -Werror tools/fixtures/zygisk-ptrace-probe.c -o .build/zygisk-diagnostic/host-ptrace-probe
-          .build/zygisk-diagnostic/host-ptrace-probe | tee .build/zygisk-diagnostic/host-result.log
           sha256sum tools/fixtures/zygisk-ptrace-probe.c .build/zygisk-diagnostic/zygisk-ptrace-probe > .build/zygisk-diagnostic/SHA256SUMS.txt
           git rev-parse HEAD > .build/zygisk-diagnostic/SOURCE-COMMIT.txt
+          .build/zygisk-diagnostic/host-ptrace-probe | tee .build/zygisk-diagnostic/host-result.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
