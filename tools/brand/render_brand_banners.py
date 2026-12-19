@@ -75,7 +75,7 @@ TWINKLE_WAVELENGTH, TWINKLE_SPEED = 23.0, 96.0
 
 TRACKING_EM = 0.02
 NOISE_SEED = 0x4D61706C
-CREDIT_RIBBON = "MapleAutumn · 小酒 · 晚风 · FinaSU · KernelSU · 7kimisu · KernelPatch · "
+CREDIT_RIBBON = "JellySU · "
 
 # Masks are drawn at this multiple of the output size and box-filtered down.
 SUPERSAMPLE = 4

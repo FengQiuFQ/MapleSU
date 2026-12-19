@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import com.maplesu.core.R
 import com.maplesu.core.ui.component.maple.BrandBannerKind
 import com.maplesu.core.ui.component.maple.BrandDialogMaterial
-import com.maplesu.core.ui.component.maple.BrandIntroLineMaterial
 import com.maplesu.core.ui.component.maple.ultraBrandPalette
 import com.maplesu.core.ui.theme.isInDarkTheme
 import dev.maplesu.manager.workmode.WorkMode
@@ -41,7 +40,6 @@ internal fun AboutMapleDialogMaterial(showModes: Boolean, onDismiss: () -> Unit)
             UltraSectionMaterial()
             NormalSectionMaterial()
         }
-        BrandIntroLineMaterial(R.string.about_maple_developers)
         Text(
             text = aboutCommunityText(stringResource(R.string.about_maple_community), MaterialTheme.colorScheme.primary),
             modifier = Modifier.fillMaxWidth()
@@ -50,8 +48,6 @@ internal fun AboutMapleDialogMaterial(showModes: Boolean, onDismiss: () -> Unit)
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
         )
-        CreditsMaterial()
-        dev.maplesu.manager.jailbreak.JailbreakSpecialThanks(textRes = R.string.about_maple_special_thanks)
         AdvisorWallMaterial(Modifier.padding(top = 4.dp))
     }
 }
@@ -98,23 +94,5 @@ private fun NormalSectionMaterial() {
             text = stringResource(R.string.about_maple_normal),
             style = MaterialTheme.typography.bodyMedium,
         )
-    }
-}
-
-@Composable
-private fun CreditsMaterial() {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = stringResource(R.string.about_maple_credits),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        ABOUT_CREDITS.forEach { credit ->
-            Text(
-                text = aboutCreditText(credit, stringResource(credit.role), MaterialTheme.colorScheme.primary),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
     }
 }

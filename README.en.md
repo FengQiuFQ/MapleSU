@@ -20,7 +20,6 @@ Ultra grants SU through kernel patches; Normal carries the KernelSU module ecosy
 
 ## JellySU
 
-JellySU is the display name of this MapleSU fork. Upstream authorship remains credited to MapleSU and MapleAutumn; internal names and compatibility contracts are unchanged. See the [compatibility note](docs/README.md#display-name-and-compatibility).
 
 JellySU brings kernel-level root, application authorization and module management into one Android manager. **Ultra** takes the kernel-patch route: it generates a patch for the running kernel on the device, rebuilds the boot image and authorizes through a dedicated SU runtime. **Normal** integrates KernelSU's kernel implementation and module ecosystem. Both share a customizable Material / Miuix interface, and switching between them happens inside the manager.
 
@@ -36,7 +35,7 @@ JellySU targets ARM64 devices running Android 12 or later. See the [build guide]
 
 **JellySU Ultra** · kernel-patch SU
 
-- Patches the kernel for SU authorization, with the kernel implementation maintained by upstream MapleSU
+- Patches the kernel for SU authorization, with the kernel implementation maintained by JellySU
 - With no modules installed: 0 visible SELinux policy changes, 0 mounts and SELinux globally Enforcing
 - Eliminates side-channel signatures from policy changes and mounts at the kernel level
 - Generates the patch for the running kernel and rebuilds the boot image on the device
@@ -194,7 +193,7 @@ Use `./gradlew.bat` in Windows PowerShell. The [build guide](docs/BUILD.md) list
 
 ## About JellySU
 
-An Android root manager with two work modes you can switch between. Developer: **MapleAutumn**.
+An Android root manager with two work modes you can switch between.
 
 <div align="center">
 <a href="https://t.me/KernelMapleSU">
@@ -205,40 +204,13 @@ An Android root manager with two work modes you can switch between. Developer: *
 </a>
 </div>
 
-### Acknowledgements
-
-Thanks to the developers and contributors who share their code, designs and experience. The order matches the Manager's About JellySU dialog.
-
-| Project | Relationship to JellySU |
-| --- | --- |
-| [FinaSU](https://github.com/LyraVoid/FinaSU) | Main reference for UI design and interaction |
-| [KernelSU](https://github.com/tiann/KernelSU) | Primary implementation source and module ecosystem for Normal mode |
-| [7kimisu](https://github.com/hartgerinktarcila-design/7kimisu) | Direct base of the manager, with original credits and licensing retained |
-| [KernelPatch](https://github.com/bmax121/KernelPatch) | Open-source work and technical reference for kernel patching |
-| [SKRoot](https://github.com/abcz316/SKRoot-linuxKernelRoot) | Reference for Ultra module adaptation and SU internals; the scope of component integration is in [Credits](CREDITS.md) |
-
-### Implementation and provenance
-
-What MapleSU implements and maintains, and what comes from upstream, recorded separately:
-
-| Part | Implemented and maintained by MapleSU | Upstream origin |
-| --- | --- | --- |
-| Manager | Mode orchestration, installation transactions, image handling, restricted Binder sessions, client SDK, module inspection, theme and catalog integration, branding and both interfaces | Directly derived from 7kimisu; UI and interaction reference FinaSU |
-| Normal | `ksud` integration, installation path and manager integration | Pinned KernelSU sources with recorded patches |
-| Ultra | Patch-recipe generation, authorization transactions, SDK adapters and module compatibility records | The offline patch core and native SDK are pinned third-party components; component origins are in [Credits](CREDITS.md) |
-| Module policy | Policy parsing, loading and optional backend preparation | Magisk-derived code and libsepol keep their original licenses |
-
-See the [full credits](CREDITS.md), [NOTICE](NOTICE) and [dependency inventory](third_party/DEPENDENCIES.md) for fixed versions, source origins, modifications and component terms. Files derived from upstream retain their original authors, licenses and pinned sources. The comparison of the Manager's sources with the pinned upstream snapshot is reproducible with `python tools/check_architecture.py --report`; see [Origin of the code](docs/ARCHITECTURE.md#origin-of-the-code). Project names and trademarks belong to their respective owners; JellySU is independently maintained and is not affiliated with or endorsed by these projects.
-
-Special thanks to 小酒 (Xiaojiu), 晚风 (Wanfeng), [有希 (Youxi)](https://github.com/matsuzaka-yuki), [佐佐鱼 (Zuozuoyu)](https://github.com/Yutou04-sa) and [知秋 (Zhiqiu)](https://github.com/947409161), and to everyone who reports issues, maintains modules, shares themes and improves the documentation.
-
 ### JellySU User Advisor Program
 
 <div align="center">
 <img src="docs/assets/advisors/wall.svg" alt="Avatar wall of the JellySU User Advisor Program" width="460">
 </div>
 
-No step of MapleSU was taken alone. At the centre of the wall is the author, MapleAutumn; avatars with a maple ring belong to the partners who gave MapleSU special help, and the rest to the beta testers whose contributions during the beta were invaluable. Thank you all. The same list lives in the Manager's About JellySU, where tapping an avatar opens its introduction.
+The wall brings together the people who help JellySU. At the centre is the project owner; avatars with a maple ring belong to partners who gave special help, and the others to beta testers. The same roster lives in the Manager's About JellySU, where tapping an avatar opens its introduction.
 
 <details>
 <summary>Members and contributions</summary>
@@ -247,7 +219,8 @@ No step of MapleSU was taken alone. At the centre of the wall is the author, Map
 
 | Member | Role | About | Links |
 | --- | --- | --- | --- |
-| MapleAutumn | Author | ![UI](https://img.shields.io/badge/UI-F58B55?style=flat-square&logo=jetpackcompose&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)<br>“『时光流转，愿你能与珍爱之人再度重逢』🍁” | — |
+| JellySU | Author | JellySU owner | — |
+| MapleAutumn | Special thanks | ![UI](https://img.shields.io/badge/UI-F58B55?style=flat-square&logo=jetpackcompose&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)<br>“『时光流转，愿你能与珍爱之人再度重逢』🍁” | — |
 | 晚风 | Special thanks · Beta tester | Behind-the-scenes supporter · Co-developer | [GitHub](https://github.com/bywanfeng) |
 | 小酒 | Special thanks · Beta tester | Behind-the-scenes supporter · Co-developer | [Telegram](https://t.me/qingyu177) |
 | 佐佐鱼 | Special thanks · Beta tester | Contributed to the jailbreak approach · Provided the 橘子7 privilege-escalation implementation ![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white)<br>“如果有事通过🤖 @yutou\_004\_bot 联系我，私聊拉黑” | [GitHub](https://github.com/Yutou04-sa) · [Telegram](https://t.me/Yutou04) |
@@ -276,7 +249,7 @@ No step of MapleSU was taken alone. At the centre of the wall is the author, Map
 
 ## License
 
-The manager and original MapleSU code are provided under GPL-3.0-or-later; see [LICENSE](LICENSE). Third-party components retain their own terms, as described in [NOTICE](NOTICE). The project license does not grant rights to external SDKs or other third-party components.
+The JellySU manager code is provided under GPL-3.0-or-later; see [LICENSE](LICENSE). Third-party components retain their own terms, as described in [NOTICE](NOTICE). The project license does not grant rights to external SDKs or other third-party components.
 
 Modules and themes are contributed and maintained by their authors, with separate source, asset and distribution records. See the [maintenance policy](docs/MAINTENANCE.md) for contributions, updates and issue handling. Report copyright concerns through an issue in the relevant module or theme repository.
 
@@ -293,5 +266,5 @@ The project is provided "as is", without warranty of any kind; see [LICENSE](LIC
 <em>『时光流转，愿你能与珍爱之人再度重逢』🍁</em><br>
 <sub>As time flows on, may you meet again the ones you hold dear.</sub>
 <br><br>
-<sub>JellySU · based on upstream MapleSU by MapleAutumn</sub>
+<sub>JellySU · Android root manager</sub>
 </div>

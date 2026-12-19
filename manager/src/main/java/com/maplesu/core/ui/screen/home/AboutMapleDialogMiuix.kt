@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.sp
 import com.maplesu.core.R
 import com.maplesu.core.ui.component.maple.BrandBannerKind
 import com.maplesu.core.ui.component.maple.BrandDialogMiuix
-import com.maplesu.core.ui.component.maple.BrandIntroLineMiuix
 import com.maplesu.core.ui.component.maple.ultraBrandPalette
 import com.maplesu.core.ui.theme.isInDarkTheme
 import dev.maplesu.manager.workmode.WorkMode
@@ -43,7 +42,6 @@ internal fun AboutMapleDialogMiuix(show: Boolean, showModes: Boolean, onDismiss:
             UltraSectionMiuix()
             NormalSectionMiuix()
         }
-        BrandIntroLineMiuix(R.string.about_maple_developers)
         Text(
             text = aboutCommunityText(stringResource(R.string.about_maple_community), colorScheme.primary),
             modifier = Modifier.fillMaxWidth()
@@ -53,8 +51,6 @@ internal fun AboutMapleDialogMiuix(show: Boolean, showModes: Boolean, onDismiss:
             fontWeight = FontWeight.Medium,
             color = colorScheme.onSurface,
         )
-        CreditsMiuix()
-        dev.maplesu.manager.jailbreak.JailbreakSpecialThanks(textRes = R.string.about_maple_special_thanks)
         AdvisorWallMiuix(Modifier.padding(top = 4.dp))
     }
 }
@@ -98,24 +94,5 @@ private fun NormalSectionMiuix() {
             fontSize = 14.sp,
             color = colorScheme.onSurfaceVariantSummary,
         )
-    }
-}
-
-@Composable
-private fun CreditsMiuix() {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = stringResource(R.string.about_maple_credits),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = colorScheme.onSurface,
-        )
-        ABOUT_CREDITS.forEach { credit ->
-            Text(
-                text = aboutCreditText(credit, stringResource(credit.role), colorScheme.primary),
-                fontSize = 14.sp,
-                color = colorScheme.onSurfaceVariantSummary,
-            )
-        }
     }
 }

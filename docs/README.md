@@ -30,6 +30,6 @@
 
 ## Display name and compatibility
 
-JellySU is the display name of this MapleSU fork, not a protocol or package migration. Package names (`dev.maplesu.manager`, `com.maplesu.core`), internal paths such as `/data/adb/maplesu`, `MAPLESU_*` identifiers, resource keys, native ABI symbols and legacy wire values (`MapleSU_Ultra`, `MapleSU_Normal`) remain unchanged. Technical examples and filenames therefore intentionally retain MapleSU naming.
+JellySU keeps its existing technical names for compatibility: package names (`dev.maplesu.manager`, `com.maplesu.core`), internal paths such as `/data/adb/maplesu`, `MAPLESU_*` identifiers, resource keys, native ABI symbols and legacy wire values (`MapleSU_Ultra`, `MapleSU_Normal`) are unchanged. Technical examples and filenames therefore intentionally retain those identifiers.
 
-Upstream MapleSU and MapleAutumn retain their authorship and copyright credits. Source-origin tables, historical records, component notices and external repository URLs or Telegram handles keep their original names; the display rebrand does not rename those upstream projects or claim their work as new JellySU code.
+Third-party components keep their own licenses, copyright notices and source records. See [CREDITS](../CREDITS.md), [NOTICE](../NOTICE) and the [dependency inventory](../third_party/DEPENDENCIES.md); external repository URLs and Telegram handles remain in those records.

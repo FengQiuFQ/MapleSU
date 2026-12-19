@@ -75,7 +75,7 @@ private fun mapleBannerPalette(dark: Boolean) = if (dark) MapleDark else MapleLi
 // ── 字形 ─────────────────────────────────────────────────────────
 
 /** 微缩文字的内容：放大后能读到的署名。 */
-private const val CREDIT_RIBBON = "MapleAutumn · 小酒 · 晚风 · FinaSU · KernelSU · 7kimisu · KernelPatch · "
+private const val CREDIT_RIBBON = "JellySU · "
 
 private const val HEAVY = 800
 private const val BOLD = 700

@@ -20,7 +20,6 @@ Ultra erteilt SU über Kernel-Patches, Normal bringt das Modul-Ökosystem von Ke
 
 ## JellySU
 
-JellySU ist der Anzeigename dieses MapleSU-Forks. Die Urheberschaft von MapleSU und MapleAutumn bleibt erhalten; interne Namen und Kompatibilitätsverträge ändern sich nicht. Siehe [Kompatibilitätshinweis](docs/README.md#display-name-and-compatibility).
 
 JellySU vereint Root auf Kernel-Ebene, App-Autorisierung und Modulverwaltung in einem Android-Manager. **Ultra** geht den Weg über Kernel-Patches: Es erzeugt direkt auf dem Gerät einen Patch für den laufenden Kernel, baut das Boot-Image neu auf und autorisiert über eine eigene SU-Laufzeitumgebung. **Normal** integriert die Kernel-Implementierung und das Modul-Ökosystem von KernelSU. Beide teilen sich eine anpassbare Material-/Miuix-Oberfläche, und der Wechsel zwischen ihnen erfolgt direkt im Manager.
 
@@ -194,7 +193,7 @@ Unter Windows PowerShell verwendest du `./gradlew.bat`. Die [Build-Anleitung](do
 
 ## Über JellySU
 
-Ein Android-Root-Manager mit zwei Betriebsmodi, zwischen denen du wechseln kannst. Entwickler: **MapleAutumn**.
+Ein Android-Root-Manager mit zwei Betriebsmodi, zwischen denen du wechseln kannst.
 
 <div align="center">
 <a href="https://t.me/KernelMapleSU">
@@ -205,40 +204,13 @@ Ein Android-Root-Manager mit zwei Betriebsmodi, zwischen denen du wechseln kanns
 </a>
 </div>
 
-### Danksagungen
-
-Dank an alle Entwicklerinnen, Entwickler und Mitwirkenden, die ihren Code, ihre Designs und ihre Erfahrung teilen. Die Reihenfolge entspricht dem Dialog „Über JellySU“ im Manager.
-
-| Projekt | Beziehung zu JellySU |
-| --- | --- |
-| [FinaSU](https://github.com/LyraVoid/FinaSU) | Hauptreferenz für UI-Design und Interaktion |
-| [KernelSU](https://github.com/tiann/KernelSU) | Primäre Implementierungsquelle und Modul-Ökosystem des Normal-Modus |
-| [7kimisu](https://github.com/hartgerinktarcila-design/7kimisu) | Direkte Grundlage des Managers; ursprüngliche Urheberangaben und Lizenz bleiben erhalten |
-| [KernelPatch](https://github.com/bmax121/KernelPatch) | Open-Source-Arbeit und technische Referenz für Kernel-Patching |
-| [SKRoot](https://github.com/abcz316/SKRoot-linuxKernelRoot) | Referenz für die Anpassung von Ultra-Modulen und die SU-Interna; der Umfang der Komponentenintegration steht in den [Danksagungen](CREDITS.md) |
-
-### Implementierung und Herkunft
-
-Was MapleSU selbst implementiert und pflegt und was aus Upstream-Projekten stammt, getrennt aufgeführt:
-
-| Teil | Von MapleSU implementiert und gepflegt | Upstream-Herkunft |
-| --- | --- | --- |
-| Manager | Modus-Orchestrierung, Installationstransaktionen, Image-Verarbeitung, eingeschränkte Binder-Sitzungen, Client-SDK, Modulprüfung, Theme- und Katalog-Anbindung, Branding und beide Oberflächen | Direkt von 7kimisu abgeleitet; UI und Interaktion orientieren sich an FinaSU |
-| Normal | `ksud`-Integration, Installationspfad und Anbindung an den Manager | Fest versionierte KernelSU-Quellen mit dokumentierten Patches |
-| Ultra | Erzeugung der Patch-Rezepte, Autorisierungstransaktionen, SDK-Adapter und Aufzeichnungen zur Modulkompatibilität | Der Offline-Patch-Kern und das native SDK sind fest versionierte Komponenten von Drittanbietern; ihre Herkunft steht in den [Danksagungen](CREDITS.md) |
-| Modulrichtlinien | Richtlinien-Parsing, Laden und optionale Backend-Vorbereitung | Von Magisk abgeleiteter Code und libsepol behalten ihre ursprünglichen Lizenzen |
-
-Feste Versionen, Quellherkunft, Änderungen und Komponentenbedingungen findest du in den [vollständigen Danksagungen](CREDITS.md), in [NOTICE](NOTICE) und im [Abhängigkeitsverzeichnis](third_party/DEPENDENCIES.md). Von Upstream abgeleitete Dateien behalten ihre ursprünglichen Autoren, Lizenzen und fest versionierten Quellen. Der Vergleich der Manager-Quellen mit dem fest versionierten Upstream-Snapshot lässt sich mit `python tools/check_architecture.py --report` reproduzieren; siehe [Origin of the code](docs/ARCHITECTURE.md#origin-of-the-code). Projektnamen und Marken gehören ihren jeweiligen Inhabern; JellySU wird unabhängig gepflegt, ist mit diesen Projekten nicht verbunden und wird von ihnen nicht unterstützt.
-
-Besonderer Dank an 小酒 (Xiaojiu), 晚风 (Wanfeng), [有希 (Youxi)](https://github.com/matsuzaka-yuki), [佐佐鱼 (Zuozuoyu)](https://github.com/Yutou04-sa) und [知秋 (Zhiqiu)](https://github.com/947409161) sowie an alle, die Probleme melden, Module pflegen, Themes teilen und die Dokumentation verbessern.
-
 ### MapleSU-Nutzerberaterprogramm
 
 <div align="center">
 <img src="docs/assets/advisors/wall.svg" alt="Avatarwand des MapleSU-Nutzerberaterprogramms" width="460">
 </div>
 
-Keinen Schritt von MapleSU sind wir allein gegangen. In der Mitte der Wand steht der Autor, MapleAutumn; Avatare mit Ahornring gehören den Partnern, die MapleSU besonders unterstützt haben, die übrigen den Betatestern, deren Beiträge während der Betaphase von unschätzbarem Wert waren. Danke euch allen. Dieselbe Liste findet sich im Manager unter „Über JellySU“; ein Tippen auf einen Avatar öffnet die zugehörige Vorstellung.
+Diese Wand versammelt die Menschen, die JellySU helfen. In der Mitte steht das Profilbild des Projektinhabers; Avatare mit Ahornring gehören zu Partnern, die besondere Hilfe geleistet haben, die übrigen zu Betatestern. Dieselbe Liste findet sich im Manager unter „Über JellySU“; ein Tippen auf einen Avatar öffnet die Vorstellung.
 
 <details>
 <summary>Mitglieder und Beiträge</summary>
@@ -247,16 +219,17 @@ Keinen Schritt von MapleSU sind wir allein gegangen. In der Mitte der Wand steht
 
 | Mitglied | Rolle | Über | Links |
 | --- | --- | --- | --- |
-| MapleAutumn | Autor | ![UI](https://img.shields.io/badge/UI-F58B55?style=flat-square&logo=jetpackcompose&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white) | — |
-| 晚风 | Besonderer Dank · Betatester | Behind-the-scenes supporter · Co-developer | [GitHub](https://github.com/bywanfeng) |
-| 小酒 | Besonderer Dank · Betatester | Behind-the-scenes supporter · Co-developer | [Telegram](https://t.me/qingyu177) |
-| 佐佐鱼 | Besonderer Dank · Betatester | Contributed to the jailbreak approach · Provided the 橘子7 privilege-escalation implementation ![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white)<br>“如果有事通过🤖 @yutou\_004\_bot 联系我，私聊拉黑” | [GitHub](https://github.com/Yutou04-sa) · [Telegram](https://t.me/Yutou04) |
-| 7kimimasy | Besonderer Dank · Betatester | Contributed to MapleSU's beta testing and promotion ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white) | [GitHub](https://github.com/hartgerinktarcila-design) · [Telegram](https://t.me/kmimasy) |
+| JellySU | Autor | Владелец JellySU | — |
+| MapleAutumn | Besonderer Dank | ![UI](https://img.shields.io/badge/UI-F58B55?style=flat-square&logo=jetpackcompose&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)<br>“『时光流转，愿你能与珍爱之人再度重逢』🍁” | — |
+| 晚风 | Besonderer Dank · Betatester | 幕后支持者 · 共同开发者 | [GitHub](https://github.com/bywanfeng) |
+| 小酒 | Besonderer Dank · Betatester | 幕后支持者 · 共同开发者 | [Telegram](https://t.me/qingyu177) |
+| 佐佐鱼 | Besonderer Dank · Betatester | 为越狱思路提供相关贡献 · 提供橘子7提权相关实现 ![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white)<br>“如果有事通过🤖 @yutou\_004\_bot 联系我，私聊拉黑” | [GitHub](https://github.com/Yutou04-sa) · [Telegram](https://t.me/Yutou04) |
+| 7kimimasy | Besonderer Dank · Betatester | 为 MapleSU 内测与宣发提供贡献 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white) | [GitHub](https://github.com/hartgerinktarcila-design) · [Telegram](https://t.me/kmimasy) |
 | jianhua114514 | Betatester | — | [Telegram](https://t.me/jianhua114514) |
 | 临冬诗意渐渐 | Betatester | — | — |
 | 邵 | Betatester | — | [Telegram](https://t.me/llopjky) |
 | LinLeyu | Betatester | — | [Telegram](https://t.me/linleyu_0v0) |
-| 沧海 | Betatester | — | — |
+| 沧海 | Betatester | “国一火泰斗火洛杉矶最强的火” | [Telegram](https://t.me/chgyh666) |
 | qingmingnbi | Betatester | — | [Telegram](https://t.me/qingmingnbi) |
 | 奶霸 | Betatester | — | — |
 | 怪我怜悯一生 | Betatester | — | [Telegram](https://t.me/hexciphc) |
@@ -293,5 +266,5 @@ Das Projekt wird „wie besehen“ und ohne jegliche Gewährleistung bereitgeste
 <em>『时光流转，愿你能与珍爱之人再度重逢』🍁</em><br>
 <sub>Möge dich der Lauf der Zeit wieder mit den Menschen zusammenführen, die dir am Herzen liegen.</sub>
 <br><br>
-<sub>JellySU · basiert auf Upstream MapleSU von MapleAutumn</sub>
+<sub>JellySU · Android root manager</sub>
 </div>

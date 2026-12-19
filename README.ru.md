@@ -20,7 +20,6 @@ Ultra выдаёт SU через патчи ядра, Normal открывает 
 
 ## JellySU
 
-JellySU — отображаемое название этого форка MapleSU. Авторство исходного проекта MapleSU и MapleAutumn сохранено; внутренние имена и контракты совместимости не меняются. См. [примечание о совместимости](docs/README.md#display-name-and-compatibility).
 
 JellySU объединяет root-доступ на уровне ядра, авторизацию приложений и управление модулями в одном Android-менеджере. **Ultra** идёт путём патчей ядра: прямо на устройстве создаёт патч для работающего ядра, пересобирает boot-образ и выдаёт права через собственную среду выполнения SU. **Normal** интегрирует реализацию ядра и экосистему модулей KernelSU. Оба режима используют общий настраиваемый интерфейс Material / Miuix, а переключение между ними выполняется прямо в менеджере.
 
@@ -194,7 +193,7 @@ python tools/check_architecture.py
 
 ## О JellySU
 
-Android-менеджер root-доступа с двумя режимами работы, между которыми можно переключаться. Разработчик: **MapleAutumn**.
+Android-менеджер root-доступа с двумя режимами работы, между которыми можно переключаться.
 
 <div align="center">
 <a href="https://t.me/KernelMapleSU">
@@ -205,40 +204,13 @@ Android-менеджер root-доступа с двумя режимами ра
 </a>
 </div>
 
-### Благодарности
-
-Спасибо разработчикам и участникам, которые делятся своим кодом, дизайном и опытом. Порядок совпадает с окном «О JellySU» в менеджере.
-
-| Проект | Связь с JellySU |
-| --- | --- |
-| [FinaSU](https://github.com/LyraVoid/FinaSU) | Основной ориентир для дизайна интерфейса и взаимодействия |
-| [KernelSU](https://github.com/tiann/KernelSU) | Основной источник реализации и экосистема модулей для режима Normal |
-| [7kimisu](https://github.com/hartgerinktarcila-design/7kimisu) | Непосредственная основа менеджера; исходное авторство и лицензия сохранены |
-| [KernelPatch](https://github.com/bmax121/KernelPatch) | Открытые наработки и технический ориентир для патчинга ядра |
-| [SKRoot](https://github.com/abcz316/SKRoot-linuxKernelRoot) | Ориентир для адаптации модулей Ultra и внутреннего устройства SU; объём интеграции компонентов описан в [благодарностях](CREDITS.md) |
-
-### Реализация и происхождение
-
-Что реализует и поддерживает сам MapleSU, а что взято из вышестоящих проектов, — по отдельности:
-
-| Часть | Реализует и поддерживает MapleSU | Вышестоящий источник |
-| --- | --- | --- |
-| Менеджер | Оркестрация режимов, транзакции установки, обработка образов, ограниченные Binder-сеансы, клиентский SDK, проверка модулей, подключение тем и каталогов, брендинг и оба интерфейса | Непосредственно основан на 7kimisu; интерфейс и взаимодействие ориентированы на FinaSU |
-| Normal | Интеграция `ksud`, путь установки и подключение к менеджеру | Исходники KernelSU фиксированной версии с задокументированными патчами |
-| Ultra | Генерация рецептов патча, транзакции авторизации, адаптеры SDK и записи о совместимости модулей | Офлайн-ядро патчинга и нативный SDK — сторонние компоненты фиксированных версий; их происхождение описано в [благодарностях](CREDITS.md) |
-| Политика модулей | Разбор и загрузка политик, необязательная подготовка бэкенда | Код, производный от Magisk, и libsepol сохраняют исходные лицензии |
-
-Фиксированные версии, источники, изменения и условия компонентов приведены в [полных благодарностях](CREDITS.md), [NOTICE](NOTICE) и [перечне зависимостей](third_party/DEPENDENCIES.md). Файлы, производные от вышестоящих проектов, сохраняют исходных авторов, лицензии и зафиксированные источники. Сравнение исходников менеджера с зафиксированным снимком вышестоящего проекта воспроизводится командой `python tools/check_architecture.py --report`; см. [Origin of the code](docs/ARCHITECTURE.md#origin-of-the-code). Названия проектов и товарные знаки принадлежат их владельцам; JellySU развивается независимо, не связан с этими проектами и не одобрен ими.
-
-Особая благодарность 小酒 (Сяоцзю), 晚风 (Ваньфэн), [有希 (Юси)](https://github.com/matsuzaka-yuki), [佐佐鱼 (Цзоцзоюй)](https://github.com/Yutou04-sa) и [知秋 (Чжицю)](https://github.com/947409161), а также всем, кто сообщает о проблемах, сопровождает модули, делится темами и улучшает документацию.
-
 ### Программа пользовательских консультантов JellySU
 
 <div align="center">
 <img src="docs/assets/advisors/wall.svg" alt="Стена аватаров программы пользовательских консультантов JellySU" width="460">
 </div>
 
-Ни один шаг MapleSU не был сделан в одиночку. В центре стены — автор, MapleAutumn; аватары с кленовым кольцом принадлежат друзьям, которые оказали MapleSU особую помощь, остальные — бета-тестерам, чей вклад во время бета-тестирования оказался бесценным. Спасибо всем вам. Тот же список есть в окне «О JellySU» в менеджере: нажмите на аватар, чтобы открыть описание участника.
+На этой стене собраны люди, которые помогают JellySU. В центре — владелец проекта; аватары с кленовым кольцом принадлежат партнёрам, оказавшим особую помощь, остальные — бета-тестерам. Тот же список есть в окне «О JellySU» в менеджере: нажмите на аватар, чтобы открыть описание участника.
 
 <details>
 <summary>Участники и их вклад</summary>
@@ -247,16 +219,17 @@ Android-менеджер root-доступа с двумя режимами ра
 
 | Участник | Роль | О себе | Ссылки |
 | --- | --- | --- | --- |
-| MapleAutumn | Автор | ![UI](https://img.shields.io/badge/UI-F58B55?style=flat-square&logo=jetpackcompose&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white) | — |
-| 晚风 | Особая благодарность · Бета-тестер | Behind-the-scenes supporter · Co-developer | [GitHub](https://github.com/bywanfeng) |
-| 小酒 | Особая благодарность · Бета-тестер | Behind-the-scenes supporter · Co-developer | [Telegram](https://t.me/qingyu177) |
-| 佐佐鱼 | Особая благодарность · Бета-тестер | Contributed to the jailbreak approach · Provided the 橘子7 privilege-escalation implementation ![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white)<br>“如果有事通过🤖 @yutou\_004\_bot 联系我，私聊拉黑” | [GitHub](https://github.com/Yutou04-sa) · [Telegram](https://t.me/Yutou04) |
-| 7kimimasy | Особая благодарность · Бета-тестер | Contributed to MapleSU's beta testing and promotion ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white) | [GitHub](https://github.com/hartgerinktarcila-design) · [Telegram](https://t.me/kmimasy) |
+| JellySU | Автор | Владелец JellySU | — |
+| MapleAutumn | Особая благодарность | ![UI](https://img.shields.io/badge/UI-F58B55?style=flat-square&logo=jetpackcompose&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)<br>“『时光流转，愿你能与珍爱之人再度重逢』🍁” | — |
+| 晚风 | Особая благодарность · Бета-тестер | 幕后支持者 · 共同开发者 | [GitHub](https://github.com/bywanfeng) |
+| 小酒 | Особая благодарность · Бета-тестер | 幕后支持者 · 共同开发者 | [Telegram](https://t.me/qingyu177) |
+| 佐佐鱼 | Особая благодарность · Бета-тестер | 为越狱思路提供相关贡献 · 提供橘子7提权相关实现 ![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white)<br>“如果有事通过🤖 @yutou\_004\_bot 联系我，私聊拉黑” | [GitHub](https://github.com/Yutou04-sa) · [Telegram](https://t.me/Yutou04) |
+| 7kimimasy | Особая благодарность · Бета-тестер | 为 MapleSU 内测与宣发提供贡献 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white) | [GitHub](https://github.com/hartgerinktarcila-design) · [Telegram](https://t.me/kmimasy) |
 | jianhua114514 | Бета-тестер | — | [Telegram](https://t.me/jianhua114514) |
 | 临冬诗意渐渐 | Бета-тестер | — | — |
 | 邵 | Бета-тестер | — | [Telegram](https://t.me/llopjky) |
 | LinLeyu | Бета-тестер | — | [Telegram](https://t.me/linleyu_0v0) |
-| 沧海 | Бета-тестер | — | — |
+| 沧海 | Бета-тестер | “国一火泰斗火洛杉矶最强的火” | [Telegram](https://t.me/chgyh666) |
 | qingmingnbi | Бета-тестер | — | [Telegram](https://t.me/qingmingnbi) |
 | 奶霸 | Бета-тестер | — | — |
 | 怪我怜悯一生 | Бета-тестер | — | [Telegram](https://t.me/hexciphc) |
@@ -293,5 +266,5 @@ Android-менеджер root-доступа с двумя режимами ра
 <em>『时光流转，愿你能与珍爱之人再度重逢』🍁</em><br>
 <sub>Пусть течение времени вновь сведёт вас с теми, кто вам дорог.</sub>
 <br><br>
-<sub>JellySU · на основе исходного MapleSU от MapleAutumn</sub>
+<sub>JellySU · Android root manager</sub>
 </div>

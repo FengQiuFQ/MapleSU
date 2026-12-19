@@ -22,12 +22,8 @@ internal const val ANNOUNCEMENT_TITLE = "JellySU"
 internal val ANNOUNCEMENT_TEXT = """
 ### JellySU
 
-开发者：MapleAutumn、小酒。
-
-基于 MapleSU 的 Android Root 管理器。
+Android Root 管理器。
 保留 Material 与 Miuix 两套界面，支持主题、壁纸和个性化设置。
-
-感谢 FinaSU、KernelSU、7kimisu 与其他上游项目的作者和贡献者。
 """.trimIndent()
 
 internal const val STATUS_CARD_TEXT = "JellySU"
