@@ -49,12 +49,16 @@ jobs:
           cargo build -p ksud --release --target aarch64-linux-android
 
       - name: Upload ksuinit & ksud
+        run: |
+          mkdir -p /tmp/normal-userspace
+          cp kernel/normal/kernel/ksuinit /tmp/normal-userspace/ksuinit
+          cp kernel/normal/target/aarch64-linux-android/release/ksud /tmp/normal-userspace/ksud
+
+      - name: Upload normal-userspace artifact
         uses: actions/upload-artifact@v4
         with:
           name: normal-userspace
-          path: |
-            kernel/normal/kernel/ksuinit
-            kernel/normal/target/aarch64-linux-android/release/ksud
+          path: /tmp/normal-userspace/*
 
   build-lkm:
     name: Build Normal LKM (${{ matrix.kmi }})
@@ -87,8 +91,8 @@ jobs:
         run: |
           cp /tmp/normal-userspace/ksuinit kernel/normal/kernel/ksuinit
           chmod +x kernel/normal/kernel/ksuinit
-          make -C "$KDIR" M="$PWD/kernel/normal/kernel" CONFIG_KSU=m modules -j"$(nproc)"
-          llvm-strip --strip-debug kernel/normal/kernel/kernelsu.ko
+          make -C "$KDIR" M="$PWD/kernel/normal/kernel" ARCH=arm64 LLVM=1 LLVM_IAS=1 CONFIG_KSU=m modules -j"$(nproc)"
+          "${CLANG_PATH:+$CLANG_PATH/}llvm-strip" --strip-debug kernel/normal/kernel/kernelsu.ko
 
       - name: Upload LKM
         uses: actions/upload-artifact@v4
