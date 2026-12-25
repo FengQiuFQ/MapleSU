@@ -91,7 +91,11 @@ jobs:
         run: |
           cp /tmp/normal-userspace/ksuinit kernel/normal/kernel/ksuinit
           chmod +x kernel/normal/kernel/ksuinit
-          make -C "$KDIR" M="$PWD/kernel/normal/kernel" ARCH=arm64 LLVM=1 LLVM_IAS=1 CONFIG_KSU=m modules -j"$(nproc)"
+          make -C "$KDIR" M="$PWD/kernel/normal/kernel" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 CONFIG_KSU=m \
+            KSU_EXPECTED_SIZE=772 \
+            KSU_EXPECTED_HASH=30bafb57e3604afe93da13a1285516e043feb82b56a861a157b53ccaa27c3506 \
+            modules -j"$(nproc)"
           "${CLANG_PATH:+$CLANG_PATH/}llvm-strip" --strip-debug kernel/normal/kernel/kernelsu.ko
 
       - name: Upload LKM

@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -27,6 +28,7 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--built-at-utc", default="")
     parser.add_argument("--branch", default="main")
+    parser.add_argument("--notes", default="")
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     args = parser.parse_args()
@@ -42,7 +44,7 @@ def main():
         commits = git_output("log", "-n", "10", "--pretty=format:- %s (%h)")
         head_sha = git_output("rev-parse", "HEAD")
         head_subject = git_output("log", "-n", "1", "--pretty=format:%s")
-        head_body = git_output("log", "-n", "1", "--pretty=format:%b")
+        head_body = git_output("log", "-n", "1", "--pretty=format:%b").strip()
         head_author = git_output("log", "-n", "1", "--pretty=format:%an")
         head_authored_at = git_output("log", "-n", "1", "--pretty=format:%cI")
     except Exception:
@@ -53,16 +55,30 @@ def main():
         head_author = "MapleAutumn"
         head_authored_at = built_at
 
+    custom_notes = (args.notes or os.environ.get("CUSTOM_RELEASE_NOTES", "")).strip()
+    if custom_notes:
+        notes_body = custom_notes
+    elif head_body:
+        notes_body = f"MapleSU Manager Beta 更新。\n\n{head_body}" if args.channel == "beta" and not head_body.startswith("MapleSU") else head_body
+    else:
+        usage = (
+            "\n\n可直接覆盖安装上一版本，保留应用数据。\n\n"
+            "已有 Ultra 部署需使用本版重新修补所选 `boot` 或 `init_boot`，"
+            "刷入对应分区与槽位并重启，才能交付新的驻留组件。本版生成的镜像请使用本版或更新版本执行恢复。"
+        )
+        header = "MapleSU Manager Beta 更新。" if args.channel == "beta" else f"## MapleSU {args.version_name}"
+        notes_body = f"{header}\n\n{commits}{usage}"
+
     notes = (
-        f"## MapleSU {args.version_name}\n\n"
-        f"### Changes\n{commits}\n\n"
-        f"### Downloads\n"
-        f"- **Manager APK**: `{apk_name}` (arm64-v8a, Android 12+)\n"
+        f"{notes_body}\n\n"
+        f"### 下载信息\n"
+        f"- **安装包**: `{apk_name}`（arm64-v8a，Android 12+）\n"
         f"- **SHA-256**: `{apk_sha}`\n"
     )
     (args.out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8", newline="\n")
 
     if args.channel == "beta":
+        manifest_body = custom_notes or head_body
         update_doc = {
             "schemaVersion": 1,
             "channel": "nightly",
@@ -71,7 +87,7 @@ def main():
             "commit": {
                 "sha": head_sha,
                 "subject": head_subject,
-                "body": head_body,
+                "body": manifest_body,
                 "authorName": head_author,
                 "authoredAt": head_authored_at,
             },
@@ -86,7 +102,9 @@ def main():
             },
         }
         (args.out_dir / "update.json").write_text(
-            json.dumps(update_doc, indent=2) + "\n", encoding="utf-8", newline="\n"
+            json.dumps(update_doc, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
 
 

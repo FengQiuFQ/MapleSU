@@ -79,14 +79,14 @@ jobs:
 
       - name: Prepare signing keystore
         env:
-          KEYSTORE_B64: ${{ secrets.MAPLE_RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.MAPLE_RELEASE_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MAPLE_RELEASE_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.MAPLE_RELEASE_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          if [ -n "$KEYSTORE_B64" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
             echo "MAPLE_RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
             echo "MAPLE_RELEASE_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
             echo "MAPLE_RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
