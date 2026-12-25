@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_environment_check_failed">Detecting environment…</string>
-    <string name="home_environment_check_timeout_summary">Confirming the current MapleSU environment.</string>
-    <string name="home_environment_check_failed_summary">Confirming the current MapleSU environment.</string>
+    <string name="home_environment_check_failed">Environment pending confirmation</string>
+    <string name="home_environment_check_timeout_summary">Environment detection is slow; continuing silently in background.</string>
+    <string name="home_environment_check_failed_summary">Environment read incomplete; retrying in background.</string>
     <string name="home_environment_check_unconfirmed_summary">Confirming the current MapleSU environment.</string>
-    <string name="home_environment_check_busy_summary">Confirming the current MapleSU environment.</string>
+    <string name="home_environment_check_busy_summary">Environment channel is busy; waiting for active operation.</string>
     <string name="home_environment_refresh_warning">Environment refresh: %1$s</string>
     <string name="home_environment_cached_title">Installed</string>
     <string name="home_environment_check_retry">Confirm again</string>
     <string name="home_environment_unknown_title">Detecting environment…</string>
     <string name="home_environment_unknown_summary">Confirming the current MapleSU environment. Please wait.</string>
     <string name="home_environment_confirmation_title">Confirm the environment</string>
-    <string name="home_environment_confirmation_summary">Tap Confirm again to check the current MapleSU environment.</string>
-    <string name="home_environment_installed_unready_summary">Installed. The current runtime is not confirmed yet.</string>
-    <string name="home_ultra_observation_timeout_summary">Ultra status read timed out. Open settings to check its status or repair it.</string>
-    <string name="home_ultra_observation_busy_summary">Ultra status read is busy. Open settings to check its status.</string>
-    <string name="home_ultra_observation_unconfirmed_summary">Ultra is installed; its current component status needs confirmation. Open settings to check it.</string>
-    <string name="home_ultra_observation_failed_summary">Ultra status read returned an error. Open settings to check its status or repair it.</string>
+    <string name="home_environment_confirmation_summary">Pull down to refresh the current MapleSU environment.</string>
+    <string name="home_environment_installed_unready_summary">Kernel detected; waiting for SDK runtime.</string>
+    <string name="home_ultra_observation_timeout_summary">Ultra status read timed out. Open settings to refresh or check.</string>
+    <string name="home_ultra_observation_busy_summary">Ultra channel is busy. Refresh again shortly.</string>
+    <string name="home_ultra_observation_unconfirmed_summary">Ultra kernel detected; waiting for SDK runtime status.</string>
+    <string name="home_ultra_observation_failed_summary">Ultra status read failed. Open settings to inspect or repair.</string>
     <string name="home_ultra_observation_detail">%1$s\n%2$s</string>
-    <string name="home_ultra_observation_root_failed_summary">Ultra Root command failed. Open settings and use Install / restore to check and restore its runtime.</string>
-    <string name="home_ultra_observation_su_failed_summary">Ultra SU command failed. Open settings and use Install / restore to check and restore its runtime.</string>
-    <string name="home_ultra_observation_sdk_failed_summary">Ultra SDK component failed. Open settings and use Install / restore to check and restore its runtime.</string>
+    <string name="home_ultra_observation_root_failed_summary">Ultra kernel Root call failed. Open settings to repair.</string>
+    <string name="home_ultra_observation_su_failed_summary">Ultra SU channel is not ready. Open settings to restore runtime.</string>
+    <string name="home_ultra_observation_sdk_failed_summary">Ultra SDK runtime error. Open settings to repair environment.</string>
 </resources>

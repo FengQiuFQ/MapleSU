@@ -376,6 +376,10 @@ static uptr sdk_current_cred(void)
     return *(const volatile uptr *)(sdk_current_task() + MSU_BS_TASK_CRED);
 #endif
 }
+static uptr sdk_untag_user(uptr addr)
+{
+    return !(addr & (1ULL << 55)) ? (addr & 0x00ffffffffffffffULL) : addr;
+}
 static void zero(void *at, unsigned long bytes)
 {
     unsigned char *p = at;
@@ -874,14 +878,16 @@ static MSU_PH_NOCFI void request_v2_management(const maplesu_request_v2 *request
     int error;
     if (request->arg0) return;
     response->status = MAPLESU_REQUEST_STATUS_FAULT;
-    if (copy_in(&operation, (const void *)(uptr)request->arg1, sizeof operation)) return;
+    if (copy_in(&operation, (const void *)sdk_untag_user((uptr)request->arg1), sizeof operation)) return;
     response->status = MAPLESU_REQUEST_STATUS_INVALID;
     if (request->command == MAPLESU_REQUEST_SESSION_OPEN) {
+        u64 untagged_out = sdk_untag_user((uptr)operation.data_user);
         if ((operation.host.low | operation.host.high) || operation.session || operation.handle ||
             operation.address || operation.flags || operation.reserved ||
-            operation.length != sizeof(maplesu_host_instance) || !operation.data_user ||
-            operation.data_user > MSU_SDK_U64_MAX - (sizeof(maplesu_host_instance) - 1)) return;
-        output = operation.data_user;
+            operation.length != sizeof(maplesu_host_instance) || !untagged_out ||
+            (untagged_out & (1ULL << 55)) ||
+            untagged_out > MSU_SDK_U64_MAX - (sizeof(maplesu_host_instance) - 1)) return;
+        output = untagged_out;
         operation.data_user = 0;
         operation.length = 0;
         required |= MAPLESU_CAP_ALLOC | MAPLESU_CAP_WRITE | MAPLESU_CAP_EXEC | MAPLESU_CAP_RELEASE;
@@ -936,7 +942,12 @@ static MSU_PH_NOCFI long request_v2(uptr user)
     struct sdk_legacy_scope scope;
     unsigned char data[MAPLESU_READ_MAX_BYTES];
     u32 completion = MAPLESU_RESPONSE_MAGIC;
-    if (copy_in(&request, (const void *)user, sizeof request))
+    uptr response_user;
+    user = sdk_untag_user(user);
+    if (!user || (user & (1ULL << 55)) || copy_in(&request, (const void *)user, sizeof request))
+        return MAPLESU_REQUEST_STATUS_FAULT;
+    response_user = sdk_untag_user((uptr)request.response_user);
+    if (!response_user || (response_user & (1ULL << 55)))
         return MAPLESU_REQUEST_STATUS_FAULT;
     zero(&response, sizeof response);
     zero(&scope, sizeof scope);
@@ -975,20 +986,25 @@ static MSU_PH_NOCFI long request_v2(uptr user)
     case MAPLESU_REQUEST_ECHO64:
         response.result = request.arg0;
         break;
-    case MAPLESU_REQUEST_READ:
+    case MAPLESU_REQUEST_READ: {
+        uptr read_user = sdk_untag_user((uptr)request.arg1);
+        uptr dest_user;
         response.status = MAPLESU_REQUEST_STATUS_FAULT;
-        if (copy_in(&read, (const void *)(uptr)request.arg1, sizeof read)) goto respond;
+        if (!read_user || (read_user & (1ULL << 55)) ||
+            copy_in(&read, (const void *)read_user, sizeof read)) goto respond;
+        dest_user = sdk_untag_user((uptr)read.destination_user);
         response.status = MAPLESU_REQUEST_STATUS_INVALID;
         if (read.reserved || !read.length || read.length > sizeof data ||
             request.arg0 < UINT64_C(0xffff000000000000) ||
             (u64)(read.length - 1) > MSU_SDK_U64_MAX - request.arg0 ||
-            !read.destination_user ||
-            (u64)(read.length - 1) > MSU_SDK_U64_MAX - read.destination_user) goto respond;
+            !dest_user || (dest_user & (1ULL << 55)) ||
+            (u64)(read.length - 1) > MSU_SDK_U64_MAX - dest_user) goto respond;
         response.status = MAPLESU_REQUEST_STATUS_FAULT;
         if (read_kernel(data, (const void *)(uptr)request.arg0, read.length) ||
-            copy_out((void *)(uptr)read.destination_user, data, read.length)) goto respond;
+            copy_out((void *)dest_user, data, read.length)) goto respond;
         response.result = read.length;
         break;
+    }
     default:
         response.status = MAPLESU_REQUEST_STATUS_UNSUPPORTED;
         goto respond;
@@ -1003,9 +1019,9 @@ respond:
             request_v2_close(&scope, &response);
         }
     }
-    if (copy_out((void *)(uptr)request.response_user, &response, sizeof response)) goto delivery_failed;
+    if (copy_out((void *)response_user, &response, sizeof response)) goto delivery_failed;
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    if (copy_out((void *)(uptr)request.response_user, &completion, sizeof completion)) goto delivery_failed;
+    if (copy_out((void *)response_user, &completion, sizeof completion)) goto delivery_failed;
     if (scope.lease) legacy_provider_put(scope.lease);
     return -2;
 delivery_failed:
@@ -1392,7 +1408,7 @@ static MSU_PH_NOCFI int msu_su_compat_redirect_at(const void *args, uptr filenam
         for (n = 0; n < length; ++n) destination[n] = entry->path[n];
         destination[length] = 0;
     }
-    sp = frame[MSU_BS_REGS_SP / sizeof(uptr)];
+    sp = sdk_untag_user(frame[MSU_BS_REGS_SP / sizeof(uptr)]);
     if (!sp || sp > MSU_SU_USER_VA_MAX) {
         MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 sp=bad redirect=0\n",
             (unsigned)slot, (unsigned)uid);
@@ -2171,7 +2187,8 @@ static MSU_PH_NOCFI int sample_allocator(const struct msu_boot_sdk_layout *layou
     entry = *(const uptr *)(observer + layout->kp_addr);
     error = -95;
     if (entry != range && (entry != range + 4 ||
-        read_kernel(&instruction, (const void *)range, sizeof instruction) || instruction != 0xd503245f))
+        read_kernel(&instruction, (const void *)range, sizeof instruction) ||
+        (instruction != 0xd503245fU && instruction != 0xd50324dfU)))
         goto out;
     /* CONFIGURE runs in syscall process context, after probe dispatch returns.
      * Registration/unregistration and native vmalloc/vfree may sleep here. */
@@ -2517,7 +2534,8 @@ static MSU_PH_NOCFI int bootstrap(void)
 #else
     if (*(uptr *)(probe + MSU_BS_KP_ADDR) != native_execve &&
         !(*(uptr *)(probe + MSU_BS_KP_ADDR) == native_execve + 4 &&
-          *(const u32 *)native_execve == 0xd503245f)) { error = -95; goto failed; }
+          (*(const u32 *)native_execve == 0xd503245fU ||
+           *(const u32 *)native_execve == 0xd50324dfU))) { error = -95; goto failed; }
 #endif
 #if MSU_SU_COMPAT
     /*
@@ -2537,7 +2555,8 @@ static MSU_PH_NOCFI int bootstrap(void)
             uptr probed = *(uptr *)(execveat_probe + MSU_BS_KP_ADDR);
             if (probed == native_execveat ||
                 (probed == native_execveat + 4 &&
-                 *(const u32 *)native_execveat == 0xd503245f)) {
+                 (*(const u32 *)native_execveat == 0xd503245fU ||
+                  *(const u32 *)native_execveat == 0xd50324dfU))) {
                 execveat_probe_installed = 1;
                 msu_su_hooks_ready = 1;
             } else {
@@ -2588,7 +2607,8 @@ static MSU_PH_NOCFI int bootstrap(void)
                     uptr probed = *(uptr *)(setresuid_probe + MSU_BS_KP_ADDR);
                     if (probed == native_setresuid ||
                         (probed == native_setresuid + 4 &&
-                         *(const u32 *)native_setresuid == 0xd503245f)) {
+                         (*(const u32 *)native_setresuid == 0xd503245fU ||
+                          *(const u32 *)native_setresuid == 0xd50324dfU))) {
                         setresuid_probe_installed = 1;
                         msu_module_umount_configure(
                             (msu_umount_kern_path_fn)umount_kern_path,
@@ -2677,6 +2697,8 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
     unsigned int n;
     int error;
     if (!root_subject || !root_subject()) return -1;
+    user = sdk_untag_user(user);
+    if (!user || (user & (1ULL << 55))) return -14;
     if (!take(&control_busy)) return -16;
     error = copy_in(&request, (const void *)user, sizeof request) ? -14 : 0;
     if (error) goto out;

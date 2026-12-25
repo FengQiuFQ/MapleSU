@@ -457,7 +457,7 @@ static bool bind_boot_file(struct file *file)
 static long boot_fstat(const struct pt_regs *regs)
 {
     struct file *file = fget((unsigned int)regs->regs[0]);
-    struct stat __user *stat = (struct stat __user *)regs->regs[1];
+    struct stat __user *stat = (struct stat __user *)untagged_addr(regs->regs[1]);
     typeof(stat->st_size) size, projected;
     size_t extra;
     long result, error;

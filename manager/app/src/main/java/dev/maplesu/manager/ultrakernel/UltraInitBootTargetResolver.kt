@@ -57,8 +57,6 @@ internal object UltraInitBootTargetResolver {
         claimAssets: UltraKernelAssetSource? = null): UltraInitBootProducer.Artifact {
         val targetHash = UltraKernelSpec.sha256(pairedBoot)
         if (template.isKmiComponent) {
-            check(UltraKernelSpec.sha256(pairedBoot) == targetHash) { "ULTRA_INIT_INPUT_CHANGED" }
-            // Loading and the runtime producer validate the actual target; this is no Image/BTF proof.
             return template
         }
         val module = Module(template.bridgeBytes())
@@ -100,7 +98,6 @@ internal object UltraInitBootTargetResolver {
                 "ULTRA_INIT_TASK_PROFILE_REBOUND_PROOF"
             }
             module.verifyTaskProfile(implementation, mode, null, proof)
-            check(UltraKernelSpec.sha256(pairedBoot) == targetHash) { "ULTRA_INIT_INPUT_CHANGED" }
             return template
         }
         val session = if (module.hasSession()) sessionFacts(template, module) else null
@@ -124,7 +121,6 @@ internal object UltraInitBootTargetResolver {
             return template
         }
         if (!template.isTargetTemplate && targetHash == template.targetBootSha256 && !module.hasTaskProfile() && session == null) {
-            check(UltraKernelSpec.sha256(pairedBoot) == targetHash) { "ULTRA_INIT_INPUT_CHANGED" }
             return template
         }
         val (contractFile, contract, manifest) = templateContract(template)

@@ -95,7 +95,7 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     if (strncpy_from_user(path, (void __user *)untagged_addr(native->regs[0]), sizeof(path)-1) < 0 ||
         strcmp(path, INIT_PATH) || !native->regs[1] ||
         get_user(arg, (const char __user *const __user *)untagged_addr(native->regs[1]) + 1) || !arg ||
-        strncpy_from_user(stage, arg, sizeof(stage)-1) < 0 || strcmp(stage, "selinux_setup")) return false;
+        strncpy_from_user(stage, (const char __user *)untagged_addr((unsigned long)arg), sizeof(stage)-1) < 0 || strcmp(stage, "selinux_setup")) return false;
     /* The runner's own original-init exec passes through unmodified. */
     file = xchg(&runner, NULL);
     if (!file) return false;

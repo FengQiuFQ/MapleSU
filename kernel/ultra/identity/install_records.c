@@ -34,8 +34,6 @@ static int is(struct span a, const char *b)
 { size_t n = strlen(b); return a.n == n && !memcmp(a.p, b, n); }
 static int space(msu_rec_u8 c)
 { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
-static int white(struct span s)
-{ size_t i; for (i = 0; i < s.n; ++i) if (!space(s.p[i])) return 0; return 1; }
 static int take(struct parser *p, size_t n, struct span *s)
 {
     if (n > p->src.length - p->pos) return -1;
@@ -65,9 +63,18 @@ static int intern(struct parser *p, struct span *s)
     }
     return 0;
 }
+static int relevant_attr(struct span name)
+{
+    return is(name, "name") || is(name, "inst") || is(name, "userId") ||
+        is(name, "sharedUserId") || is(name, "codePath") ||
+        is(name, "first-install-time") || is(name, "it") ||
+        is(name, "count") || is(name, "index") || is(name, "key") ||
+        is(name, "schemeVersion") || is(name, "flags");
+}
 static int add_attr(struct event *e, struct attr a)
 {
     unsigned int i;
+    if (!relevant_attr(a.name)) return 0;
     if (e->count == MAX_ATTRS) return -1;
     for (i = 0; i < e->count; ++i) if (same(e->attrs[i].name, a.name)) return -1;
     e->attrs[e->count++] = a; return 0;
@@ -120,11 +127,8 @@ static int next_abx(struct parser *p, struct event *e)
     case 3:
         if (t != 0x33 || intern(p, &e->name)) return -1;
         e->type = 2; return 0;
-    case 4: case 5: case 7:
-        if (abx_value(p, t & 0xf0, &v) || (v.kind != 0x20 && v.kind != 0x30) || !white(v.s)) return -1;
-        e->type = 4; return 0;
-    case 8: case 9:
-        if (abx_value(p, t & 0xf0, &v) || v.kind != 0x20) return -1;
+    case 4: case 5: case 6: case 7: case 8: case 9: case 10:
+        if (abx_value(p, t & 0xf0, &v)) return -1;
         e->type = 4; return 0;
     default: return -1;
     }
@@ -166,9 +170,18 @@ static int next_text(struct parser *p, struct event *e)
     int quote, closing;
     whitespace(p);
     if (p->pos == p->src.length) { e->type = 0; return 0; }
-    if (!literal(p, "<")) return -1;
+    if (!literal(p, "<")) {
+        if (!p->started) return -1;
+        while (p->pos < p->src.length && p->src.data[p->pos] != '<') {
+            if (!p->src.data[p->pos]) return -1;
+            ++p->pos;
+        }
+        e->type = 4; return 0;
+    }
     if (literal(p, "!--")) { e->type = 4; return through(p, "-->"); }
+    if (literal(p, "![CDATA[")) { e->type = 4; return through(p, "]]>"); }
     if (literal(p, "?")) { e->type = 4; return through(p, "?>"); }
+    p->started = 1;
     closing = literal(p, "/");
     if (name(p, &e->name)) return -1;
     if (closing) {
@@ -292,10 +305,11 @@ static int package_list(struct msu_record_bytes b, msu_rec_u32 appid, const char
     if (!b.data || !b.length || b.length > MSU_RECORD_LIMIT) return -1;
     while (p < b.length) {
         begin = p;
-        while (p < b.length && b.data[p] != '\n') { if (!b.data[p] || b.data[p] == '\r') return -1; ++p; }
+        while (p < b.length && b.data[p] != '\n') { if (!b.data[p]) return -1; ++p; }
         lineend = p;
         if (p < b.length) ++p;
-        if (lineend == begin) return -1;
+        if (lineend > begin && b.data[lineend - 1] == '\r') --lineend;
+        if (lineend == begin) continue;
         uidbegin = begin;
         while (uidbegin < lineend && b.data[uidbegin] != ' ') ++uidbegin;
         entry.p = b.data + begin; entry.n = uidbegin - begin;
@@ -344,8 +358,8 @@ static int document(struct msu_record_bytes b, int user, msu_rec_u32 appid,
         stack[depth++] = ep->name;
         if (depth == 2 && is(ep->name, user ? "pkg" : "package")) {
             v = get(ep, "name");
-            if (!v || ascii(*v, namebuf, sizeof(namebuf))) return -1;
-            target = !strcmp(namebuf, pkg);
+            if (!v) return -1;
+            target = !ascii(*v, namebuf, sizeof(namebuf)) && !strcmp(namebuf, pkg);
             if (target && ++matches > 1) return -2;
             if (user) {
                 if (target && installed(get(ep, "inst")) != 1) return shared_allowed ? -3 : -2;
@@ -579,7 +593,6 @@ int msu_read_observed_record_identity(struct msu_record_bytes global,
  * references. Bound just the selected Manager's chain; resolve its definitions
  * with a second streaming pass instead of allocating a global cert table. */
 #define MSU_SIGNING_CERTS 32U
-#define MSU_SIGNING_CERT_BYTES 1024U
 struct signing_ref { msu_rec_u32 index, flags; size_t at; };
 struct signing_record {
     struct signing_ref current_signer, past[MSU_SIGNING_CERTS];
@@ -621,13 +634,17 @@ static __attribute__((__noinline__)) int signing_record(struct msu_record_bytes 
         stack[depth++] = e->name;
         if (depth == 2 && is(e->name, "package")) {
             const struct value *v = get(e, "name");
-            if (!v || ascii(*v, namebuf, sizeof(namebuf))) return -1;
-            target = !strcmp(namebuf, pkg);
+            if (!v) return -1;
+            target = !ascii(*v, namebuf, sizeof(namebuf)) && !strcmp(namebuf, pkg);
             if (target && ++matches != 1) return -1;
         } else if (target && depth == 3 && is(e->name, "sigs")) {
-            if (++sigs != 1 || number(get(e, "count"), &count) || count != 1 ||
-                number(get(e, "schemeVersion"), &out->scheme) ||
-                out->scheme < 1 || out->scheme > 4) return -1;
+            const struct value *sv = get(e, "schemeVersion");
+            if (++sigs != 1 || number(get(e, "count"), &count) || count != 1) return -1;
+            if (sv) {
+                if (number(sv, &out->scheme) || out->scheme < 1) return -1;
+            } else {
+                out->scheme = 2;
+            }
         } else if (target && depth == 4 && is(stack[2], "sigs")) {
             if (is(e->name, "cert")) {
                 if (++current_signer != 1 || number(get(e, "index"), &out->current_signer.index)) return -1;
@@ -636,14 +653,16 @@ static __attribute__((__noinline__)) int signing_record(struct msu_record_bytes 
                 if (++pasts != 1 || out->scheme < 3 ||
                     number(get(e, "count"), &expected_past) ||
                     expected_past < 2 || expected_past > MSU_SIGNING_CERTS) return -1;
-            } else return -1;
+            }
         } else if (target && depth == 5 && is(stack[2], "sigs") &&
                    is(stack[3], "pastSigs")) {
-            if (!is(e->name, "cert") || past == MSU_SIGNING_CERTS ||
-                number(get(e, "index"), &out->past[past].index) ||
-                number(get(e, "flags"), &out->past[past].flags)) return -1;
-            out->past[past++].at = p.pos;
-        } else if (target && depth > 3 && is(stack[2], "sigs")) return -1;
+            if (is(e->name, "cert")) {
+                if (past == MSU_SIGNING_CERTS ||
+                    number(get(e, "index"), &out->past[past].index) ||
+                    number(get(e, "flags"), &out->past[past].flags)) return -1;
+                out->past[past++].at = p.pos;
+            }
+        }
         if (e->self) { if (depth == 2) target = 0; --depth; }
     }
     if (depth || roots != 1 || matches != 1 || sigs != 1 || current_signer != 1 ||
@@ -660,8 +679,9 @@ static int hex_digit(msu_rec_u8 c)
 static int signing_key(struct value key, msu_rec_u8 *cert, size_t *bytes)
 {
     size_t i;
-    /* TypedXml's BYTES_HEX is binary; text XML emits the same DER as hex. */
-    if (key.kind == 0x50) {
+    /* TypedXml's BYTES_HEX (0x40) / BYTES_BASE64 (0x50) carry raw DER bytes;
+     * text XML emits the same DER encoded as hex characters. */
+    if (key.kind == 0x40 || key.kind == 0x50) {
         if (!key.s.n || key.s.n > MSU_SIGNING_CERT_BYTES) return -1;
         memcpy(cert, key.s.p, key.s.n); *bytes = key.s.n; return 0;
     }
@@ -683,7 +703,8 @@ static __attribute__((__noinline__)) int signing_digests(struct msu_record_bytes
     struct document_scratch *scratch = (void *)ws->parser_scratch;
     struct event *e = &scratch->event;
     unsigned char found[MSU_SIGNING_CERTS + 1] = {0};
-    msu_rec_u8 certificate[MSU_SIGNING_CERT_BYTES], digest[32];
+    msu_rec_u8 *certificate = ws->cert_scratch;
+    msu_rec_u8 digest[32];
     unsigned int i;
     start_document(&p, b, ws);
     for (;;) {

@@ -19,11 +19,13 @@ typedef uint64_t msu_rec_u64;
 #define MSU_RECORD_PATH 512U
 #define MSU_RECORD_REFS 65535U
 #define MSU_RECORD_SCRATCH_WORDS 1024U
+#define MSU_SIGNING_CERT_BYTES 4096U
 struct msu_record_bytes { const msu_rec_u8 *data; size_t length; };
 struct msu_record_ref { msu_rec_u32 offset; msu_rec_u16 length; };
 struct msu_record_workspace {
     struct msu_record_ref refs[MSU_RECORD_REFS];
     unsigned long parser_scratch[MSU_RECORD_SCRATCH_WORDS];
+    msu_rec_u8 cert_scratch[MSU_SIGNING_CERT_BYTES];
 };
 struct msu_install_record {
     msu_rec_u32 full_uid;

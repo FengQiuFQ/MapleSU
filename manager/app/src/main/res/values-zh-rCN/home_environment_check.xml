@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_environment_check_failed">正在探测环境</string>
-    <string name="home_environment_check_timeout_summary">正在确认当前 MapleSU 环境。</string>
-    <string name="home_environment_check_failed_summary">正在确认当前 MapleSU 环境。</string>
+    <string name="home_environment_check_failed">环境状态待确认</string>
+    <string name="home_environment_check_timeout_summary">环境检测响应较慢，正在后台继续确认。</string>
+    <string name="home_environment_check_failed_summary">暂未完成环境读取，正在后台重试。</string>
     <string name="home_environment_check_unconfirmed_summary">正在确认当前 MapleSU 环境。</string>
-    <string name="home_environment_check_busy_summary">正在确认当前 MapleSU 环境。</string>
+    <string name="home_environment_check_busy_summary">环境通道正忙，正在等待当前任务完成。</string>
     <string name="home_environment_refresh_warning">环境刷新提示：%1$s</string>
     <string name="home_environment_cached_title">已安装</string>
     <string name="home_environment_check_retry">重新确认</string>
     <string name="home_environment_unknown_title">正在探测环境</string>
     <string name="home_environment_unknown_summary">正在确认当前 MapleSU 运行环境，请稍候。</string>
     <string name="home_environment_confirmation_title">确认运行环境</string>
-    <string name="home_environment_confirmation_summary">点击“重新确认”以检查当前 MapleSU 运行环境。</string>
-    <string name="home_environment_installed_unready_summary">已安装，当前运行状态尚未确认。</string>
-    <string name="home_ultra_observation_timeout_summary">Ultra 状态读取超时。点击前往设置检查状态或修复。</string>
-    <string name="home_ultra_observation_busy_summary">Ultra 状态读取正忙。点击前往设置重新检查。</string>
-    <string name="home_ultra_observation_unconfirmed_summary">Ultra 已安装，当前组件状态尚待确认。点击前往设置检查。</string>
-    <string name="home_ultra_observation_failed_summary">Ultra 状态读取发生异常。点击前往设置检查状态或修复。</string>
+    <string name="home_environment_confirmation_summary">下拉页面以刷新当前 MapleSU 运行环境。</string>
+    <string name="home_environment_installed_unready_summary">已检测到内核环境，等待 SDK 就绪。</string>
+    <string name="home_ultra_observation_timeout_summary">Ultra 状态读取超时，可前往设置刷新或检查。</string>
+    <string name="home_ultra_observation_busy_summary">Ultra 通道正忙，请稍后刷新查看。</string>
+    <string name="home_ultra_observation_unconfirmed_summary">已检测到 Ultra 内核，等待确认 SDK 运行状态。</string>
+    <string name="home_ultra_observation_failed_summary">Ultra 状态读取异常，可前往设置检查或修复。</string>
     <string name="home_ultra_observation_detail">%1$s\n%2$s</string>
-    <string name="home_ultra_observation_root_failed_summary">Ultra Root 命令执行失败。点击前往设置，使用“安装 / 恢复”检查并恢复运行组件。</string>
-    <string name="home_ultra_observation_su_failed_summary">Ultra SU 命令执行失败。点击前往设置，使用“安装 / 恢复”检查并恢复运行组件。</string>
-    <string name="home_ultra_observation_sdk_failed_summary">Ultra SDK 组件发生故障。点击前往设置，使用“安装 / 恢复”检查并恢复运行组件。</string>
+    <string name="home_ultra_observation_root_failed_summary">Ultra 内核 Root 调用异常，可前往设置执行修复。</string>
+    <string name="home_ultra_observation_su_failed_summary">Ultra 超级用户通道未就绪，可前往设置恢复组件。</string>
+    <string name="home_ultra_observation_sdk_failed_summary">Ultra SDK 运行异常，可前往设置修复工作环境。</string>
 </resources>

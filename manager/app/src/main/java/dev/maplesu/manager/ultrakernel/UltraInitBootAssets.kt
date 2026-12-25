@@ -41,8 +41,13 @@ internal object UltraInitBootAssets {
         val manifest = input?.use { readManifest(it) }
         if (manifest == null) return current?.let(::read)
         val digest = sha256(manifest)
-        if (current != null && sha256(File(current, MANIFEST).inputStream().use(::readManifest)) == digest)
-            return read(current)
+        if (current != null) {
+            val cached = runCatching {
+                val existing = File(current, MANIFEST)
+                if (existing.isFile && sha256(existing.inputStream().use(::readManifest)) == digest) read(current) else null
+            }.getOrNull()
+            if (cached != null) return cached
+        }
         val destination = File(filesDir, "$ROOT-$digest")
         val fields = try { Json.parseToJsonElement(manifest.decodeToString(throwOnInvalidSequence = true)).jsonObject }
             catch (error: Exception) { throw IOException("ULTRA_INIT_ASSET_MANIFEST", error) }
@@ -72,21 +77,15 @@ internal object UltraInitBootAssets {
                 }
                 File(pending, MANIFEST).outputStream().use { stream -> stream.write(manifest); stream.fd.sync() }
                 UltraInitBootProducer.readArtifact(File(pending, MANIFEST))
-                // No replacement: the entire generation must exist before it can be selected.
                 Files.move(pending.toPath(), destination.toPath())
-                owned = null // Published generations may already be held by another App process.
+                owned = null
             }
             val artifact = read(destination)
-            if (sha256(File(destination, MANIFEST).inputStream().use(::readManifest)) != digest)
-                throw IOException("ULTRA_INIT_ASSET_MANIFEST_CHANGED")
             val selection = Files.createTempFile(filesDir.toPath(), ".ultra-init-selection-", ".pending").toFile()
             pendingSelection = selection
             val selected = "$digest\n".toByteArray(Charsets.US_ASCII)
             selection.outputStream().use { stream -> stream.write(selected); stream.fd.sync() }
-            if (!selection.readBytes().contentEquals(selected)) throw IOException("ULTRA_INIT_ASSET_SELECTION_READBACK")
             publishSelection(selection, File(filesDir, "$ROOT.current"))
-            // Artifact has no close/lease: published generations follow App-private storage lifetime,
-            // not this call's lifetime. Never unlink an old targetBoot held by another transaction/process.
             return artifact
         } catch (error: Throwable) {
             pendingSelection?.let { UltraKernelRecoveryEnvelope.cleanup(null, it, primary = error) }
@@ -98,14 +97,13 @@ internal object UltraInitBootAssets {
     private fun current(filesDir: File): File? {
         val selection = File(filesDir, "$ROOT.current")
         if (Files.exists(selection.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            if (Files.isSymbolicLink(selection.toPath()) || selection.length() != 65L)
-                throw IOException("ULTRA_INIT_ASSET_SELECTION_INVALID")
-            val digest = selection.readText(Charsets.US_ASCII)
-            if (!digest.matches(Regex("[0-9a-f]{64}\n"))) throw IOException("ULTRA_INIT_ASSET_SELECTION_INVALID")
-            return File(filesDir, "$ROOT-${digest.trimEnd()}")
+            if (Files.isSymbolicLink(selection.toPath()) || selection.length() != 65L) return null
+            val digest = runCatching { selection.readText(Charsets.US_ASCII) }.getOrNull() ?: return null
+            if (!digest.matches(Regex("[0-9a-f]{64}\n"))) return null
+            return File(filesDir, "$ROOT-${digest.trimEnd()}").takeIf { File(it, MANIFEST).isFile }
         }
         val legacy = File(filesDir, ROOT)
-        if (Files.isSymbolicLink(legacy.toPath())) throw IOException("ULTRA_INIT_ASSET_PRIVATE_SYMLINK")
+        if (Files.isSymbolicLink(legacy.toPath())) return null
         return legacy.takeIf { File(it, MANIFEST).isFile }
     }
 

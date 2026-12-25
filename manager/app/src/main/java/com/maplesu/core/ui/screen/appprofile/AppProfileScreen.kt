@@ -295,8 +295,10 @@ fun AppProfileScreen(uid: Int) {
         }
         if (observed.readFailed) {
             val detail = UltraSdkLogging.redact(
-                "$failToLoadAppProfile\n\npackage=$packageName fullUID=$uid code=${observed.code} " +
-                    "deliveryConfirmed=${observed.deliveryConfirmed}\n${observed.detail}")
+                listOfNotNull(
+                    "package=$packageName fullUID=$uid code=${observed.code} deliveryConfirmed=${observed.deliveryConfirmed}",
+                    observed.detail.takeIf(String::isNotBlank),
+                ).joinToString("\n"))
             OperationErrors.report(context.getString(R.string.app_profile_operation_read), detail)
         }
         loading = false
@@ -418,16 +420,17 @@ fun AppProfileScreen(uid: Int) {
                             result, currentDelivery)
                         val readFailed = observed?.readFailed != false
                         if ((!result.succeeded && !recovered) || readFailed) {
-                            val title = if (readFailed && result.succeeded) failToLoadAppProfile else failToUpdateAppProfile
+                            val operationRes = if (readFailed && result.succeeded)
+                                R.string.app_profile_operation_read else R.string.app_profile_operation_save
                             val detail = UltraSdkLogging.redact(buildString {
                                 append("package=$packageName fullUID=$uid\n")
-                                append("code=${result.code} committed=${result.decisionCommitted} pending=${result.pendingApply} unknown=${result.commitUnknown}\n")
-                                append(result.detail)
+                                append("code=${result.code} committed=${result.decisionCommitted} pending=${result.pendingApply} unknown=${result.commitUnknown}")
+                                if (result.detail.isNotBlank()) append("\n").append(result.detail)
                                 observed?.let {
                                     if (it.code != null || it.detail.isNotEmpty()) append("\n\nreadCode=${it.code}\n${it.detail}")
                                 }
                             })
-                            OperationErrors.report(context.getString(R.string.app_profile_operation_save), "$title\n\n$detail")
+                            OperationErrors.report(context.getString(operationRes), detail)
                         } else {
                             lastWrite = null
                             lastSubmitted = null

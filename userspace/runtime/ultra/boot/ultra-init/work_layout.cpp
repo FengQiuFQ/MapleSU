@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "work_layout.h"
-#include "work_graph.h"
 #include "../../policy/kernel_layout.h"
 #include <cerrno>
 #include <cstring>
 #include <new>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 constexpr size_t limit = 64U * 1024U * 1024U;
-const char *const selectors[] = {"work_struct", "delayed_work", "user_namespace", "srcu_struct"};
-struct Variant { const unsigned char *contract, *module; size_t contract_bytes, module_bytes; };
+struct Variant {
+    const unsigned char *contract;
+    const unsigned char *module;
+    size_t contract_bytes;
+    size_t module_bytes;
+};
+
 bool range(size_t offset, size_t count, size_t bytes) {
     return offset <= bytes && count <= bytes - offset;
 }
@@ -22,6 +27,7 @@ bool module_header(const unsigned char *data, size_t bytes) {
     return bytes >= 64 && !memcmp(data, "\177ELF\2\1\1", 7) &&
         word(data + 16) == (183U << 16 | 1U) && (word(data + 52) & 65535) == 64;
 }
+
 int find_variant(const unsigned char *data, size_t bytes, Variant& result) {
     if (!data || bytes > limit || !module_header(data, bytes)) return -ENOEXEC;
     const uint64_t sections = wide(data + 40);
@@ -56,32 +62,11 @@ int find_variant(const unsigned char *data, size_t bytes, Variant& result) {
     }
     return found;
 }
-std::vector<maplesu::early_init::WorkTypeGraph> contract(const Variant& variant) {
-    if (variant.contract_bytes < 12 || memcmp(variant.contract, "MSUWGR01", 8) ||
-        word(variant.contract + 8) != 4) throw std::runtime_error("bridge graph header");
-    size_t at = 12;
-    std::vector<maplesu::early_init::WorkTypeGraph> result;
-    for (const auto *selector : selectors) {
-        if (!range(at, 8, variant.contract_bytes)) throw std::runtime_error("bridge graph record");
-        const size_t name_bytes = word(variant.contract + at), graph_bytes = word(variant.contract + at + 4);
-        at += 8;
-        if (name_bytes != strlen(selector) || !graph_bytes || graph_bytes > 65536 ||
-            !range(at, name_bytes + graph_bytes, variant.contract_bytes) ||
-            memcmp(variant.contract + at, selector, name_bytes) ||
-            memchr(variant.contract + at, 0, name_bytes + graph_bytes)) throw std::runtime_error("bridge graph shape");
-        at += name_bytes;
-        result.push_back({selector, std::string(reinterpret_cast<const char *>(variant.contract + at), graph_bytes)});
-        at += graph_bytes;
-    }
-    if (at != variant.contract_bytes) throw std::runtime_error("bridge graph tail");
-    return result;
-}
-}
+} // namespace
 
 extern "C" int msu_bridge_variant_present(const unsigned char *module, size_t bytes) {
     Variant variant{};
     const int result = find_variant(module, bytes, variant);
-    // Ordinary malformed ELF retains the existing loader/binder's own error.
     return result == -ENOEXEC ? 0 : result;
 }
 
@@ -91,24 +76,35 @@ extern "C" int msu_bridge_variant_select(unsigned char *module, size_t *bytes,
     Variant variant{};
     const int present = find_variant(module, *bytes, variant);
     if (present <= 0) return present;
+    if (!btf && !btf_bytes) return 0;
+    if (!btf || btf_bytes > limit) return -EINVAL;
     try {
-        const auto expected = contract(variant);
-        // Kernels without BTF retain their existing compiled-component path.
-        if (!btf && !btf_bytes) return 0;
-        if (!btf || btf_bytes > limit) return -EINVAL;
         const std::vector<uint8_t> target(btf, btf + btf_bytes);
         using namespace maplesu::module_policy;
-        const auto layout = describe_kernel_layout(target, {{"work_struct", {}}});
-        if (layout.types[0].size == 48) return 0;
-        if (layout.types[0].size != 56) return -EPROTO;
-        const auto actual = maplesu::early_init::work_type_graphs(target,
-            {selectors[0], selectors[1], selectors[2], selectors[3]});
-        for (size_t index = 0; index < actual.size(); ++index)
-            if (actual[index].name != expected[index].name || actual[index].signature != expected[index].signature)
-                return -EPROTO;
+        const auto layout = describe_kernel_layout(target, {
+            {"work_struct", {"data", "entry", "func"}},
+            {"delayed_work", {"work", "timer"}},
+        });
+        if (layout.types.size() != 2) return 0;
+        const auto& work = layout.types[0];
+        const auto& delayed = layout.types[1];
+        if (work.size == 48) return 0;
+        if (work.size != 56) return 0;
+        if (work.fields.size() != 3 ||
+            work.fields[0].bit_offset != 0 ||
+            work.fields[1].bit_offset != 64 ||
+            work.fields[2].bit_offset != 192 ||
+            delayed.fields.size() != 2 ||
+            delayed.fields[0].bit_offset != 0 ||
+            delayed.fields[1].bit_offset != 56 * 8) {
+            return -EPROTO;
+        }
         memmove(module, variant.module, variant.module_bytes);
         *bytes = variant.module_bytes;
         return 1;
-    } catch (const std::bad_alloc&) { return -ENOMEM; }
-      catch (const std::exception&) { return -EPROTO; }
+    } catch (const std::bad_alloc&) {
+        return -ENOMEM;
+    } catch (const std::exception&) {
+        return 0;
+    }
 }

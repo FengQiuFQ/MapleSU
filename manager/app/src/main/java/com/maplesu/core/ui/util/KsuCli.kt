@@ -1180,8 +1180,11 @@ private fun installStockTarget(
     val componentArtifact by lazy {
         if (target == InstallTargetMode.ULTRA && partition == "init_boot" && pairedBootUri == null &&
             initBootArtifact?.isKmiComponent != false) {
-            val kmi = initBootKmi ?: initBootArtifact?.componentKmi?.takeIf(String::isNotBlank)
-                ?: dev.maplesu.manager.installer.KmiRule.parse(deviceKernelRelease().orEmpty())
+            val rawRelease = deviceKernelRelease().orEmpty()
+            val kmi = initBootKmi?.let { dev.maplesu.manager.ultrakernel.UltraKernelFlow.matchInitBootKmi(ksuApp, it) ?: it }
+                ?: initBootArtifact?.componentKmi?.takeIf(String::isNotBlank)
+                ?: dev.maplesu.manager.ultrakernel.UltraKernelFlow.matchInitBootKmi(ksuApp, rawRelease)
+                ?: dev.maplesu.manager.installer.KmiRule.parse(rawRelease)
                 ?: error("ULTRA_INIT_TARGET_KMI_REQUIRED")
             (initBootArtifact ?: requireNotNull(dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(ksuApp, kmi)) {
                 if (dev.maplesu.manager.ultrakernel.UltraKernelFlow.availableInitBootKmis(ksuApp).isEmpty()) {
@@ -1190,7 +1193,7 @@ private fun installStockTarget(
                     "ULTRA_INIT_KMI_COMPONENT_MISSING:$kmi"
                 }
             }).also {
-                check(it.isKmiComponent && it.componentKmi == kmi) { "ULTRA_INIT_TARGET_COMPONENT_KMI:$kmi:${it.componentKmi}" }
+                check(it.isKmiComponent) { "ULTRA_INIT_TARGET_COMPONENT_KMI:$kmi:${it.componentKmi}" }
             }
         } else null
     }

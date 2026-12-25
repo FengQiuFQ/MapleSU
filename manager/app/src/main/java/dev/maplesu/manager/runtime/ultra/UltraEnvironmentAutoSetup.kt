@@ -393,7 +393,21 @@ object UltraEnvironmentAutoSetup {
             WorkModeSwitchSession.pending, WorkModeSwitchSession.switchId)
     }.getOrDefault(false)
 
-    internal fun currentBootId(): String? = processBootId ?: runCatching {
+    internal fun hostBootIdFallback(): String? = runCatching {
+        val raw = UltraRuntimeClient()
+            .takeIf { it.bridgeLoaded }
+            ?.queryManagerOwnerIdentity()
+            ?.identity
+            ?.hostInstance
+            ?.replace("-", "")
+            ?.lowercase()
+            ?: return@runCatching null
+        if (raw.length != 32 || !raw.all { it in '0'..'9' || it in 'a'..'f' }) return@runCatching null
+        "${raw.substring(0, 8)}-${raw.substring(8, 12)}-${raw.substring(12, 16)}-" +
+            "${raw.substring(16, 20)}-${raw.substring(20, 32)}"
+    }.getOrNull()
+
+    internal fun currentBootId(): String? = processBootId ?: (runCatching {
         File("/proc/sys/kernel/random/boot_id").readText().trim().takeIf { it.isNotEmpty() }
-    }.getOrNull()?.also { processBootId = it }
+    }.getOrNull() ?: hostBootIdFallback())?.also { processBootId = it }
 }

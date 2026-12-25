@@ -237,31 +237,24 @@ _Static_assert(sizeof(msu_resolver_target_layout) / sizeof(unsigned int) ==
 static const struct cred *msu_pid1_io_cred(bool root_write)
 {
     struct task_struct *init;
-    const struct cred *cred;
+    struct cred *prepared;
+    int error;
+    (void)root_write;
     rcu_read_lock();
     init = find_task_by_pid_ns(1, &init_pid_ns);
     if (init) msu_dynamic_get_task_struct(init);
     rcu_read_unlock();
     if (!init) return ERR_PTR(-ENOENT);
-    if (root_write) {
-        struct cred *prepared;
-        int error;
-        /* The authenticated installation guard write needs the private ROOT
-         * subject. Only this unpublished copy changes; PID1 and the caller's
-         * real credential retain their original identity. */
-        prepared = prepare_kernel_cred(init);
-        msu_dynamic_put_task_struct(init);
-        if (!prepared) return ERR_PTR(-ENOMEM);
-        error = msu_native_root_prepare(prepared);
-        if (error) { abort_creds(prepared); return ERR_PTR(error); }
-        return prepared;
-    }
-    /* PID1's live credential carries the platform init domain. The static
-     * init_cred remains in the kernel domain and does not grant Android /data
-     * reads. Retain this immutable snapshot only for synchronous internal I/O. */
-    cred = get_task_cred(init);
+    /* Always use an unpublished private ROOT subject copy for synchronous
+     * internal I/O so SELinux Enforcing never blocks reading /data/system/
+     * records, /data/app/.../base.apk (`apk_data_file`), or installation
+     * xattrs. PID1 and the caller's real credential retain their identity. */
+    prepared = prepare_kernel_cred(init);
     msu_dynamic_put_task_struct(init);
-    return cred;
+    if (!prepared) return ERR_PTR(-ENOMEM);
+    error = msu_native_root_prepare(prepared);
+    if (error) { abort_creds(prepared); return ERR_PTR(error); }
+    return prepared;
 }
 #endif
 static int msu_io_enter_subject(struct msu_io_scope *scope, bool root_write)
@@ -832,8 +825,11 @@ int msu_kernel_verify_manager_installation_watched(
     rc = msu_stat(snapshot->apk, &snapshot->apk_stat);
     if (rc) goto out;
     if (snapshot->apk_stat.size <= 0 || !snapshot->apk_stat.nlink || !msu_caller_maps_apk(snapshot->apk)) { rc = -EPERM; goto out; }
+    memset(&source, 0, sizeof(source));
     source.context = snapshot; source.length = (u64)snapshot->apk_stat.size;
     source.read_at = msu_apk_read; source.sha256 = msu_apk_sha;
+    source.cert_scratch = snapshot->workspace->cert_scratch;
+    source.cert_scratch_bytes = sizeof(snapshot->workspace->cert_scratch);
     if (!msu_manager_apk_identity(&source, &policy->pin, &result)) {
         struct msu_manager_apk_pin current_signer;
         /* The protected snapshot is the platform's verified signing history.

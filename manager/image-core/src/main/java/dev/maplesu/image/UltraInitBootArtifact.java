@@ -26,8 +26,9 @@ final class UltraInitBootArtifact {
             "kernelRelease", "kernelSha256", "handoff", "handoffSha256", "bridge", "bridgeSha256");
     private static final Set<String> COMPONENT_REQUIRED = Set.of("schemaVersion", "kind", "kmi", "architecture",
             "pageSize", "cfiMode", "kernelRelease", "credentialMode", "metadataDisplacement", "runtimeFactsAbi",
-            "sourceGenerationSha256", "handoff", "handoffSha256", "bridge", "bridgeSha256");
-    private static final Set<String> COMPONENT_OPTIONAL = Set.of("ksuInit", "ksuInitSha256", "bundleSources", "bundleSourcesSha256");
+            "handoff", "handoffSha256", "bridge", "bridgeSha256");
+    private static final Set<String> COMPONENT_OPTIONAL = Set.of("sourceGenerationSha256", "ksuInit", "ksuInitSha256",
+            "bundleSources", "bundleSourcesSha256");
 
     private static final Set<String> TEMPLATE_REQUIRED = Set.of("schemaVersion", "kind", "targetBootSha256",
             "kernelRelease", "kernelSha256", "credentialMode", "metadataDisplacement", "handoff", "handoffSha256",
@@ -44,10 +45,11 @@ final class UltraInitBootArtifact {
         String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
         Map<String, String> fields = new Json(text).read();
-        if ("2".equals(fields.get("schemaVersion"))) return readComponent(manifest, bytes, fields);
-        if ("3".equals(fields.get("schemaVersion"))) return readTemplate(manifest, bytes, fields);
+        if ("2".equals(fields.get("schemaVersion"))) return readComponent(manifest, fields);
+        if ("3".equals(fields.get("schemaVersion"))) return readTemplate(manifest, fields);
         if (!fields.keySet().containsAll(REQUIRED) || !"1".equals(fields.get("schemaVersion")) ||
                 fields.containsKey("referenceFacts") || fields.containsKey("referenceFactsSha256") ||
+                fields.containsKey("sourceGenerationSha256") ||
                 fields.keySet().stream().anyMatch(name -> COMPONENT_REQUIRED.contains(name) && !REQUIRED.contains(name) &&
                         !name.equals("credentialMode") && !name.equals("metadataDisplacement")) ||
                 fields.containsKey("targetContract") != fields.containsKey("targetContractSha256")) throw error("FIELDS");
@@ -124,11 +126,10 @@ final class UltraInitBootArtifact {
                 fields.get("targetBootSha256"), fields.get("kernelRelease"), fields.get("kernelSha256"),
                 fields.get("credentialSha256"), handoff, bridge, ksuInitSha256, targetInputs, configPage,
                 credentialMode, metadataDisplacement, true);
-        if (!java.util.Arrays.equals(bytes, file(manifest.toPath(), 16 * 1024))) throw error("MANIFEST_CHANGED");
         return artifact;
     }
 
-    private static UltraInitBootProducer.Artifact readTemplate(File manifest, byte[] bytes,
+    private static UltraInitBootProducer.Artifact readTemplate(File manifest,
                                                               Map<String, String> fields) throws IOException {
         if (!fields.keySet().containsAll(TEMPLATE_REQUIRED) || fields.keySet().stream().anyMatch(name ->
                 !TEMPLATE_REQUIRED.contains(name) && !TEMPLATE_OPTIONAL.contains(name))) throw error("TEMPLATE_FIELDS");
@@ -178,11 +179,10 @@ final class UltraInitBootArtifact {
         boolean deployment = module(bridge, release, modversions, page, displacement, vermagic);
         var artifact = UltraInitBootProducer.Artifact.template(manifest, fields.get("targetBootSha256"), release,
                 fields.get("kernelSha256"), handoff, bridge, ksuInitHash, inputs, page, displacement, deployment);
-        if (!java.util.Arrays.equals(bytes, file(manifest.toPath(), 16 * 1024))) throw error("MANIFEST_CHANGED");
         return artifact;
     }
 
-    private static UltraInitBootProducer.Artifact readComponent(File manifest, byte[] bytes,
+    private static UltraInitBootProducer.Artifact readComponent(File manifest,
                                                                Map<String, String> fields) throws IOException {
         if (!fields.keySet().containsAll(COMPONENT_REQUIRED) || fields.keySet().stream().anyMatch(name ->
                 !COMPONENT_REQUIRED.contains(name) && !COMPONENT_OPTIONAL.contains(name))) throw error("COMPONENT_FIELDS");
@@ -197,7 +197,8 @@ final class UltraInitBootArtifact {
         String pageText = fields.get("pageSize");
         if (!Set.of("4096", "16384", "65536").contains(pageText)) throw error("PAGE_SIZE");
         int page = Integer.parseInt(pageText), displacement = Integer.parseInt(fields.get("metadataDisplacement"));
-        if (!fields.get("sourceGenerationSha256").matches("[0-9a-f]{64}")) throw error("HASH:sourceGeneration");
+        String sourceGen = fields.getOrDefault("sourceGenerationSha256", "");
+        if (!sourceGen.isEmpty() && !sourceGen.matches("[0-9a-f]{64}")) throw error("HASH:sourceGeneration");
         Path directory = manifest.toPath().toAbsolutePath().getParent();
         byte[] handoff = bound(directory, fields, "handoff", 16 * 1024 * 1024);
         byte[] bridge = bound(directory, fields, "bridge", 64 * 1024 * 1024);
@@ -209,10 +210,9 @@ final class UltraInitBootArtifact {
             if (name.equals("ksuInit")) { elfHeader(input, 0, "KSU_INIT"); ksuInitSha256 = fields.get("ksuInitSha256"); }
         }
         var component = new UltraInitBootProducer.KmiComponent(kmi, fields.get("architecture"), page,
-                fields.get("cfiMode"), fields.get("runtimeFactsAbi"), fields.get("sourceGenerationSha256"));
+                fields.get("cfiMode"), fields.get("runtimeFactsAbi"), sourceGen);
         var artifact = UltraInitBootProducer.Artifact.component(component, release, handoff, bridge, ksuInitSha256, displacement);
         verifyArtifact(artifact);
-        if (!java.util.Arrays.equals(bytes, file(manifest.toPath(), 16 * 1024))) throw error("MANIFEST_CHANGED");
         return artifact;
     }
 

@@ -26,6 +26,8 @@ struct msu_apk_source {
     /* Return 0 only after reading all count bytes / writing all 32 digest bytes. */
     int (*read_at)(void *context, msu_apk_u64 offset, void *bytes, size_t count);
     int (*sha256)(void *context, const void *bytes, size_t count, msu_apk_u8 digest[32]);
+    msu_apk_u8 *cert_scratch;
+    size_t cert_scratch_bytes;
 };
 
 struct msu_manager_apk_pin {

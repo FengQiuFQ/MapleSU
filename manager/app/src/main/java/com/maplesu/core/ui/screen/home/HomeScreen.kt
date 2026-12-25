@@ -250,10 +250,20 @@ private fun HomeEnvironmentErrors(state: HomeUiState, foreground: Boolean) {
         R.string.home_environment_refresh_error
     })
     val detail = buildString {
-        append(fallback).append(" (").append(failure?.name).append(')')
+        val rawCode = state.ultraObservationCode?.takeIf(String::isNotBlank)
+        val rawDetail = state.ultraObservationDetail?.takeIf(String::isNotBlank)
         if (observedFailure != null || manualFailure != null) {
-            state.ultraObservationCode?.takeIf(String::isNotBlank)?.let { append("\n").append(it) }
-            state.ultraObservationDetail?.takeIf(String::isNotBlank)?.let { append("\n").append(it) }
+            val parts = listOfNotNull(
+                rawCode?.takeUnless { rawDetail?.contains(it) == true },
+                rawDetail,
+            ).distinct()
+            if (parts.isNotEmpty()) {
+                append(parts.joinToString("\n"))
+            } else {
+                append(fallback).append(" (").append(failure?.name).append(')')
+            }
+        } else {
+            append(fallback)
         }
     }
     var reported by remember { mutableStateOf<Pair<String, String>?>(null) }

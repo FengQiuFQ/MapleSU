@@ -60,8 +60,13 @@ int msu_manager_claim_entry(const struct msu_manager_claim_boot_policy *boot,
     if (generation < msu_manager_policy.pin.minimum_generation) return 0;
     /* Hardened usercopy requires a live stack copy rather than a text source. */
     memcpy(credential, boot->credential, sizeof(credential));
+#ifdef CONFIG_ARM64
+    delivered = copy_to_user_nofault((void __user *)untagged_addr((unsigned long)address),
+                                    credential, sizeof(credential)) == 0;
+#else
     delivered = copy_to_user_nofault((void __user *)(unsigned long)address,
                                     credential, sizeof(credential)) == 0;
+#endif
     memzero_explicit(credential, sizeof(credential));
     return delivered;
 }

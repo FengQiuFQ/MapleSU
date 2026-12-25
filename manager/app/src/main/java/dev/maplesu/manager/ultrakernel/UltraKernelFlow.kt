@@ -63,15 +63,10 @@ internal class UltraKernelFlow internal constructor(
         internal fun artifactForKernelBoot(filesDir: File, open: (String) -> InputStream, source: File,
             claimAssets: UltraKernelAssetSource? = null): UltraInitBootProducer.Artifact? {
             val kernel = UltraKernelPlan.readKernel(source)
-            val observedKmi = dev.maplesu.image.KernelIdentity.kmiOf(kernel)
-            val kmi = if (observedKmi.isNotEmpty()) observedKmi else {
-                val release = dev.maplesu.image.KernelIdentity.releaseOf(kernel)
-                val matches = UltraInitBootCatalog.availableKmis(filesDir, open).filter {
-                    KernelSeries.same(release, it.substringAfter('-'))
-                }
-                check(matches.size <= 1) { "ULTRA_INIT_KMI_COMPONENT_AMBIGUOUS:$release" }
-                matches.singleOrNull() ?: return UltraInitBootCatalog.resolve(filesDir, open, source, claimAssets)
-            }
+            val release = dev.maplesu.image.KernelIdentity.releaseOf(kernel)
+            val kmi = UltraInitBootCatalog.matchKmi(open, dev.maplesu.image.KernelIdentity.kmiOf(kernel))
+                ?: UltraInitBootCatalog.matchKmi(open, release)
+                ?: return UltraInitBootCatalog.resolve(filesDir, open, source, claimAssets)
             val architecture = dev.maplesu.image.KernelIdentity.archOf(kernel)
                 .takeUnless { it == dev.maplesu.image.KernelIdentity.ARCH_UNKNOWN }
             val page = if (architecture == "arm64") when (
@@ -91,10 +86,14 @@ internal class UltraKernelFlow internal constructor(
             return UltraInitBootCatalog.resolveKmi(filesDir, open, kmi, architecture, page, cfi)
         }
 
+        fun matchInitBootKmi(context: Context, releaseOrKmi: String): String? =
+            UltraInitBootCatalog.matchKmi({ path -> context.assets.open(path) }, releaseOrKmi)
+
         /** Current-device default; an offline image for another device supplies its selected KMI. */
         fun initBootArtifact(context: Context): UltraInitBootProducer.Artifact? {
             val target = android.system.Os.uname()
-            val kmi = dev.maplesu.image.KernelIdentity.kmiOfRelease(target.release)
+            val kmi = matchInitBootKmi(context, target.release)
+                ?: dev.maplesu.image.KernelIdentity.kmiOfRelease(target.release)
             if (!kmi.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) return null
             val architecture = if (target.machine == "aarch64") "arm64" else target.machine
             val page = try { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()

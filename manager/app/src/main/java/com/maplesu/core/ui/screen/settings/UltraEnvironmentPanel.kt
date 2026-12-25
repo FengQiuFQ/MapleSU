@@ -194,7 +194,6 @@ class UltraEnvironmentUpdatePanel internal constructor(
             } catch (error: Exception) {
                 readUnknown = true
                 logReadFailure(error)
-                OperationErrors.report("首页 · SDK版本", UltraSdkLogging.redact(error.toString()))
             }
         }
     }
@@ -292,13 +291,15 @@ class UltraEnvironmentUpdatePanel internal constructor(
                 when (result) {
                     UltraEnvironmentUpgrade.Result.SUBMITTED -> Unit
                     UltraEnvironmentUpgrade.Result.FAILED -> {
-                        OperationErrors.report("SDK升级", UltraSdkLogging.redact(listOfNotNull(
-                            context.getString(R.string.ultra_env_update_failed),
-                            UltraEnvironmentUpgrade.lastFailureReason).joinToString("\n")))
+                        val reason = UltraEnvironmentUpgrade.lastFailureReason?.takeIf(String::isNotBlank)
+                            ?: context.getString(R.string.ultra_env_update_failed)
+                        OperationErrors.report("SDK升级", UltraSdkLogging.redact(reason))
                     }
-                    UltraEnvironmentUpgrade.Result.REFUSED -> OperationErrors.report("SDK升级",
-                        UltraSdkLogging.redact(listOfNotNull(context.getString(R.string.ultra_env_update_refused),
-                            UltraEnvironmentUpgrade.lastFailureReason).joinToString("\n")))
+                    UltraEnvironmentUpgrade.Result.REFUSED -> {
+                        val reason = UltraEnvironmentUpgrade.lastFailureReason?.takeIf(String::isNotBlank)
+                            ?: context.getString(R.string.ultra_env_update_refused)
+                        OperationErrors.report("SDK升级", UltraSdkLogging.redact(reason))
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -374,7 +375,10 @@ fun rememberUltraEnvironmentPanel(
         if (visible && foreground) panel.resume()
         onPauseOrDispose { panel.pause() }
     }
-    LaunchedEffect(panel, detectionRevision, environment.state) { panel.environmentChanged() }
+    LaunchedEffect(panel, detectionRevision, environment.state, environment.managerOwnerIdentity) {
+        panel.environmentChanged()
+        if (visible && foreground && panel.readUnknown) panel.refresh()
+    }
     LaunchedEffect(panel, identityRevision) { panel.readbackCompleted() }
     LaunchedEffect(panel, upgradeOperation) { panel.operationChanged(upgradeOperation) }
     return panel

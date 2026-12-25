@@ -55,7 +55,7 @@ jobs:
             kernel/normal/userspace/ksud/target/aarch64-linux-android/release/ksud
 
   build-lkm:
-    name: Build LKM (${{ matrix.kmi }})
+    name: Build Normal LKM (${{ matrix.kmi }})
     needs: build-ksud
     runs-on: ubuntu-latest
     container:
@@ -84,7 +84,8 @@ jobs:
       - name: Build kernelsu.ko
         run: |
           cp /tmp/normal-userspace/ksuinit kernel/normal/kernel/ksuinit
-          make -C /kernel-build M="$PWD/kernel/normal/kernel" CONFIG_KSU=m modules -j"$(nproc)"
+          chmod +x kernel/normal/kernel/ksuinit
+          make -C "$KDIR" M="$PWD/kernel/normal/kernel" CONFIG_KSU=m modules -j"$(nproc)"
           llvm-strip --strip-debug kernel/normal/kernel/kernelsu.ko
 
       - name: Upload LKM
@@ -92,3 +93,101 @@ jobs:
         with:
           name: kernelsu-${{ matrix.kmi }}
           path: kernel/normal/kernel/kernelsu.ko
+
+  build-ultra-init:
+    name: Build Ultra Init Handoff
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build maplesu-ultra-init
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          NDK_ROOT="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          if [ -z "$NDK_ROOT" ] || [ ! -d "$NDK_ROOT" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "ndk;28.2.13676358"
+            NDK_ROOT="$ANDROID_HOME/ndk/28.2.13676358"
+          fi
+          python3 userspace/runtime/ultra/boot/ultra-init/build.py --ndk "$NDK_ROOT" --out /tmp/ultra-init
+
+      - name: Upload ultra-init
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultra-init
+          path: /tmp/ultra-init/maplesu-ultra-init
+
+  build-ultra-bridge:
+    name: Build Ultra Bridge (${{ matrix.kmi }})
+    needs: build-ultra-init
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
+    strategy:
+      fail-fast: false
+      matrix:
+        kmi:
+          - android12-5.10
+          - android13-5.15
+          - android14-6.1
+          - android15-6.6
+          - android16-6.12
+          - android17-6.18
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download ultra-init
+        uses: actions/download-artifact@v4
+        with:
+          name: ultra-init
+          path: /tmp/ultra-init
+
+      - name: Build bridge.ko
+        run: |
+          python3 kernel/ultra/init-bridge/build_bridge.py \
+            --kmi "${{ matrix.kmi }}" \
+            --handoff /tmp/ultra-init/maplesu-ultra-init \
+            --out "/tmp/ultra-bridge/${{ matrix.kmi }}"
+
+      - name: Upload Ultra Bridge Component
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultra-bridge-${{ matrix.kmi }}
+          path: /tmp/ultra-bridge/${{ matrix.kmi }}/*
+
+  package-ultra-bridge:
+    name: Package Ultra Init Bridge Catalog
+    needs: [build-ultra-init, build-ultra-bridge]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download ultra-init
+        uses: actions/download-artifact@v4
+        with:
+          name: ultra-init
+          path: /tmp/ultra-init
+
+      - name: Download all Ultra Bridge components
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ultra-bridge-*
+          path: /tmp/ultra-components
+
+      - name: Assemble ultra-init-bridge catalog
+        run: |
+          python3 kernel/ultra/init-bridge/build_bridge.py \
+            --assemble-catalog \
+            --handoff /tmp/ultra-init/maplesu-ultra-init \
+            --components-dir /tmp/ultra-components \
+            --out /tmp/ultra-init-bridge
+
+      - name: Upload ultra-init-bridge asset bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultra-init-bridge
+          path: /tmp/ultra-init-bridge/**

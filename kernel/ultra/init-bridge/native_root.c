@@ -107,7 +107,7 @@ static int msu_root_subject_start(void)
     if ((unsigned long)msu_root_avc_probe.addr != entry &&
         ((unsigned long)msu_root_avc_probe.addr != entry + sizeof(first) ||
          copy_from_kernel_nofault(&first, (const void *)entry, sizeof(first)) ||
-         first != 0xd503245fU)) {
+         (first != 0xd503245fU && first != 0xd50324dfU))) {
         error = -EOPNOTSUPP;
         goto unregister;
     }

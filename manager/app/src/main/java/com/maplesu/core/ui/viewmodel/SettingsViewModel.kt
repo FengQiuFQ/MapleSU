@@ -750,9 +750,26 @@ class SettingsViewModel(
         reportSettingFailure(operation, detail)
     }
 
+    private fun settingOperationLabel(operation: String): String = when (operation) {
+        "modulePolicy/read" -> "设置 · 读取模块策略"
+        "modulePolicy/save" -> "设置 · 保存模块策略"
+        "modulePolicy/boot" -> "设置 · 模块策略启动状态"
+        "jailbreakSelinuxHide/read" -> "设置 · 读取越狱状态隐藏"
+        "jailbreakSelinuxHide/save" -> "设置 · 保存越狱状态隐藏"
+        "normalHidden/configuredPort" -> "设置 · 读取隐藏模式端口"
+        "normalHidden/prepare" -> "设置 · 准备隐藏模式"
+        "normalHidden/copyLink" -> "设置 · 复制恢复链接"
+        "normalHidden/openLink" -> "设置 · 打开网页管理入口"
+        "normalHidden/activate" -> "设置 · 启用隐藏模式"
+        "webAdmin/url" -> "设置 · 获取网页管理地址"
+        "webAdmin/copyUrl" -> "设置 · 复制网页管理地址"
+        "webAdmin/openUrl" -> "设置 · 打开网页管理地址"
+        else -> if (operation.startsWith("theme/")) "设置 · 主题外观" else "设置 · $operation"
+    }
+
     private fun reportSettingFailure(operation: String, detail: String) {
         val safe = detail.replace(Regex("(/x7k9f/)[0-9a-fA-F]{16,}"), "$1<REDACTED-TOKEN>")
-        OperationErrors.report("Settings/$operation", dev.maplesu.manager.runtime.ultra.UltraSdkLogging.redact(safe))
+        OperationErrors.report(settingOperationLabel(operation), dev.maplesu.manager.runtime.ultra.UltraSdkLogging.redact(safe))
     }
 
     private fun <T> applyLocalSetting(

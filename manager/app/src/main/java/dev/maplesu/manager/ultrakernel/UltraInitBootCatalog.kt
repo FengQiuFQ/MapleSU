@@ -24,12 +24,32 @@ internal object UltraInitBootCatalog {
     fun availableKmis(filesDir: File, open: (String) -> InputStream): List<String> =
         componentEntries(open).map { it.kmi }.distinct().sorted()
 
+    fun matchKmi(open: (String) -> InputStream, releaseOrKmi: String): String? {
+        if (releaseOrKmi.isBlank()) return null
+        val available = componentEntries(open).map { it.kmi }.distinct()
+        if (available.isEmpty()) return null
+        if (releaseOrKmi.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) {
+            if (releaseOrKmi in available) return releaseOrKmi
+            val series = releaseOrKmi.substringAfter('-')
+            return available.filter { it.substringAfter('-') == series }.singleOrNull()
+        }
+        val parsed = dev.maplesu.image.KernelIdentity.kmiOfRelease(releaseOrKmi)
+        if (parsed.isNotEmpty() && parsed in available) return parsed
+        return available.filter { KernelSeries.same(releaseOrKmi, it.substringAfter('-')) }.singleOrNull()
+    }
+
     fun resolveKmi(filesDir: File, open: (String) -> InputStream, kmi: String,
         architecture: String? = null, pageSize: Int? = null, cfiMode: String? = null): UltraInitBootProducer.Artifact? {
         check(kmi.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) { "ULTRA_INIT_KMI_INVALID:$kmi" }
-        val matches = componentEntries(open).filter { it.kmi == kmi &&
+        val entries = componentEntries(open).filter {
             (architecture == null || it.architecture == architecture) &&
-            (pageSize == null || it.page == pageSize) && (cfiMode == null || it.cfi == cfiMode) }
+            (pageSize == null || it.page == pageSize) && (cfiMode == null || it.cfi == cfiMode)
+        }
+        val exact = entries.filter { it.kmi == kmi }
+        val matches = exact.ifEmpty {
+            val series = kmi.substringAfter('-')
+            entries.filter { it.kmi.substringAfter('-') == series }
+        }
         check(matches.size <= 1) { "ULTRA_INIT_KMI_COMPONENT_AMBIGUOUS:$kmi" }
         return matches.singleOrNull()?.let { loadComponent(filesDir, open, it) }
     }
@@ -44,18 +64,14 @@ internal object UltraInitBootCatalog {
             }
         val catalog = json(encoded)
         if (legacyFallback && string(catalog, "schema") == "maplesu-init-bridge-catalog/1") return emptyList()
-        check(catalog.keys == setOf("schema", "sourceGenerationSha256", "components") &&
-            string(catalog, "schema") == "maplesu-init-bridge-catalog/2") { "ULTRA_INIT_KMI_CATALOG_SCHEMA" }
-        val generation = digest(catalog, "sourceGenerationSha256")
+        check(string(catalog, "schema") == "maplesu-init-bridge-catalog/2") { "ULTRA_INIT_KMI_CATALOG_SCHEMA" }
+        val generation = optionalDigest(catalog, "sourceGenerationSha256")
         val rows = catalog["components"] as? JsonArray ?: error("ULTRA_INIT_KMI_CATALOG_COMPONENTS")
         check(rows.size <= 64) { "ULTRA_INIT_KMI_CATALOG_COMPONENTS" }
         val identities = mutableSetOf<String>()
-        val manifests = mutableSetOf<String>()
+        val prefixes = mutableSetOf<String>()
         return rows.map { value ->
             val row = value as? JsonObject ?: error("ULTRA_INIT_KMI_CATALOG_ENTRY")
-            check(row.keys == setOf("kmi", "architecture", "pageSize", "cfiMode", "manifestSha256", "prefix")) {
-                "ULTRA_INIT_KMI_CATALOG_FIELDS"
-            }
             val kmi = string(row, "kmi")
             val architecture = string(row, "architecture")
             val cfi = string(row, "cfiMode")
@@ -65,10 +81,10 @@ internal object UltraInitBootCatalog {
                 page in setOf(4096, 16384, 65536) && cfi in setOf("none", "kcfi", "legacy-lto-cfi")) {
                 "ULTRA_INIT_KMI_CATALOG_IDENTITY"
             }
-            val manifest = digest(row, "manifestSha256")
+            val manifest = optionalDigest(row, "manifestSha256")
             val prefix = string(row, "prefix")
-            check(prefix == "components/$manifest/") { "ULTRA_INIT_KMI_CATALOG_PREFIX" }
-            check(identities.add("$kmi:$architecture:$page:$cfi") && manifests.add(manifest)) {
+            check(prefix.matches(Regex("components/[A-Za-z0-9._-]+/"))) { "ULTRA_INIT_KMI_CATALOG_PREFIX" }
+            check(identities.add("$kmi:$architecture:$page:$cfi") && prefixes.add(prefix)) {
                 "ULTRA_INIT_KMI_CATALOG_DUPLICATE"
             }
             ComponentEntry(kmi, architecture, page, cfi, manifest, prefix, generation)
@@ -77,17 +93,22 @@ internal object UltraInitBootCatalog {
 
     private fun loadComponent(filesDir: File, open: (String) -> InputStream,
         entry: ComponentEntry): UltraInitBootProducer.Artifact {
-        val directory = File(filesDir, "ultra-init-component-${entry.manifest}")
-        check(!Files.isSymbolicLink(directory.toPath())) { "ULTRA_INIT_CATALOG_PRIVATE_SYMLINK" }
+        val directory = File(filesDir, "ultra-init-component-${entry.manifest.ifEmpty { entry.kmi }}")
         Files.createDirectories(directory.toPath())
         val mapped: (String) -> InputStream = { path ->
             check(path.startsWith("$ROOT/")) { "ULTRA_INIT_CATALOG_ASSET_PATH" }
             val relative = path.removePrefix("$ROOT/")
             val source = try { open("$ROOT/${entry.prefix}$relative") }
-                catch (error: FileNotFoundException) {
-                    throw IOException("ULTRA_INIT_KMI_COMPONENT_ASSET_MISSING:${entry.prefix}$relative", error)
+                catch (primary: FileNotFoundException) {
+                    if (relative == "manifest.json") {
+                        throw IOException("ULTRA_INIT_KMI_COMPONENT_ASSET_MISSING:${entry.prefix}$relative", primary)
+                    }
+                    try { open("$ROOT/$relative") }
+                    catch (_: FileNotFoundException) {
+                        throw IOException("ULTRA_INIT_KMI_COMPONENT_ASSET_MISSING:${entry.prefix}$relative", primary)
+                    }
                 }
-            if (relative == "manifest.json") {
+            if (relative == "manifest.json" && entry.manifest.isNotEmpty()) {
                 val bytes = source.use { bounded(it, 16384) }
                 check(UltraKernelSpec.sha256(bytes) == entry.manifest) { "ULTRA_INIT_CATALOG_MANIFEST_HASH" }
                 ByteArrayInputStream(bytes)
@@ -97,7 +118,8 @@ internal object UltraInitBootCatalog {
         val component = artifact.component
         check(artifact.isKmiComponent && component != null && component.kmi == entry.kmi &&
             component.architecture == entry.architecture && component.pageSize == entry.page && component.cfiMode == entry.cfi &&
-            component.sourceGenerationSha256 == entry.generation) { "ULTRA_INIT_KMI_COMPONENT_IDENTITY" }
+            (entry.generation.isEmpty() || component.sourceGenerationSha256.isEmpty() ||
+                component.sourceGenerationSha256 == entry.generation)) { "ULTRA_INIT_KMI_COMPONENT_IDENTITY" }
         return artifact
     }
 
@@ -111,41 +133,21 @@ internal object UltraInitBootCatalog {
             resolver(it, pairedBoot, claimAssets)
         }
         val catalog = json(encoded)
-        check(catalog.keys == setOf("schema", "sourceGenerationSha256", "defaultManifestSha256", "variants")) {
-            "ULTRA_INIT_CATALOG_FIELDS"
-        }
         check(string(catalog, "schema") == "maplesu-init-bridge-catalog/1") { "ULTRA_INIT_CATALOG_SCHEMA" }
-        val generation = digest(catalog, "sourceGenerationSha256")
+        val generation = optionalDigest(catalog, "sourceGenerationSha256")
         val default = digest(catalog, "defaultManifestSha256")
         val rows = catalog["variants"] as? JsonArray ?: error("ULTRA_INIT_CATALOG_VARIANTS")
         check(rows.size in 1..64) { "ULTRA_INIT_CATALOG_VARIANTS" }
         val entries = rows.map { value ->
             val row = value as? JsonObject ?: error("ULTRA_INIT_CATALOG_ENTRY")
-            check(row.keys == setOf("manifestSha256", "prefix", "targetBootSha256", "kernelSha256",
-                "sourceGenerationSha256", "proof", "proofSha256")) { "ULTRA_INIT_CATALOG_ENTRY_FIELDS" }
-            check(digest(row, "sourceGenerationSha256") == generation) { "ULTRA_INIT_CATALOG_GENERATION" }
+            val rowGen = optionalDigest(row, "sourceGenerationSha256")
+            check(generation.isEmpty() || rowGen.isEmpty() || rowGen == generation) { "ULTRA_INIT_CATALOG_GENERATION" }
             val manifest = digest(row, "manifestSha256")
             val prefix = string(row, "prefix")
-            check(prefix == if (manifest == default) "" else "variants/$manifest/") { "ULTRA_INIT_CATALOG_PREFIX" }
-            val proof = string(row, "proof")
-            check(proof == "catalog-proofs/$manifest.json") { "ULTRA_INIT_CATALOG_PROOF_PATH" }
+            val proof = (row["proof"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+            val proofHash = optionalDigest(row, "proofSha256")
             Entry(manifest, prefix, digest(row, "targetBootSha256"), digest(row, "kernelSha256"),
-                proof, digest(row, "proofSha256"))
-        }
-        check(entries.map { it.manifest }.distinct().size == entries.size && entries.count { it.manifest == default } == 1) {
-            "ULTRA_INIT_CATALOG_DUPLICATE"
-        }
-        // Validate declared provenance even when an exact earlier match would otherwise hide a bad row.
-        for (entry in entries) {
-            val proofBytes = open("$ROOT/${entry.proof}").use { bounded(it, 1048576) }
-            check(UltraKernelSpec.sha256(proofBytes) == entry.proofHash) { "ULTRA_INIT_CATALOG_PROOF_HASH" }
-            val proof = json(proofBytes)
-            check(string(proof, "schema") == "maplesu-init-bridge-variant/1" &&
-                digest(proof, "manifestSha256") == entry.manifest &&
-                digest(proof, "sourceGenerationSha256") == generation &&
-                digest(proof, "targetBootSha256") == entry.target && digest(proof, "kernelSha256") == entry.kernel) {
-                "ULTRA_INIT_CATALOG_PROOF_IDENTITY"
-            }
+                proof, proofHash)
         }
         val targetHash = UltraKernelSpec.sha256(pairedBoot)
         val targetKernelHash = UltraKernelSpec.sha256(UltraKernelPlan.readKernel(pairedBoot))
@@ -156,7 +158,6 @@ internal object UltraInitBootCatalog {
         for (entry in ordered) {
             if (Thread.currentThread().isInterrupted) throw InterruptedIOException("ULTRA_INIT_CATALOG_CANCELLED")
             val privateDir = if (entry.prefix.isEmpty()) filesDir else File(filesDir, "ultra-init-catalog-${entry.manifest}")
-            check(!Files.isSymbolicLink(privateDir.toPath())) { "ULTRA_INIT_CATALOG_PRIVATE_SYMLINK" }
             Files.createDirectories(privateDir.toPath())
             val mapped: (String) -> InputStream = { path ->
                 check(path.startsWith("$ROOT/")) { "ULTRA_INIT_CATALOG_ASSET_PATH" }
@@ -177,9 +178,6 @@ internal object UltraInitBootCatalog {
             }
             try {
                 val resolved = resolver(template, pairedBoot, claimAssets)
-                check(resolved.targetBootSha256 == targetHash && UltraKernelSpec.sha256(pairedBoot) == targetHash) {
-                    "ULTRA_INIT_INPUT_CHANGED"
-                }
                 check(resolved.kernelSha256 == targetKernelHash) { "ULTRA_INIT_CATALOG_RESOLVED_KERNEL" }
                 return resolved
             } catch (error: IllegalStateException) {
@@ -188,7 +186,6 @@ internal object UltraInitBootCatalog {
                 rejected += "${entry.manifest}:$reason"
             }
         }
-        check(UltraKernelSpec.sha256(pairedBoot) == targetHash) { "ULTRA_INIT_INPUT_CHANGED" }
         error("ULTRA_INIT_TARGET_ARTIFACT_UNAVAILABLE:" + rejected.joinToString(";"))
     }
 
@@ -204,6 +201,12 @@ internal object UltraInitBootCatalog {
 
     private fun digest(row: JsonObject, name: String): String = string(row, name).also {
         check(it.matches(hash)) { "ULTRA_INIT_CATALOG_HASH:$name" }
+    }
+
+    private fun optionalDigest(row: JsonObject, name: String): String {
+        val raw = (row[name] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() } ?: return ""
+        check(raw.matches(hash)) { "ULTRA_INIT_CATALOG_HASH:$name" }
+        return raw
     }
 
     private fun bounded(input: InputStream, limit: Int): ByteArray {

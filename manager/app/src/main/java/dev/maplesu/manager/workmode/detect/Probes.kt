@@ -51,7 +51,9 @@ object WallClock : Clock {
 object ProcBootIdSource : BootIdSource {
     override fun read(): String = runCatching {
         java.io.File("/proc/sys/kernel/random/boot_id").readText().trim()
-    }.getOrDefault("")
+    }.getOrDefault("").ifEmpty {
+        dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.hostBootIdFallback().orEmpty()
+    }
 }
 
 /** root 取证：一次会话内批量读，避免 N 次 su。实现由 installer 服务或各通道适配。 */

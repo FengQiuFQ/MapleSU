@@ -153,7 +153,8 @@ static unsigned long native_symbol_entry(unsigned long address)
         size <= offset || (offset != 0 && offset != 4) || address < offset)
         return 0;
     if (offset && (copy_from_kernel_nofault(&instruction,
-            (void *)(address - offset), sizeof(instruction)) || instruction != 0xd503245f))
+            (void *)(address - offset), sizeof(instruction)) ||
+            (instruction != 0xd503245fU && instruction != 0xd50324dfU)))
         return 0;
     return address - offset;
 }
@@ -203,7 +204,8 @@ int msu_init_bridge_lookup_init(void)
     /* Reads follow unregister, after the native instruction is restored. */
     if (msu_native_cfi_hash((void *)address) == expected) entry = address;
     if (address >= 4 && !copy_from_kernel_nofault(&instruction,
-            (void *)(address - 4), sizeof(instruction)) && instruction == 0xd503245f &&
+            (void *)(address - 4), sizeof(instruction)) &&
+        (instruction == 0xd503245fU || instruction == 0xd50324dfU) &&
         msu_native_cfi_hash((void *)(address - 4)) == expected) {
         if (entry) return -EOPNOTSUPP;
         entry = address - 4;

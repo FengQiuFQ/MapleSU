@@ -32,11 +32,13 @@ internal object UltraAutoSetupAttempt {
         }
         if (submitted) return skipped("INSTALL_RECONCILIATION_REQUIRED")
         when (state) {
-            UltraEnvironmentProbe.State.NotInstalled -> Unit
+            UltraEnvironmentProbe.State.NotInstalled -> return skipped("SDK_NOT_INSTALLED")
             UltraEnvironmentProbe.State.Unknown -> {
                 val recovered = recoverIdle()
                 if (recovered != null && recovered.reason != "IDLE_HELPER_UNVERIFIED") return recovered
+                return skipped("SDK_STATE_UNKNOWN")
             }
+            UltraEnvironmentProbe.State.Fault -> return skipped("SDK_STATE_FAULT")
             else -> Unit
         }
         // Probe may block across an installation change, reboot, pause, or mode switch.

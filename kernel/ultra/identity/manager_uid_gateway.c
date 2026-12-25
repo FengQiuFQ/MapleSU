@@ -65,8 +65,18 @@ static bool msu_uid_host_equal(maplesu_host_instance left, maplesu_host_instance
     return left.low == right.low && left.high == right.high;
 }
 
+static void __user *msu_uid_user_pointer(u64 address)
+{
+#ifdef CONFIG_ARM64
+    return (void __user *)untagged_addr((unsigned long)address);
+#else
+    return (void __user *)(unsigned long)address;
+#endif
+}
+
 static bool msu_uid_user_range(u64 address, size_t bytes)
 {
+    address = (unsigned long)msu_uid_user_pointer(address);
     return address && bytes && address <= ~0ULL - (bytes - 1) &&
         !(address & (1ULL << 55));
 }
@@ -346,8 +356,9 @@ static int msu_uid_prepare(u64 session, struct msu_uid_controller_slot *controll
     struct msu_uid_snapshot_record *records = NULL;
     size_t bytes;
     int error;
-    if (copy_from_user_nofault(&descriptor,
-        (void __user *)(unsigned long)operation->data_user, sizeof(descriptor))) return -EFAULT;
+    if (!msu_uid_user_range(operation->data_user, sizeof(descriptor)) ||
+        copy_from_user_nofault(&descriptor,
+            msu_uid_user_pointer(operation->data_user), sizeof(descriptor))) return -EFAULT;
     if (descriptor.schema != MSU_UID_SNAPSHOT_SCHEMA || descriptor.reserved || !descriptor.expected_revision ||
         descriptor.record_bytes != sizeof(*records) ||
         descriptor.count > MSU_UID_SNAPSHOT_MAX_RECORDS) return -EINVAL;
@@ -357,7 +368,7 @@ static int msu_uid_prepare(u64 session, struct msu_uid_controller_slot *controll
         records = kvmalloc(bytes, GFP_KERNEL);
         if (!records) return -ENOMEM;
         if (copy_from_user_nofault(records,
-            (void __user *)(unsigned long)descriptor.records_user, bytes)) {
+            msu_uid_user_pointer(descriptor.records_user), bytes)) {
             error = -EFAULT;
             goto out;
         }
@@ -444,8 +455,9 @@ static int msu_uid_readback(struct msu_uid_controller_slot *controller,
     void *buffer = NULL;
     size_t bytes;
     int error;
-    if (copy_from_user_nofault(&descriptor,
-        (void __user *)(unsigned long)operation->data_user, sizeof(descriptor))) return -EFAULT;
+    if (!msu_uid_user_range(operation->data_user, sizeof(descriptor)) ||
+        copy_from_user_nofault(&descriptor,
+            msu_uid_user_pointer(operation->data_user), sizeof(descriptor))) return -EFAULT;
     if (descriptor.reserved || descriptor.capacity > MSU_UID_SNAPSHOT_MAX_RECORDS ||
         !msu_uid_user_range(descriptor.destination_user, sizeof(maplesu_uid_metadata_v3) +
             (size_t)descriptor.capacity * sizeof(maplesu_uid_record_v3))) return -EINVAL;
@@ -471,7 +483,7 @@ static int msu_uid_readback(struct msu_uid_controller_slot *controller,
     if (error) goto out;
     /* Failure may have copied a user prefix. No successful completion or byte
      * count is inferred; the SDK publishes only its fully validated candidate. */
-    if (copy_to_user_nofault((void __user *)(unsigned long)descriptor.destination_user, buffer, bytes)) {
+    if (copy_to_user_nofault(msu_uid_user_pointer(descriptor.destination_user), buffer, bytes)) {
         error = -EFAULT;
         goto out;
     }

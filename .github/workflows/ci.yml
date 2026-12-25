@@ -77,3 +77,5 @@ jobs:
           ./build/relay_buffer_test
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -UNDEBUG userspace/runtime/tests/block_partition_ioctl_test.cpp -o build/block_partition_ioctl_test
           ./build/block_partition_ioctl_test
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/ultra/identity userspace/runtime/tests/install_records_test.c kernel/ultra/identity/install_records.c kernel/ultra/identity/manager_apk_identity.c -o build/install_records_test
+          ./build/install_records_test

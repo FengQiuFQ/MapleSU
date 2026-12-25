@@ -1,5 +1,6 @@
 package com.maplesu.core.ui.component
 
+import com.maplesu.core.ui.util.OperationErrorText
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -10,6 +11,41 @@ import kotlin.concurrent.thread
 class OperationErrorsTest {
     @Before @After fun clearPending() {
         while (true) OperationErrors.dismiss(OperationErrors.pending.value.firstOrNull() ?: break)
+    }
+
+    @Test fun sdkAndBridgeErrorCodesTranslateAccuratelyWithoutDuplicateMangling() {
+        assertEquals(97, OperationErrorText.sdkErrors.size)
+        assertEquals("未检测到 Ultra 内核通道，请确认已刷入匹配的启动镜像并重启",
+            OperationErrorText.description("ERR_MODULE_NO_BOOT"))
+        assertEquals(OperationErrorText.description("ERR_MODULE_NO_BOOT"),
+            OperationErrorText.description("-19998"))
+        assertEquals(OperationErrorText.description("ERR_NO_MEM"),
+            OperationErrorText.description("-19905"))
+        assertEquals(OperationErrorText.description("ERR_PID_NOT_FOUND"),
+            OperationErrorText.description("-19904"))
+        assertEquals("管理器安装身份或 SDK 凭据校验未通过",
+            OperationErrorText.description("ERR_MODULE_ROOT_KEY"))
+        assertEquals("SDK 工作环境尚未安装或尚未完成初始化",
+            OperationErrorText.description("ERR_MAPLESU_ENV_UNPREPARED"))
+        assertEquals(OperationErrorText.description("ERR_MAPLESU_ENV_UNPREPARED"),
+            OperationErrorText.description("-19916"))
+        assertEquals(OperationErrorText.description("ERR_SU_DELIVERY_INCOMPLETE"),
+            OperationErrorText.description("-21001"))
+        assertEquals(OperationErrorText.description("ERR_BOOTSTRAP_NOT_READY"),
+            OperationErrorText.description("-21002"))
+        assertEquals(OperationErrorText.description("MAPLESU_SDK_BUSY"),
+            OperationErrorText.description("-1005"))
+
+        val localizedPair = OperationErrorText.localize(
+            "operation=get_maplesu_environment_state;sdkError=ERR_MODULE_ROOT_KEY;sdkErrorCode=-19997")
+        assertTrue(localizedPair.contains("管理器安装身份或 SDK 凭据校验未通过（原始码：ERR_MODULE_ROOT_KEY）"))
+        assertTrue(localizedPair.contains("sdkErrorCode=-19997"))
+        assertFalse(localizedPair.contains("sdkErrorCode=（原始码："))
+
+        val localizedUpgrade = OperationErrorText.localize("SDK:ERR_MODULE_NO_BOOT code=-19998\nSDK:ERR_MODULE_NO_BOOT code=-19998")
+        assertEquals(1, localizedUpgrade.lines().size)
+        assertTrue(localizedUpgrade.contains("code=-19998"))
+        assertFalse(localizedUpgrade.contains("code=（原始码："))
     }
 
     @Test fun distinctFailuresRemainInSubmissionOrderUntilAcknowledged() {

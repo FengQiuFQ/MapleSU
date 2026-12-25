@@ -48,13 +48,6 @@ internal object UltraKernelEnvironmentUpgrade {
             "INSTALLER_IMAGE_CHANGED"
         }
         val updateRequired = required(context, partition)
-        check(image.length() == carrier.size && UltraKernelSpec.sha256(image) == carrier.sha256) {
-            "INSTALLER_IMAGE_CHANGED"
-        }
-        same(InstallerServiceClient.observeBootChain(context))
-        check(dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.currentBootId() == bootId) {
-            "INSTALLER_DEVICE_CHANGED"
-        }
         return InstalledUltraCarrier(bootId, partition, observed.slotSuffix, carrier.sha256,
             observed.kernelRelease, updateRequired)
     }

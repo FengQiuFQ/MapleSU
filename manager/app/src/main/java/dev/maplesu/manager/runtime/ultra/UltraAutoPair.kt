@@ -18,6 +18,10 @@ object UltraAutoPair {
             UltraSdkCredentials.suspended(app) || WorkModeSwitchSession.executing)
             return Result(false, UltraEnvironmentProbe.State.Unknown, "RECOVERY_SUSPENDED")
         val observation = UltraEnvironmentProbe.currentSnapshot(app)
+        if (observation.state == UltraEnvironmentProbe.State.NotInstalled) {
+            UltraEnvironmentProbe.publishManagerSuDiagnostic(app, observation, null)
+            return Result(false, observation.state, "SDK_NOT_INSTALLED")
+        }
         val scope = UltraAuthorization.captureScope(app)
             ?: return Result(false, observation.state, "SDK_IDENTITY_SCOPE_CHANGED")
         val failures = mutableListOf<String>()

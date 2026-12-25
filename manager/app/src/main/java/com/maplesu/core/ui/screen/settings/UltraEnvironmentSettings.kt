@@ -316,11 +316,11 @@ private fun rememberInstalledUltraUpgradeAction(): InstalledUltraUpgradeAction {
                     busy = false
                 }
                 if (result != UltraEnvironmentUpgrade.Result.SUBMITTED) {
-                    val message = context.getString(if (result == UltraEnvironmentUpgrade.Result.REFUSED)
-                        R.string.ultra_env_update_refused else R.string.ultra_env_update_failed)
-                    OperationErrors.report("SDK升级", UltraSdkLogging.redact(
-                        listOfNotNull(message, actionError?.toString() ?: UltraEnvironmentUpgrade.lastFailureReason)
-                            .joinToString("\n")))
+                    val reason = (actionError?.toString() ?: UltraEnvironmentUpgrade.lastFailureReason)
+                        ?.takeIf(String::isNotBlank)
+                        ?: context.getString(if (result == UltraEnvironmentUpgrade.Result.REFUSED)
+                            R.string.ultra_env_update_refused else R.string.ultra_env_update_failed)
+                    OperationErrors.report("SDK升级", UltraSdkLogging.redact(reason))
                 }
             }
         }
@@ -1064,7 +1064,7 @@ class UltraEnvironmentInstallPanel internal constructor(
                 detail = failureReason.takeUnless { result == UltraEnvironmentUpgrade.Result.SUBMITTED }
                 if (result != UltraEnvironmentUpgrade.Result.SUBMITTED) {
                     OperationErrors.report("SDK安装", UltraSdkLogging.redact(
-                        listOfNotNull(summary, detail).joinToString("\n")))
+                        detail?.takeIf(String::isNotBlank) ?: summary))
                 }
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error

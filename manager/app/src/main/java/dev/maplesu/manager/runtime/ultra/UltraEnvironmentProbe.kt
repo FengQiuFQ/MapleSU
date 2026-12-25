@@ -187,9 +187,19 @@ object UltraEnvironmentProbe {
         val observed = observeFreshIdentity(::current, client::queryManagerOwnerIdentity, activation,
             installationKnown = { UltraEnvironmentUpgrade.installedKernelKnown(app) ||
                 UltraEnvironmentUpgrade.inProgress })
-        return observed.copy(observedBootId = boot, ownerProbeDetail = observed.ownerProbeDetail?.let {
+        val result = observed.copy(observedBootId = boot, ownerProbeDetail = observed.ownerProbeDetail?.let {
             ownerProbeDiagnostic(it, boot, activation, observed.observedAtElapsedMs)
         })
+        if (result.managerOwnerIdentity != null || result.kernelChannelAbsent) {
+            synchronized(lock) {
+                if (current() && (snapshot.modeActivation !== activation || snapshotBootId != boot ||
+                        (snapshot.managerOwnerIdentity == null && result.managerOwnerIdentity != null))) {
+                    snapshotBootId = boot
+                    publishSnapshot(result, activation)
+                }
+            }
+        }
+        return result
     }
 
     internal fun observeFreshIdentity(
@@ -245,10 +255,23 @@ object UltraEnvironmentProbe {
                 (boot == null || observedBoot == null || observedBoot == boot) && removalCurrent()
         }
         if (!current()) return unknown("ULTRA_PROBE_SCOPE_CHANGED")
-        val expectedRevision = synchronized(lock) {
-            if (!probeLock.tryLock()) return if (fresh) unknown("MAPLESU_SDK_BUSY") else currentSnapshot(app)
-            revision
+        val acquired = if (fresh) {
+            probeLock.tryLock()
+        } else {
+            val deadlineNanos = dev.maplesu.manager.runtime.PageReadDeadline.currentNanos()
+            val waitMs = if (deadlineNanos == null) 1_500L
+                else ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceIn(0L, 1_500L)
+            if (probeLock.tryLock()) true
+            else if (waitMs <= 0L) false
+            else try {
+                probeLock.tryLock(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
         }
+        if (!acquired) return if (fresh) unknown("MAPLESU_SDK_BUSY") else currentSnapshot(app)
+        val expectedRevision = synchronized(lock) { revision }
         try {
             val priorOwnerProbeDetail = priorOwnerObservation?.takeIf {
                 it.modeActivation === activation && boot != null && it.observedBootId == boot

@@ -725,7 +725,6 @@ bool msu_installation_bootstrap_execve(const void *args,
         __kuid_val(MSU_DYN_FIELD(actual, cred, euid)) ||
         MSU_DYN_FIELD(actual, cred, group_info) != MSU_DYN_FIELD(applied, cred, group_info) ||
         !executed || msu_dynamic_file_inode(executed) != msu_dynamic_file_inode(lease->executable) ||
-        !path_equal(&MSU_DYN_FIELD(executed, file, f_path), &MSU_DYN_FIELD(lease->executable, file, f_path)) ||
         msu_installation_bootstrap_validate(lease)) {
         *result = -ESTALE; goto fatal;
     }

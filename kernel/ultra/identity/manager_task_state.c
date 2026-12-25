@@ -654,8 +654,8 @@ void msu_task_profile_sys_enter(void *data, struct pt_regs *regs, long id)
         !msu_task_profile_trace_ready() || is_compat_task() ||
         !test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
             &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) return;
-    if (id == __NR_execve) filename = (const char __user *)(unsigned long)regs->regs[0];
-    else if (id == __NR_execveat) filename = (const char __user *)(unsigned long)regs->regs[1];
+    if (id == __NR_execve) filename = (const char __user *)untagged_addr(regs->regs[0]);
+    else if (id == __NR_execveat) filename = (const char __user *)untagged_addr(regs->regs[1]);
     else return;
     if (copy_from_user_nofault(path, filename, sizeof(path)) ||
         memcmp(path, su_path, sizeof(path))) return;

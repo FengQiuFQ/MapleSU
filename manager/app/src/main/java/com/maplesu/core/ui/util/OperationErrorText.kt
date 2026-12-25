@@ -2,109 +2,197 @@ package com.maplesu.core.ui.util
 
 /** Presentation only. Receipts, queued errors and exported logs retain their original bytes. */
 object OperationErrorText {
-    // Ordered exactly as KModErr in runtime/maplesu-sdk/include/module_err_def.h.
+    // Ordered exactly as KModErr in userspace/sdk/include/module_err_def.h (-20000 .. -19906).
     internal val sdkErrors = listOf(
-        "ERR_MODULE_PARAM" to "SDK 参数无效",
-        "ERR_MODULE_TEST_CHANNEL" to "SDK 通道请求失败",
-        "ERR_MODULE_NO_BOOT" to "SDK 启动入口尚未就绪",
-        "ERR_MODULE_ROOT_KEY" to "SDK 凭据校验失败",
-        "ERR_MODULE_INTERNAL_APPEND" to "SDK 内部数据追加失败",
+        "ERR_MODULE_PARAM" to "SDK 调用参数无效",
+        "ERR_MODULE_TEST_CHANNEL" to "SDK 内核通信通道握手失败",
+        "ERR_MODULE_NO_BOOT" to "未检测到 Ultra 内核通道，请确认已刷入匹配的启动镜像并重启",
+        "ERR_MODULE_ROOT_KEY" to "管理器安装身份或 SDK 凭据校验未通过",
+        "ERR_MODULE_INTERNAL_APPEND" to "SDK 内部缓冲区写入失败",
         "ERR_MODULE_ALLOC_MEM" to "SDK 内存分配失败",
-        "ERR_MODULE_BOOT_SESSION" to "SDK 启动会话校验失败",
-        "ERR_MODULE_PID_CYCLE" to "进程生命周期校验失败",
-        "ERR_MODULE_ZYGOTE64_EMPTY" to "未找到 64 位应用孵化进程",
-        "ERR_MODULE_MUST_UNINSTALL" to "SDK 要求先完成卸载",
-        "ERR_MODULE_ASM" to "内核指令生成失败",
-        "ERR_MODULE_FUNC_NOT_STANDARD" to "目标函数布局不符合预期",
-        "ERR_MODULE_ADDR_NOT_ALGIN4" to "目标地址未按四字节对齐",
-        "ERR_MODULE_NOT_KADDR" to "目标地址不在内核地址范围内",
-        "ERR_MODULE_READONLY_KADDR" to "目标内核地址为只读",
-        "ERR_MODULE_START_ADDR" to "内核起始地址解析失败",
-        "ERR_MODULE_GET_CPU" to "读取处理器绑定失败",
-        "ERR_MODULE_SET_CPU" to "设置处理器绑定失败",
-        "ERR_MODULE_AVC_DENIED_PATCH" to "内核访问控制补丁执行失败",
-        "ERR_MODULE_AUDIT_PATCH" to "内核审计补丁执行失败",
-        "ERR_MODULE_DUPLICATE" to "SDK 检测到重复安装",
+        "ERR_MODULE_BOOT_SESSION" to "SDK 启动会话不匹配或已失效，请重启设备后重试",
+        "ERR_MODULE_PID_CYCLE" to "调用进程生命周期或 PID 世代校验未通过",
+        "ERR_MODULE_ZYGOTE64_EMPTY" to "未检测到 64 位 Zygote 进程，系统尚未完成启动",
+        "ERR_MODULE_MUST_UNINSTALL" to "检测到旧版 SDK 残留，请先卸载旧环境并重启后再安装",
+        "ERR_MODULE_ASM" to "内核补丁指令生成失败",
+        "ERR_MODULE_FUNC_NOT_STANDARD" to "目标内核函数序言或布局不符合预期",
+        "ERR_MODULE_ADDR_NOT_ALGIN4" to "目标内核地址未按 4 字节指令边界对齐",
+        "ERR_MODULE_NOT_KADDR" to "目标地址不在有效内核虚拟地址范围内",
+        "ERR_MODULE_READONLY_KADDR" to "目标内核内存页处于只读保护状态",
+        "ERR_MODULE_START_ADDR" to "解析内核基址失败",
+        "ERR_MODULE_GET_CPU" to "读取当前线程 CPU 亲和性失败",
+        "ERR_MODULE_SET_CPU" to "绑定当前线程 CPU 核心失败",
+        "ERR_MODULE_AVC_DENIED_PATCH" to "内核 SELinux 访问控制接管失败",
+        "ERR_MODULE_AUDIT_PATCH" to "内核审计日志抑制补丁执行失败",
+        "ERR_MODULE_DUPLICATE" to "SDK 环境或目标组件已存在，无需重复安装",
         "ERR_MODULE_SYMBOL_PARAM" to "内核符号查询参数无效",
-        "ERR_MODULE_SYMBOL_NOT_EXIST" to "未找到所需内核符号",
-        "ERR_MODULE_SYMBOL_NOT_MATCH_LINUX_VER" to "内核符号与当前内核版本不匹配",
-        "ERR_MODULE_PR_GET_NAME" to "读取进程名称失败",
-        "ERR_MODULE_PR_SET_NAME" to "设置进程名称失败",
-        "ERR_MODULE_PTRACE_ATTACH" to "连接目标进程失败",
-        "ERR_MODULE_GET_AUXV_SIGNATURE" to "读取进程辅助向量签名失败",
-        "ERR_MODULE_HOOK_FUNC_NOT_STANDARD" to "目标挂钩函数布局不符合预期",
-        "ERR_MODULE_HOOK_INSN_NOT_SUPPORT" to "目标挂钩包含尚未支持的指令",
-        "ERR_MODULE_HOOK_IDEL_JUMP_ASM" to "生成挂钩跳转指令失败",
-        "ERR_MODULE_IDLE_MEM_NOT_FOUND" to "未找到所需内核空闲空间",
-        "ERR_MODULE_IDLE_MEM_NOT_ENOUGH" to "内核空闲空间不足",
-        "ERR_MODULE_IDLE_MEM_UNKNOW" to "内核空闲空间状态尚未确认",
-        "ERR_MODULE_IDLE_MEM_REMAP" to "内核空闲空间重映射失败",
-        "ERR_MODULE_HOOK_DISABLE_FLAG_NOT_ENOUGH" to "挂钩停用标记空间不足",
-        "ERR_MODULE_STORAGE_NOT_FOUND" to "未找到 SDK 数据目录",
-        "ERR_MODULE_STORAGE_WRITE" to "写入 SDK 数据失败",
-        "ERR_MODULE_STORAGE_READ" to "读取 SDK 数据失败",
-        "ERR_MODULE_STORAGE_TYPE" to "SDK 数据类型不匹配",
-        "ERR_MODULE_OFFSET_CACHE_NOT_FOUND" to "未找到内核偏移缓存",
-        "ERR_MODULE_OFFSET_CACHE_WRITE" to "写入内核偏移缓存失败",
-        "ERR_MODULE_OFFSET_CACHE_READ" to "读取内核偏移缓存失败",
-        "ERR_MODULE_OFFSET_CACHE_TYPE" to "内核偏移缓存类型不匹配",
-        "ERR_MODULE_OFFSET_NOT_MATCH_LINUX_VER" to "内核偏移与当前内核版本不匹配",
-        "ERR_MODULE_OFFSET_NOT_FOUND" to "未找到所需内核偏移",
-        "ERR_MODULE_DENTRY_EMPTY" to "目标目录项为空",
-        "ERR_MODULE_GET_CAPS" to "读取进程权限能力失败",
-        "ERR_MODULE_NO_ROOT" to "SDK 未取得本次操作所需的 Root 权限",
-        "ERR_MODULE_CAP_ABILITY" to "设置进程权限能力失败",
-        "ERR_MODULE_CRED_DANGER" to "进程凭据状态校验失败",
-        "ERR_MODULE_INO" to "文件节点查询失败",
-        "ERR_MODULE_DLOPEN" to "加载原生库失败",
-        "ERR_MODULE_DLBLOB" to "加载原生数据块失败",
-        "ERR_MODULE_DLSYM" to "解析原生库符号失败",
-        "ERR_MODULE_PARSE_ZIP_FILE" to "解析模块压缩包失败",
-        "ERR_MODULE_ELF_FILE_NOT_FOUND" to "未找到模块原生可执行文件",
-        "ERR_MODULE_PARSE_NAME" to "解析模块名称失败",
-        "ERR_MODULE_PARSE_ID32" to "解析模块标识失败",
-        "ERR_MODULE_PARSE_VERSION" to "解析模块版本失败",
-        "ERR_MODULE_PARSE_MIN_SDK" to "解析模块最低 SDK 版本失败",
-        "ERR_MODULE_REJECT_INSTALL" to "SDK 拒绝了本次模块安装请求",
-        "ERR_MODULE_REQUIRE_MIN_SDK" to "模块要求的最低 SDK 版本尚未满足",
-        "ERR_MODULE_SDK_TOO_OLD" to "已安装 SDK 版本过旧",
-        "ERR_MODULE_FILE_NOT_EXIST" to "目标文件不存在",
-        "ERR_MODULE_CREATE_EMPTY_FILE" to "创建文件失败",
-        "ERR_MODULE_OPEN_FILE" to "打开文件失败",
-        "ERR_MODULE_WRITE_FILE" to "写入文件失败",
-        "ERR_MODULE_READ_FILE" to "读取文件失败",
-        "ERR_MODULE_DEL_FILE" to "删除文件失败",
-        "ERR_MODULE_OPEN_DIR" to "打开目录失败",
-        "ERR_MODULE_DEL_DIR" to "删除目录失败",
-        "ERR_MODULE_CREATE_DIR" to "创建目录失败",
-        "ERR_MODULE_SOCKET" to "建立通信套接字失败",
-        "ERR_MODULE_MMAP" to "建立内存映射失败",
-        "ERR_MODULE_FCNTL" to "文件描述符操作失败",
-        "ERR_MODULE_PHY_ADDR" to "解析物理地址失败",
-        "ERR_MODULE_OPEN_DEV_BLOCK" to "打开分区块设备失败",
-        "ERR_MODULE_SU_LIST_NOT_FOUND" to "未找到超级用户授权列表",
-        "ERR_MODULE_UID_PP_ADDR_NOT_FOUND" to "未找到用户权限数据地址",
-        "ERR_MODULE_WEB_UI_LOADER_NOT_EXIST" to "未找到模块网页界面加载器",
-        "ERR_MODULE_WEB_UI_SERVER_NOT_EXIST" to "未找到模块网页界面服务",
-        "ERR_MODULE_WEB_UI_SERVER_RUNNING" to "模块网页界面服务已在运行",
-        "ERR_MODULE_WEB_UI_SERVER_NOT_RUNNING" to "模块网页界面服务尚未运行",
-        "ERR_MAPLESU_ENV_NOT_INSTALL" to "SDK 工作环境尚未准备完成",
-        "ERR_SET_FILE_SELINUX" to "设置文件安全标签失败",
-        "ERR_READ_CHILD_ERRCODE" to "读取子进程错误回执失败",
-        "ERR_READ_CHILD_STRING" to "读取子进程文本失败",
-        "ERR_READ_CHILD_INT" to "读取子进程整数数据失败",
-        "ERR_READ_CHILD_DATA" to "读取子进程数据失败",
-        "ERR_READ_CHILD_MAP_I_S" to "读取子进程映射数据失败",
-        "ERR_READ_EOF" to "通信数据提前结束",
-        "ERR_WRITE_SU_EXEC" to "写入超级用户执行程序失败",
-        "ERR_WRITE_WEBUI_LOADER_EXEC" to "写入网页界面加载程序失败",
-        "ERR_WRITE_AUTORUN_BOOSTRAP" to "写入自动启动入口失败",
-        "ERR_NO_MEM" to "可用内存不足",
-        "ERR_PID_NOT_FOUND" to "目标进程不存在",
+        "ERR_MODULE_SYMBOL_NOT_EXIST" to "当前内核中未找到所需符号",
+        "ERR_MODULE_SYMBOL_NOT_MATCH_LINUX_VER" to "符号特征与当前 Linux 内核版本不匹配",
+        "ERR_MODULE_PR_GET_NAME" to "读取进程 comm 名称失败",
+        "ERR_MODULE_PR_SET_NAME" to "设置进程 comm 名称失败",
+        "ERR_MODULE_PTRACE_ATTACH" to "附加目标宿主进程失败",
+        "ERR_MODULE_GET_AUXV_SIGNATURE" to "读取目标进程 auxv 辅助向量失败",
+        "ERR_MODULE_HOOK_FUNC_NOT_STANDARD" to "待挂钩内核函数的指令布局不受支持",
+        "ERR_MODULE_HOOK_INSN_NOT_SUPPORT" to "待挂钩位置包含不支持重定位的指令",
+        "ERR_MODULE_HOOK_IDEL_JUMP_ASM" to "生成跳板分支指令失败",
+        "ERR_MODULE_IDLE_MEM_NOT_FOUND" to "内核中未找到可用的代码跳板空洞",
+        "ERR_MODULE_IDLE_MEM_NOT_ENOUGH" to "内核可用跳板空洞空间不足",
+        "ERR_MODULE_IDLE_MEM_UNKNOW" to "内核跳板内存区状态未知",
+        "ERR_MODULE_IDLE_MEM_REMAP" to "重映射内核可执行内存页失败",
+        "ERR_MODULE_HOOK_DISABLE_FLAG_NOT_ENOUGH" to "内核挂钩状态槽位已满",
+        "ERR_MODULE_STORAGE_NOT_FOUND" to "未找到 SDK 数据存储目录，请先安装或修复工作环境",
+        "ERR_MODULE_STORAGE_WRITE" to "写入 SDK 持久化存储失败",
+        "ERR_MODULE_STORAGE_READ" to "读取 SDK 持久化存储失败",
+        "ERR_MODULE_STORAGE_TYPE" to "SDK 持久化存储记录类型不匹配",
+        "ERR_MODULE_OFFSET_CACHE_NOT_FOUND" to "未找到当前内核的结构偏移缓存",
+        "ERR_MODULE_OFFSET_CACHE_WRITE" to "写入内核结构偏移缓存失败",
+        "ERR_MODULE_OFFSET_CACHE_READ" to "读取内核结构偏移缓存失败",
+        "ERR_MODULE_OFFSET_CACHE_TYPE" to "内核结构偏移缓存格式不匹配",
+        "ERR_MODULE_OFFSET_NOT_MATCH_LINUX_VER" to "偏移缓存与当前运行内核版本不匹配",
+        "ERR_MODULE_OFFSET_NOT_FOUND" to "未能推导所需的内核结构体字段偏移",
+        "ERR_MODULE_DENTRY_EMPTY" to "目标路径对应的内核目录项为空",
+        "ERR_MODULE_GET_CAPS" to "读取进程 Linux Capability 能力集失败",
+        "ERR_MODULE_NO_ROOT" to "当前调用未取得内核 Root 执行权限",
+        "ERR_MODULE_CAP_ABILITY" to "提升进程 Linux Capability 能力集失败",
+        "ERR_MODULE_CRED_DANGER" to "目标进程 task_cred 状态异常，已拒绝提权",
+        "ERR_MODULE_INO" to "读取目标文件 inode 节点信息失败",
+        "ERR_MODULE_DLOPEN" to "加载模块原生动态库失败",
+        "ERR_MODULE_DLBLOB" to "从内存加载模块原生载荷失败",
+        "ERR_MODULE_DLSYM" to "解析模块原生入口符号失败",
+        "ERR_MODULE_PARSE_ZIP_FILE" to "模块 ZIP 安装包损坏或格式无效",
+        "ERR_MODULE_ELF_FILE_NOT_FOUND" to "模块包内未找到适配当前架构的原生可执行文件",
+        "ERR_MODULE_PARSE_NAME" to "解析模块名称字段失败",
+        "ERR_MODULE_PARSE_ID32" to "解析模块唯一标识失败",
+        "ERR_MODULE_PARSE_VERSION" to "解析模块版本号失败",
+        "ERR_MODULE_PARSE_MIN_SDK" to "解析模块最低 SDK 版本要求失败",
+        "ERR_MODULE_REJECT_INSTALL" to "模块安装入口主动拒绝了本次安装",
+        "ERR_MODULE_REQUIRE_MIN_SDK" to "当前已安装 SDK 版本低于模块最低要求，请先升级 SDK",
+        "ERR_MODULE_SDK_TOO_OLD" to "已安装的 SDK 版本过旧，请先在首页升级 SDK",
+        "ERR_MODULE_FILE_NOT_EXIST" to "SDK 目标文件不存在",
+        "ERR_MODULE_CREATE_EMPTY_FILE" to "创建 SDK 目标文件失败",
+        "ERR_MODULE_OPEN_FILE" to "打开 SDK 目标文件失败",
+        "ERR_MODULE_WRITE_FILE" to "写入 SDK 目标文件失败",
+        "ERR_MODULE_READ_FILE" to "读取 SDK 目标文件失败",
+        "ERR_MODULE_DEL_FILE" to "删除 SDK 目标文件失败",
+        "ERR_MODULE_OPEN_DIR" to "打开 SDK 目标目录失败",
+        "ERR_MODULE_DEL_DIR" to "删除 SDK 目标目录失败",
+        "ERR_MODULE_CREATE_DIR" to "创建 SDK 目标目录失败",
+        "ERR_MODULE_SOCKET" to "创建 SDK 本地通信套接字失败",
+        "ERR_MODULE_MMAP" to "建立 SDK 共享内存映射失败",
+        "ERR_MODULE_FCNTL" to "设置文件描述符属性失败",
+        "ERR_MODULE_PHY_ADDR" to "转换内核物理地址失败",
+        "ERR_MODULE_OPEN_DEV_BLOCK" to "打开分区块设备节点失败",
+        "ERR_MODULE_SU_LIST_NOT_FOUND" to "未找到超级用户授权列表数据",
+        "ERR_MODULE_UID_PP_ADDR_NOT_FOUND" to "未找到目标 UID 的内核授权配置槽位",
+        "ERR_MODULE_WEB_UI_LOADER_NOT_EXIST" to "未找到模块 WebUI 加载组件，请修复 SDK 工作环境",
+        "ERR_MODULE_WEB_UI_SERVER_NOT_EXIST" to "该模块未提供 WebUI 服务入口",
+        "ERR_MODULE_WEB_UI_SERVER_RUNNING" to "该模块的 WebUI 服务已在运行中",
+        "ERR_MODULE_WEB_UI_SERVER_NOT_RUNNING" to "该模块的 WebUI 服务尚未启动",
+        "ERR_MAPLESU_ENV_NOT_INSTALL" to "SDK 工作环境尚未安装或尚未完成初始化",
+        "ERR_SET_FILE_SELINUX" to "设置 SDK 文件 SELinux 安全上下文失败",
+        "ERR_READ_CHILD_ERRCODE" to "读取 SDK 工作子进程返回码失败",
+        "ERR_READ_CHILD_STRING" to "读取 SDK 工作子进程文本回执失败",
+        "ERR_READ_CHILD_INT" to "读取 SDK 工作子进程数值回执失败",
+        "ERR_READ_CHILD_DATA" to "读取 SDK 工作子进程二进制回执失败",
+        "ERR_READ_CHILD_MAP_I_S" to "读取 SDK 工作子进程字典回执失败",
+        "ERR_READ_EOF" to "SDK 工作子进程连接意外中断（EOF）",
+        "ERR_WRITE_SU_EXEC" to "部署 su 执行入口组件失败",
+        "ERR_WRITE_WEBUI_LOADER_EXEC" to "部署模块 WebUI 加载程序失败",
+        "ERR_WRITE_AUTORUN_BOOSTRAP" to "写入 SDK 开机自启引导程序失败",
+        "ERR_NO_MEM" to "系统可用内存不足",
+        "ERR_PID_NOT_FOUND" to "未找到目标进程（PID 已退出）",
     )
-    private val sdkNames = sdkErrors.toMap() +
-        ("ERR_MAPLESU_ENV_UNPREPARED" to "SDK 工作环境尚未准备完成")
+    private val sdkExtensions = mapOf(
+        -21001 to "超级用户授权已保存，但内核运行时投递尚未完成",
+        -21002 to "SDK 开机引导尚未就绪，请稍候或重启设备后重试",
+        -1001 to "SDK 桥接调用发生内部异常",
+        -1002 to "SDK 桥接调用枚举或机型参数不受支持",
+        -1003 to "SDK 桥接层内存分配失败",
+        -1004 to "传递给 SDK 桥接层的参数为空或无效",
+        -1005 to "SDK 通道正忙，当前请求未提交，请稍后重试",
+        -1006 to "SDK 工作子进程异常退出",
+        -1007 to "等待 SDK 响应超时或安装回调未通过",
+        -1010 to "读写模块策略配置失败",
+    )
+    private val sdkNames = sdkErrors.toMap() + mapOf(
+        "ERR_MAPLESU_ENV_UNPREPARED" to "SDK 工作环境尚未安装或尚未完成初始化",
+        "ERR_SU_DELIVERY_INCOMPLETE" to "超级用户授权已保存，但内核运行时投递尚未完成",
+        "ERR_BOOTSTRAP_NOT_READY" to "SDK 开机引导尚未就绪，请稍候或重启设备后重试",
+        "MAPLESU_SDK_BUSY" to "SDK 通道正忙，当前请求未提交，请稍后重试",
+        "MAPLESU_SDK_DEADLINE_EXCEEDED" to "等待 SDK 响应超时",
+        "MAPLESU_SDK_INTERRUPTED" to "SDK 调用已取消或被中断",
+        "MAPLESU_SDK_PROCESS_ERROR" to "SDK 工作子进程异常退出",
+        "MAPLESU_SDK_CLEANUP_ERROR" to "SDK 工作子进程收尾清理失败",
+        "MAPLESU_SDK_CLEANUP_PENDING" to "SDK 上一次调用仍在收尾，请稍后重试",
+        "MAPLESU_SDK_CLOCK_ERROR" to "读取系统单调时钟失败",
+        "MAPLESU_BRIDGE_UNAVAILABLE" to "原生 SDK 桥接库不可用",
+        "MAPLESU_BRIDGE_ALLOC" to "SDK 桥接层内存分配失败",
+        "MAPLESU_BRIDGE_PROCESS" to "SDK 桥接工作进程未正常完成",
+        "MAPLESU_BRIDGE_INVALID_ARGUMENT" to "传递给 SDK 桥接层的参数无效",
+        "MAPLESU_BRIDGE_NULL_REPORT" to "SDK 未返回有效的状态回执",
+        "MAPLESU_BRIDGE_SDK_SYMBOL_MISSING" to "SDK 原生库缺少所需接口符号，请升级至匹配版本",
+        "MAPLESU_BRIDGE_UNKNOWN_MODULE_STATE" to "SDK 返回了未知的模块运行状态",
+        "MAPLESU_BRIDGE_BAD_DIAG_ITEM" to "请求的 SDK 诊断项无效",
+        "MAPLESU_BRIDGE_BAD_DEFAULT_MODULE" to "请求的内置模块标识无效",
+        "MAPLESU_BRIDGE_UNSUPPORTED_DEVICE" to "当前设备机型不支持该专有功能",
+        "MAPLESU_OWNER_ROOT_IN_PROGRESS" to "另一项内核身份探针正在执行，请稍候",
+        "MAPLESU_HELPER_READBACK_ARGUMENT" to "SDK 组件读回校验参数无效",
+        "MAPLESU_HELPER_DIGEST_FAILED" to "计算已安装 SDK 组件摘要失败",
+        "MAPLESU_HELPER_READBACK_INCOMPLETE" to "校验已安装 SDK 组件不完整",
+        "MAPLESU_IMAGE_KERNEL_INVALID" to "所选镜像不包含有效的内核数据",
+        "MAPLESU_IMAGE_KERNEL_READ_FAILED" to "读取镜像中的内核数据失败",
+        "MAPLESU_MODULE_INSTALL_CALLBACK_DECLINED" to "模块安装校验未通过，已中止安装",
+        "MAPLESU_MODULE_POLICY_SETTINGS" to "读写模块策略配置失败",
+        "MAPLESU_MODULE_CONTROL_IO" to "读写模块启停状态失败",
+        "MAPLESU_MODULE_CONTROL_UNSUPPORTED" to "当前环境不支持模块启停控制",
+        "MAPLESU_MODULE_CONTROL_INVALID_ID" to "模块标识格式无效",
+        "MAPLESU_MODULE_CONTROL_NOT_FOUND" to "未找到目标已安装模块",
+        "MAPLESU_MODULE_CONTROL_BUSY" to "该模块正在执行另一项操作，请稍候",
+        "MAPLESU_MODULE_CONTROL_ENVIRONMENT" to "SDK 模块运行环境尚未就绪",
+        "MAPLESU_MODULE_CONTROL_CONDITION" to "当前状态不满足模块启停切换条件",
+    )
     private val exact = mapOf(
+        "POLICY_BACKEND_PREPARATION_FAILED" to "部署 SDK 策略后端组件失败",
+        "POLICY_BACKEND_PUBLICATION_FAILED" to "写入 SDK 策略后端文件失败",
+        "POLICY_BACKEND_ASSET_UNVERIFIED" to "安装包内置策略后端摘要校验未通过",
+        "POLICY_BACKEND_PREPARATION_EXCEPTION" to "准备 SDK 策略后端时发生异常",
+        "PREFLIGHT_DEADLINE_EXCEEDED" to "等待环境操作锁超时，请稍后重试",
+        "PREFLIGHT_INTERRUPTED" to "环境安装前检查已被中断",
+        "PREFLIGHT_BACKGROUND_REQUIRED" to "环境安装必须在后台线程执行",
+        "PREFLIGHT_IN_PROGRESS" to "SDK 安装或升级正在进行中，请勿重复提交",
+        "PREFLIGHT_MODE_NOT_LITE" to "当前处于 Normal 模式，无法执行 Ultra 环境安装",
+        "PREFLIGHT_QUIESCING" to "系统正在静默收尾，请稍后再试",
+        "PREFLIGHT_SWITCH_PENDING" to "工作模式切换正在进行中，请等待切换完成",
+        "PREFLIGHT_SUSPENDED" to "Ultra 环境当前已暂停，请先恢复使用",
+        "PREFLIGHT_SUBMITTED_THIS_BOOT" to "本次开机已提交过环境更新，请先重启设备使其生效",
+        "PREFLIGHT_BOOT_UNAVAILABLE" to "无法读取当前系统启动标识（boot_id）",
+        "PREFLIGHT_MARKER_COMMIT_FAILED" to "写入安装事务标记失败，请检查应用存储空间",
+        "PREFLIGHT_MODE_NOT_UNRESOLVED" to "工作模式已锁定，无需执行未决恢复",
+        "PREFLIGHT_ULTRA_CARRIER_UNPROVEN" to "当前启动分区未检测到已安装的 Ultra 镜像载体",
+        "PREFLIGHT_KERNEL_CURRENT_OWNER_UNCONFIRMED" to "当前内核镜像尚未确认归属身份",
+        "KERNEL_PREFLIGHT_ACTIVATION_CHANGED" to "操作期间工作模式状态已变更，请重试",
+        "KERNEL_PREFLIGHT_MODE_NOT_LITE" to "当前处于 Normal 模式，无法更新 Ultra 内核载体",
+        "KERNEL_PREFLIGHT_BOOT_UNAVAILABLE" to "无法读取当前系统启动标识（boot_id）",
+        "KERNEL_PREFLIGHT_BOOT_CHANGED" to "系统启动会话已变更，请重试",
+        "KERNEL_PREFLIGHT_QUIESCING" to "系统正在静默收尾，请稍后再试",
+        "KERNEL_PREFLIGHT_SWITCH_PENDING" to "工作模式切换正在进行中，请等待切换完成",
+        "KERNEL_PREFLIGHT_SUSPENDED" to "Ultra 环境当前已暂停，请先恢复使用",
+        "KERNEL_PREFLIGHT_SUBMITTED_THIS_BOOT" to "本次开机已提交过内核载体更新，请先重启设备",
+        "KERNEL_PREFLIGHT_MARKER_COMMIT_FAILED" to "写入内核更新标记失败，请检查存储空间",
+        "MANAGER_SU_UNVERIFIED" to "管理器超级用户授权通道尚未就绪",
+        "SDK_IDENTITY_SCOPE_CHANGED" to "操作期间管理器身份或启动会话已变更，请重试",
+        "ULTRA_PROBE_SCOPE_CHANGED" to "环境检测期间会话状态已变更",
+        "INSTALL_AWAITING_REBOOT" to "SDK 环境已写入，请重启设备完成生效",
+        "INSTALL_RECONCILIATION_REQUIRED" to "检测到待核实的安装提交，请重启设备或刷新状态",
+        "INSTALL_UNVERIFIED" to "SDK 安装后组件读回校验未通过",
+        "INSTALL_EXCEPTION" to "执行 SDK 安装过程中发生异常",
+        "ULTRA_KERNEL_INIT_BOOT_ARTIFACT_REQUIRED" to "未找到匹配当前内核 KMI 的 init_boot 桥接组件",
+        "ULTRA_INIT_TARGET_KMI_REQUIRED" to "未能从当前内核版本识别 KMI，请手动选择对应 KMI",
+        "ULTRA_INIT_KMI_COMPONENT_MISSING" to "安装包内未包含所选 KMI 的启动桥接组件",
+        "ULTRA_INIT_COMPONENT_UNAVAILABLE" to "当前安装包未内置 init_boot 启动桥接组件",
+        "ULTRA_INIT_PAIRED_BOOT_REQUIRED" to "该镜像修补需要同时提供同版本的 boot 镜像",
+        "ULTRA_INIT_PAIRED_BOOT_SOURCE_MISMATCH" to "所选镜像与当前设备的启动分区版本不匹配",
+        "AVB_PARTITION_SIZE_LIMIT" to "修补后镜像体积超出原分区容量上限",
         "ULTRA_KERNEL_GENERATE_CAVE_UNAVAILABLE" to "内核中满足用途与大小要求的补丁空间不足",
         "ULTRA_KERNEL_SUPPORT_FRAGMENT_INPUT" to "内核引导组件的分段输入或入口声明无效",
         "ULTRA_KERNEL_SUPPORT_FRAGMENT_CAPACITY" to "内核引导组件的分段空间或对齐不符合要求",
@@ -134,7 +222,7 @@ object OperationErrorText {
         "HTTP_STATUS" to "模块网页返回 HTTP 错误",
         "BLOCKED_INCOMPATIBLE" to "模块网页兼容性校验未通过",
         "ALREADY_RUNNING" to "模块网页服务已在运行",
-        "TIMEOUT" to "模块网页启动等待超时",
+        "TIMEOUT" to "操作等待超时",
         "KSU_FEATURE_SAVE_FAILED" to "当前设置已生效，但保存重启配置失败",
         "KSU_FEATURE_SAVE_UNKNOWN" to "当前设置已生效，重启配置保存结果尚未确认",
         "SDK_UPGRADE_FAILED" to "SDK 工作环境准备失败",
@@ -151,6 +239,9 @@ object OperationErrorText {
         "INSTALLER_STATE_DIRECTORY_FAILED" to "创建安装记录目录失败",
         "INSTALLER_TASK_CREATE_FAILED" to "创建安装任务失败",
         "INSTALLER_SERVICE_RESPONSE_INVALID" to "安装服务返回的数据无效",
+        "INSTALLER_SERVICE_LAUNCH_FAILED" to "启动 Root 安装服务失败",
+        "INSTALLER_SERVICE_CONNECT_FAILED" to "连接 Root 安装服务超时",
+        "INSTALLER_ROOT_SOURCES_EXHAUSTED" to "未找到可用的 Root 服务启动通道",
         "ULTRA_INSTALL_BOOT_ID_UNAVAILABLE" to "读取本次启动标识失败",
         "SDK_UPGRADE_CONTINUATION_STORE_FAILED" to "保存 SDK 升级续接记录失败，请查询原任务状态",
         "ULTRA_KERNEL_GENERATE_STRUCT_OFFSET" to "目标内核结构布局解析或匹配失败",
@@ -274,35 +365,48 @@ object OperationErrorText {
     )
     private val families = listOf(
         "ULTRA_KERNEL_" to "内核修补", "ULTRA_INIT_" to "启动镜像修补", "ULTRA_ENV_" to "SDK 工作环境",
-        "LENOVO_AVB_" to "镜像签名", "VR_BOOTSTRAP_" to "Root 服务启动", "MODE_SWITCH_" to "模式切换",
-        "INSTALLER_" to "安装", "BASELINE_" to "原图基线", "SWITCH_" to "模式切换",
-        "RECOVERY_" to "恢复", "MIGRATION_" to "迁移", "MOVE_" to "数据迁移",
-        "HIDDEN_" to "隐藏", "HOST_" to "寄生宿主", "LITE_HIDDEN_" to "寄生隐藏",
-        "SU_AUTH_" to "超级用户授权", "SU_STORE_" to "授权记录", "SU_TRANSPORT_" to "授权通道",
-        "SUPERUSER_" to "超级用户授权", "PROFILE_" to "授权配置", "SDK_" to "SDK",
-        "MODULE_" to "模块", "WEBUI_" to "模块网页界面", "MARKET_" to "模块市场",
-        "KSU_" to "Normal 模式", "PRODUCE_" to "镜像构建", "MAPLESU_" to "MapleSU",
+        "ULTRA_PROBE_" to "环境探测", "KERNEL_PREFLIGHT_" to "内核前置检查", "PREFLIGHT_" to "环境前置检查",
+        "POLICY_BACKEND_" to "SDK 策略后端", "LENOVO_AVB_" to "镜像签名", "VR_BOOTSTRAP_" to "Root 服务启动",
+        "MODE_SWITCH_" to "模式切换", "INSTALLER_" to "安装", "INSTALL_" to "SDK 安装",
+        "BASELINE_" to "原图基线", "SWITCH_" to "模式切换", "RECOVERY_" to "恢复",
+        "MIGRATION_" to "迁移", "MOVE_" to "数据迁移", "HIDDEN_" to "隐藏",
+        "HOST_" to "寄生宿主", "LITE_HIDDEN_" to "寄生隐藏", "SU_AUTH_" to "超级用户授权",
+        "SU_STORE_" to "授权记录", "SU_TRANSPORT_" to "授权通道", "SUPERUSER_" to "超级用户授权",
+        "PROFILE_" to "授权配置", "SDK_" to "SDK", "MODULE_" to "模块",
+        "WEBUI_" to "模块网页界面", "MARKET_" to "模块市场", "KSU_" to "Normal 模式",
+        "PRODUCE_" to "镜像构建", "MAPLESU_" to "MapleSU SDK",
     )
     private val reasons = listOf(
         "SESSION_CLOSED" to "本次会话已结束", "QUARANTINED" to "本次会话已隔离",
         "COMMIT_UNKNOWN" to "提交结果尚未确认，请查询原任务", "RECEIPT_UNKNOWN" to "操作回执尚未确认",
         "SCOPE_CHANGED" to "本次请求绑定的会话已变更", "IDENTITY_CHANGED" to "本次请求绑定的身份已变更",
         "CONTEXT_CHANGED" to "本次请求的执行环境已变更", "READBACK_FAILED" to "操作后的实际读回失败",
+        "DEADLINE_EXCEEDED" to "操作等待超时", "IN_PROGRESS" to "操作正在执行中",
         "CHECKSUM" to "数据完整性校验失败",
         "ROLLBACK_FAILED" to "恢复安装前状态失败", "HASH_MISMATCH" to "文件摘要不匹配",
         "VERSION_MISMATCH" to "实际版本与所需版本不匹配", "NOT_INSTALLED" to "所需组件尚未安装",
-        "NOT_FOUND" to "未找到所需数据或组件", "TIMEOUT" to "操作等待超时",
-        "CANCELLED" to "操作已取消", "CANCELED" to "操作已取消", "INTERRUPTED" to "操作已中断",
-        "EINPROGRESS" to "操作仍在处理中，请等待原任务回执", "PENDING" to "操作仍在处理中，请等待原任务回执",
-        "UNKNOWN" to "操作结果尚未确认", "BUSY" to "另一项操作仍在执行",
-        "UNSUPPORTED" to "当前实现尚未支持此操作", "UNAVAILABLE" to "所需数据或组件当前不可用",
-        "UNVERIFIED" to "所需数据尚未通过验证", "MISMATCH" to "实际数据与预期不一致",
+        "NOT_FOUND" to "未找到所需数据或组件", "MISSING" to "缺少所需组件或文件",
+        "TIMEOUT" to "操作等待超时", "CANCELLED" to "操作已取消", "CANCELED" to "操作已取消",
+        "INTERRUPTED" to "操作已中断", "EINPROGRESS" to "操作仍在处理中，请等待原任务回执",
+        "PENDING" to "操作仍在处理中，请等待原任务回执", "UNKNOWN" to "操作结果尚未确认",
+        "BUSY" to "另一项操作仍在执行", "UNSUPPORTED" to "当前实现尚未支持此操作",
+        "UNAVAILABLE" to "所需数据或组件当前不可用", "UNVERIFIED" to "所需数据尚未通过验证",
+        "MISMATCH" to "实际数据与预期不一致", "CONFLICT" to "检测到数据或配置冲突",
         "INVALID" to "参数或数据格式无效", "REQUIRED" to "缺少本次操作所需的数据或条件",
         "DENIED" to "本次请求被拒绝", "FAILED" to "操作执行失败",
     )
-    private val codes = Regex("(?<![A-Za-z0-9_])(?:SDK_ERROR_-?[0-9]+|[A-Z][A-Z0-9]*(?:_[A-Za-z0-9]+)+|" +
-        errno.values.joinToString("|") + "|" + exact.keys.filter { '_' !in it }.joinToString("|", transform = Regex::escape) + "|PENDING|-19[0-9]{3}|-20000)(?![A-Za-z0-9_])")
+    private val codes = Regex(
+        "(?<![A-Za-z0-9_])(?:SDK_ERROR_-?[0-9]+|[A-Z][A-Z0-9]*(?:_[A-Za-z0-9]+)+|" +
+            errno.values.joinToString("|") + "|" +
+            exact.keys.filter { '_' !in it }.joinToString("|", transform = Regex::escape) +
+            "|PENDING|-19[0-9]{3}|-20000|-2100[12]|-100[1-7]|-1010)(?![A-Za-z0-9_])",
+    )
     private val errnoField = Regex("(?i)\\berrno\\s*[=:]\\s*(-?[0-9]+)\\b")
+    private val keyValuePrefix = Regex("(?i)(?:code|sdkErrorCode|bridgeErrorCode|sdkError|bridgeError|errorCode|error)\\s*[=:]\\s*$")
+
+    private fun sdkCodeDescription(number: Int): String? =
+        if (number in -20000..(-20000 + sdkErrors.lastIndex)) sdkErrors.getOrNull(number + 20000)?.second
+        else sdkExtensions[number]
 
     fun description(code: String): String {
         states[code]?.let { return it }
@@ -311,12 +415,12 @@ object OperationErrorText {
         sdkNames[code]?.let { return it }
         val number = code.removePrefix("SDK_ERROR_").toIntOrNull()
         if (number != null) {
-            sdkErrors.getOrNull(number + 20000)?.second?.let { return it }
-            return "操作返回错误，具体原因请查看日志"
+            sdkCodeDescription(number)?.let { return it }
+            return "SDK 返回错误码 $number，具体原因请查看日志"
         }
         val family = families.firstOrNull { code.startsWith(it.first) }?.second
         val reason = reasons.firstOrNull { code == it.first || code.endsWith("_" + it.first) }?.second
-        return listOfNotNull(family, reason ?: "操作返回状态，具体原因请查看日志").joinToString("：")
+        return listOfNotNull(family, reason ?: "操作未完成，具体原因请查看日志").joinToString("：")
     }
 
     fun format(code: String): String = "${description(code)}（原始码：$code）"
@@ -333,28 +437,57 @@ object OperationErrorText {
     }
 
     /** Only known errors/states or an explicit error field may be expanded, never arbitrary IDs. */
-    private fun translatable(code: String, prefix: String): Boolean =
-        code in exact || code in states || code in sdkNames || code.startsWith("ULTRA_KERNEL_CLAIM_LAYOUT_") ||
-            code.removePrefix("SDK_ERROR_").toIntOrNull() != null ||
+    private fun translatable(code: String, prefix: String): Boolean {
+        val numeric = code.removePrefix("SDK_ERROR_").toIntOrNull()
+        if (numeric != null) return code.startsWith("SDK_ERROR_") || sdkCodeDescription(numeric) != null
+        return code in exact || code in states || code in sdkNames || code.startsWith("ULTRA_KERNEL_CLAIM_LAYOUT_") ||
             families.any { code.startsWith(it.first) } && reasons.any {
                 code.endsWith("_" + it.first) || code.endsWith("_FAILURE")
-            } || Regex("(?i)(?:code|sdkError|errorCode|error)\\s*[=:]\\s*$").containsMatchIn(prefix)
+            } || keyValuePrefix.containsMatchIn(prefix)
+    }
+
+    private fun deduplicateLines(text: String): String {
+        if ('\n' !in text) return text
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<String>()
+        var previousBlank = false
+        for (rawLine in text.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) {
+                if (!previousBlank && out.isNotEmpty()) {
+                    out += ""
+                    previousBlank = true
+                }
+                continue
+            }
+            if (seen.add(trimmed)) {
+                out += rawLine
+                previousBlank = false
+            }
+        }
+        while (out.lastOrNull()?.isEmpty() == true) out.removeAt(out.lastIndex)
+        return out.joinToString("\n")
+    }
 
     fun localize(detail: String): String {
         val marker = "（原始码："
+        val normalized = deduplicateLines(detail)
         val reasonsShown = mutableSetOf<String>()
-        val explained = codes.replace(detail) { match ->
-            val before = detail.getOrNull(match.range.first - 1)
-            val after = detail.getOrNull(match.range.last + 1)
-            val alreadyExplained = detail.regionMatches(match.range.first - marker.length, marker, 0, marker.length)
+        val explained = codes.replace(normalized) { match ->
+            val before = normalized.getOrNull(match.range.first - 1)
+            val after = normalized.getOrNull(match.range.last + 1)
+            val prefix = normalized.substring(0, match.range.first).takeLast(48)
+            val alreadyExplained = normalized.regionMatches(match.range.first - marker.length, marker, 0, marker.length)
             if (alreadyExplained) {
                 reasonsShown += description(match.value)
                 match.value
             } else if (before in listOf('/', '\\', '.') || after in listOf('/', '\\', '.') ||
-                !translatable(match.value, detail.substring(0, match.range.first).takeLast(48))) match.value
+                !translatable(match.value, prefix)) match.value
             else {
                 val reason = description(match.value)
-                if (reasonsShown.add(reason)) format(match.value) else "（原始码：${match.value}）"
+                if (reasonsShown.add(reason)) format(match.value)
+                else if (keyValuePrefix.containsMatchIn(prefix)) match.value
+                else "（原始码：${match.value}）"
             }
         }
         return errnoField.replace(explained) { match ->

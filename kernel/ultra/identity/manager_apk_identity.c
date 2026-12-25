@@ -6,7 +6,8 @@
 #define MSU_APK_V31 0x1b93ad61U
 #define MSU_APK_PADDING 0x42726577U
 #define MSU_APK_STRIPPING_PROTECTION 0xbeeff00dU
-#define MSU_APK_CERT_LIMIT 1024U
+#define MSU_APK_CERT_LIMIT 4096U
+#define MSU_APK_STACK_CERT_LIMIT 1024U
 #define MSU_APK_NAME_LIMIT 512U
 
 struct msu_apk_directory {
@@ -126,11 +127,13 @@ static int msu_algorithm_records(const struct msu_apk_source *s,
 
 static __attribute__((__noinline__)) int msu_signer(const struct msu_apk_source *s, msu_apk_u64 at,
                       msu_apk_u64 end, const struct msu_manager_apk_pin *pin,
-                      unsigned int scheme, int installed, int *matches)
+                      unsigned int scheme, int *requires_v3, int *matches)
 {
     msu_apk_u64 signers_end, signer_end, data_end, digests_end, certs_end;
     msu_apk_u64 cert_end, attrs_end, signatures_at, signatures_end, public_key_end;
-    msu_apk_u8 certificate[MSU_APK_CERT_LIMIT];
+    msu_apk_u8 stack_cert[MSU_APK_STACK_CERT_LIMIT];
+    msu_apk_u8 *cert_buf;
+    size_t cert_cap;
     msu_apk_u8 digest[32], sdk[8], outer_sdk[8];
     msu_apk_u64 certificate_size;
     *matches = 0;
@@ -147,11 +150,17 @@ static __attribute__((__noinline__)) int msu_signer(const struct msu_apk_source 
         !msu_length(s, &at, certs_end, &cert_end))
         return 0;
     certificate_size = cert_end - at;
-    if (!certificate_size || certificate_size > sizeof(certificate) ||
-        !msu_read(s, at, certificate, (size_t)certificate_size, cert_end) ||
-        s->sha256(s->context, certificate, (size_t)certificate_size, digest)) return 0;
-    *matches = certificate_size == pin->certificate_size &&
-        msu_equal(digest, pin->certificate_sha256, sizeof(digest));
+    if (!certificate_size || certificate_size > MSU_APK_CERT_LIMIT)
+        return 0;
+    if (certificate_size == pin->certificate_size) {
+        cert_buf = s->cert_scratch ? s->cert_scratch : stack_cert;
+        cert_cap = s->cert_scratch ? s->cert_scratch_bytes : sizeof(stack_cert);
+        if (certificate_size > cert_cap ||
+            !msu_read(s, at, cert_buf, (size_t)certificate_size, cert_end) ||
+            s->sha256(s->context, cert_buf, (size_t)certificate_size, digest))
+            return 0;
+        *matches = msu_equal(digest, pin->certificate_sha256, sizeof(digest));
+    }
     /* Extra certificates form the same signer's chain, not extra signers. */
     at = cert_end;
     while (at < certs_end) {
@@ -174,10 +183,12 @@ static __attribute__((__noinline__)) int msu_signer(const struct msu_apk_source 
         if (!msu_length(s, &at, attrs_end, &attr_end) ||
             !msu_read(s, at, attribute, sizeof(attribute), attr_end))
             return 0;
-        if (scheme == 2 && msu_le32(attribute) == MSU_APK_STRIPPING_PROTECTION &&
-            (!msu_read(s, at + 4, attribute, sizeof(attribute), attr_end) ||
-             (!installed && msu_le32(attribute) == 3)))
-            return 0;
+        if (scheme == 2 && msu_le32(attribute) == MSU_APK_STRIPPING_PROTECTION) {
+            if (!msu_read(s, at + 4, attribute, sizeof(attribute), attr_end))
+                return 0;
+            if (msu_le32(attribute) == 3)
+                *requires_v3 = 1;
+        }
         at = attr_end;
     }
     /* AOSP's v2 signer emits an additional empty length-prefixed field.
@@ -206,7 +217,8 @@ static int msu_signing_block(const struct msu_apk_source *s,
     static const msu_apk_u8 magic[16] = "APK Sig Block 42";
     msu_apk_u8 footer[24], bytes[12];
     msu_apk_u64 length, at, pairs_end;
-    unsigned int signers = 0, v2 = 0, v3 = 0, v31 = 0;
+    unsigned int signers = 0, schemes = 0, v2 = 0, v3 = 0, v31 = 0;
+    int requires_v3 = 0;
     if (!msu_read(s, cd->offset - 24, footer, sizeof(footer), cd->offset) ||
         !msu_equal(footer + 8, magic, sizeof(magic)))
         return 0;
@@ -229,21 +241,24 @@ static int msu_signing_block(const struct msu_apk_source *s,
             return 0;
         pair_end = at + length;
         id = msu_le32(bytes + 8);
-        if (id == MSU_APK_V2 || (installed && (id == MSU_APK_V3 || id == MSU_APK_V31))) {
+        if (id == MSU_APK_V2 || id == MSU_APK_V3 || id == MSU_APK_V31) {
             int matches;
             unsigned int scheme = id == MSU_APK_V2 ? 2 : 3;
             unsigned int *seen = id == MSU_APK_V2 ? &v2 : id == MSU_APK_V3 ? &v3 : &v31;
-            if (++*seen != 1 || !msu_signer(s, at + 4, pair_end, pin, scheme, installed, &matches))
+            if (++*seen != 1 || !msu_signer(s, at + 4, pair_end, pin, scheme, &requires_v3, &matches))
                 return 0;
+            ++schemes;
             signers += (unsigned int)matches;
-        } else if (id != MSU_APK_PADDING) {
-            return 0;
         }
+        /* Per Android APK Signing Block v2/v3 specification, unknown ID-value
+         * pairs (e.g. AGP dependency info, 16KB page alignment, Source Stamp,
+         * Play metadata) must be ignored rather than rejected. */
         at = pair_end;
     }
-    /* Installed PM current signer must occur in at least one scheme. V2/V3
-     * may repeat it; the protected PM record rules out multiple actual signers. */
-    return at == pairs_end && signers >= 1 && (installed || signers == 1);
+    if (requires_v3 && !v3 && !v31)
+        return 0;
+    return at == pairs_end && schemes >= 1 && signers >= 1 &&
+           (installed || signers == schemes);
 }
 
 static msu_apk_u32 msu_generation(const msu_apk_u8 *name, size_t length)

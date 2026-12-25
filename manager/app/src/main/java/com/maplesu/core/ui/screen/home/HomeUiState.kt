@@ -305,18 +305,22 @@ internal fun HomeUiState.afterUltraEnvironmentHealth(
     val sameIdentity = if (expectedOwner != null) observation.managerOwnerIdentity == expectedOwner else
         observation.managerOwnerIdentity == null && observation.legacyCredentialFingerprint != null
     val scopeChanged = !scopeCurrent || observation.managerOwnerIdentity != null && !sameIdentity
-    val managerSuDetail = observation.managerSuFailureDetail?.takeIf { it.isNotBlank() }
+    val sdkNotInstalled = observation.state == UltraEnvironmentProbe.State.NotInstalled
+    val managerSuDetail = observation.managerSuFailureDetail?.takeIf { it.isNotBlank() && !sdkNotInstalled }
     val detail = observation.rootProbeDetail?.takeIf { it.isNotBlank() }
         ?: if (scopeChanged) "SDK_IDENTITY_SCOPE_CHANGED" else managerSuDetail ?: observation.detail
     val sdkError = detail?.substringAfter("sdkError=", "")?.substringBefore(';')
-    val explicitFailure = detail != null && (observation.rootProbeDetail != null || managerSuDetail != null ||
-        !detail.contains("sdkError=") || sdkError !in setOf("", "NONE", "OK"))
+    val uninitializedSdkError = sdkError in setOf("ERR_MAPLESU_ENV_UNPREPARED", "ERR_MAPLESU_ENV_NOT_INSTALL")
+    val explicitFailure = detail != null && !sdkNotInstalled && !uninitializedSdkError &&
+        (observation.rootProbeDetail != null || managerSuDetail != null ||
+            !detail.contains("sdkError=") || sdkError !in setOf("", "NONE", "OK"))
     val failure = when {
         detail?.contains("TIMEOUT", ignoreCase = true) == true -> HomeEnvironmentFailure.TIMED_OUT
         detail?.contains("BUSY", ignoreCase = true) == true -> HomeEnvironmentFailure.BUSY
         !observation.rootProbeDetail.isNullOrBlank() -> HomeEnvironmentFailure.ROOT_FAILED
-        scopeChanged || detail in setOf("SDK_IDENTITY_SCOPE_CHANGED", "ULTRA_PROBE_SCOPE_CHANGED",
-            "ULTRA_PROBE_BOOT_UNAVAILABLE") -> HomeEnvironmentFailure.UNCONFIRMED
+        scopeChanged || sdkNotInstalled || uninitializedSdkError ||
+            detail in setOf("SDK_IDENTITY_SCOPE_CHANGED", "ULTRA_PROBE_SCOPE_CHANGED",
+                "ULTRA_PROBE_BOOT_UNAVAILABLE") -> HomeEnvironmentFailure.UNCONFIRMED
         managerSuDetail != null -> HomeEnvironmentFailure.SU_FAILED
         explicitFailure && detail?.startsWith("operation=") == true -> HomeEnvironmentFailure.SDK_FAILED
         explicitFailure || observation.state == UltraEnvironmentProbe.State.Fault -> HomeEnvironmentFailure.FAILED
