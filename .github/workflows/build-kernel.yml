@@ -40,10 +40,12 @@ jobs:
       - name: Build ksud
         working-directory: kernel/normal
         run: |
-          NDK_BIN="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          NDK_PREBUILT="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64"
+          NDK_BIN="$NDK_PREBUILT/bin"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android31-clang"
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android31-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$NDK_PREBUILT/sysroot -I$NDK_PREBUILT/sysroot/usr/include/aarch64-linux-android"
           cargo build -p ksud --release --target aarch64-linux-android
 
       - name: Upload ksuinit & ksud

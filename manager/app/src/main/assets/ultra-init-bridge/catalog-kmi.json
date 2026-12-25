@@ -1,1 +1,53 @@
-{"components":[{"architecture":"arm64","cfiMode":"legacy-lto-cfi","kmi":"android12-5.10","manifestSha256":"59b5b4d4cc1bd7ae5157c73df91dc6484092d35f8e316fdbe4c5e87557ef35b6","pageSize":4096,"prefix":"components/59b5b4d4cc1bd7ae5157c73df91dc6484092d35f8e316fdbe4c5e87557ef35b6/"},{"architecture":"arm64","cfiMode":"legacy-lto-cfi","kmi":"android13-5.15","manifestSha256":"526bca81548bfbfae75859619fe229ee9ccf840a0fc3bc3409403d92d3b0f0c3","pageSize":4096,"prefix":"components/526bca81548bfbfae75859619fe229ee9ccf840a0fc3bc3409403d92d3b0f0c3/"},{"architecture":"arm64","cfiMode":"kcfi","kmi":"android14-6.1","manifestSha256":"4790409c7800206e5a4dae970322089a4d695fecbad9f7f08f4d19d6e6943dd2","pageSize":4096,"prefix":"components/4790409c7800206e5a4dae970322089a4d695fecbad9f7f08f4d19d6e6943dd2/"},{"architecture":"arm64","cfiMode":"kcfi","kmi":"android15-6.6","manifestSha256":"7c8edb72eaf6ab31068719b378b9961d847953a0cbfc3cc9ff9652f4a73f10e5","pageSize":4096,"prefix":"components/7c8edb72eaf6ab31068719b378b9961d847953a0cbfc3cc9ff9652f4a73f10e5/"},{"architecture":"arm64","cfiMode":"kcfi","kmi":"android16-6.12","manifestSha256":"ac530f839cb99690c5bf02e1917976ce32ce44b62bc8e55c93f04dbc0af9541f","pageSize":4096,"prefix":"components/ac530f839cb99690c5bf02e1917976ce32ce44b62bc8e55c93f04dbc0af9541f/"},{"architecture":"arm64","cfiMode":"kcfi","kmi":"android17-6.18","manifestSha256":"085cea822e11d1d492139367f525e2185b9ea63d9f7813e260726e129975dafd","pageSize":4096,"prefix":"components/085cea822e11d1d492139367f525e2185b9ea63d9f7813e260726e129975dafd/"}],"schema":"maplesu-init-bridge-catalog/2","sourceGenerationSha256":"c222604be4ec5db9b430f8241500189deed6f18a40b218782c0cd6fd0bca4cb0"}
+{
+  "components": [
+    {
+      "architecture": "arm64",
+      "cfiMode": "legacy-lto-cfi",
+      "kmi": "android12-5.10",
+      "manifestSha256": "4e7a23c912d92e69f3680e381bf461f7c458fda3d1c8dd20be16523da3fd9498",
+      "pageSize": 4096,
+      "prefix": "components/android12-5.10/"
+    },
+    {
+      "architecture": "arm64",
+      "cfiMode": "legacy-lto-cfi",
+      "kmi": "android13-5.15",
+      "manifestSha256": "f9767515f10239923f8d42745cb7865bf35a753dc366da553515d89c0ccfe28f",
+      "pageSize": 4096,
+      "prefix": "components/android13-5.15/"
+    },
+    {
+      "architecture": "arm64",
+      "cfiMode": "kcfi",
+      "kmi": "android14-6.1",
+      "manifestSha256": "8eccfcc7c222940da1a531344989928454fe0db4d393e8d43f46fcfa885898e6",
+      "pageSize": 4096,
+      "prefix": "components/android14-6.1/"
+    },
+    {
+      "architecture": "arm64",
+      "cfiMode": "kcfi",
+      "kmi": "android15-6.6",
+      "manifestSha256": "9f90f35475c0bae5d98e6a0cd0e7eb3aad7ecd4825b58efaf73b60d323486426",
+      "pageSize": 4096,
+      "prefix": "components/android15-6.6/"
+    },
+    {
+      "architecture": "arm64",
+      "cfiMode": "kcfi",
+      "kmi": "android16-6.12",
+      "manifestSha256": "26e60cc6c0c62edd00a1631d85e3f77c9653b563aa52477077edf02fc87da1e3",
+      "pageSize": 4096,
+      "prefix": "components/android16-6.12/"
+    },
+    {
+      "architecture": "arm64",
+      "cfiMode": "kcfi",
+      "kmi": "android17-6.18",
+      "manifestSha256": "0a8a7534bf643b0cecea2c7bf9c4ef9dba1bec7c4ff06e0c5a6a7121ce83a2cb",
+      "pageSize": 4096,
+      "prefix": "components/android17-6.18/"
+    }
+  ],
+  "schema": "maplesu-init-bridge-catalog/2"
+}

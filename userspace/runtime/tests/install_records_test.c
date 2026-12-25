@@ -50,13 +50,8 @@ static size_t build_signer_block(msu_apk_u8 *out, const msu_apk_u8 *cert, size_t
     msu_apk_u8 signed_data[4096];
     size_t sd = 0;
     /* digests: 1 record (alg=0x0103, 4-byte digest) */
+    put_u32(signed_data, &sd, 16);
     put_u32(signed_data, &sd, 12);
-    put_u32(signed_data, &sd, 8);
-    put_u32(signed_data, &sd, 0x0103U);
-    put_u32(signed_data, &sd, 0); /* wait: non-empty digest required! */
-    sd -= 8;
-    signed_data[sd - 4] = 16;
-    signed_data[sd] = 12; sd += 4;
     put_u32(signed_data, &sd, 0x0103U);
     put_u32(signed_data, &sd, 4);
     put_u32(signed_data, &sd, 0xdeadbeefU);
