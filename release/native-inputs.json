@@ -9390,8 +9390,8 @@
     },
     {
       "path": "manager/src/main/jniLibs/arm64-v8a/libmaplesu_l3_su.so",
-      "bytes": 25184,
-      "sha256": "d626c32d26de329bbf44010179b70edfd65c837b0516f38c597e129f6884a74c"
+      "bytes": 25528,
+      "sha256": "326061f026ec6c7ad285da52117c48549e4678705644a67b8d990532c0939a38"
     },
     {
       "path": "manager/src/test/resources/parasite/libmsspike.so.bin",

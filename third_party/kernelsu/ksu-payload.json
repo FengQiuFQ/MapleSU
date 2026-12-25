@@ -4583,8 +4583,8 @@
       "producedBy": "Gradle task buildVerifiedSuShimJni → tools/build_su_jni_shim.py (NDK r28c clang) 编译 manager/src/main/cpp/maplesu_su.c；jniLibs 保留源构建参考件，打包任务另有导出/散列闸门",
       "status": "present",
       "note": "L3 NativeSu JNI：导出 Java_dev_maplesu_manager_runtime_NativeSu_run 与 Java_dev_maplesu_manager_runtime_NativeSuControl_apply（NativeSu.LIBRARY=\"maplesu_l3_su\"）",
-      "sha256": "d626c32d26de329bbf44010179b70edfd65c837b0516f38c597e129f6884a74c",
-      "size": 25184
+      "sha256": "326061f026ec6c7ad285da52117c48549e4678705644a67b8d990532c0939a38",
+      "size": 25528
     },
     {
       "name": "assets/ksu_manager_gen2",
