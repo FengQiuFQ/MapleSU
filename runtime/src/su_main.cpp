@@ -764,6 +764,7 @@ int main(int argc, char** argv) {
     const bool kernel_escaped = (geteuid() == 0) && maplesu::claim_kernel_escape_origin(escape_origin);
     bool identity_restored = false;
     if (kernel_escaped) identity_restored = maplesu::restore_application_identity(escape_origin);
+    if (kernel_escaped && !identity_restored) return fail("application identity restore failed", 71);
     // Hand over to the application's delivered image before normal UID admission.
     if (thin_shared_client()) {
         // The Manager publishes u/<fullUID> as a link to that installation's library
@@ -783,7 +784,6 @@ int main(int argc, char** argv) {
     // session would keep running. The real uid is restored before the final exec. For an
     // escaped client that is the recorded application uid, not the escaped root uid.
     const uid_t caller_uid = kernel_escaped ? static_cast<uid_t>(escape_origin) : getuid();
-    (void)identity_restored;
     g_argc = argc;
     for (int probe = 1; probe < argc; ++probe) {
         if (std::strcmp(argv[probe], "-c") == 0) g_short_command = true;

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
@@ -123,7 +124,7 @@ struct SuRequest {
     bool read_from(int fd) {
         uint32_t magic, count; size_t remaining = MAX_FRAME;
         if (!read_u32(fd, magic) || magic != MAGIC || !read_u32(fd, terminals) || terminals > 7 ||
-            !read_u32(fd, uid) || !read_u32(fd, global_mount) || global_mount > 1) return false;
+            !read_u32(fd, uid) || uid > INT_MAX || !read_u32(fd, global_mount) || global_mount > 1) return false;
         for (auto& value : window) if (!read_u32(fd, value) || value > 65535) return false;
         if (!read_string(fd, executable, remaining) || executable.empty() || executable[0] != '/' || !read_string(fd, directory, remaining) || directory.empty() || directory[0] != '/' ||
             !read_u32(fd, count) || count == 0 || count > 256) return false;

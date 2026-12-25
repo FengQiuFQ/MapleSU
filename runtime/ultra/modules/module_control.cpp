@@ -6,6 +6,7 @@
 #include "maplesu_sdk/maplesu_module.h"
 #include "maplesu_sdk/maplesu_root.h"
 #include "module_gate_identity.h"
+#include "../bridge/bounded_reap.h"
 #include "../boot/helper_capability_contract.h"
 #include "../../maplesu-sdk/sdk/src/maplesu/module/path_contract.h"
 #include <cerrno>
@@ -275,6 +276,10 @@ int64_t invoke(const char* id, int request, maplesu::ModuleControlState& out) {
     if (request != -2 && !id_valid(id)) return maplesu::MODULE_CONTROL_INVALID_ID;
     const auto admission = kernel_module::maplesu_request_worker_admission();
     if (is_failed(admission)) return static_cast<int64_t>(admission);
+    // Live and deferred workers share the bounded-reap slot budget; a wedged
+    // worker keeps its slot until reaped instead of accumulating children.
+    maplesu::child_reap::Reservation reservation;
+    if (!reservation.acquire()) return maplesu::MODULE_CONTROL_BUSY;
     int pipes[2];
     if (pipe2(pipes, O_CLOEXEC) != 0) return maplesu::MODULE_CONTROL_IO;
     Fd input(pipes[0]), output(pipes[1]);
@@ -289,16 +294,16 @@ int64_t invoke(const char* id, int request, maplesu::ModuleControlState& out) {
         _exit(0);
     }
     close(output.value); output.value = -1;
-    pollfd watch{input.value, POLLIN, 0};
-    int ready;
-    do { ready = poll(&watch, 1, 10000); } while (ready < 0 && errno == EINTR);
     Reply reply;
-    const bool received = ready > 0 && read(input.value, &reply, sizeof(reply)) == ssize_t(sizeof(reply));
-    if (!received) kill(pid, SIGKILL);
+    // Absolute deadline: EINTR retries spend the remaining budget instead of
+    // restarting a fresh 10s poll each time.
+    const bool received = maplesu::child_reap::read_full(
+        input.value, &reply, sizeof(reply), maplesu::child_reap::now_ms() + 10000);
+    // Bounded reap: a worker that wedges before or after its reply is
+    // killed, given the grace period, then deferred to the reaper.
     int status = 0;
-    pid_t waited;
-    do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
-    if (waited != pid || !received || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return maplesu::MODULE_CONTROL_IO;
+    const int reaped = maplesu::child_reap::reap_or_defer(reservation, pid, status, !received);
+    if (reaped != 1 || !received || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return maplesu::MODULE_CONTROL_IO;
     out = reply.state;
     return reply.error;
 }
@@ -369,6 +374,12 @@ std::vector<Reply> invoke_controls(const std::vector<maplesu::sdk::module_record
             if (reply.error != maplesu::MODULE_CONTROL_INVALID_ID) reply.error = static_cast<int64_t>(admission);
         return failed;
     }
+    maplesu::child_reap::Reservation reservation;
+    if (!reservation.acquire()) {
+        for (auto& reply : failed)
+            if (reply.error != maplesu::MODULE_CONTROL_INVALID_ID) reply.error = maplesu::MODULE_CONTROL_BUSY;
+        return failed;
+    }
     int pipes[2];
     if (pipe2(pipes, O_CLOEXEC) != 0) return failed;
     Fd input(pipes[0]), output(pipes[1]);
@@ -409,11 +420,12 @@ std::vector<Reply> invoke_controls(const std::vector<maplesu::sdk::module_record
         bytes += count;
         remaining -= size_t(count);
     }
-    if (remaining != 0) kill(pid, SIGKILL);
+    // The receive loop above already runs on an absolute deadline; reaping
+    // is bounded the same way, deferring a worker that outlives SIGKILL
+    // plus the grace period instead of blocking on waitpid forever.
     int status = 0;
-    pid_t waited;
-    do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
-    if (waited != pid || remaining != 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return failed;
+    const int reaped = maplesu::child_reap::reap_or_defer(reservation, pid, status, remaining != 0);
+    if (reaped != 1 || remaining != 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return failed;
     return replies;
 }
 }

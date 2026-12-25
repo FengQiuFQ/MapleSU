@@ -38,6 +38,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -711,7 +712,10 @@ struct msu_stream_slot {
     int control; /* parent's write end; -1 = free */
 };
 
-static struct msu_stream_slot msu_streams[MSU_MAX_STREAM];
+static struct msu_stream_slot msu_streams[MSU_MAX_STREAM] = {
+    {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1},
+    {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1}, {0, -1},
+};
 static pthread_mutex_t msu_streams_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* Returns 0 on success, -1 when the table is full (8 live children per ART process). */
@@ -986,6 +990,7 @@ Java_dev_maplesu_manager_runtime_NativeSu_commitStreaming(JNIEnv *env, jobject t
     int saved_errno;
     (void)thiz;
     (void)env;
+    if (pid <= 0 || pid > INT_MAX) return JNI_FALSE;
     pthread_mutex_lock(&msu_fds_lock);
     control = msu_stream_take((pid_t)pid);
     if (control < 0) {
@@ -1011,6 +1016,7 @@ Java_dev_maplesu_manager_runtime_NativeSu_abortStreaming(JNIEnv *env, jobject th
     int control;
     (void)thiz;
     (void)env;
+    if (pid <= 0 || pid > INT_MAX) return;
     pthread_mutex_lock(&msu_fds_lock);
     control = msu_stream_take((pid_t)pid);
     if (control < 0) {
@@ -1033,6 +1039,7 @@ Java_dev_maplesu_manager_runtime_NativeSu_reapStreaming(JNIEnv *env, jobject thi
     int64_t deadline;
     (void)thiz;
     (void)env;
+    if (pid <= 0 || pid > INT_MAX) return -1;
     deadline = msu_now_ms() + (timeout_ms > 0 ? (int64_t)timeout_ms : 0);
     for (;;) {
         pid_t waited = msu_wait_child((pid_t)pid, &status, WNOHANG);
@@ -1067,6 +1074,7 @@ Java_dev_maplesu_manager_runtime_NativeSu_killStreaming(JNIEnv *env, jobject thi
     int control;
     (void)thiz;
     (void)env;
+    if (pid <= 0 || pid > INT_MAX) return -1;
     /* A still-prepared child is stopped through its control pipe, not by a signal race. */
     pthread_mutex_lock(&msu_fds_lock);
     control = msu_stream_take((pid_t)pid);

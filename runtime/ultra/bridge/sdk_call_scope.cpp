@@ -224,7 +224,7 @@ public:
             timespec timeout{};
             if (!maplesu::deadline::remaining(timeout)) return false;
             if (timeout.tv_sec || timeout.tv_nsec > 1000000) timeout = {0, 1000000};
-            if (ppoll(nullptr, 0, &timeout, nullptr) < 0) return false;
+            if (ppoll(nullptr, 0, &timeout, nullptr) < 0 && errno != EINTR) return false;
         }
     }
     bool acquire_close() {
