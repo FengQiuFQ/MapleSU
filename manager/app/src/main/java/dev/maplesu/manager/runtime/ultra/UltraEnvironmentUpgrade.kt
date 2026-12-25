@@ -566,24 +566,21 @@ object UltraEnvironmentUpgrade {
                     UltraSdkSession.bootstrap(app, installBoot)
                     UltraSdkSession.current(app)?.let { UltraSdkSession.ensure(app, it) { true } }
                 }
-                val preflight = if (repairFault) {
-                    dev.maplesu.manager.installer.UltraKernelEnvironmentUpgrade.preflight(app)
-                } else if (currentEnvState == "NotInstalled") {
+                val preflight = if (!repairFault && currentEnvState == "NotInstalled") {
                     null
                 } else {
                     runCatchingCancellable {
                         dev.maplesu.manager.installer.UltraKernelEnvironmentUpgrade.preflight(app)
                     }.getOrNull()
                 }
-                if (preflight?.required == true || repairFault) {
-                    val resolvedPreflight = requireNotNull(preflight)
+                if (preflight?.required == true) {
                     val prefs = app.ultraPreferences(PREFS, Context.MODE_PRIVATE)
                     val previousCarrier = prefs.all[KEY_FULL_INSTALL_BOOT] as? String
                     val previousStage = prefs.all[KEY_FULL_INSTALL_STAGE] as? String
                     check(prefs.edit().putString(KEY_FULL_INSTALL_BOOT, installBoot)
                         .putString(KEY_FULL_INSTALL_STAGE, "VERIFY").commit()) { "SDK_UPGRADE_CONTINUATION_STORE_FAILED" }
                     phase = "kernel"
-                    val result = submitKernelUpdate(app, installActivation, installBoot, resolvedPreflight, onVerified = {
+                    val result = submitKernelUpdate(app, installActivation, installBoot, preflight, onVerified = {
                         check(prefs.edit().putString(KEY_FULL_INSTALL_STAGE, "INSTALL").commit()) {
                             "SDK_UPGRADE_CONTINUATION_STORE_FAILED"
                         }

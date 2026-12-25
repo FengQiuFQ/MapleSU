@@ -58,6 +58,13 @@ internal object UltraEnvironmentUninstaller {
                     }
                 }
             },
+            rollbackRemoval = {
+                if (sourceBound) {
+                    runCatching { UltraRootKeyStore.allowEnvironmentInstall(app) }
+                    removalCurrent = UltraRootKeyStore.captureOwnerMarker(app)
+                    UltraEnvironmentProbe.invalidateAvailability()
+                }
+            },
             removeSdk = client::uninstallEnvironment,
             rebootStock = { InstallerServiceClient.rebootAfterInstallation(app, taskId) },
             isCurrent = lifecycleCurrent,
@@ -68,28 +75,33 @@ internal object UltraEnvironmentUninstaller {
     internal fun uninstall(permanent: Boolean, restoreStock: () -> Restoration,
                            persistRemoval: () -> Unit, removeSdk: () -> NativeReceipt,
                            rebootStock: () -> Boolean = { true },
-                           isCurrent: () -> Boolean = { true }): Outcome {
+                           isCurrent: () -> Boolean = { true },
+                           rollbackRemoval: () -> Unit = {}): Outcome {
         fun retired(restoration: Restoration = Restoration(false, false)) =
             Outcome(false, restoration.stockRestored, "ULTRA_UNINSTALL_SCOPE_CHANGED", scopeChanged = true,
                 restorationCompleted = restoration.completed)
         if (!isCurrent()) return retired()
         val restoration = if (permanent) runCatching { restoreStock() }.getOrDefault(Restoration(false, false))
             else Restoration(false, false)
-        if (permanent && !restoration.completed) return Outcome(false, false, "ULTRA_STOCK_RESTORE_FAILED",
-            scopeChanged = !isCurrent())
         if (!isCurrent()) return retired(restoration)
         persistRemoval()
         if (!isCurrent()) return retired(restoration)
         UltraEnvironmentUpgrade.invalidateObservation()
         if (restoration.completed) {
             if (!isCurrent()) return retired(restoration)
-            val rebooted = rebootStock()
-            return Outcome(rebooted, restoration.stockRestored, if (rebooted) "OK" else "ULTRA_STOCK_REBOOT_FAILED",
-                scopeChanged = !isCurrent(), restorationCompleted = true)
+            val rebooted = runCatching { rebootStock() }.getOrDefault(false)
+            if (rebooted) {
+                return Outcome(true, restoration.stockRestored, "OK",
+                    scopeChanged = !isCurrent(), restorationCompleted = true)
+            }
         }
-        if (!isCurrent()) return retired()
+        if (!isCurrent()) return retired(restoration)
         val receipt = removeSdk()
-        return Outcome(receipt.succeeded, false,
-            receiptErrorName(receipt.succeeded, receipt.sdkError), receipt, scopeChanged = !isCurrent())
+        if (!receipt.succeeded && receipt.operationCompleted && !restoration.completed) {
+            rollbackRemoval()
+        }
+        return Outcome(receipt.succeeded, restoration.stockRestored,
+            receiptErrorName(receipt.succeeded, receipt.sdkError), receipt,
+            scopeChanged = !isCurrent(), restorationCompleted = restoration.completed)
     }
 }

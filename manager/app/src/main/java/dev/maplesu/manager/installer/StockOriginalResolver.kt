@@ -87,7 +87,20 @@ internal class StockOriginalResolver(
             return resolve(snapshot, live, output, selectedManager, userId, restoreTargets = targets)
         } catch (error: IllegalStateException) {
             if (error.message != "INSTALLER_STOCK_BACKUP_UNAVAILABLE") throw error
-            live["init_boot"]?.takeIf { targets == setOf("init_boot") }?.let { current ->
+            val bootHasOwnedPatch = live["boot"]?.let { boot ->
+                val probeDir = File(output, "probe-boot-recovery")
+                try {
+                    assets?.let(::UltraKernelOriginalRecovery)?.recover(
+                        boot, receipts ?: File(output, "no-receipts"), emptyList(),
+                        probeDir, generatedOnly = true,
+                    ) != null
+                } finally {
+                    probeDir.deleteRecursively()
+                }
+            } ?: false
+            live["init_boot"]?.takeIf {
+                targets == setOf("init_boot") || (targets == null && !bootHasOwnedPatch)
+            }?.let { current ->
                 if (dev.maplesu.image.UltraInitBootProducer.recognizes(current)) {
                     val row = snapshot.partitions.getValue("init_boot")
                     check(current.length() == row.size && UltraKernelSpec.sha256(current) == row.sha256) {

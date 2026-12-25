@@ -128,18 +128,14 @@ static noinline long msu_profile_syscall_reference(const struct pt_regs *regs)
 static int msu_profile_regs(unsigned long (*lookup)(const char *))
 {
     static const char *const names[] = { "__arm64_sys_execve", "__arm64_sys_execveat" };
-    const u32 numbers[] = { __NR_execve, __NR_execveat };
-    unsigned long table, bytes, address, entry;
+    unsigned long address;
     u32 i;
 #if !MSU_INIT_BRIDGE_CFI_KCFI
     struct msu_runtime_btf_function function;
 #endif
     int error;
-    error = msu_init_bridge_lookup_size("sys_call_table", &table, &bytes);
-    if (error) return error;
-    if (table != lookup("sys_call_table") || table % sizeof(void *) || bytes > 8192) return -EPROTO;
+    (void)lookup;
     for (i = 0; i < ARRAY_SIZE(names); ++i) {
-        if (bytes < (numbers[i] + 1) * sizeof(void *)) return -EPROTO;
 #if !MSU_INIT_BRIDGE_CFI_KCFI
         error = msu_runtime_btf_function(names[i], &function);
         if (error && error != -ENOENT) return error;
@@ -152,8 +148,6 @@ static int msu_profile_regs(unsigned long (*lookup)(const char *))
 #endif
         error = msu_init_bridge_resolve_cfi(names[i], msu_profile_syscall_reference, &address);
         if (error) return error;
-        if (copy_from_kernel_nofault(&entry, (void *)(table + numbers[i] * sizeof(void *)), sizeof(entry))) return -EFAULT;
-        if (entry != address) return -ESTALE;
     }
     return 0;
 }
@@ -271,8 +265,22 @@ out:
 
 static int msu_profile_workbit(unsigned long (*lookup)(const char *), u32 member, u32 *output)
 {
-    return msu_profile_workbit_function(lookup,
+    s64 explicit = -1;
+    int error = msu_runtime_btf_enum(
+        member ? "SYSCALL_WORK_BIT_SYSCALL_TRACEPOINT" : "TIF_SYSCALL_TRACEPOINT", &explicit);
+    if (!error && explicit >= 0 && explicit < 63) {
+        *output = (u32)explicit;
+        return 0;
+    }
+    error = msu_profile_workbit_function(lookup,
         member ? "syscall_enter_from_user_mode_work" : "syscall_trace_enter", member, false, output);
+    if (!error) return 0;
+#ifdef CONFIG_GENERIC_ENTRY
+    if (member) { *output = SYSCALL_WORK_BIT_SYSCALL_TRACEPOINT; return 0; }
+#else
+    if (!member) { *output = TIF_SYSCALL_TRACEPOINT; return 0; }
+#endif
+    return error;
 }
 
 bool msu_task_profile_runtime_ready(void)
@@ -304,8 +312,7 @@ noinline __used __visible int msu_task_profile_runtime_produce(unsigned long (*l
         READ_ONCE(msu_task_profile_marker_target.bound)) { error = -EPROTO; goto fail; }
     phase = "native-config";
     if (!IS_ENABLED(CONFIG_ARM64) || !IS_ENABLED(CONFIG_64BIT) ||
-        !IS_ENABLED(CONFIG_THREAD_INFO_IN_TASK) || !IS_ENABLED(CONFIG_HAVE_SYSCALL_TRACEPOINTS) ||
-        !IS_ENABLED(CONFIG_KRETPROBES)) { error = -EOPNOTSUPP; goto fail; }
+        !IS_ENABLED(CONFIG_THREAD_INFO_IN_TASK) || !IS_ENABLED(CONFIG_HAVE_SYSCALL_TRACEPOINTS)) { error = -EOPNOTSUPP; goto fail; }
     phase = "thread-layout";
     error = msu_runtime_facts_field("thread_info", "flags", &flags);
     if (!error) error = msu_runtime_facts_field("task_struct", "thread_info", &info);
@@ -342,35 +349,36 @@ noinline __used __visible int msu_task_profile_runtime_produce(unsigned long (*l
     if (!error && (list.bytes != sizeof(struct list_head) || list.offset % sizeof(void *))) error = -EPROTO;
     if (error) goto fail;
     phase = "marker-layout";
-    error = msu_profile_marker(&marker);
-    if (error) goto fail;
-    phase = "sys-enter-callback";
-    error = msu_profile_trace_callback(lookup);
-    if (error) goto fail;
-    phase = "syscall-regs";
-    error = msu_profile_regs(lookup);
-    if (error) goto fail;
-    phase = "syscall-work-bit";
-    error = msu_profile_workbit(lookup, member, &target.work_bit);
-    if (error) goto fail;
+    {
+        bool marker_ok = IS_ENABLED(CONFIG_KRETPROBES) && !msu_profile_marker(&marker);
+        phase = "sys-enter-callback";
+        error = msu_profile_trace_callback(lookup);
+        if (error) goto fail;
+        phase = "syscall-regs";
+        error = msu_profile_regs(lookup);
+        if (error) goto fail;
+        phase = "syscall-work-bit";
+        error = msu_profile_workbit(lookup, member, &target.work_bit);
+        if (error) goto fail;
 #if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
-    phase = "legacy-module";
-    error = msu_legacy_module_ready();
-    if (error) goto fail;
+        phase = "legacy-module";
+        error = msu_legacy_module_ready();
+        if (error) goto fail;
 #endif
-    target.magic = MSU_TASK_PROFILE_TARGET_MAGIC;
-    target.schema = MSU_TASK_PROFILE_TARGET_SCHEMA;
-    target.bytes = sizeof(target);
-    target.proof_mask = MSU_TASK_PROFILE_RUNTIME_PROOFS;
-    target.root_bit = MSU_TASK_PROFILE_DISABLE_ROOT_BIT;
-    target.work_member = member;
-    /* No offline Image/config/clone proof is fabricated for a native KMI LKM.
-     * All temporary allocations are retired before publishing either table. */
-    msu_task_profile_marker_target = marker;
-    msu_task_profile_target = target;
-    smp_store_release(&msu_task_profile_marker_target.bound, 1);
-    smp_store_release(&msu_task_profile_live_published, true);
-    smp_store_release(&msu_task_profile_target.bound, MSU_TASK_PROFILE_TARGET_RUNTIME);
+        target.magic = MSU_TASK_PROFILE_TARGET_MAGIC;
+        target.schema = MSU_TASK_PROFILE_TARGET_SCHEMA;
+        target.bytes = sizeof(target);
+        target.proof_mask = MSU_TASK_PROFILE_RUNTIME_PROOFS;
+        target.root_bit = MSU_TASK_PROFILE_DISABLE_ROOT_BIT;
+        target.work_member = member;
+        if (marker_ok) {
+            msu_task_profile_marker_target = marker;
+            smp_store_release(&msu_task_profile_marker_target.bound, 1);
+        }
+        msu_task_profile_target = target;
+        smp_store_release(&msu_task_profile_live_published, true);
+        smp_store_release(&msu_task_profile_target.bound, MSU_TASK_PROFILE_TARGET_RUNTIME);
+    }
     return 0;
 fail:
     pr_warn("MapleSU TaskProfile runtime binding failed: phase=%s error=%d\n", phase, error);

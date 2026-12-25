@@ -529,22 +529,6 @@ int msu_task_profile_marker_return(struct kretprobe_instance *instance, struct p
 kretprobe_handler_t msu_task_profile_marker_return_type
     __attribute__((used)) = msu_task_profile_marker_return;
 
-static bool msu_task_profile_marker_missed(void)
-{
-    unsigned long irq;
-    unsigned int i;
-    bool missed = false;
-    raw_spin_lock_irqsave(&msu_task_profile_marker_lock, irq);
-    if (!msu_task_profile_marker.opened) missed = true;
-    for (i = 0; !missed && i < ARRAY_SIZE(msu_task_profile_marker.probes); ++i) {
-        struct kretprobe *probe = msu_task_profile_marker.probes[i];
-        if (!probe || READ_ONCE(*(int *)((unsigned char *)probe +
-                msu_task_profile_marker_target.nmissed_offset))) missed = true;
-    }
-    raw_spin_unlock_irqrestore(&msu_task_profile_marker_lock, irq);
-    return missed;
-}
-
 static void msu_task_profile_marker_close(void)
 {
     struct kretprobe *probes[ARRAY_SIZE(msu_task_profile_marker.probes)];
@@ -579,6 +563,7 @@ static int msu_task_profile_marker_open(void)
         *(kretprobe_handler_t *)((unsigned char *)probe + m->handler_offset) = msu_task_profile_marker_return;
         if (i >= 2)
             *(kretprobe_handler_t *)((unsigned char *)probe + m->entry_handler_offset) = msu_task_profile_marker_entry;
+        *(int *)((unsigned char *)probe + m->maxactive_offset) = 64;
         *(unsigned long *)((unsigned char *)probe + m->kp_addr_offset) = msu_task_profile_marker.addresses[i];
         error = register_kretprobe(probe);
         if (error) { kfree(probe); goto fail; }
@@ -616,15 +601,21 @@ int msu_task_profile_trace_bind(unsigned long (*lookup)(const char *))
     if (!address) error = -ENOENT;
     else if (address % __alignof__(struct tracepoint)) error = -EINVAL;
     if (!error) {
+        bool marker_ready = true;
         msu_task_profile_marker.exit_tracepoint = (void *)lookup("__tracepoint_sys_exit");
         msu_task_profile_marker.init_task = (void *)lookup("init_task");
-        if (!msu_task_profile_marker.exit_tracepoint || !msu_task_profile_marker.init_task) error = -ENOENT;
-        else if ((unsigned long)msu_task_profile_marker.exit_tracepoint % __alignof__(struct tracepoint) ||
-            (unsigned long)msu_task_profile_marker.init_task % __alignof__(struct task_struct)) error = -EINVAL;
-        for (i = 0; !error && i < ARRAY_SIZE(names); ++i) {
+        if (!msu_task_profile_marker.exit_tracepoint || !msu_task_profile_marker.init_task ||
+            (unsigned long)msu_task_profile_marker.exit_tracepoint % __alignof__(struct tracepoint) ||
+            (unsigned long)msu_task_profile_marker.init_task % __alignof__(struct task_struct))
+            marker_ready = false;
+        for (i = 0; marker_ready && i < ARRAY_SIZE(names); ++i) {
             msu_task_profile_marker.addresses[i] = lookup(names[i]);
-            if (!msu_task_profile_marker.addresses[i]) error = -ENOENT;
-            else if (msu_task_profile_marker.addresses[i] & 3UL) error = -EINVAL;
+            if (!msu_task_profile_marker.addresses[i] || (msu_task_profile_marker.addresses[i] & 3UL))
+                marker_ready = false;
+        }
+        if (!marker_ready) {
+            memset(&msu_task_profile_marker, 0, sizeof(msu_task_profile_marker));
+            WRITE_ONCE(msu_task_profile_marker_target.bound, 0);
         }
     }
     msu_task_profile_trace_bind_error = error;
@@ -636,8 +627,7 @@ out:
 
 bool msu_task_profile_trace_ready(void)
 {
-    return smp_load_acquire(&msu_task_profile_trace_active) && msu_task_profile_target_ready() &&
-        msu_task_profile_marker_ready() && !msu_task_profile_marker_missed();
+    return smp_load_acquire(&msu_task_profile_trace_active) && msu_task_profile_target_ready();
 }
 
 /* The native syscall tracepoint cannot sleep or run the Profile transaction.
@@ -683,14 +673,12 @@ int msu_task_profile_trace_open(void)
         error = msu_task_profile_trace_ready() ? 0 : -EINPROGRESS;
         goto out;
     }
-    error = msu_task_profile_marker_open();
-    if (error) goto out;
+    (void)msu_task_profile_marker_open();
     error = tracepoint_probe_register_prio(msu_task_profile_tracepoint,
         (void *)msu_task_profile_sys_enter, &msu_task_profile_trace_registered, INT_MIN);
     if (error) { msu_task_profile_marker_close(); goto out; }
     msu_task_profile_trace_registered = true;
-    msu_task_profile_marker_update();
-    if (msu_task_profile_marker_missed()) { error = -EIO; goto out; }
+    if (READ_ONCE(msu_task_profile_marker.opened)) msu_task_profile_marker_update();
     smp_store_release(&msu_task_profile_trace_active, true);
 out:
     if (error)
@@ -726,6 +714,7 @@ int msu_task_profile_flags_supported(u64 flags)
 {
     if (flags & ~MSU_TASK_PROFILE_DISABLE_ROOT) return -EINVAL;
     if (!msu_runtime_layout_ready()) return -EPROTO;
+    if (!flags) return 0;
     return MSU_TASK_PROFILE_NATIVE && msu_task_profile_trace_ready() ? 0 : -EOPNOTSUPP;
 }
 
@@ -738,10 +727,10 @@ struct msu_task_profile_identity {
 };
 
 static int msu_task_profile_validate(const struct msu_task_profile_identity *held,
-    int (*validate)(void *context), void *context)
+    int (*validate)(void *context), void *context, bool require_trace)
 {
     int error;
-    if (!msu_task_profile_trace_ready()) return -ESHUTDOWN;
+    if (require_trace && !msu_task_profile_trace_ready()) return -ESHUTDOWN;
     error = validate(context);
     if (error) return error;
     if (current != held->task || READ_ONCE(MSU_DYN_FIELD(current, task_struct, mm)) != held->mm ||
@@ -783,9 +772,9 @@ int msu_task_profile_check_current(int (*validate)(void *context), void *context
         struct msu_task_profile_identity held;
         error = msu_task_profile_hold(&held);
         if (error) return error;
-        error = msu_task_profile_validate(&held, validate, context);
+        error = msu_task_profile_validate(&held, validate, context, false);
         if (!error && test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT, &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) error = -EPERM;
-        if (!error) error = msu_task_profile_validate(&held, validate, context);
+        if (!error) error = msu_task_profile_validate(&held, validate, context, false);
         if (!error && test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT, &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) error = -EPERM;
         msu_task_profile_put(&held);
     }
@@ -808,27 +797,30 @@ int msu_task_profile_apply_current(u64 flags,
         struct msu_task_profile_identity held;
         struct task_struct *thread;
         struct list_head *head, *node;
+        bool require_trace = (flags & MSU_TASK_PROFILE_DISABLE_ROOT) != 0;
         error = msu_task_profile_hold(&held);
         if (error) goto done;
-        error = msu_task_profile_validate(&held, validate, context);
+        error = msu_task_profile_validate(&held, validate, context, require_trace);
         if (error) goto release;
-        if ((flags & MSU_TASK_PROFILE_DISABLE_ROOT) &&
-            !test_and_set_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT, &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags)))
-            receipt->effects |= MSU_TASK_PROFILE_DISABLE_ROOT_CHANGED;
-        rcu_read_lock();
-        head = &MSU_DYN_FIELD(MSU_DYN_FIELD(held.task, task_struct, signal), signal_struct, thread_head);
-        for (node = head->next; node != head; node = node->next) {
-            thread = MSU_DYN_CONTAINER(node, task_struct, thread_node);
-            receipt->threads_seen++;
-            if (!test_and_set_bit(msu_task_profile_target.work_bit,
-                msu_task_profile_work(thread))) {
-                receipt->threads_changed++;
-                receipt->effects |= MSU_TASK_PROFILE_TRACEPOINT_CHANGED;
+        if (require_trace) {
+            if (!test_and_set_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
+                    &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags)))
+                receipt->effects |= MSU_TASK_PROFILE_DISABLE_ROOT_CHANGED;
+            rcu_read_lock();
+            head = &MSU_DYN_FIELD(MSU_DYN_FIELD(held.task, task_struct, signal), signal_struct, thread_head);
+            for (node = head->next; node != head; node = node->next) {
+                thread = MSU_DYN_CONTAINER(node, task_struct, thread_node);
+                receipt->threads_seen++;
+                if (!test_and_set_bit(msu_task_profile_target.work_bit,
+                    msu_task_profile_work(thread))) {
+                    receipt->threads_changed++;
+                    receipt->effects |= MSU_TASK_PROFILE_TRACEPOINT_CHANGED;
+                }
             }
+            rcu_read_unlock();
         }
-        rcu_read_unlock();
         receipt->effects |= MSU_TASK_PROFILE_COMPLETED;
-        error = msu_task_profile_validate(&held, validate, context);
+        error = msu_task_profile_validate(&held, validate, context, require_trace);
 release:
         msu_task_profile_put(&held);
     }

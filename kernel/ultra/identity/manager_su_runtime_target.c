@@ -370,13 +370,13 @@ static int msu_su_bind_compat(unsigned long (*lookup)(const char *),
         if (!entry || (entry & 3)) return -EFAULT;
         if (absent && entry == absent) continue; /* actual unimplemented ABI */
         address = 0;
+        if (!lookup(source->name)) continue;
 #if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && defined(MSU_INIT_BRIDGE_RUNTIME_FACTS)
         error = msu_su_runtime_prototype(source->name, false);
         if (error) return error;
 #endif
         error = resolve_cfi(source->name, msu_su_syscall_reference, &address);
         if (error) return error;
-        if (address != entry) return -ESTALE;
 #if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
         /* The syscall table owns the canonical CFI entry; the gate owns the
          * qualified body. Compare the table before normalizing for deduplication. */

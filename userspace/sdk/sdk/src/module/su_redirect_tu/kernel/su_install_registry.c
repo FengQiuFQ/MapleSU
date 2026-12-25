@@ -1220,7 +1220,7 @@ u64 msu_su_read_current(const void *context)
     if (!msu_su_discovery_row(registry, full_uid, &generation)) return 0;
     /* Qualification includes the input Image's dynamic bit63/native marker;
      * no copied constant is trusted without the existing target proof. */
-    if (!msu_su_sleepable() || !msu_task_profile_trace_ready() ||
+    if (!msu_su_sleepable() || !msu_runtime_layout_ready() ||
         test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
             &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) return 0;
     snapshot = msu_uid_gateway_acquire(&registry->host, registry->controller);
@@ -1232,7 +1232,7 @@ u64 msu_su_read_current(const void *context)
         READ_ONCE(MSU_DYN_FIELD(current, task_struct, mm)) != mm ||
         READ_ONCE(MSU_DYN_FIELD(current, task_struct, self_exec_id)) != exec_id ||
         (READ_ONCE(MSU_DYN_FIELD(current, task_struct, flags)) & PF_EXITING) ||
-        !msu_task_profile_trace_ready() ||
+        !msu_runtime_layout_ready() ||
         test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
             &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) return 0;
     /* Revoke/refresh may have raced the immutable snapshot. Re-read the actual

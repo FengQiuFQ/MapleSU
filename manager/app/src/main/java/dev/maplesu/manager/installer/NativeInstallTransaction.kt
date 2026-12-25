@@ -175,7 +175,10 @@ internal object NativeInstallTransaction {
             if (record.getBoolean("restoreOriginal")) {
                 val destination = File(directory, "original")
                 val carrierRestore = record.optString("carrierRestoration").takeIf(String::isNotBlank)
-                val requireSignedOwnedRestore = carrierRestore == null || signingMode.isNotEmpty()
+                val requireSignedOwnedRestore = if (operation == "RESTORE_STOCK")
+                    stockSelection?.coverage == "FULL_SIGNED_INSTALL"
+                else
+                    carrierRestore == null || signingMode.isNotEmpty()
                 record.put("requireSignedOwnedRestore", requireSignedOwnedRestore)
                 val restoreTargets = carrierRestore?.let(::setOf)
                     ?: stockSelection?.takeIf { it.sourceProofs.isNotEmpty() }?.targets
@@ -490,7 +493,8 @@ internal object NativeInstallTransaction {
                 val writes = targets.sorted().map { name ->
                     NativeInstallSequence.Image(name, image(directory, record, name), record.getJSONObject("originals").getString(name))
                 }
-                if (StockRestoreTargets.restorationKind(record) == ImageRestorationKind.OWNED_WRITES_REMOVED &&
+                if (record.optBoolean("requireSignedOwnedRestore", false) &&
+                    StockRestoreTargets.restorationKind(record) == ImageRestorationKind.OWNED_WRITES_REMOVED &&
                     dev.maplesu.image.AvbFooter.parse(writes.single().file).present) {
                     val main = File(directory, "pre/vbmeta.img")
                     check(digest(main) == snapshot.partitions.getValue("vbmeta").sha256) { "INSTALLER_IMAGE_CHANGED" }

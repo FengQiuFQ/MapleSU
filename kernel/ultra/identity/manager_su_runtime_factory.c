@@ -1024,9 +1024,12 @@ static int msu_su_runtime_start(bool resume)
     source_pending = true;
     uids = kvmalloc_array(MSU_SU_REGISTRY_MAX_UIDS, sizeof(*uids), GFP_KERNEL);
     if (!uids) { error = -ENOMEM; goto finish; }
-    trace_opened = true;
     error = msu_task_profile_trace_open();
-    if (error) goto finish;
+    if (!error) trace_opened = true;
+    else {
+        pr_warn("MapleSU TaskProfile optional trace unavailable (%d); continuing SU startup\n", error);
+        error = 0;
+    }
     error = msu_su_durable_authority_load(&runtime.authority, uids, MSU_SU_REGISTRY_MAX_UIDS, &count);
     if (error == -ENOENT) { error = 0; count = 0; }
     if (error) goto finish;
