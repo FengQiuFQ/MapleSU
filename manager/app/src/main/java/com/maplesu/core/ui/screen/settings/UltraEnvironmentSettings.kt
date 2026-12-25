@@ -151,6 +151,23 @@ internal fun environmentRepairEvidence(observation: UltraEnvironmentProbe.Snapsh
         (observation.managerOwnerIdentity != null || observation.legacyCredentialFingerprint != null)
 }
 
+internal fun environmentStateFromReceipt(
+    stateReceipt: dev.maplesu.manager.runtime.ultra.NativeReceipt,
+    installationKnown: Boolean,
+): UltraEnvironmentProbe.State? = if (stateReceipt.succeeded) {
+    when (stateReceipt.string("state")) {
+        "Running" -> UltraEnvironmentProbe.State.Running
+        "NotInstalled" -> UltraEnvironmentProbe.State.NotInstalled
+        "Fault" -> UltraEnvironmentProbe.State.Fault
+        else -> null
+    }
+} else if (stateReceipt.sdkError == "ERR_MODULE_NO_BOOT" && stateReceipt.sdkErrorCode == -19998 &&
+    !installationKnown) {
+    UltraEnvironmentProbe.State.NotInstalled
+} else {
+    null
+}
+
 /** Current faults choose the repair label; every state retains a manual SDK entry. */
 internal fun environmentRecoveryAction(
     state: UltraEnvironmentProbe.State,
@@ -575,12 +592,10 @@ class UltraEnvironmentPanel internal constructor(
         val client = UltraSdkCredentials.client(context, current)
         val receipt = client.installedEnvironmentVersion()
         val stateReceipt = client.environmentState()
-        val readState = if (stateReceipt.succeeded) when (stateReceipt.string("state")) {
-            "Running" -> UltraEnvironmentProbe.State.Running
-            "NotInstalled" -> UltraEnvironmentProbe.State.NotInstalled
-            "Fault" -> UltraEnvironmentProbe.State.Fault
-            else -> null
-        } else if (stateReceipt.operationCompleted) UltraEnvironmentProbe.State.Fault else null
+        val readState = environmentStateFromReceipt(
+            stateReceipt,
+            UltraEnvironmentUpgrade.installedKernelKnown(context) || UltraEnvironmentUpgrade.inProgress,
+        )
         val readVersion = receipt.takeIf { it.succeeded }?.string("version")
             ?.let(UltraEnvironmentVersion::displayOf)
         val completed = receipt.operationCompleted || receipt.succeeded

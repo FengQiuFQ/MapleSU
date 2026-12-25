@@ -528,14 +528,22 @@ internal class RootModuleTree(
     /** A real SDK event owns this boot; a page must never replay missed early stages. */
     fun sdkOwnsBoot(boot: String): Boolean {
         require(boot.matches(Regex("[0-9a-fA-F-]{36}")))
+        return sdkOwnsCurrentBoot(boot)
+    }
+
+    fun sdkOwnsCurrentBoot(procBoot: String?): Boolean {
+        procBoot?.let { require(it.matches(Regex("[0-9a-fA-F-]{36}"))) }
         val state = "${root.substringBeforeLast('/')}/maplesu/module-boot/events"
+        val expectedBoot = if (procBoot != null) "expected=${q(procBoot)}"
+            else "expected=${'$'}(head -c 65 /proc/sys/kernel/random/boot_id); [ -n \"${'$'}expected\" ] || exit 0"
         val output = run("""
+            $expectedBoot
             for stage in post-fs-data post-mount service boot-completed; do
                 file=${q(state)}/"${'$'}stage"
                 test ! -L "${'$'}file" || exit 73
                 if [ -f "${'$'}file" ]; then
                     saved_boot=; read -r saved_boot ignored < "${'$'}file" || :
-                    if [ "${'$'}saved_boot" = ${q(boot)} ]; then printf 'SDK_BOOT_OWNER\n'; break; fi
+                    if [ "${'$'}saved_boot" = "${'$'}expected" ]; then printf 'SDK_BOOT_OWNER\n'; break; fi
                 fi
             done
         """.trimIndent(), readOnly = true)

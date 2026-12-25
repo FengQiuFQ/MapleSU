@@ -547,9 +547,7 @@ class MapleSuModuleBackend(
         return settled
     }
 
-    private fun bootId(): String = runCatching {
-        File("/proc/sys/kernel/random/boot_id").readText().trim()
-    }.getOrDefault("unknown")
+    private fun bootId(): String = dev.maplesu.manager.runtime.BootId.read() ?: "unknown"
 
     companion object {
         private const val TAG = "MapleSUUltraBackend"

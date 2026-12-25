@@ -79,7 +79,6 @@ object ModeGate {
         null -> ModeGateFormat.Reason.UNDETERMINED
     }
 
-    private fun currentBootId8(): String = runCatching {
-        java.io.File("/proc/sys/kernel/random/boot_id").readText().trim().lowercase().take(8)
-    }.getOrDefault("")
+    private fun currentBootId8(): String =
+        dev.maplesu.manager.runtime.BootId.read()?.lowercase()?.take(8).orEmpty()
 }

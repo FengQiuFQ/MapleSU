@@ -47,6 +47,12 @@ internal object UltraIdleEnvironmentRecovery {
         }
     }
 
+    internal fun pendingSubmissionThisBoot(context: Context): Boolean {
+        val bootId = UltraEnvironmentAutoSetup.currentBootId() ?: return false
+        val saved = context.ultraPreferences(PREFS, Context.MODE_PRIVATE).all
+        return saved[SUBMITTED] == bootId
+    }
+
     internal fun submittedThisBoot(context: Context): Boolean {
         val bootId = UltraEnvironmentAutoSetup.currentBootId() ?: return false
         val saved = context.ultraPreferences(PREFS, Context.MODE_PRIVATE).all
@@ -90,7 +96,8 @@ internal object UltraIdleEnvironmentRecovery {
                 context.ultraPreferences("ultra-env-upgrade", Context.MODE_PRIVATE)
                     .all["submittedBootId"] == bootId
             override fun idleVerified(): Boolean {
-                val receipt = client.runRootCommand(evidenceScript(helper, bootId))
+                val verifyProc = dev.maplesu.manager.runtime.BootId.readProc() == bootId
+                val receipt = client.runRootCommand(evidenceScript(helper, bootId, verifyProc))
                 return allowed() && receipt.succeeded && client.decodeText(receipt.string("result"))?.trim() ==
                     "MAPLESU_IDLE_BOOT:$bootId"
             }
@@ -113,7 +120,20 @@ internal object UltraIdleEnvironmentRecovery {
                 val failure = UltraPolicyBackendDeployment.prepare(context, client)
                 return if (allowed()) failure else "SDK_IDENTITY_SCOPE_CHANGED"
             }
-            override fun submit() = client.installEnvironment("HotLoad", "").succeeded
+            override fun submit(): Boolean =
+                submitDetailed() == UltraIdleRecoveryAttempt.SubmitOutcome.SUCCEEDED
+            override fun submitDetailed(): UltraIdleRecoveryAttempt.SubmitOutcome {
+                val receipt = client.installEnvironment("HotLoad", "")
+                return when {
+                    receipt.succeeded -> UltraIdleRecoveryAttempt.SubmitOutcome.SUCCEEDED
+                    !receipt.operationCompleted && receipt.sdkError in setOf(
+                        "MAPLESU_SDK_BUSY", "MAPLESU_SDK_INTERRUPTED", "MAPLESU_SDK_DEADLINE_EXCEEDED",
+                        "MAPLESU_BRIDGE_UNAVAILABLE", "SDK_IDENTITY_SCOPE_CHANGED",
+                    ) || receipt.sdkError == "ERR_MODULE_NO_BOOT" ->
+                        UltraIdleRecoveryAttempt.SubmitOutcome.REJECTED_UNSUBMITTED
+                    else -> UltraIdleRecoveryAttempt.SubmitOutcome.FAILED_OR_UNKNOWN
+                }
+            }
             override fun running() = allowed() &&
                 UltraEnvironmentProbe.refresh(context, force = true) == UltraEnvironmentProbe.State.Running && allowed()
             override fun functionalityVerified(): Boolean {
@@ -141,15 +161,23 @@ internal object UltraIdleEnvironmentRecovery {
     }
 
     /** Empty markers alone are insufficient: require the untouched installer sentinel too. */
-    internal fun evidenceScript(helper: String, bootId: String): String {
+    internal fun evidenceScript(helper: String, bootId: String, verifyProcBootId: Boolean = true): String {
         require(helper.matches(Regex("/data/[A-Za-z0-9]{16}/init")))
         require(bootId.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")))
+        val bootCheckStart = if (verifyProcBootId) {
+            "[ \"${'$'}(head -c 65 /proc/sys/kernel/random/boot_id)\" = '$bootId' ] || exit 0"
+        } else {
+            "boot_before=${'$'}(head -c 65 /proc/sys/kernel/random/boot_id); [ -n \"${'$'}boot_before\" ] || exit 0"
+        }
+        val bootCheckEnd = if (verifyProcBootId) {
+            "[ \"${'$'}(head -c 65 /proc/sys/kernel/random/boot_id)\" = '$bootId' ] || exit 0"
+        } else {
+            "[ \"${'$'}(head -c 65 /proc/sys/kernel/random/boot_id)\" = \"${'$'}boot_before\" ] || exit 0"
+        }
         return """
             [ "${'$'}(/system/bin/id -u)" = 0 ] || exit 0
             [ "${'$'}(/system/bin/getprop sys.boot_completed)" = 1 ] || exit 0
-            [ "${'$'}(head -c 65 /proc/sys/kernel/random/boot_id)" = '$bootId' ] || exit 0
-            read up rest < /proc/uptime || exit 0
-            [ "${'$'}{up%%.*}" -ge 120 ] 2>/dev/null || exit 0
+            $bootCheckStart
             h='$helper'
             parent=${'$'}{h%/*}
             [ -d /data ] && [ ! -L /data ] || exit 0
@@ -176,7 +204,7 @@ internal object UltraIdleEnvironmentRecovery {
                 target=${'$'}(readlink "${'$'}exe" 2>/dev/null) || continue
                 case "${'$'}target" in "${'$'}h"|"${'$'}h (deleted)") exit 0;; esac
             done
-            [ "${'$'}(head -c 65 /proc/sys/kernel/random/boot_id)" = '$bootId' ] || exit 0
+            $bootCheckEnd
             echo 'MAPLESU_IDLE_BOOT:$bootId'
         """.trimIndent()
     }

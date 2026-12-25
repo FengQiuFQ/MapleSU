@@ -131,7 +131,7 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
 
     private fun root() = UltraEnvRootRunner(UltraSdkCredentials.client(activity))
 
-    private fun boot() = File("/proc/sys/kernel/random/boot_id").readText().trim()
+    private fun boot() = dev.maplesu.manager.runtime.BootId.read().orEmpty()
 
     private fun partialCurrent(partial: Partial): Boolean = runCatching {
         val identities = AndroidApplicationIdentities(activity)

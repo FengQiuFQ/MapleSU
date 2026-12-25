@@ -4,6 +4,8 @@ import java.util.concurrent.CancellationException
 
 /** A never-started installation is distinct from a failed or initializing Unknown boot. */
 internal object UltraIdleRecoveryAttempt {
+    enum class SubmitOutcome { SUCCEEDED, REJECTED_UNSUBMITTED, FAILED_OR_UNKNOWN }
+
     interface Port {
         fun blockedReason(): String?
         fun alreadySubmitted(): Boolean
@@ -14,6 +16,8 @@ internal object UltraIdleRecoveryAttempt {
         fun clearUnsubmitted()
         fun prepare(): String?
         fun submit(): Boolean
+        fun submitDetailed(): SubmitOutcome =
+            if (submit()) SubmitOutcome.SUCCEEDED else SubmitOutcome.FAILED_OR_UNKNOWN
         fun running(): Boolean
         fun functionalityVerified(): Boolean
         fun completeSubmitted(): Boolean = true
@@ -46,8 +50,18 @@ internal object UltraIdleRecoveryAttempt {
                     .also { unsubmittedResult = it }
                 // Keep the durable guard on failure/timeout/process death. Never replay it.
                 submissionEntered = true
-                submitted = true
-                if (!port.submit()) return result("IDLE_START_FAILED")
+                when (port.submitDetailed()) {
+                    SubmitOutcome.SUCCEEDED -> submitted = true
+                    SubmitOutcome.REJECTED_UNSUBMITTED -> {
+                        submissionEntered = false
+                        return result("IDLE_START_FAILED")
+                            .also { unsubmittedResult = it }
+                    }
+                    SubmitOutcome.FAILED_OR_UNKNOWN -> {
+                        submitted = true
+                        return result("IDLE_START_FAILED")
+                    }
+                }
                 if (blocked() || !port.running()) return result("IDLE_START_UNCONFIRMED")
                 if (blocked() || !port.functionalityVerified() || blocked())
                     return result("IDLE_FUNCTIONALITY_UNCONFIRMED")

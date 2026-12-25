@@ -328,7 +328,8 @@ internal fun HomeUiState.afterUltraEnvironmentHealth(
             !observation.rootAvailable -> HomeEnvironmentFailure.UNCONFIRMED
         else -> null
     }
-    val healthy = failure == null && !hiddenConfirming && !isSafeMode
+    val safeMode = observation.state == UltraEnvironmentProbe.State.Fault
+    val healthy = failure == null && !hiddenConfirming && !safeMode
     val firstDetail = ultraObservationDetail?.takeIf {
         ultraObservationFailure != null && it.isNotBlank() && it != "home_health_pending" && !scopeChanged
     }
@@ -349,7 +350,7 @@ internal fun HomeUiState.afterUltraEnvironmentHealth(
         environmentRuntimeReady = healthy,
         sdkRootAvailable = healthy && scopeCurrent && sameIdentity && observation.rootAvailable,
         cachedEnvironmentReady = false,
-        isSafeMode = isSafeMode || observation.state == UltraEnvironmentProbe.State.Fault,
+        isSafeMode = safeMode,
         ultraObservationFailure = failure,
         ultraObservationDetail = completeDetail.takeIf { failure != null && it.isNotBlank() },
         ultraObservationCode = ultraObservationCode.takeIf { failure != null && firstDetail != null },

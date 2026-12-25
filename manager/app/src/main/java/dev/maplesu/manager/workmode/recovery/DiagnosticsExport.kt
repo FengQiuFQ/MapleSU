@@ -337,7 +337,7 @@ class DiagnosticsExporter(
 
     private fun readBootId(): String =
         AtomicControlFile.readUtf8(File(root, "control/boot_id"))?.trim()
-            ?: runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrDefault("")
+            ?: dev.maplesu.manager.runtime.BootId.read().orEmpty()
 
     private fun prune(directory: File) {
         val files = directory.listFiles { file -> file.isFile && file.name.startsWith("diagnostics-") }

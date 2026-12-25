@@ -313,9 +313,7 @@ internal class LocalInstallerGateway(
         }
     }
 
-    private fun bootId(): String = runCatching {
-        File("/proc/sys/kernel/random/boot_id").readText().trim()
-    }.getOrDefault("")
+    private fun bootId(): String = dev.maplesu.manager.runtime.BootId.read().orEmpty()
 
     /** 只读复制一整块分区（经 WritablePartition.Device.read，绝不写块设备）。 */
     private fun copyPartition(request: ModeSwitchRequest, partition: String, destination: File) {

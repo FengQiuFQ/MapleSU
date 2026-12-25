@@ -480,7 +480,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         // KSU Until: one shared budget for common/module post-fs-data and post-mount.
         earlyScriptDeadlineMillis = SystemClock.elapsedRealtime() + 35_000L
         val boot = bootId()
-        val sdkOwnsBoot = rootTrees.sdkOwnsBoot(File("/proc/sys/kernel/random/boot_id").readText().trim())
+        val sdkOwnsBoot = rootTrees.sdkOwnsCurrentBoot(dev.maplesu.manager.runtime.BootId.readProc())
         // Migration and root inventory are I/O, not in-memory scheduling operations.
         // Reserve each module while migrating, without monopolizing the state monitor.
         val currentEntries = synchronized(installLock) {

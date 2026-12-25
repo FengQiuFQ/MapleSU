@@ -413,13 +413,19 @@ class HomeViewModel(
                 ultraObservationCode = null, ultraComponentDiagnostic = null,
             ) else scoped
             _uiState.update { previous ->
-                currentState.copy(systemInfo = currentState.systemInfo.copy(
+                val merged = currentState.copy(systemInfo = currentState.systemInfo.copy(
                     deviceModel = previous.systemInfo.deviceModel,
                     selinuxStatus = previous.systemInfo.selinuxStatus,
                 )).mergedOver(previous).copy(
                     manualEnvironmentChecking = currentState.manualEnvironmentChecking,
                     manualEnvironmentFailure = currentState.manualEnvironmentFailure,
-                ).withUltraSafety(previous.isSafeMode, currentState.environmentMode)
+                )
+                val ultraSafe = when (merged.environmentMode) {
+                    WorkMode.LITE -> merged.isSafeMode || UltraEnvironmentProbe.isSafeMode(ksuApp)
+                    WorkMode.KSU -> merged.isSafeMode
+                    null -> merged.displayEnvironmentMode == WorkMode.LITE && UltraEnvironmentProbe.isSafeMode(ksuApp)
+                }
+                merged.withUltraSafety(ultraSafe, merged.environmentMode)
             }
             owner.revision.takeIf { sourceCurrent }
         }
@@ -832,7 +838,11 @@ class HomeViewModel(
             managerUAPIVersion = managerUAPIVersion,
             isRootAvailable = isRootAvailable,
             rootReadiness = liveReadiness,
-            isSafeMode = ultraSafeMode || probeRoot && runCatching { Natives.isSafeMode }.getOrDefault(false),
+            isSafeMode = when (environmentMode) {
+                WorkMode.LITE -> ultraSafeMode
+                WorkMode.KSU -> probeRoot && runCatching { Natives.isSafeMode }.getOrDefault(false)
+                null -> false
+            },
             isLateLoadMode = probeRoot && runCatching { Natives.isLateLoadMode }.getOrDefault(false),
             // 临时越狱运行态是独立真实事实：SDK/Hook 会话准备好后 isLateLoadMode 可能为 false，
             // 但当前 root 仍来自越狱 daemon——首页必须如实显示「越狱模式」（用户要求）。

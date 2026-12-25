@@ -71,7 +71,7 @@ object UltraEnvironmentUpgrade {
         val credential = observationIdentity(owner, legacy?.fingerprint) ?: return null
         val boot = UltraEnvironmentAutoSetup.currentBootId() ?: return null
         val submitted = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
-            .all[KEY_SUBMITTED_BOOT] == boot || UltraIdleEnvironmentRecovery.submittedThisBoot(context)
+            .all[KEY_SUBMITTED_BOOT] == boot || UltraIdleEnvironmentRecovery.pendingSubmissionThisBoot(context)
         val identity = listOf(credential, boot, ModeRuntime.activation.toString(), UltraSdkBuild.BUILD_ID,
             UltraSdkBuild.HELPER_SHA256, UltraSdkBuild.APP_VERSION, submitted.toString(), installedKernel.revision.toString())
             .joinToString(":") { "${it.length}:$it" }
@@ -694,14 +694,6 @@ object UltraEnvironmentUpgrade {
         runCatching { Log.w(TAG, "upgrade refused phase=$phase reason=$reason") }
     }
 
-    /** Root/read failures propagate; an unproven carrier is never a fresh-install fallback. */
-    internal fun unresolvedKernelPreflight(mode: WorkMode?, carrier: () -> String?, required: () -> Boolean): String? {
-        if (mode != null) return "PREFLIGHT_MODE_NOT_UNRESOLVED"
-        if (carrier() == null) return "PREFLIGHT_ULTRA_CARRIER_UNPROVEN"
-        if (!required()) return "PREFLIGHT_KERNEL_CURRENT_OWNER_UNCONFIRMED"
-        return null
-    }
-
     internal fun kernelUpdateScopeFailure(expectedActivation: ModeActivation, activation: ModeActivation,
                                          expectedBoot: String, boot: String?, hookActive: Boolean,
                                          quiescing: Boolean, switching: Boolean, suspended: Boolean): String? = when {
@@ -768,105 +760,6 @@ object UltraEnvironmentUpgrade {
         }
         return Result.SUBMITTED
     }
-
-    internal fun faultRepairAllowed(state: String?, facts: UltraEnvFacts,
-                                    completedBoot: Boolean = false, identity: InstalledIdentity? = null,
-                                    expectedHelperPath: String? = null, expectedBootId: String? = null,
-                                    kernelRootVerified: Boolean = false): Boolean {
-        // A fresh device whose boot already carries the Ultra kernel proves the channel is live
-        // even though no helper has completed a boot yet: repair is the only way to install that
-        // helper, so refusing it here would be a deadlock. The kernel proof replaces the
-        // completed-boot receipt in exactly that case, and every later fact check still applies.
-        if (state != "Fault" && !((state == "Unknown" || state == "NotInstalled") && kernelRootVerified) &&
-            !(state == "Unknown" && completedBoot &&
-                UltraInstalledIdentityProbe.normalizeSha(facts.installedHelperSha256) != null)) return false
-        if (facts.running || facts.suspended ||
-            facts.quiescing || facts.submittedThisBoot) return false
-        val bundled = EnvVersion.parse(facts.bundledVersion) ?: return false
-        val installed = EnvVersion.parse(facts.installedVersion)
-        val freshKernelInstall = (state == "Unknown" || state == "NotInstalled") && kernelRootVerified &&
-            facts.freshKernelInstall && !facts.readUnknown &&
-            facts.installedVersion == null && facts.installedHelperSha256 == null && identity?.known != true &&
-            UltraInstalledIdentityProbe.normalizeSha(facts.bundledHelperSha256) != null
-        if (state == "NotInstalled" && !freshKernelInstall) return false
-        if (installed == null && !freshKernelInstall) {
-            val observed = UltraInstalledIdentityProbe.normalizeSha(facts.installedHelperSha256) ?: return false
-            val expected = UltraInstalledIdentityProbe.normalizeSha(facts.bundledHelperSha256) ?: return false
-            if (observed != expected && (identity == null || identity.source != Source.Readback ||
-                    expectedHelperPath == null || expectedBootId == null ||
-                    identity.helperPath != expectedHelperPath || identity.bootId != expectedBootId ||
-                    identity.helperSize?.let { it > 0L } != true ||
-                    UltraInstalledIdentityProbe.normalizeSha(identity.helperSha256) != observed)) return false
-        } else if (installed != null && installed > bundled) return false
-        val installedApp = EnvVersion.parse(facts.installedAppVersion)
-        val bundledApp = EnvVersion.parse(facts.bundledAppVersion)
-        if (facts.installedAppVersion != null && installedApp == null ||
-            facts.bundledAppVersion != null && bundledApp == null) return false
-        return installedApp == null || bundledApp == null || installedApp <= bundledApp
-    }
-
-    private fun completedBootRepairEvidence(context: Context, client: UltraRuntimeClient): Boolean {
-        val bootId = UltraEnvironmentAutoSetup.currentBootId() ?: return false
-        val helper = UltraInstalledIdentityProbe.installedHelperPath()
-            ?: UltraInstalledIdentityProbe.read(context, client, force = true)
-                .takeIf { it.source == Source.Readback && it.bootId == bootId }?.helperPath
-            ?: return false
-        val receipt = client.runRootCommand(completedBootRepairScript(helper, bootId))
-        return receipt.succeeded && completedBootRepairConfirmed(bootId, client.decodeText(receipt.string("result"))) &&
-            UltraEnvironmentAutoSetup.currentBootId() == bootId
-    }
-
-    /** Manual recovery accepts a stale completed helper or an idle, never-started installation. */
-    internal fun completedBootRepairScript(helper: String, bootId: String): String {
-        require(helper.matches(Regex("/data/[A-Za-z0-9]{16}/init")))
-        require(bootId.matches(Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")))
-        return """
-            [ "${'$'}(/system/bin/getprop sys.boot_completed)" = 1 ] || exit 0
-            [ "${'$'}(head -c 65 /proc/sys/kernel/random/boot_id)" = '$bootId' ] || exit 0
-            h='$helper'
-            [ -f "${'$'}h" ] && [ ! -L "${'$'}h" ] || exit 0
-            [ -f "${'$'}h.safe_flag" ] && [ ! -L "${'$'}h.safe_flag" ] || exit 0
-            flag=${'$'}(head -c 65 "${'$'}h.safe_flag") || exit 0
-            current_receipt() {
-                [ -f "${'$'}1" ] && [ ! -L "${'$'}1" ] && [ -r "${'$'}1" ] &&
-                    [ "${'$'}(wc -c < "${'$'}1")" -le 64 ] 2>/dev/null &&
-                    [ "${'$'}(head -c 65 "${'$'}1")" = '$bootId' ]
-            }
-            if { [ "${'$'}flag" = 2 ] || { [ ! -s "${'$'}h.safe_flag" ] &&
-                    current_receipt "${'$'}h.boot_session.completed"; }; } &&
-                current_receipt "${'$'}h.boot_session.work" &&
-                current_receipt "${'$'}h.boot_session.duplicate" &&
-                [ "${'$'}(head -c 65 "${'$'}h.safe_flag")" = "${'$'}flag" ]; then
-                echo 'MAPLESU_COMPLETED_BOOT:$bootId'
-                exit 0
-            fi
-            if [ ! -s "${'$'}h.safe_flag" ]; then
-                read up rest < /proc/uptime || exit 0
-                [ "${'$'}{up%%.*}" -ge 120 ] 2>/dev/null || exit 0
-                for suffix in boot_fail_protect enable boot_session.work boot_session.duplicate boot_session.completed; do
-                    f="${'$'}h.${'$'}suffix"
-                    if [ -e "${'$'}f" ] || [ -L "${'$'}f" ]; then
-                        [ -f "${'$'}f" ] && [ ! -L "${'$'}f" ] && [ -r "${'$'}f" ] && [ ! -s "${'$'}f" ] || exit 0
-                    fi
-                done
-                [ ! -s "${'$'}h.safe_flag" ] || exit 0
-                echo 'MAPLESU_COMPLETED_BOOT:$bootId'
-                exit 0
-            fi
-            [ "${'$'}(head -c 65 "${'$'}h.safe_flag")" = 2 ] || exit 0
-            if [ -e "${'$'}h.boot_session.work" ]; then
-                [ -f "${'$'}h.boot_session.work" ] && [ ! -L "${'$'}h.boot_session.work" ] || exit 0
-                work=${'$'}(head -c 65 "${'$'}h.boot_session.work") || exit 0
-                [ "${'$'}work" != '$bootId' ] || exit 0
-            elif [ -L "${'$'}h.boot_session.work" ]; then
-                exit 0
-            fi
-            echo 'MAPLESU_COMPLETED_BOOT:$bootId'
-        """.trimIndent()
-    }
-
-    internal fun completedBootRepairConfirmed(bootId: String, output: String?): Boolean =
-        output?.trim() == "MAPLESU_COMPLETED_BOOT:$bootId"
 
     /** Survives process death, and is included in bugreports even when root is down. */
     fun persistedFailure(context: Context): String? =
@@ -963,7 +856,7 @@ object UltraEnvironmentUpgrade {
     }
 
     private fun submittedThisBoot(context: Context): Boolean {
-        if (UltraIdleEnvironmentRecovery.submittedThisBoot(context)) return true
+        if (UltraIdleEnvironmentRecovery.pendingSubmissionThisBoot(context)) return true
         val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
         val marker = prefs.all[KEY_SUBMITTED_BOOT] as? String ?: return false
         val bootId = UltraEnvironmentAutoSetup.currentBootId() ?: return false

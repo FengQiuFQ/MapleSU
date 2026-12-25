@@ -353,9 +353,7 @@ object ModuleWebUiLauncher {
             .onFailure { Log.w(TAG, "webui evidence sink failed: ${it.javaClass.simpleName}") }
     }
 
-    private fun bootId(): String = runCatching {
-        File("/proc/sys/kernel/random/boot_id").readText().trim()
-    }.getOrDefault("")
+    private fun bootId(): String = dev.maplesu.manager.runtime.BootId.read().orEmpty()
 
     private fun hostUtcIso(): String = runCatching { Instant.now().toString() }.getOrDefault("")
 

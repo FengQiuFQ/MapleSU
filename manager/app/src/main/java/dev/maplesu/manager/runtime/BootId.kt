@@ -12,13 +12,19 @@ object BootId {
     fun isValid(value: String?): Boolean = value != null && UUID_PATTERN.matches(value)
 
     @JvmStatic
-    fun read(): String? = try {
+    fun readProc(): String? = try {
         val value = String(
             Files.readAllBytes(File("/proc/sys/kernel/random/boot_id").toPath()),
             StandardCharsets.US_ASCII,
-        ).trim()
+        ).trim().lowercase()
         if (isValid(value)) value else null
     } catch (_: IOException) {
         null
+    } catch (_: SecurityException) {
+        null
     }
+
+    @JvmStatic
+    fun read(): String? = readProc()
+        ?: dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.hostBootIdFallback()
 }

@@ -133,7 +133,7 @@ class AndroidMigrationProbePort(private val context: Context) : MigrationProbePo
             selinux = runCatching {
                 File("/sys/fs/selinux/enforce").readText().trim().let { if (it == "1") "Enforcing" else "Permissive" }
             }.getOrDefault("Unknown"),
-            bootId = runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrDefault(""),
+            bootId = dev.maplesu.manager.runtime.BootId.read().orEmpty(),
             freeBytesOnData = freeBytes,
             externalRootAvailable = uid == 0,
             layoutSupported = true,

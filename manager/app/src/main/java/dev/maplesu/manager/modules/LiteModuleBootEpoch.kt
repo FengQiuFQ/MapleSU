@@ -8,7 +8,7 @@ import java.util.UUID
 /** Module stages belong to a framework boot; Hook credentials still belong to the kernel boot. */
 internal object LiteModuleBootEpoch {
     fun read(context: Context): String = id(
-        File("/proc/sys/kernel/random/boot_id").readText().trim(),
+        dev.maplesu.manager.runtime.BootId.read() ?: error("MODULE_BOOT_ID_UNAVAILABLE"),
         runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull(),
     )
 

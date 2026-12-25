@@ -407,7 +407,6 @@ object UltraEnvironmentAutoSetup {
             "${raw.substring(16, 20)}-${raw.substring(20, 32)}"
     }.getOrNull()
 
-    internal fun currentBootId(): String? = processBootId ?: (runCatching {
-        File("/proc/sys/kernel/random/boot_id").readText().trim().takeIf { it.isNotEmpty() }
-    }.getOrNull() ?: hostBootIdFallback())?.also { processBootId = it }
+    internal fun currentBootId(): String? = processBootId
+        ?: dev.maplesu.manager.runtime.BootId.read()?.also { processBootId = it }
 }
