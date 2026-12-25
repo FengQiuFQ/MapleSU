@@ -14,7 +14,7 @@ jobs:
 
       - name: Install System Dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
+          sudo apt-get update && sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "ndk;26.1.10909125"
@@ -27,24 +27,24 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            kernel/normal/userspace/ksuinit
-            kernel/normal/userspace/ksud
+          workspaces: kernel/normal
 
       - name: Build ksuinit
-        working-directory: kernel/normal/userspace/ksuinit
+        working-directory: kernel/normal
         run: |
-          cargo build --release --target aarch64-unknown-linux-musl
-          cp target/aarch64-unknown-linux-musl/release/ksuinit ../../kernel/ksuinit
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="aarch64-linux-gnu-gcc"
+          export CC_aarch64_unknown_linux_musl="aarch64-linux-gnu-gcc"
+          cargo build -p ksuinit --release --target aarch64-unknown-linux-musl
+          cp target/aarch64-unknown-linux-musl/release/ksuinit kernel/ksuinit
 
       - name: Build ksud
-        working-directory: kernel/normal/userspace/ksud
+        working-directory: kernel/normal
         run: |
           NDK_BIN="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android31-clang"
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android31-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
-          cargo build --release --target aarch64-linux-android
+          cargo build -p ksud --release --target aarch64-linux-android
 
       - name: Upload ksuinit & ksud
         uses: actions/upload-artifact@v4
@@ -52,7 +52,7 @@ jobs:
           name: normal-userspace
           path: |
             kernel/normal/kernel/ksuinit
-            kernel/normal/userspace/ksud/target/aarch64-linux-android/release/ksud
+            kernel/normal/target/aarch64-linux-android/release/ksud
 
   build-lkm:
     name: Build Normal LKM (${{ matrix.kmi }})

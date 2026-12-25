@@ -214,7 +214,10 @@ static int msu_signing_block(const struct msu_apk_source *s,
                              const struct msu_manager_apk_pin *pin,
                              msu_apk_u64 *block_start, int installed)
 {
-    static const msu_apk_u8 magic[16] = "APK Sig Block 42";
+    static const msu_apk_u8 magic[16] = {
+        'A', 'P', 'K', ' ', 'S', 'i', 'g', ' ',
+        'B', 'l', 'o', 'c', 'k', ' ', '4', '2',
+    };
     msu_apk_u8 footer[24], bytes[12];
     msu_apk_u64 length, at, pairs_end;
     unsigned int signers = 0, schemes = 0, v2 = 0, v3 = 0, v31 = 0;
