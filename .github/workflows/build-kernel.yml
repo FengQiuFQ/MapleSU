@@ -1,0 +1,94 @@
+name: Build Kernel & Userspace
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build-ksud:
+    name: Build Normal Userspace (ksud & ksuinit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;26.1.10909125"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl,aarch64-linux-android
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            kernel/normal/userspace/ksuinit
+            kernel/normal/userspace/ksud
+
+      - name: Build ksuinit
+        working-directory: kernel/normal/userspace/ksuinit
+        run: |
+          cargo build --release --target aarch64-unknown-linux-musl
+          cp target/aarch64-unknown-linux-musl/release/ksuinit ../../kernel/ksuinit
+
+      - name: Build ksud
+        working-directory: kernel/normal/userspace/ksud
+        run: |
+          NDK_BIN="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android31-clang"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android31-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          cargo build --release --target aarch64-linux-android
+
+      - name: Upload ksuinit & ksud
+        uses: actions/upload-artifact@v4
+        with:
+          name: normal-userspace
+          path: |
+            kernel/normal/kernel/ksuinit
+            kernel/normal/userspace/ksud/target/aarch64-linux-android/release/ksud
+
+  build-lkm:
+    name: Build LKM (${{ matrix.kmi }})
+    needs: build-ksud
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
+    strategy:
+      fail-fast: false
+      matrix:
+        kmi:
+          - android12-5.10
+          - android13-5.10
+          - android13-5.15
+          - android14-5.15
+          - android14-6.1
+          - android15-6.6
+          - android16-6.12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download ksuinit
+        uses: actions/download-artifact@v4
+        with:
+          name: normal-userspace
+          path: /tmp/normal-userspace
+
+      - name: Build kernelsu.ko
+        run: |
+          cp /tmp/normal-userspace/ksuinit kernel/normal/kernel/ksuinit
+          make -C /kernel-build M="$PWD/kernel/normal/kernel" CONFIG_KSU=m modules -j"$(nproc)"
+          llvm-strip --strip-debug kernel/normal/kernel/kernelsu.ko
+
+      - name: Upload LKM
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernelsu-${{ matrix.kmi }}
+          path: kernel/normal/kernel/kernelsu.ko

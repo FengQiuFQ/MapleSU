@@ -1,0 +1,149 @@
+name: Build Manager
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Manager APK & Client SDK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install Python build dependencies
+        run: pip install -r scripts/requirements.txt
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            userspace/module-tools
+            kernel/providers/ghostlock/extractor-native
+
+      - name: Cache Android NDK & CMake
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-37
+            ${{ env.ANDROID_HOME }}/platforms/android-37.0
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+            ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
+            ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          key: android-sdk-r1-37-ndk26-ndk28
+
+      - name: Install Android SDK components
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "cmake;3.22.1" \
+            "ndk;26.1.10909125" \
+            "ndk;28.2.13676358"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.MAPLE_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.MAPLE_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MAPLE_RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.MAPLE_RELEASE_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_B64" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+            echo "MAPLE_RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "MAPLE_RELEASE_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+            echo "MAPLE_RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "MAPLE_RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias ci \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=MapleSU CI"
+            echo "MAPLE_RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "MAPLE_RELEASE_STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "MAPLE_RELEASE_KEY_ALIAS=ci" >> "$GITHUB_ENV"
+            echo "MAPLE_RELEASE_KEY_PASSWORD=android" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compute version metadata
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          DATE_UTC="$(date -u +%Y-%m-%d)"
+          VERSION_CODE=$((101000 + GITHUB_RUN_NUMBER))
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            VERSION_NAME="PR-${{ github.event.pull_request.number }}-${SHORT_SHA}"
+            PR_FLAG="true"
+          else
+            VERSION_NAME="Beta-${DATE_UTC}-${SHORT_SHA}"
+            PR_FLAG="false"
+          fi
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "pr_flag=${PR_FLAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Manager Release APK & Client AAR
+        working-directory: manager
+        run: |
+          ./gradlew :app:assembleRelease :maplesu-client:assembleRelease \
+            -PmaplesuManagerVersionName="${{ steps.meta.outputs.version_name }}" \
+            -PmaplesuManagerVersionCode="${{ steps.meta.outputs.version_code }}" \
+            -PmaplesuPrBuild="${{ steps.meta.outputs.pr_flag }}"
+
+      - name: Run App Unit Tests
+        working-directory: manager
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Upload Manager APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: manager
+          path: manager/app/build/outputs/apk/release/*.apk
+
+      - name: Upload Client SDK AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: maplesu-client
+          path: manager/client/build/outputs/aar/*-release.aar

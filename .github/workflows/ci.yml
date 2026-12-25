@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Manager & Core Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Cache Android Platform
+        id: platform-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-37
+            ${{ env.ANDROID_HOME }}/platforms/android-37.0
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+          key: android-platform-37
+
+      - name: Install Android Platform
+        if: steps.platform-cache.outputs.cache-hit != 'true'
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Core & Client JVM Test Suites
+        working-directory: manager
+        run: |
+          ./gradlew :image-core:check :installer-core:check :maplesu-client:testDebugUnitTest
+
+  native-tests:
+    name: Native C++ Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Build & Run Patch Engine Tests
+        run: |
+          cmake -S kernel/ultra/patch-engine -B build/patch-engine -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/patch-engine --target maplesu-native-tests -j"$(nproc)"
+          ./build/patch-engine/maplesu-native-tests
+
+      - name: Build & Run SELinux Policy & Runtime C++ Tests
+        run: |
+          cmake -S userspace/policy -B build/policy -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/policy --target maplesu-policy maplesu-policy-tests maplesu-module-policy-config-tests -j"$(nproc)"
+          sudo ./build/policy/maplesu-module-policy-config-tests
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -UNDEBUG userspace/runtime/tests/relay_buffer_test.cpp -o build/relay_buffer_test
+          ./build/relay_buffer_test
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -UNDEBUG userspace/runtime/tests/block_partition_ioctl_test.cpp -o build/block_partition_ioctl_test
+          ./build/block_partition_ioctl_test

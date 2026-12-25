@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: true
+        default: "beta"
+        type: choice
+        options:
+          - beta
+          - stable
+      version_name:
+        description: "Explicit version name for stable workflow_dispatch (e.g. 5.3.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install Python build dependencies
+        run: pip install -r scripts/requirements.txt
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            userspace/module-tools
+            kernel/providers/ghostlock/extractor-native
+
+      - name: Cache Android NDK & CMake
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-37
+            ${{ env.ANDROID_HOME }}/platforms/android-37.0
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+            ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
+            ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          key: android-sdk-r1-37-ndk26-ndk28
+
+      - name: Install Android SDK components
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "cmake;3.22.1" \
+            "ndk;26.1.10909125" \
+            "ndk;28.2.13676358"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.MAPLE_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.MAPLE_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MAPLE_RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.MAPLE_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::MAPLE_RELEASE_KEYSTORE_BASE64 secret is required for publishing releases"
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          echo "MAPLE_RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "MAPLE_RELEASE_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "MAPLE_RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "MAPLE_RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
+      - name: Resolve release version & tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          BUILT_AT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          DATE_UTC="${BUILT_AT_UTC::10}"
+          VERSION_CODE=$((101000 + GITHUB_RUN_NUMBER))
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            CHANNEL="stable"
+            TAG="${GITHUB_REF_NAME}"
+            VERSION_NAME="${TAG#v}"
+            APK_NAME="MapleSU_${TAG}_${VERSION_CODE}-release.apk"
+          elif [ "${{ inputs.channel }}" = "stable" ]; then
+            CHANNEL="stable"
+            VERSION_NAME="${{ inputs.version_name }}"
+            if [ -z "$VERSION_NAME" ]; then
+              echo "::error::version_name is required for stable workflow_dispatch"
+              exit 1
+            fi
+            TAG="v${VERSION_NAME#v}"
+            VERSION_NAME="${TAG#v}"
+            APK_NAME="MapleSU_${TAG}_${VERSION_CODE}-release.apk"
+          else
+            CHANNEL="beta"
+            TAG="nightly-${DATE_UTC}-${SHORT_SHA}"
+            VERSION_NAME="Beta-${DATE_UTC}-${SHORT_SHA}"
+            APK_NAME="MapleSU-${VERSION_NAME}.apk"
+          fi
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "built_at_utc=$BUILT_AT_UTC" >> "$GITHUB_OUTPUT"
+
+      - name: Build Signed Release APK & Client SDK
+        working-directory: manager
+        run: |
+          ./gradlew :app:assembleRelease :maplesu-client:assembleRelease \
+            -PmaplesuManagerVersionName="${{ steps.meta.outputs.version_name }}" \
+            -PmaplesuManagerVersionCode="${{ steps.meta.outputs.version_code }}"
+
+      - name: Prepare Release Assets
+        run: |
+          mkdir -p dist
+          cp manager/app/build/outputs/apk/release/*.apk "dist/${{ steps.meta.outputs.apk_name }}"
+          cp manager/client/build/outputs/aar/*-release.aar "dist/maplesu-client-${{ steps.meta.outputs.version_name }}.aar"
+          python3 scripts/publish_release.py \
+            --channel "${{ steps.meta.outputs.channel }}" \
+            --repo "${{ github.repository }}" \
+            --version-name "${{ steps.meta.outputs.version_name }}" \
+            --version-code "${{ steps.meta.outputs.version_code }}" \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --built-at-utc "${{ steps.meta.outputs.built_at_utc }}" \
+            --apk "dist/${{ steps.meta.outputs.apk_name }}" \
+            --out-dir dist
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PRERELEASE_FLAG=""
+          if [ "${{ steps.meta.outputs.channel }}" = "beta" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${{ steps.meta.outputs.apk_name }}" "dist/maplesu-client-${{ steps.meta.outputs.version_name }}.aar" --clobber
+            gh release edit "$TAG" --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" \
+              "dist/${{ steps.meta.outputs.apk_name }}" \
+              "dist/maplesu-client-${{ steps.meta.outputs.version_name }}.aar" \
+              --target "$GITHUB_SHA" \
+              --title "MapleSU ${{ steps.meta.outputs.version_name }}" \
+              --notes-file dist/RELEASE_NOTES.md \
+              $PRERELEASE_FLAG
+          fi
+
+      - name: Update Beta Channel Metadata (update.json)
+        if: steps.meta.outputs.channel == 'beta'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view update >/dev/null 2>&1; then
+            gh release upload update dist/update.json --clobber
+          else
+            gh release create update dist/update.json --title "MapleSU Beta Channel Index" --notes "In-app Beta update metadata." --prerelease
+          fi
