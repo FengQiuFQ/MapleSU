@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flash_restore_pre_install_message">还原本次安装前的启动镜像，回到之前的工作环境。此操作不是恢复原厂镜像，已保存的原厂镜像备份会继续保留。</string>
+    <string name="flash_restore_pre_install">恢复安装前状态</string>
+    <string name="installer_recovery_query">查询原安装任务</string>
+    <string name="installer_recovery_querying">正在查询原安装任务…</string>
+    <string name="installer_recovery_return">返回准备页</string>
+    <string name="installer_recovery_unknown">安装结果待查询。</string>
+    <string name="installer_recovery_active">原安装任务正在执行。</string>
+    <string name="installer_recovery_restore_hint">恢复安装前状态，或查询安装结果。</string>
+    <string name="flash_log_expand">查看日志</string>
+    <string name="flash_log_collapse">收起日志</string>
+    <string name="installer_recovery_awaiting_query">等待查询安装结果</string>
+</resources>

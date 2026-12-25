@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页「发现 Ultra 环境更新」卡与确认框。与 values-zh-rCN/maplesu_ultra_env.xml 键一一对应。 -->
+<resources>
+    <string name="ultra_env_update_running">Upgrading Ultra environment</string>
+    <string name="ultra_env_update_complete">Ultra environment updated. Restart to apply.</string>
+    <string name="ultra_env_update_pending_restart">Restart the device to finish the update.</string>
+    <string name="ultra_env_update_interrupted">The update was interrupted. Restart the device and try again.</string>
+    <string name="ultra_env_build_update_available">Update available for %1$s. Tap to upgrade.</string>
+    <string name="ultra_env_build_update_confirm">Update %1$s, retain authorizations and module data, and restart the device.</string>
+    <string name="ultra_env_update_available">Ultra environment update found: %1$s. Tap to upgrade!</string>
+    <string name="ultra_env_update_busy">Upgrading to %1$s. Do not power off.</string>
+    <string name="ultra_env_update_rebooting">Restart the device to finish upgrading to %1$s.</string>
+    <string name="ultra_env_update_confirm_title">Upgrade Ultra environment</string>
+    <string name="ultra_env_update_confirm_message">Upgrade from %1$s to %2$s and retain authorizations and module data. The device will restart afterward; save your work first.</string>
+    <string name="ultra_env_update_confirm">Upgrade</string>
+    <string name="ultra_env_update_failed">Upgrade did not finish. Try again later.</string>
+    <string name="ultra_env_update_refused">The environment changed. Upgrade is unavailable right now.</string>
+    <string name="ultra_env_update_failed_detail">Upgrade did not finish: %1$s. See the diagnostic report for details.</string>
+</resources>

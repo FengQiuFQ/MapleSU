@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superuser_operation_read">读取超级用户授权</string>
+    <string name="superuser_operation_enable">开启超级用户</string>
+    <string name="app_profile_operation_read">读取应用授权</string>
+    <string name="app_profile_operation_save">保存应用授权</string>
+    <string name="app_profile_operation_template">打开授权模板</string>
+</resources>

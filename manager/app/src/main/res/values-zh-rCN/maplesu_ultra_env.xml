@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页「发现 Ultra 环境更新」卡与确认框 · 简体中文。与 values/maplesu_ultra_env.xml 键一一对应。 -->
+<resources>
+    <string name="ultra_env_update_running">正在升级 Ultra 环境</string>
+    <string name="ultra_env_update_complete">Ultra 环境已更新，重启后生效</string>
+    <string name="ultra_env_update_pending_restart">请重启设备以完成升级</string>
+    <string name="ultra_env_update_interrupted">升级已中断，请重启设备后重试</string>
+    <string name="ultra_env_build_update_available">发现 %1$s 更新，点击升级。</string>
+    <string name="ultra_env_build_update_confirm">更新 %1$s，保留授权和模块数据，完成后需要重启设备。</string>
+    <string name="ultra_env_update_available">发现 Ultra 环境更新：%1$s，点击升级！</string>
+    <string name="ultra_env_update_busy">正在升级 %1$s，请勿关机</string>
+    <string name="ultra_env_update_rebooting">请重启设备以完成 %1$s 升级</string>
+    <string name="ultra_env_update_confirm_title">升级 Ultra 环境</string>
+    <string name="ultra_env_update_confirm_message">从 %1$s 升级到 %2$s，保留授权和模块数据，完成后将自动重启设备，请先保存工作。</string>
+    <string name="ultra_env_update_confirm">升级</string>
+    <string name="ultra_env_update_failed">升级未完成，请稍后重试</string>
+    <string name="ultra_env_update_refused">环境状态有变化，暂时无法升级</string>
+    <string name="ultra_env_update_failed_detail">升级未完成：%1$s。详情已保存至诊断日志。</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="manager_restore_confirm_title">确认管理器恢复</string>
+    <string name="manager_restore_confirm_message">管理器已打开，Ultra 根通道已通过验证。请确认管理功能正常；点击“确认恢复”后，将完成寄生清理并关闭网页恢复服务。选择稍后，网页将继续保留。</string>
+    <string name="manager_restore_confirm_later">稍后</string>
+    <string name="manager_restore_confirm_done">确认恢复</string>
+    <string name="manager_restore_confirm_success">恢复已确认，网页恢复服务即将关闭</string>
+    <string name="manager_restore_confirm_progress">确认中…</string>
+    <string name="manager_restore_confirm_retry_code">恢复尚未确认，网页服务继续保留。请重试。\n原因：%1$s</string>
+    <string name="manager_restore_partial_title">完成管理器恢复</string>
+    <string name="manager_restore_partial_message">管理器已回装，上次恢复在数据校验时失败。确认后将恢复宿主原始文件、撤销宿主授权并关闭旧网页恢复服务。选择稍后将保留当前状态。</string>
+    <string name="manager_restore_partial_result">本次解除的结果：%1$s。已提交的操作不会自动重复，请保留日志核对实际结果。</string>
+</resources>

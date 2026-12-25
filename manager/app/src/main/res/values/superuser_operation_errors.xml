@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superuser_operation_read">Read superuser authorizations</string>
+    <string name="superuser_operation_enable">Enable superuser</string>
+    <string name="app_profile_operation_read">Read application authorization</string>
+    <string name="app_profile_operation_save">Save application authorization</string>
+    <string name="app_profile_operation_template">Open authorization template</string>
+</resources>

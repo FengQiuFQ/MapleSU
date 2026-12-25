@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="flash_restore_pre_install_message">Restore the boot images from immediately before this installation. This returns the previous working environment; it is not a factory-image restore. Your original-image backups will be kept.</string>
+    <string name="flash_restore_pre_install">Restore pre-install state</string>
+    <string name="installer_recovery_query">Check original installation</string>
+    <string name="installer_recovery_querying">Checking original installation…</string>
+    <string name="installer_recovery_return">Return to preparation</string>
+    <string name="installer_recovery_unknown">Check the installation result.</string>
+    <string name="installer_recovery_active">The original installation is running.</string>
+    <string name="installer_recovery_restore_hint">Restore the pre-install state or check the installation result.</string>
+    <string name="flash_log_expand">Show log</string>
+    <string name="flash_log_collapse">Hide log</string>
+    <string name="installer_recovery_awaiting_query">Waiting to check installation result</string>
+</resources>

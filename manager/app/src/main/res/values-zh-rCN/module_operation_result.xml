@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_operation_failed_detail">模块安装失败（错误码：%1$d）\n%2$s</string>
+    <string name="normal_su_compat_disabled">传统 su 兼容入口已关闭。</string>
+    <string name="module_batch_partial_title">批量安装已暂停</string>
+    <string name="module_batch_partial_detail">已完成 %1$d 个模块，另有 %2$d 个尚未安装。返回模块页后可继续选择。</string>
+</resources>

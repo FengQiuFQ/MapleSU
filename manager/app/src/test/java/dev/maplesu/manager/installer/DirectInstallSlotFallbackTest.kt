@@ -1,0 +1,193 @@
+package dev.maplesu.manager.installer
+
+import dev.maplesu.image.BootImageInspector
+import dev.maplesu.image.BootImageRebuilder
+import dev.maplesu.manager.ultrakernel.UltraKernelMemoryAssets
+import dev.maplesu.manager.ultrakernel.UltraKernelSpec
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class DirectInstallSlotFallbackTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private fun image(marker: Boolean, partition: String = "boot", ramdisk: ByteArray = byteArrayOf()): File {
+        val bytes = ByteArray(16_384)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("ANDROID!".toByteArray()); putInt(8, if (partition == "boot") 8192 else 0)
+            putInt(12, ramdisk.size); putInt(20, 1584); putInt(40, 4)
+        }
+        val offset = if (partition == "boot") {
+            "ARMd".toByteArray().copyInto(bytes, 4096 + 56)
+            "Linux version 6.6.89-android15-fixture".toByteArray().copyInto(bytes, 4096 + 128)
+            12_288
+        } else 4096
+        ramdisk.copyInto(bytes, offset)
+        if (marker) "MSURREG\u0000".toByteArray().copyInto(bytes,
+            if (ramdisk.isEmpty()) offset else ((offset + ramdisk.size + 4095) / 4096) * 4096)
+        return File(temporary.newFolder(), partition + ".img").apply { writeBytes(bytes) }
+    }
+
+    private fun snapshot(current: File, partition: String = "boot", slot: String = "_a") =
+        InstallerSnapshot("6.6.89-android15-fixture", "firmware", slot, "Enforcing", mapOf(
+            partition to BootPartitionSnapshot(partition, "", "", current.length(), UltraKernelSpec.sha256(current))))
+
+    private fun select(current: File, other: File?, partition: String = "boot", slot: String = "_a") =
+        StockOriginalResolver(null, null, alternate = {
+            other?.let { AlternateSlotImages(if (slot == "_a") "_b" else "_a", mapOf(partition to it)) }
+        }).resolveForInstall(snapshot(current, partition, slot), mapOf(partition to current), temporary.newFolder(), partition)
+
+    private fun cpio(vararg names: String): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        for (name in names.toList() + "TRAILER!!!") {
+            val path = (name + "\u0000").toByteArray()
+            val fields = intArrayOf(0, 0x81ed, 0, 0, 1, 0, 0, 0, 0, 0, 0, path.size, 0)
+            output.write(("070701" + fields.joinToString("") { "%08x".format(it) }).toByteArray())
+            output.write(path)
+            while (output.size() % 4 != 0) output.write(0)
+        }
+        return output.toByteArray()
+    }
+
+    @Test fun sdkRamdiskMarkersInBothSlotsAlsoFallBackToCurrent() {
+        val ramdisk = cpio(".maplesu_ultra/bridge.ko", ".maplesu_ultra/deployment")
+        val current = image(false, "init_boot", ramdisk)
+        val other = image(false, "init_boot", ramdisk)
+        val result = select(current, other, "init_boot")
+        assertEquals("_a", result.sourceSlot)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("init_boot").readBytes())
+    }
+
+    @Test fun normalKsuMarkersAndSimilarNamesDoNotCountAsSdkMarkers() {
+        val current = image(false, ramdisk = cpio("init.real", "kernelsu.ko", "maplesu_id",
+            "stock_image.sha1", ".maplesu_ultra_fixture/bridge.ko"))
+        val result = StockOriginalResolver(null, null, alternate = { error("ordinary KSU is not an SDK marker") })
+            .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
+        assertEquals("_a", result.sourceSlot)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun aMarkerStringInsideTheKernelIsNotAnOwnedRecoveryRegion() {
+        val current = image(false)
+        java.io.RandomAccessFile(current, "rw").use {
+            it.seek(4096 + 2048); it.write("MSURREG\u0000".toByteArray())
+        }
+        val result = StockOriginalResolver(null, null, alternate = { error("marker string is not a recovery region") })
+            .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun anUnusableAlternateDoesNotPreventTheCurrentSlotFallback() {
+        val current = image(true)
+        val other = image(false).apply { writeBytes(ByteArray(4096)) }
+        val result = select(current, other)
+        assertEquals("_a", result.sourceSlot)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun bothMarkedBootSlotsSelectTheExactCurrentBytes() {
+        val current = image(true); val other = image(true)
+        val before = UltraKernelSpec.sha256(current)
+        val result = select(current, other)
+        assertEquals("_a", result.sourceSlot)
+        assertEquals(setOf("boot"), result.originals.keys)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+        assertEquals(before, UltraKernelSpec.sha256(current))
+    }
+
+    @Test fun bothMarkedInitBootSlotsSelectTheExactCurrentBytes() {
+        val current = image(true, "init_boot"); val other = image(true, "init_boot")
+        val result = select(current, other, "init_boot", "_b")
+        assertEquals("_b", result.sourceSlot)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("init_boot").readBytes())
+    }
+
+    @Test fun markedCurrentWithoutAnAlternateStillReachesTheProducer() {
+        val current = image(true)
+        val source = select(current, null).originals.getValue("boot")
+        assertArrayEquals(current.readBytes(), source.readBytes())
+        val kernel = File(temporary.newFolder(), "kernel.raw").apply { writeBytes(ByteArray(8192)) }
+        val error = assertThrows(IOException::class.java) {
+            BootImageRebuilder.rebuild(source, kernel, File(temporary.newFolder(), "candidate.img"))
+        }
+        assertTrue(error.message.orEmpty(), error.message.orEmpty().contains("RECOVERY_REGION_HEADER"))
+    }
+
+    @Test fun aCleanAlternateIsPreferredOverAMarkedCurrent() {
+        val current = image(true); val other = image(false)
+        val result = select(current, other)
+        assertEquals("_b", result.sourceSlot)
+        assertArrayEquals(other.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun aCleanCurrentDoesNotReadAnotherSlotOrLoadSdkAssets() {
+        val current = image(false)
+        val assets = UltraKernelMemoryAssets(mapOf(
+            "ultra-kernels/releases/6.6.89-android15-fixture/meta.json" to "{invalid".toByteArray()))
+        val result = StockOriginalResolver(assets, null, alternate = { error("unneeded alternate") })
+            .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun unknownRamdiskContentIsForwardedToTheRealPatcher() {
+        val current = image(false, ramdisk = "not-a-cpio-archive".toByteArray())
+        val result = select(current, null)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+        assertFalse(BootImageInspector.inspect(result.originals.getValue("boot")).kernelSize == 0L)
+    }
+
+    @Test fun slotlessMarkedCurrentUsesCurrentWithoutInventingAnotherSlot() {
+        val current = image(true)
+        val result = StockOriginalResolver(null, null, alternate = { error("invented alternate") })
+            .resolveForInstall(snapshot(current, slot = ""), mapOf("boot" to current), temporary.newFolder(), "boot")
+        assertEquals("", result.sourceSlot)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun changedCurrentBytesStillKeepTheRealTransportFailure() {
+        val current = image(true); val expected = snapshot(current)
+        java.io.RandomAccessFile(current, "rw").use { it.seek(4096 + 2048); it.write(1) }
+        val error = assertThrows(IllegalStateException::class.java) {
+            StockOriginalResolver(null, null).resolveForInstall(expected, mapOf("boot" to current), temporary.newFolder(), "boot")
+        }
+        assertEquals("INSTALLER_IMAGE_CHANGED", error.message)
+    }
+
+    @Test fun cancellationAndRealAlternateReadErrorsAreNotRetriedOrHidden() {
+        for (failure in listOf(CancellationException("cancel"), IOException("read errno=5"))) {
+            var reads = 0
+            val current = image(true)
+            val error = assertThrows(failure.javaClass) {
+                StockOriginalResolver(null, null, alternate = { reads++; throw failure })
+                    .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
+            }
+            assertSame(failure, error)
+            assertEquals(1, reads)
+        }
+    }
+
+    @Test fun anInterruptedCurrentReadKeepsTheInterruptAndStopsBeforeAnotherSlot() {
+        val current = image(true)
+        val expected = snapshot(current)
+        try {
+            Thread.currentThread().interrupt()
+            assertThrows(IOException::class.java) {
+                StockOriginalResolver(null, null, alternate = { error("cancelled read") })
+                    .resolveForInstall(expected, mapOf("boot" to current), temporary.newFolder(), "boot")
+            }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally { Thread.interrupted() }
+    }
+
+    @Test fun missingOrInvalidCurrentInputReportsTheActualSourceFailure() {
+        val current = image(false).apply { writeBytes(ByteArray(16_384)) }
+        val error = assertThrows(IllegalStateException::class.java) { select(current, null) }
+        assertEquals("INSTALLER_SOURCE_INVALID", error.message)
+    }
+}

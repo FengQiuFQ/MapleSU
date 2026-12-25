@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_operation_failed_detail">Module installation failed (code: %1$d)\n%2$s</string>
+    <string name="normal_su_compat_disabled">The traditional su compatibility entry is disabled.</string>
+    <string name="module_batch_partial_title">Batch installation paused</string>
+    <string name="module_batch_partial_detail">Completed %1$d modules. %2$d modules have not been installed; select them from the module page to continue.</string>
+</resources>

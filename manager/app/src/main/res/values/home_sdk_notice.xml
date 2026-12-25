@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_sdk_update_notice">A bundled SDK update is available: %1$s --&gt; %2$s. Tap to upgrade!</string>
+    <string name="home_sdk_upgrade_required">An older SDK is installed: %1$s --&gt; %2$s. Tap to upgrade before using other features.</string>
+    <string name="home_sdk_install_notice">SDK is not installed. Bundled version: %1$s. Tap to install!</string>
+    <string name="home_sdk_install_confirm_title">Install SDK</string>
+    <string name="home_sdk_install_confirm_message">Install the bundled SDK and restart the device. Existing authorizations and modules are preserved.</string>
+    <string name="home_sdk_install_confirm_action">Install</string>
+    <string name="home_environment_root_location">Home · Root command</string>
+    <string name="home_environment_refresh_location">Home · refresh environment</string>
+    <string name="home_environment_refresh_error">Environment refresh failed</string>
+    <string name="home_environment_pull_refresh_hint">Pull down to refresh</string>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="operation_error_title">操作失败</string>
+    <string name="operation_error_content">发生位置：%1$s\n\n%2$s</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_sdk_update_notice">检测到内置SDK版本有更新：%1$s --&gt; %2$s 点此进行升级！</string>
+    <string name="home_sdk_upgrade_required">检测到旧版SDK：%1$s --&gt; %2$s。请先点击升级，再使用其他功能。</string>
+    <string name="home_sdk_install_notice">当前未安装SDK，内置版本：%1$s 点此进行安装！</string>
+    <string name="home_sdk_install_confirm_title">安装SDK</string>
+    <string name="home_sdk_install_confirm_message">安装内置SDK并重启设备，保留已有授权和模块。</string>
+    <string name="home_sdk_install_confirm_action">安装</string>
+    <string name="home_environment_root_location">首页 · Root 调用</string>
+    <string name="home_environment_refresh_location">首页 · 刷新工作环境</string>
+    <string name="home_environment_refresh_error">工作环境刷新失败</string>
+    <string name="home_environment_pull_refresh_hint">下拉刷新环境信息</string>
+</resources>
