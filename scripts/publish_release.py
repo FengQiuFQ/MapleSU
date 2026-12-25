@@ -56,8 +56,18 @@ def main():
         head_authored_at = built_at
 
     custom_notes = (args.notes or os.environ.get("CUSTOM_RELEASE_NOTES", "")).strip()
+    manifest_subject = head_subject
+    manifest_body = head_body
     if custom_notes:
         notes_body = custom_notes
+        if "\n\n" in custom_notes:
+            first_line, rest = custom_notes.split("\n\n", 1)
+            cleaned_subject = first_line.lstrip("# ").strip().rstrip("。")
+            if cleaned_subject:
+                manifest_subject = cleaned_subject
+                manifest_body = rest.strip()
+        else:
+            manifest_body = custom_notes
     elif head_body:
         notes_body = f"MapleSU Manager Beta 更新。\n\n{head_body}" if args.channel == "beta" and not head_body.startswith("MapleSU") else head_body
     else:
@@ -78,7 +88,6 @@ def main():
     (args.out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8", newline="\n")
 
     if args.channel == "beta":
-        manifest_body = custom_notes or head_body
         update_doc = {
             "schemaVersion": 1,
             "channel": "nightly",
@@ -86,7 +95,7 @@ def main():
             "versionCode": args.version_code,
             "commit": {
                 "sha": head_sha,
-                "subject": head_subject,
+                "subject": manifest_subject,
                 "body": manifest_body,
                 "authorName": head_author,
                 "authoredAt": head_authored_at,
