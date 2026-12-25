@@ -1,0 +1,139 @@
+{
+  "buildId": "68902e1192de0d51aadde71eb3a3c8389748d113",
+  "pageSize": 4096,
+  "hooks": [
+    {
+      "name": "sel_write_context",
+      "first16": "3f2303d5ff0301d1fd7b02a9f44f03a9"
+    },
+    {
+      "name": "sel_write_access",
+      "first16": "3f2303d5ff8301d1fd7b03a9f52300f9"
+    },
+    {
+      "name": "selinux_setprocattr",
+      "first16": "3f2303d5ff8301d1fd7b01a9f91300f9"
+    },
+    {
+      "name": "sel_open_handle_status",
+      "first16": "3f2303d5fd7bbea9f30b00f9fd030091"
+    },
+    {
+      "name": "sel_read_handle_status",
+      "first16": "096c40f9890200b4e80303aae00301aa"
+    },
+    {
+      "name": "sel_mmap_handle_status",
+      "first16": "3f2303d5fd7bbda9f50b00f9f44f02a9"
+    },
+    {
+      "name": "sk_filter_trim_cap",
+      "first16": "3f2303d5ffc301d1fd7b03a9f85f04a9"
+    },
+    {
+      "name": "commit_creds",
+      "first16": "3f2303d5fd7bbda9f50b00f9f44f02a9"
+    },
+    {
+      "name": "__skb_try_recv_datagram",
+      "first16": "3f2303d5ff0302d1fd7b02a9fc6f03a9"
+    }
+  ],
+  "dynamicScs": true,
+  "cacheFunction": "caches_clean_inval_pou",
+  "alternativesReturnsStatus": false,
+  "nativeCodeAbi": [
+    {
+      "name": "caches_clean_inval_pou",
+      "first16": "5f2403d51f2003d51f2003d5e20300aa",
+      "runtimeFirst16": [
+        "5f2403d51f2003d51f2003d5e20300aa",
+        "5f2403d59f3a03d50f000014e20300aa"
+      ]
+    },
+    {
+      "name": "memcpy",
+      "first16": "5f2403d52400028b0500028b5f0002f1",
+      "runtimeFirst16": [
+        "5f2403d52400028b0500028b5f0002f1"
+      ]
+    },
+    {
+      "name": "memset",
+      "first16": "5f2403d5e80300aa271c0012e720072a",
+      "runtimeFirst16": [
+        "5f2403d5e80300aa271c0012e720072a"
+      ]
+    },
+    {
+      "name": "strlen",
+      "first16": "5f2403d5040c4092e8c300b29f0000f1",
+      "runtimeFirst16": [
+        "5f2403d5040c4092e8c300b29f0000f1"
+      ]
+    },
+    {
+      "name": "strcmp",
+      "first16": "5f2403d52a0000cbe8c300b206084092",
+      "runtimeFirst16": [
+        "5f2403d52a0000cbe8c300b206084092"
+      ]
+    }
+  ],
+  "requiredLoaderSymbols": [
+    "sel_write_context",
+    "sel_write_access",
+    "selinux_setprocattr",
+    "sel_open_handle_status",
+    "sel_read_handle_status",
+    "sel_mmap_handle_status",
+    "sk_filter_trim_cap",
+    "commit_creds",
+    "__skb_try_recv_datagram",
+    "set_memory_nx",
+    "set_memory_rw",
+    "set_memory_ro",
+    "set_memory_x",
+    "caches_clean_inval_pou",
+    "apply_alternatives_module"
+  ],
+  "release": "6.6.127-4k-g46a034eca005-dirty",
+  "configSha256": "58549c0e27821f20f74ac02b24d2011cfa80dc741745773c18c3aaf00381d64b",
+  "scope": "Exact image identity and hook bytes, not OEM image family or runtime capability acceptance",
+  "targetConfigSha256": "9a2cc3b47ab7d65e01fc7699ab414c01221f3581ae8b0489d587a9117773d823",
+  "targetConfigBytes": 211670,
+  "nativeScsReplay": {
+    "base": 18446743800996306944,
+    "entry": 18446743800996309004,
+    "bytes": 4096,
+    "sha256": "868f5d9d6b58ab4f3c6a837ac0107e3792a2c8c653e012a98135c12ba7b25b88",
+    "strlen": 18446743800996092336,
+    "rodata": [
+      {
+        "base": 18446743800996605952,
+        "file": "native-scs-rodata-0.bin",
+        "sha256": "1eca1b1a59e163cf8a7c0165255eb6ff94bfbe18ab72dadf84534f3ee11688c8"
+      },
+      {
+        "base": 18446743801001664512,
+        "file": "native-scs-rodata-1.bin",
+        "sha256": "1486119c91ac6bead0f36364f0138cef6c11a34ab0fbb54a5b7cd5728d3a37a4"
+      }
+    ],
+    "extraText": [
+      {
+        "base": 18446743800979353600,
+        "file": "native-scs-helper-0.bin",
+        "sha256": "fae29666b556ce2aeeae0200236bb6376953a18b882928b8cf3acd6da1bbc71a"
+      },
+      {
+        "base": 18446743800979361792,
+        "file": "native-scs-helper-1.bin",
+        "sha256": "3dda5c13c241b824e31f7751656ad4efc0fbcffca454bdaa50b6c4e2c4db5aef"
+      }
+    ],
+    "strcmp": 18446743800996092016
+  },
+  "scsFunction": "scs_patch",
+  "scsArguments": 2
+}

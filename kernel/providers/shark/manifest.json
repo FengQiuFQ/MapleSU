@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "displayName": "Per-kernel plant built from the retained exploit source",
+  "source": "https://github.com/Yunnijian/Shark",
+  "commit": "2af72cb8959fae5f1c7f929a649db5e546334cef",
+  "tag": "v2.2.2",
+  "license": "GPL-3.0",
+  "sources": [
+    {
+      "path": "upstream/exploit/build-all.sh",
+      "sha256": "05405ffb0ece3b9f847f4f324cf07ab816830414d0380a4f04f0952b286a9132",
+      "bytes": 785
+    },
+    {
+      "path": "upstream/exploit/rust-k61821/.cargo/config.toml",
+      "sha256": "178277a098f8063575e5966528c78b5aad51b9e8314d24ac360c77f668a38726",
+      "bytes": 211
+    },
+    {
+      "path": "upstream/exploit/rust-k61821/.gitignore",
+      "sha256": "f61c42065f048ea8fa74560cdb2ce376ca780b0904950df8b77d7a1156185c7f",
+      "bytes": 9
+    },
+    {
+      "path": "upstream/exploit/rust-k61821/build.rs",
+      "sha256": "6e188c3169b71e3d9461b696f57409c39ffa0bd7339e466f288b24c64c4cb1b0",
+      "bytes": 1349
+    },
+    {
+      "path": "upstream/exploit/rust-k61821/Cargo.lock",
+      "sha256": "23d41def7be9cb655b36e4ca3ff0c3ec17de5a6f9594120c06b683899c866825",
+      "bytes": 157
+    },
+    {
+      "path": "upstream/exploit/rust-k61821/Cargo.toml",
+      "sha256": "a514d77d6425b55a9b3849bf097592fb91f11822b4c632e5229fb3c9172d2833",
+      "bytes": 233
+    },
+    {
+      "path": "upstream/exploit/rust-k61821/src/main.rs",
+      "sha256": "6361c1dbd4b1c52884253c7384546d7c28516ae7fe99163f8b3ee3fc3dbb060c",
+      "bytes": 22979
+    },
+    {
+      "path": "upstream/exploit/rust-kplant/.cargo/config.toml",
+      "sha256": "178277a098f8063575e5966528c78b5aad51b9e8314d24ac360c77f668a38726",
+      "bytes": 211
+    },
+    {
+      "path": "upstream/exploit/rust-kplant/.gitignore",
+      "sha256": "f61c42065f048ea8fa74560cdb2ce376ca780b0904950df8b77d7a1156185c7f",
+      "bytes": 9
+    },
+    {
+      "path": "upstream/exploit/rust-kplant/build.rs",
+      "sha256": "acc2f0be826d0a203f086d031e011954654a4d17c23e9522aff9fee50b0af521",
+      "bytes": 1905
+    },
+    {
+      "path": "upstream/exploit/rust-kplant/Cargo.lock",
+      "sha256": "1719a2c7fbada84dbdefa0683a48b3eaab6048d05e8f7b2784dd12a099bda0cc",
+      "bytes": 157
+    },
+    {
+      "path": "upstream/exploit/rust-kplant/Cargo.toml",
+      "sha256": "0e6d2a2b609aaef707fa22e82a7610061bdec28f70bf422898ea646e28a568ed",
+      "bytes": 347
+    },
+    {
+      "path": "upstream/exploit/rust-kplant/src/main.rs",
+      "sha256": "50b571d7e296c0dfe1014eda28de9af07c9743b92aa45903de6faac7422397e1",
+      "bytes": 24444
+    },
+    {
+      "path": "upstream/exploit/src/K61223_plant.c",
+      "sha256": "df1a688925cfdc3afce2d29e4ef2bc08e57fcf47a4f76221c9dce26bb92b302f",
+      "bytes": 975
+    },
+    {
+      "path": "upstream/exploit/src/K61238_plant.c",
+      "sha256": "f2d8ad16df7f2bc9dd60b20b0d497d14c7e282715a98bac2bdafca78b20df31f",
+      "bytes": 826
+    },
+    {
+      "path": "upstream/exploit/src/K61258_plant.c",
+      "sha256": "820c6519faf26537886361ed9a323c252478b83a5d4b149235c76aa7c02b8f20",
+      "bytes": 3928
+    },
+    {
+      "path": "upstream/exploit/src/K61269_plant.c",
+      "sha256": "3016cc5626efef62d993160f1e06ff9948185ffd5e4f354c2974f201a68d6947",
+      "bytes": 1465
+    },
+    {
+      "path": "upstream/exploit/src/K61821_plant.c",
+      "sha256": "d78159ec5c9e5501da22b4672c67cabcc9d0716a6a895aecf3e732607652eabd",
+      "bytes": 48425
+    },
+    {
+      "path": "upstream/exploit/src/K66118_plant.c",
+      "sha256": "7f922536a003e9301bf9abb10878d1fb7cbffdfad8e20c5c086331b17d6402a0",
+      "bytes": 2461
+    },
+    {
+      "path": "upstream/exploit/src/K66127_plant.c",
+      "sha256": "1eef36990f8d50f2473060dc42dff1eb83a37267908e3cb03f43b1a471bdd8b7",
+      "bytes": 1764
+    },
+    {
+      "path": "upstream/exploit/src/plant_core.inc",
+      "sha256": "cdb8323b99298874b0abe1baad3042fb8b7e208f882afd04925712d2507d3fbb",
+      "bytes": 96599
+    },
+    {
+      "path": "upstream/exploit/src/t61258os7_syms.h",
+      "sha256": "22beb9077cc80bae2ad0c3066dd22e64617229c12c15def1015dc925d2d780b7",
+      "bytes": 19874
+    },
+    {
+      "path": "upstream/exploit/src/t66127_binder.inc",
+      "sha256": "59a1ec48a2d146a87efa0bc743ba5084ec4e482928bca5a98de0eb0dbfcfb7d1",
+      "bytes": 16747
+    },
+    {
+      "path": "upstream/exploit/src/t66127_syms.h",
+      "sha256": "c256c834d88389abf16c4a3f986a2d22291483c629c500ff575d6897d8481302",
+      "bytes": 13592
+    }
+  ],
+  "build": {
+    "target": "aarch64-linux-android31",
+    "compiler": "Android NDK 28.2.13676358 clang",
+    "flags": [
+      "-O2",
+      "-fPIC",
+      "-fno-stack-protector",
+      "-D_GNU_SOURCE",
+      "-pthread",
+      "-Wl,-z,max-page-size=16384"
+    ],
+    "note": "Built by this repository from upstream/exploit; the upstream release binaries are not distributed."
+  },
+  "plants": [
+    {
+      "name": "plant-61821",
+      "source": "upstream/exploit/src/K61821_plant.c",
+      "sourceSha256": "d78159ec5c9e5501da22b4672c67cabcc9d0716a6a895aecf3e732607652eabd",
+      "sha256": "e8c2530af2f4cd02d37d043d08ce3246f1aa0909e2814448b8beeab4a99ce460",
+      "bytes": 48184
+    },
+    {
+      "name": "plant-61269",
+      "source": "upstream/exploit/src/K61269_plant.c",
+      "sourceSha256": "3016cc5626efef62d993160f1e06ff9948185ffd5e4f354c2974f201a68d6947",
+      "sha256": "440388e7bd4c8cb34437117eec361079216d66eb591abbc9da25ce7fd7ebe901",
+      "bytes": 47216
+    },
+    {
+      "name": "plant-61238",
+      "source": "upstream/exploit/src/K61238_plant.c",
+      "sourceSha256": "f2d8ad16df7f2bc9dd60b20b0d497d14c7e282715a98bac2bdafca78b20df31f",
+      "sha256": "010b1c4426456e215616609bff263e8f5965fe109d3fe1ab4f95dbb351b7f271",
+      "bytes": 46920
+    },
+    {
+      "name": "plant-61258",
+      "source": "upstream/exploit/src/K61258_plant.c",
+      "sourceSha256": "820c6519faf26537886361ed9a323c252478b83a5d4b149235c76aa7c02b8f20",
+      "sha256": "e2096ce9903a7ab804f15faefeeb955730259bde9f96d0fbd53de7efcef190ca",
+      "bytes": 88136
+    },
+    {
+      "name": "plant-61223",
+      "source": "upstream/exploit/src/K61223_plant.c",
+      "sourceSha256": "df1a688925cfdc3afce2d29e4ef2bc08e57fcf47a4f76221c9dce26bb92b302f",
+      "sha256": "f492283c410e7a421cee83a043eee770d727b83d921c1eb6d5670500f0ef4b18",
+      "bytes": 47208
+    },
+    {
+      "name": "plant-66118",
+      "source": "upstream/exploit/src/K66118_plant.c",
+      "sourceSha256": "7f922536a003e9301bf9abb10878d1fb7cbffdfad8e20c5c086331b17d6402a0",
+      "sha256": "d3abc5588fdd3bcf8aeec7e0c7f9406ca4dc7123ff48f9e84f56d8662ee3078d",
+      "bytes": 47808
+    },
+    {
+      "name": "plant-66127",
+      "source": "upstream/exploit/src/K66127_plant.c",
+      "sourceSha256": "1eef36990f8d50f2473060dc42dff1eb83a37267908e3cb03f43b1a471bdd8b7",
+      "sha256": "d28abdd10c24a317f2f9ccb273f907a375c13a52b321a914f7fd7deeb15ad319",
+      "bytes": 85208
+    }
+  ],
+  "binarySource": "built by jailbreak-providers/shark/build_plants.py"
+}

@@ -1,0 +1,4 @@
+#undef CONFIG_LTO
+#define CONFIG_LTO 1
+#undef CONFIG_LTO_CLANG
+#define CONFIG_LTO_CLANG 1

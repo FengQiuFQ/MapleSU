@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 2,
+  "defaultProfile": "maplesu-93260-61258-gdd6fd",
+  "catalog": {
+    "url": "https://github.com/Yunnijian/Shark",
+    "commit": "2af72cb8959fae5f1c7f929a649db5e546334cef",
+    "license": "GPL-3.0",
+    "note": "Release strings, variant names and model hints are factual entries taken from Shark's public support table (README, tag v2.2.2). No Shark code is copied; every declared entry stays non-runnable until this project packages that kernel build's own payload, symbol snapshot and address table."
+  },
+  "profiles": [
+    {
+      "id": "maplesu-93260-61258-gdd6fd",
+      "releases": [
+        "6.12.58-android16-6-gdd6fd5c98918-abogki543627742-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.58",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PD2546",
+        "iQOO 15 Ultra"
+      ],
+      "payloadKey": "maplesu-93260-61258-gdd6fd",
+      "addresses": {
+        "imageBase": "ffffffc080000000",
+        "kprobeTable": "ffffffc08279f6e8",
+        "loadModule": "ffffffc080502688",
+        "moduleNotifyList": "ffffffc0825d7d28",
+        "traceModuleNotify": "ffffffc08057d2a4",
+        "traceSysExit": "ffffffc0826d93e0"
+      },
+      "payload": {
+        "source": "upstream/app/src/main/assets/payload",
+        "files": {
+          "cred_bootstrap": "louise",
+          "root_dispatcher.sh": "louise_cmd.sh",
+          "kprobe_trigger.bin": "probe",
+          "kallsyms_6.12.58.bin": "PD2546-symbols.json"
+        }
+      },
+      "engine": "retained"
+    },
+    {
+      "id": "plant-61821-f957accaf563",
+      "engine": "plant",
+      "releases": [
+        "6.18.21-android17-5-gf957accaf563-ab15926176-4k"
+      ],
+      "variant": "CVE-2026-98260-6.18",
+      "kmi": "android17-6.18",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PYB110",
+        "OnePlus 16"
+      ],
+      "runner": "plant-61821",
+      "payloadKey": "plant-61821-f957accaf563"
+    },
+    {
+      "id": "plant-61821-7fcbffcad3e1",
+      "engine": "plant",
+      "releases": [
+        "6.18.21-android17-5-g7fcbffcad3e1-ab16353812-4k"
+      ],
+      "variant": "CVE-2026-98260-6.18",
+      "kmi": "android17-6.18",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PYB110",
+        "OnePlus 16"
+      ],
+      "runner": "plant-61821",
+      "payloadKey": "plant-61821-7fcbffcad3e1"
+    },
+    {
+      "id": "plant-61269-242e1a07f878",
+      "engine": "plant",
+      "releases": [
+        "6.12.69-android16-6-g242e1a07f878-ab15865446-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.69",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PLK110",
+        "OnePlus 15",
+        "PLZ110",
+        "OnePlus 15T",
+        "PMS110",
+        "OnePlus Ace7 Pro",
+        "PYF110",
+        "OnePlus Ace7",
+        "PLR110",
+        "OnePlus Ace6T",
+        "PMB110",
+        "OnePlus Ace6 Ultra",
+        "OPD2513",
+        "OnePlus Pad3 Pro",
+        "OPD2515",
+        "OPPO Pad Mini",
+        "OPD2511",
+        "OPPO Pad 5 Pro",
+        "PMA110",
+        "OPPO Find X9 Ultra",
+        "PLG110",
+        "OPPO Find X9 Pro",
+        "PLJ110",
+        "OPPO Find X9",
+        "PME110EX",
+        "OPPO Find X9s Pro",
+        "PMX110",
+        "OPPO Find X10",
+        "RMX5200",
+        "Realme GT8 Pro",
+        "RMX8899",
+        "Realme Neo8"
+      ],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-242e1a07f878"
+    },
+    {
+      "id": "plant-61269-5fd39602326e",
+      "engine": "plant",
+      "releases": [
+        "6.12.69-android16-6-g5fd39602326e-ab16372235-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.69",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PLK110",
+        "OnePlus 15",
+        "PLZ110",
+        "OnePlus 15T",
+        "PMS110",
+        "OnePlus Ace7 Pro",
+        "PYF110",
+        "OnePlus Ace7",
+        "PLR110",
+        "OnePlus Ace6T",
+        "PMB110",
+        "OnePlus Ace6 Ultra",
+        "OPD2513",
+        "OnePlus Pad3 Pro",
+        "OPD2515",
+        "OPPO Pad Mini",
+        "OPD2511",
+        "OPPO Pad 5 Pro",
+        "PMA110",
+        "OPPO Find X9 Ultra",
+        "PLG110",
+        "OPPO Find X9 Pro",
+        "PLJ110",
+        "OPPO Find X9",
+        "PME110EX",
+        "OPPO Find X9s Pro",
+        "PMX110",
+        "OPPO Find X10",
+        "RMX5200",
+        "Realme GT8 Pro",
+        "RMX8899",
+        "Realme Neo8"
+      ],
+      "runner": "plant-61269",
+      "payloadKey": "plant-61269-5fd39602326e"
+    },
+    {
+      "id": "plant-61238-844001fb8721",
+      "engine": "plant",
+      "releases": [
+        "6.12.38-android16-5-g844001fb8721-ab14552068-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.38",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PLR110",
+        "OnePlus Ace6T",
+        "RMX8899",
+        "Realme Neo8"
+      ],
+      "runner": "plant-61238",
+      "payloadKey": "plant-61238-844001fb8721"
+    },
+    {
+      "id": "plant-61258-7704a1ae279b",
+      "engine": "plant",
+      "releases": [
+        "6.12.58-android16-6-g7704a1ae279b-ab15213644-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.58",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "OPD2513",
+        "OnePlus Pad3 Pro",
+        "OPD2515",
+        "OPPO Pad Mini"
+      ],
+      "runner": "plant-61258",
+      "payloadKey": "plant-61258-7704a1ae279b"
+    },
+    {
+      "id": "plant-61258-0a092cc0037a",
+      "engine": "plant",
+      "releases": [
+        "6.12.58-android16-6-g0a092cc0037a-abogki521987229-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.58",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "vivo",
+        "iQOO"
+      ],
+      "runner": "plant-61258",
+      "payloadKey": "plant-61258-0a092cc0037a"
+    },
+    {
+      "id": "plant-61258-690108013dcc",
+      "engine": "plant",
+      "releases": [
+        "6.12.58-android16-6-g690108013dcc-abogki576129896-4k"
+      ],
+      "variant": "CVE-2026-98260-6.12.58",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "vivo",
+        "iQOO"
+      ],
+      "runner": "plant-61258",
+      "payloadKey": "plant-61258-690108013dcc"
+    },
+    {
+      "id": "plant-61223-41f4cb1fa7c7",
+      "engine": "plant",
+      "releases": [
+        "6.12.23-android16-5-g41f4cb1fa7c7-abogki465038634-4k"
+      ],
+      "variant": "CVE-2026-98260-vivo-6.12.23",
+      "kmi": "android16-6.12",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "vivo V2505A",
+        "iQOO"
+      ],
+      "runner": "plant-61223",
+      "payloadKey": "plant-61223-41f4cb1fa7c7"
+    },
+    {
+      "id": "plant-66118-9bc34d5b0c79",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "PLQ110",
+        "OnePlus Ace6",
+        "PKR110",
+        "OnePlus Ace5 Pro",
+        "PKJ110",
+        "OPPO Find X8 Ultra",
+        "RMX6699",
+        "Realme GT8",
+        "PLE110",
+        "OPPO K13 Turbo Pro"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-9bc34d5b0c79"
+    },
+    {
+      "id": "plant-66118-c4127a25dcf3",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "OPD2413",
+        "OnePlus Pad2 Pro",
+        "PKH110",
+        "OPPO Find N5",
+        "OPD2409",
+        "OPPO Pad4 Pro"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-c4127a25dcf3"
+    },
+    {
+      "id": "plant-66127-d489d4ad2a70",
+      "engine": "plant",
+      "releases": [
+        "6.6.127-android15-8-gd489d4ad2a70-abogki567717946-4k"
+      ],
+      "variant": "CVE-2026-98260-vivo-6.6.127",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "vivo PD2454",
+        "iQOO"
+      ],
+      "runner": "plant-66127",
+      "payloadKey": "plant-66127-d489d4ad2a70"
+    },
+    {
+      "id": "plant-66118-a812a1946391",
+      "engine": "plant",
+      "releases": [
+        "6.6.118-android15-8-ga812a1946391-abogki576098434-4k"
+      ],
+      "variant": "CVE-2026-98260-6.6.118",
+      "kmi": "android15-6.6",
+      "kernelUapi": 6,
+      "pageSize": "4k",
+      "models": [
+        "AAK-AN00",
+        "HONOR WIN RT"
+      ],
+      "runner": "plant-66118",
+      "payloadKey": "plant-66118-a812a1946391"
+    }
+  ],
+  "declared": []
+}
