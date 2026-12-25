@@ -8,6 +8,14 @@ import java.nio.file.Files
 object BootId {
     private val UUID_PATTERN = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
+    @Volatile
+    private var fallback: (() -> String?)? = null
+
+    @JvmStatic
+    fun registerFallback(provider: () -> String?) {
+        fallback = provider
+    }
+
     @JvmStatic
     fun isValid(value: String?): Boolean = value != null && UUID_PATTERN.matches(value)
 
@@ -26,5 +34,5 @@ object BootId {
 
     @JvmStatic
     fun read(): String? = readProc()
-        ?: dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.hostBootIdFallback()
+        ?: fallback?.invoke()?.lowercase()?.takeIf(::isValid)
 }

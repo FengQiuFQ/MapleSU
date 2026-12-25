@@ -32,6 +32,10 @@ object UltraEnvironmentAutoSetup {
     @Volatile
     private var processBootId: String? = null
 
+    init {
+        dev.maplesu.manager.runtime.BootId.registerFallback(::hostBootIdFallback)
+    }
+
     private val unsubmittedGuard = UltraKnownUnsubmittedGuard("INSTALL_GUARD_CLEAR_FAILED")
 
     data class Result(val attempted: Boolean, val installed: Boolean, val reason: String,
@@ -408,5 +412,5 @@ object UltraEnvironmentAutoSetup {
     }.getOrNull()
 
     internal fun currentBootId(): String? = processBootId
-        ?: dev.maplesu.manager.runtime.BootId.read()?.also { processBootId = it }
+        ?: (dev.maplesu.manager.runtime.BootId.readProc() ?: hostBootIdFallback())?.also { processBootId = it }
 }

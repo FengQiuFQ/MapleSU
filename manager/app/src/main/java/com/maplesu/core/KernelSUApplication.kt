@@ -627,6 +627,9 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         ultraStartupTriggeredAt.compareAndSet(0L, android.os.SystemClock.elapsedRealtime())
         super.onCreate()
         ksuApp = this
+        dev.maplesu.manager.runtime.BootId.registerFallback(
+            dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup::hostBootIdFallback,
+        )
 
         if (!isUserUnlocked()) {
             return
