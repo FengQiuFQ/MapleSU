@@ -1,0 +1,24 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+gradlew text eol=lf
+
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.jar binary
+*.so binary
+*.a binary
+*.ko binary
+*.bin binary
+*.gz binary
+*.xz binary
+*.zst binary
+*.zip binary
+**/Image binary
+**/busybox binary
+**/autorun_bootstrap binary
+**/entry binary
+**/ksuinit binary
