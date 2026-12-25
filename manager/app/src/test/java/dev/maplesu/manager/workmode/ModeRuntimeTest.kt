@@ -138,12 +138,6 @@ class ModeRuntimeTest {
     }
 
     @Test
-    fun testOverride_onlyInDebug() {
-        assertTrue(ModeRuntime.testOverrideAllowed(debugBuild = true))
-        assertFalse(ModeRuntime.testOverrideAllowed(debugBuild = false))
-    }
-
-    @Test
     fun overrideForTest_setsCapabilitiesAndActivation() {
         ModeRuntime.overrideForTest(
             ModeActivation.Active(

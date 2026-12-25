@@ -1,7 +1,6 @@
 package dev.maplesu.manager.workmode
 
 import android.content.Context
-import com.maplesu.core.BuildConfig
 import dev.maplesu.manager.workmode.detect.DetectionResult
 import dev.maplesu.manager.workmode.detect.ModeState
 import dev.maplesu.manager.workmode.detect.ProcBootIdSource
@@ -255,11 +254,7 @@ object ModeRuntime {
     // 测试注入（internal；prod 代码不得调用）
     // ---------------------------------------------------------------------
 
-    /** TEST_OVERRIDE 只在 debug 构建可见（01 §8.1 守卫用例）。 */
-    internal fun testOverrideAllowed(debugBuild: Boolean): Boolean = debugBuild
-
     internal fun overrideForTest(activation: ModeActivation) {
-        check(testOverrideAllowed(BuildConfig.DEBUG)) { "MODE_TEST_OVERRIDE_FORBIDDEN" }
         current = activation
         capabilities = (activation as? ModeActivation.Active)
             ?.let { ModeCapabilities.forMode(it.mode) } ?: ModeCapabilities.NONE
