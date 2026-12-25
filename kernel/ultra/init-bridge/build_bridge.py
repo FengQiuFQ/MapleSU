@@ -193,6 +193,9 @@ def stage_sources(
     for name in ("maplesu_boot_sdk.c", "boot_sdk_call.S", "boot_sdk_protocol.h", "boot_sdk_allocator.h"):
         shutil.copyfile(boot_sdk_dir / name, stage_dir / "producer/module" / name)
     shutil.copyfile(REPO_ROOT / "kernel/include/boot_sdk_abi.h", stage_dir / "producer/boot_sdk_abi.h")
+    abi_include = stage_dir.parents[1] / "include/boot_sdk_abi.h"
+    abi_include.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO_ROOT / "kernel/include/boot_sdk_abi.h", abi_include)
 
     auth_dir = REPO_ROOT / "userspace/runtime/ultra/authorization"
     for name in (
@@ -436,15 +439,15 @@ def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path, handoff_path: Pat
 
     with tempfile.TemporaryDirectory(prefix=f"msu-bridge-{kmi}-") as tmp:
         tmp_root = Path(tmp)
-        base_stage = tmp_root / "base"
-        base_stage.mkdir()
+        base_stage = tmp_root / "base/kernel/ultra/init-bridge"
+        base_stage.mkdir(parents=True)
         stage_sources(base_stage, kmi, kdir, ksrc, config_lines, page_bytes, work56_overlay=False)
         ko_bytes = compile_ko(base_stage, kdir, strip_bin)
         displacement = verify_and_inspect_ko(ko_bytes, kdir, page_bytes, cfi_mode)
 
         if kmi == "android14-6.1":
-            work56_stage = tmp_root / "work56"
-            work56_stage.mkdir()
+            work56_stage = tmp_root / "work56/kernel/ultra/init-bridge"
+            work56_stage.mkdir(parents=True)
             stage_sources(work56_stage, kmi, kdir, ksrc, config_lines, page_bytes, work56_overlay=True)
             work56_bytes = compile_ko(work56_stage, kdir, strip_bin)
             work56_disp = verify_and_inspect_ko(work56_bytes, kdir, page_bytes, cfi_mode)

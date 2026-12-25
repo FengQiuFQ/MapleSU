@@ -164,8 +164,8 @@ int main(void) {
     msu_rec_u8 abx[4096];
     size_t p = 0;
     memcpy(abx + p, "ABX\0", 4); p += 4;
-    abx[p++] = 0x00;
-    abx[p++] = 0x19;
+    abx[p++] = 0x10;
+    abx[p++] = 0x29;
     abx[p++] = 0; abx[p++] = 3; memcpy(abx + p, "oem", 3); p += 3;
     abx[p++] = 0x32; abx[p++] = 0xff; abx[p++] = 0xff; abx[p++] = 0; abx[p++] = 8; memcpy(abx + p, "packages", 8); p += 8;
     abx[p++] = 0x32; abx[p++] = 0xff; abx[p++] = 0xff; abx[p++] = 0; abx[p++] = 7; memcpy(abx + p, "package", 7); p += 7;
@@ -185,7 +185,7 @@ int main(void) {
     abx[p++] = 0x24; abx[p++] = 0; abx[p++] = 5; memcpy(abx + p, "hello", 5); p += 5;
     abx[p++] = 0x33; abx[p++] = 0xff; abx[p++] = 0xff; abx[p++] = 0; abx[p++] = 7; memcpy(abx + p, "package", 7); p += 7;
     abx[p++] = 0x33; abx[p++] = 0xff; abx[p++] = 0xff; abx[p++] = 0; abx[p++] = 8; memcpy(abx + p, "packages", 8); p += 8;
-    abx[p++] = 0x01;
+    abx[p++] = 0x11;
 
     struct msu_record_bytes b_abx = { abx, p };
     struct msu_record_bytes b_no_user = { NULL, 0 };
@@ -198,7 +198,7 @@ int main(void) {
     msu_rec_u8 abx_sig[4096];
     p = 0;
     memcpy(abx_sig + p, "ABX\0", 4); p += 4;
-    abx_sig[p++] = 0x00;
+    abx_sig[p++] = 0x10;
     abx_sig[p++] = 0x32; abx_sig[p++] = 0xff; abx_sig[p++] = 0xff; abx_sig[p++] = 0; abx_sig[p++] = 8; memcpy(abx_sig + p, "packages", 8); p += 8;
     abx_sig[p++] = 0x32; abx_sig[p++] = 0xff; abx_sig[p++] = 0xff; abx_sig[p++] = 0; abx_sig[p++] = 7; memcpy(abx_sig + p, "package", 7); p += 7;
     abx_sig[p++] = 0x2f; abx_sig[p++] = 0xff; abx_sig[p++] = 0xff; abx_sig[p++] = 0; abx_sig[p++] = 4; memcpy(abx_sig + p, "name", 4); p += 4;
@@ -219,7 +219,7 @@ int main(void) {
     abx_sig[p++] = 0x33; abx_sig[p++] = 0xff; abx_sig[p++] = 0xff; abx_sig[p++] = 0; abx_sig[p++] = 4; memcpy(abx_sig + p, "sigs", 4); p += 4;
     abx_sig[p++] = 0x33; abx_sig[p++] = 0xff; abx_sig[p++] = 0xff; abx_sig[p++] = 0; abx_sig[p++] = 7; memcpy(abx_sig + p, "package", 7); p += 7;
     abx_sig[p++] = 0x33; abx_sig[p++] = 0xff; abx_sig[p++] = 0xff; abx_sig[p++] = 0; abx_sig[p++] = 8; memcpy(abx_sig + p, "packages", 8); p += 8;
-    abx_sig[p++] = 0x01;
+    abx_sig[p++] = 0x11;
 
     struct msu_manager_apk_pin big_pin = {0}, big_verified = {0};
     big_pin.certificate_size = sizeof(big_cert);

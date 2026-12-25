@@ -17,9 +17,8 @@ object BootId {
             Files.readAllBytes(File("/proc/sys/kernel/random/boot_id").toPath()),
             StandardCharsets.US_ASCII,
         ).trim()
-        if (isValid(value)) value
-        else dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.hostBootIdFallback()
+        if (isValid(value)) value else null
     } catch (_: IOException) {
-        dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.hostBootIdFallback()
+        null
     }
 }
