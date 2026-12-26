@@ -264,12 +264,13 @@ class HomeViewModel(
                 evidence = evidence,
                 healthObservation = observation,
             ).state
+            val knownKsu = evidence?.verdict == EnvironmentVerdict.KSU_NORMAL && observed.isManager
             // Bootstrap diagnostics belong to a detection revision. A later Home
             // session must not reintroduce a failure already consumed by its final publication.
-            val detectionFailure = ModeRuntime.detectionFailure.takeIf { revision != publishedDetectionRevision }
+            val detectionFailure = ModeRuntime.detectionFailure.takeIf { revision != publishedDetectionRevision && !knownKsu }
             val projected = observed.afterEnvironmentCheck(
-                modeResolved = ModeRuntime.active != null,
-                detectionComplete = knownUltra || ModeRuntime.detectionComplete,
+                modeResolved = knownKsu || ModeRuntime.active != null,
+                detectionComplete = knownUltra || knownKsu || ModeRuntime.detectionComplete,
                 detectionFailure = detectionFailure,
                 detectedState = ModeRuntime.latestDetection?.state.takeUnless { knownUltra },
                 knownUltra = knownUltra,
@@ -752,9 +753,6 @@ class HomeViewModel(
         healthObservation: UltraEnvironmentProbe.Snapshot? = null,
     ): HomeStateRead {
         val absenceConfirmed = evidence?.verdict == EnvironmentVerdict.NOT_INSTALLED
-        // Identity observation does not enumerate or invoke ordinary/third-party SU.
-        // SDK Root remains a separate capability; standard SU has no proof in this session.
-        val liveReadiness: SuReadiness? = null
         val ultraEnvironmentRunning = healthObservation?.state == UltraEnvironmentProbe.State.Running
         val ultraSafeMode = healthObservation?.state == UltraEnvironmentProbe.State.Fault
         val environmentMode = when (evidence?.verdict) {
@@ -782,6 +780,11 @@ class HomeViewModel(
             HiddenStartupConfirm.normalState(ksuApp)
         } else -1
         val ksuVersionRaw = if (probeRoot) runCatching { Natives.version }.getOrDefault(-1) else -1
+        val liveReadiness: SuReadiness? = if (probeRoot && environmentMode == WorkMode.KSU && isManager && ksuVersionRaw > 0) {
+            SuReadiness.USABLE
+        } else {
+            null
+        }
         val managerNotRecognized = !isManager && ksuVersionRaw >= 0 && stealthState != 1
         // 隐身模式(内核 stealthState == 1):内核其实仍然认我们,只是不上报 MANAGER 标志。
         // 界面要把首页伪装成「未安装」那一支(详见 HomeUiState.asStealthKernelNotReady)。

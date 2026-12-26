@@ -11,6 +11,19 @@ import android.content.Context
  * must not create a `Context` - uses exactly the same rule through
  * [SystemPackageSnapshotSource]. This class is now only the App-side source binding.
  */
-internal class AndroidApplicationIdentities(context: Context) :
-    AuthorizationPolicy.TrustedIdentityProvider by
-    PackageIdentityReader(ContextPackageSnapshotSource(context))
+internal class AndroidApplicationIdentities(
+    context: Context,
+    private val scope: dev.maplesu.manager.runtime.ultra.UltraAuthorization.Scope? = null,
+) : AuthorizationPolicy.TrustedIdentityProvider {
+    private val appContext = context.applicationContext ?: context
+    private val myUserId = SystemPackageSnapshotSource.userIdOf(appContext.applicationInfo.uid)
+    private val localReader = PackageIdentityReader(ContextPackageSnapshotSource(appContext))
+
+    override fun read(callingUid: Int): ApplicationIdentity? {
+        if (!ApplicationIdentity.validTargetUid(callingUid)) return null
+        if (SystemPackageSnapshotSource.userIdOf(callingUid) == myUserId) {
+            localReader.read(callingUid)?.let { return it }
+        }
+        return SuperuserControl.readIdentity(appContext, callingUid, scope)
+    }
+}

@@ -53,7 +53,36 @@ internal object SuperuserOps {
         operation: String,
         args: List<String>,
     ): String {
-        val identities = PackageIdentityReader(SystemPackageSnapshotSource(managerUid))
+        val systemSource = SystemPackageSnapshotSource(managerUid)
+        val identities = PackageIdentityReader(systemSource)
+        if (operation == "identity" && args.size == 1) {
+            check(android.system.Os.geteuid() == 0 && ApplicationIdentity.validTargetUid(managerUid)) {
+                "AUTH_TOOL_NOT_ROOT"
+            }
+            val uid = args[0].toIntOrNull() ?: throw IllegalArgumentException("AUTH_TOOL_ARGUMENTS")
+            val id = identities.read(uid)
+            return "wire=" + SuperuserWire.encode(
+                AuthorizationSnapshot(false, if (id != null) mapOf(uid to id) else emptyMap())
+            )
+        }
+        if (operation == "cross-user-packages" && args.isEmpty()) {
+            check(android.system.Os.geteuid() == 0 && ApplicationIdentity.validTargetUid(managerUid)) {
+                "AUTH_TOOL_NOT_ROOT"
+            }
+            val myUserId = SystemPackageSnapshotSource.userIdOf(managerUid)
+            val users = systemSource.allUserIds()
+            val packages = ArrayList<android.content.pm.PackageInfo>()
+            for (userId in users) {
+                if (userId == myUserId) continue
+                for (info in systemSource.installedPackagesForUser(userId, 0)) {
+                    val ai = info.applicationInfo ?: continue
+                    if ((ai.flags and android.content.pm.ApplicationInfo.FLAG_HAS_CODE) != 0) {
+                        packages += info
+                    }
+                }
+            }
+            return "users=${users.joinToString(",")} packages=${CrossUserPackagesWire.encode(packages)}"
+        }
         // Opening through RootAuthorizationStore is what validates (and creates) the
         // root-only directory and performs the shipped app-private legacy import. Doing
         // it first means every later write happens in a directory whose owner and mode

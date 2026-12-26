@@ -48,6 +48,7 @@ struct msu_su_exec_session {
     struct rcu_head rcu;
     struct callback_head resume;
     struct work_struct exit_work;
+    unsigned long exit_work_oem_pad[4];
     struct msu_su_lease lease;
     struct task_struct *task;
     struct file *executable, *receipt_file, *executed_file;

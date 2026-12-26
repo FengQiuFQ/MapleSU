@@ -14,6 +14,9 @@
 #include "manager_management.h"
 #include "legacy_module_credential.h"
 #include "manager_early_fixed.h"
+#if defined(MSU_BOOT_SDK_NATIVE) && defined(MSU_INIT_BRIDGE_RESIDENT_FACTORY)
+#include "manager_early_oem.h"
+#endif
 #include "manager_owner_claim.h"
 #include "manager_resident_host.h"
 #include "manager_su_runtime_factory.h"
@@ -64,6 +67,7 @@ static bool msu_resident_sleepable(void)
 struct msu_resident_retirement_work {
     struct msu_resident_retirement job;
     struct delayed_work work;
+    unsigned long work_oem_pad[8];
 };
 _Static_assert(offsetof(struct msu_resident_retirement_work, work) ==
     sizeof(struct msu_resident_retirement), "native retirement work offset");
@@ -616,6 +620,12 @@ static int msu_owner_request(unsigned long user)
     }
     if (management) {
         if (request.expected_epoch != epoch) goto respond;
+#if defined(MSU_BOOT_SDK_NATIVE) && defined(MSU_INIT_BRIDGE_RESIDENT_FACTORY)
+        if ((request.command == MAPLESU_REQUEST_CRED_ROOT ||
+             request.command == MAPLESU_REQUEST_CRED_CAPS) &&
+            host.deployment_available)
+            msu_early_oem_pre_root(&host.metadata.host, &host.deployment);
+#endif
         msu_management_dispatch(&request, &operation, &response);
         goto respond;
     }

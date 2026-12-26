@@ -89,20 +89,14 @@ class KsuInstallAbort(
 
 /** KMI 解析（S0-19；与 `KS:228,241` 同规则：android12-* 不走独立 init_boot）。 */
 object KmiRule {
-    private val PATTERN = Regex("^android(\\d+)-(\\d+(?:\\.\\d+)*)$")
+    private val PATTERN = Regex("^android(\\d+)-(\\d+(?:\\.\\d+)*)(?:-kg\\d+)?$")
 
     /** `5.10.198-android13-8-test` → `android13-5.10`；无法解析 → null。 */
     fun parse(kernelRelease: String): String? =
-        KsuKmiDetector.parseKernelRelease(kernelRelease)?.let { (series, major) ->
-            "android$major-$series"
+        KsuKmiDetector.parseKernelReleaseDetailed(kernelRelease)?.let { (series, major, gen) ->
+            KsuKmiDetector.formatKmi(major, series, gen)
         }
 
-    /**
-     * 是否允许 Normal（独立 `init_boot` + LKM）直装。
-     *
-     * 与矩阵无关：`android13-5.10` 形状合法但本矩阵未构建，产物缺失由
-     * [KsuKmiSelector] / ksud 的内嵌资产查找负责拒绝。
-     */
     fun supported(kmi: String): Boolean =
         PATTERN.matches(kmi) && !kmi.startsWith("android12-")
 }

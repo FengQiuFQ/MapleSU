@@ -121,14 +121,13 @@ internal object ManagerAuthorizations {
         PageReadDeadline.onWorker(PageReadDeadline.limitNanos(5_000L)) { profileDetailedCurrent(context, name, uid) }
 
     private fun profileDetailedCurrent(context: Context, name: String?, uid: Int): Natives.ProfileReadResult {
-        val members = context.packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
-        if (name.isNullOrBlank() || uid < 0 || name !in members)
+        if (name.isNullOrBlank() || uid < 0)
             return Natives.ProfileReadResult(null, code = "PROFILE_IDENTITY_MISMATCH")
-        val identity = AndroidApplicationIdentities(context).read(uid)
+        val scope = (SuperuserControl.resolve(context) as? SuperuserControl.Resolution.OwnerSdk)?.scope
+        val identity = AndroidApplicationIdentities(context, scope).read(uid)
             ?: return Natives.ProfileReadResult(null, code = "PROFILE_IDENTITY_UNAVAILABLE")
         if (name !in identity.members)
             return Natives.ProfileReadResult(null, code = "PROFILE_IDENTITY_MISMATCH")
-        val scope = (SuperuserControl.resolve(context) as? SuperuserControl.Resolution.OwnerSdk)?.scope
         val read = SuperuserControl.snapshotDetailed(context, scope)
         val snapshot = read.snapshot ?: return Natives.ProfileReadResult(null, code = read.code, detail = read.detail)
         if (scope != null)
@@ -249,17 +248,6 @@ internal object ManagerAuthorizations {
 
     internal fun saveProfileDetailed(context: Context, profile: Natives.Profile): Natives.ProfileWriteResult {
         val activation = dev.maplesu.manager.workmode.ModeRuntime.activation
-        val identity = AndroidApplicationIdentities(context).read(profile.currentUid)
-            ?: return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_UNAVAILABLE")
-        if (profile.name !in identity.members.keys) return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_MISMATCH")
-        val stored = try { ManagerSuProfiles.fromNative(profile) }
-        catch (error: IllegalArgumentException) {
-            return Natives.ProfileWriteResult(false, code = "PROFILE_INVALID", detail = error.message.orEmpty())
-        }
-        // Writes go through the one transaction (journal -> bin -> mirror -> applied), so
-        // the UI, the resident restricted Binder and the Ultra endpoint all see the same
-        // revision. A missing root transport answers SU_TRANSPORT_UNAVAILABLE and the row
-        // stays unsaved; nothing is written locally to look successful.
         val managerAuthority = usesManagerAuthority(context)
         val scope = if (managerAuthority) when (val resolution = SuperuserControl.resolve(context)) {
             is SuperuserControl.Resolution.OwnerSdk -> resolution.scope
@@ -267,6 +255,13 @@ internal object ManagerAuthorizations {
                 code = SuCodes.SU_TRANSPORT_UNAVAILABLE)
             else -> null
         } else null
+        val identity = AndroidApplicationIdentities(context, scope).read(profile.currentUid)
+            ?: return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_UNAVAILABLE")
+        if (profile.name !in identity.members.keys) return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_MISMATCH")
+        val stored = try { ManagerSuProfiles.fromNative(profile) }
+        catch (error: IllegalArgumentException) {
+            return Natives.ProfileWriteResult(false, code = "PROFILE_INVALID", detail = error.message.orEmpty())
+        }
         val preparation = if (managerAuthority) UltraAuthorization.prepareExplicitMutation(context, scope) else null
         if (preparation?.blockedCode != null) return Natives.ProfileWriteResult(false,
             code = preparation.blockedCode, detail = preparation.diagnosticSummary)

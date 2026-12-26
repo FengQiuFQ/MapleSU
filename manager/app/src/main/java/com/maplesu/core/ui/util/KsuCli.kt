@@ -967,8 +967,10 @@ fun installBoot(
     // 只有"安装页显式选了目标"或 Normal 路径才播报目标行：旧调用点（无 targetMode）的
     // Ultra 输出保持逐字节不变（既有 instrumentation 测试断言了 output 的首行/为空）。
     val announceTarget = targetMode != null || requestedTarget == InstallTargetMode.NORMAL
-    // 内嵌 KMI 目录只在 Normal 目标下探测（Ultra 不需要 ksud，也不该多起一个 root shell）。
+        // 内嵌 KMI 目录只在 Normal 目标下探测（Ultra 不需要 ksud，也不该多起一个 root shell）。
     val kmiCatalog = if (requestedTarget == InstallTargetMode.NORMAL) packagedKmiCatalog() else null
+    val customLkmUri = if (requestedTarget == InstallTargetMode.NORMAL) (lkm as? LkmSelection.LkmUri)?.uri else null
+    val explicitKmi = (lkm as? LkmSelection.KmiString)?.value?.trim()?.takeIf { it.isNotEmpty() }
     val targetDecision = InstallTargetDispatch.decide(
         InstallTargetRequest(
             target = requestedTarget,
@@ -978,6 +980,8 @@ fun installBoot(
             availableKmis = kmiCatalog,
             sdkInt = android.os.Build.VERSION.SDK_INT,
             availablePartitions = availablePartitions,
+            explicitKmi = explicitKmi,
+            customLkm = customLkmUri != null,
         ),
     )
     when (targetDecision) {
@@ -1009,29 +1013,56 @@ fun installBoot(
             }
             when (targetDecision.path) {
                 InstallPatchPath.NORMAL_KSU_LKM -> {
-                    // The producer reads a boot file's own kernel KMI. A kernel-less init_boot
-                    // uses the explicit target KMI, or the current-device default as in ksud.
-                    val policy = dev.maplesu.manager.ksu.KsuInstallPolicy.evaluate(
-                        bootUri != null, targetDecision.kmi ?: (lkm as? LkmSelection.KmiString)?.value
-                            ?: dev.maplesu.manager.installer.KmiRule.parse(release.orEmpty()),
-                        lkm is LkmSelection.LkmUri, ota,
-                        targetDecision.partition, allowShell, enableAdb, forceBackup, blockModules,
-                        directInstall = bootUri == null,
-                    )
-                    if (policy !is dev.maplesu.manager.ksu.KsuInstallDecision.Allowed) {
-                        val message = ksuApp.getString(R.string.install_image_required)
-                        onStderr(message)
-                        return FlashResult(78, message, false, FlashOutcome.FAILED, installationSubmitted = false)
+                    var stagedLkmFile: File? = null
+                    try {
+                        if (customLkmUri != null) {
+                            val koFile = File.createTempFile("ksu-custom-lkm-", ".ko", ksuApp.cacheDir)
+                            val copied = runCatching {
+                                copyInstallerImage(customLkmUri, koFile)
+                                koFile.setReadable(true, false)
+                                true
+                            }.getOrDefault(false)
+                            if (!copied || !koFile.isFile || koFile.length() <= 0L) {
+                                koFile.delete()
+                                val message = ksuApp.getString(R.string.install_only_support_ko_file)
+                                onStderr(message)
+                                return FlashResult(1, message, false, FlashOutcome.FAILED, installationSubmitted = false)
+                            }
+                            stagedLkmFile = koFile
+                        }
+                        val policy = dev.maplesu.manager.ksu.KsuInstallPolicy.evaluate(
+                            bootUriPresent = bootUri != null,
+                            kmi = explicitKmi ?: targetDecision.kmi
+                                ?: dev.maplesu.manager.installer.KmiRule.parse(release.orEmpty())
+                                ?: dev.maplesu.manager.installer.KsuKmiDetector.detectFromVendorModules(),
+                            lkmIsUri = customLkmUri != null,
+                            ota = ota,
+                            partition = targetDecision.partition,
+                            allowShell = allowShell,
+                            enableAdb = enableAdb,
+                            forceBackup = forceBackup,
+                            blockModules = blockModules,
+                            directInstall = bootUri == null,
+                            module = stagedLkmFile,
+                            explicitKmi = explicitKmi != null,
+                        )
+                        if (policy !is dev.maplesu.manager.ksu.KsuInstallDecision.Allowed) {
+                            val message = ksuApp.getString(R.string.install_image_required)
+                            onStderr(message)
+                            return FlashResult(78, message, false, FlashOutcome.FAILED, installationSubmitted = false)
+                        }
+                        return installStockTarget(
+                            requestedTarget, requireNotNull(targetDecision.partition), bootUri,
+                            installationTaskId, restoreOriginalImage, originalManagerPackage,
+                            existingRootConflictAccepted, variantId, policy.options, kmiCatalog,
+                            onStdout, onStderr, onStage, selectedImageOnly = !downloaded,
+                            lenovoSigning = lenovoSigning,
+                            vivoInputs = vivoInputs,
+                            ota = ota,
+                        )
+                    } finally {
+                        stagedLkmFile?.delete()
                     }
-                    return installStockTarget(
-                        requestedTarget, requireNotNull(targetDecision.partition), bootUri,
-                        installationTaskId, restoreOriginalImage, originalManagerPackage,
-                        existingRootConflictAccepted, variantId, policy.options, kmiCatalog,
-                        onStdout, onStderr, onStage, selectedImageOnly = !downloaded,
-                        lenovoSigning = lenovoSigning,
-                        vivoInputs = vivoInputs,
-                        ota = ota,
-                    )
                 }
 
                 InstallPatchPath.ULTRA_ULTRA_KERNEL -> Unit // 继续下方既有 Ultra 实现
@@ -1747,7 +1778,8 @@ fun downloadBoot(
     lenovoSigning: dev.maplesu.manager.installer.LenovoSigningOptions = dev.maplesu.manager.installer.LenovoSigningOptions(),
     vivoInputs: dev.maplesu.manager.installer.VivoCompatibilityInputs = dev.maplesu.manager.installer.VivoCompatibilityInputs(),
 ): FlashResult {
-    if ((lkm !is LkmSelection.KmiNone && lkm !is LkmSelection.KmiString) ||
+    if ((lkm !is LkmSelection.KmiNone && lkm !is LkmSelection.KmiString &&
+            !(targetMode == InstallTargetMode.NORMAL && lkm is LkmSelection.LkmUri)) ||
         allowShell || enableAdb || forceBackup || blockModules.isNotBlank()) {
         val message = ksuApp.getString(R.string.install_image_required)
         onStderr(message)
@@ -1930,9 +1962,23 @@ fun rootAvailable(): Boolean {
 }
 
 suspend fun getCurrentKmi(): String = withContext(Dispatchers.IO) {
+    val release = deviceKernelRelease().orEmpty()
+    val detected = dev.maplesu.manager.installer.KsuKmiDetector.detect(release).kmi?.takeIf {
+        dev.maplesu.manager.installer.KsuKmiMatrix.contains(it)
+    } ?: dev.maplesu.manager.installer.KsuKmiDetector.detectFromVendorModules()
+    if (!detected.isNullOrBlank()) return@withContext detected
+    val daemon = File(ksuApp.applicationInfo.nativeLibraryDir, "libksud_ksu.so")
+    val local = runCatching {
+        dev.maplesu.manager.runtime.ultra.ProcessSuExec.exec(
+            listOf(daemon.path, "boot-info", "current-kmi"), 5_000, null
+        ).takeIf { it.ok }?.output?.trim()
+    }.getOrNull()
+    if (!local.isNullOrBlank()) return@withContext local
     val shell = getRootShell()
-    val cmd = "boot-info current-kmi"
-    ShellUtils.fastCmd(shell, "${getKsuDaemonPath()} $cmd")
+    if (shell.isRoot) {
+        val cmd = "boot-info current-kmi"
+        ShellUtils.fastCmd(shell, "${getKsuDaemonPath()} $cmd").trim()
+    } else ""
 }
 
 /**
@@ -1974,10 +2020,7 @@ internal suspend fun getPersistedStealthFlag(): Boolean? = withContext(Dispatche
 }
 
 suspend fun getSupportedKmis(): List<String> = withContext(Dispatchers.IO) {
-    val shell = getRootShell()
-    val cmd = "boot-info supported-kmis"
-    val out = shell.newJob().add("${getKsuDaemonPath()} $cmd").to(ArrayList(), null).exec().out
-    out.filter { it.isNotBlank() }.map { it.trim() }
+    packagedKmiCatalog() ?: dev.maplesu.manager.installer.KsuKmiMatrix.KMIS
 }
 
 /**

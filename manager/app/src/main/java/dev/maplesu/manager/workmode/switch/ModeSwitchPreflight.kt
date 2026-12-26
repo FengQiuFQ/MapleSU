@@ -358,15 +358,21 @@ object ModeSwitchSpaceBudget {
  * `5.10.198-android13-8-g...` → `android13-5.10`；`android12-*` 不支持 init_boot 路线。
  */
 object ModeSwitchKmi {
-    private val RELEASE = Regex("^(\\d+)\\.(\\d+)\\.\\d+.*-android(\\d+)-")
-    private val KMI = Regex("^android(\\d+)-(\\d+)\\.(\\d+)$")
+    private val RELEASE = Regex("^(\\d+)\\.(\\d+)\\.\\d+.*-android(\\d+)(?:-(\\d+))?")
+    private val KMI = Regex("^android(\\d+)-(\\d+)\\.(\\d+)(?:-kg(\\d+))?$")
 
     fun parse(kernelRelease: String?): String? {
         val value = kernelRelease?.trim().orEmpty()
         if (value.isEmpty()) return null
-        KMI.matchEntire(value)?.let { return "android${it.groupValues[1]}-${it.groupValues[2]}.${it.groupValues[3]}" }
+        KMI.matchEntire(value)?.let {
+            val gen = it.groupValues.getOrNull(4)?.takeIf(String::isNotEmpty)?.toIntOrNull()
+            return dev.maplesu.image.KernelIdentity.formatKmi(
+                "android${it.groupValues[1]}", "${it.groupValues[2]}.${it.groupValues[3]}", gen)
+        }
         val match = RELEASE.find(value) ?: return null
-        return "android${match.groupValues[3]}-${match.groupValues[1]}.${match.groupValues[2]}"
+        val gen = match.groupValues.getOrNull(4)?.takeIf(String::isNotEmpty)?.toIntOrNull()
+        return dev.maplesu.image.KernelIdentity.formatKmi(
+            "android${match.groupValues[3]}", "${match.groupValues[1]}.${match.groupValues[2]}", gen)
     }
 
     fun supported(kernelRelease: String?): Boolean {

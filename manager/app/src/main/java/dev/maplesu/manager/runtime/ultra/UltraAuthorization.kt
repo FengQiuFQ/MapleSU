@@ -182,9 +182,12 @@ object UltraAuthorization {
     }
 
     private fun matchesUid(context: Context, uid: Int, packageName: String): Boolean = uid >= 0 &&
-        packageName.isNotBlank() && runCatching {
+        packageName.isNotBlank() && (runCatching {
             context.packageManager.getPackagesForUid(uid)?.contains(packageName) == true
-        }.getOrDefault(false)
+        }.getOrDefault(false) || runCatching {
+            dev.maplesu.manager.runtime.authorization.AndroidApplicationIdentities(context)
+                .read(uid)?.members?.containsKey(packageName) == true
+        }.getOrDefault(false))
 
     /** Mirrors and daemons use only the live SDK transaction, never environment installation. */
     internal fun setGranted(context: Context, packageName: String, allow: Boolean): UltraAuthorizationAttempt {
@@ -219,10 +222,13 @@ object UltraAuthorization {
         return attempt
     }
 
-    /** Every package sharing [uid] that is on the allowlist (PackageManager only, no root). */
-    fun grantedPackagesForUid(context: Context, uid: Int): List<String> = runCatching {
-        context.packageManager.getPackagesForUid(uid)?.filter { isGranted(uid) }.orEmpty()
-    }.getOrDefault(emptyList())
+    /** Every package sharing [uid] that is on the allowlist (PackageManager or UID profile). */
+    fun grantedPackagesForUid(context: Context, uid: Int): List<String> {
+        if (!isGranted(uid)) return emptyList()
+        val local = runCatching { context.packageManager.getPackagesForUid(uid)?.toList() }.getOrNull()
+        if (!local.isNullOrEmpty()) return local
+        return listOfNotNull(state.snapshot.profiles[uid]?.packageName?.takeIf { it.isNotBlank() })
+    }
 
     /** Explicit authorization uses the SDK transaction without preparing an environment. */
     internal fun prepareExplicitMutation(context: Context): UltraAuthorizationAttempt.Preparation {

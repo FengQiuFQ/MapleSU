@@ -61,6 +61,7 @@ internal data class InstallUiState(
     val bridgeFailure: String? = null,
     val initBootKmi: String? = null,
     val initBootKmis: List<String> = emptyList(),
+    val customLkmName: String? = null,
 ) {
     val directInstallLabel: Int get() = com.maplesu.core.R.string.direct_install
 
@@ -110,6 +111,8 @@ internal data class InstallScreenActions(
     val onSelectBootImage: () -> Unit,
     val onOpenDownloadDialog: () -> Unit = {},
     val onSelectInitBootKmi: (String?) -> Unit = {},
+    val onUploadLkm: () -> Unit = {},
+    val onClearLkm: () -> Unit = {},
     /** 步骤 ① 选了目标工作模式（Ultra / Normal）。 */
     val onSelectTargetMode: (InstallTargetMode) -> Unit = {},
     /** 步骤 ① 选了实际目标分区。 */

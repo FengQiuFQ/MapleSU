@@ -26,7 +26,11 @@ int msu_native_root_avc_unsubscribe(const void *owner,
 static struct group_info *msu_root_groups;
 static struct group_info *msu_su_root_groups;
 static DEFINE_MUTEX(msu_root_lock);
-static struct kprobe msu_root_avc_probe;
+static struct {
+    struct kprobe kp;
+    unsigned long oem_pad[16];
+} msu_root_avc_probe_holder;
+#define msu_root_avc_probe (msu_root_avc_probe_holder.kp)
 static struct msu_root_avc_subscription {
     const void *owner;
     unsigned char generation[16];
@@ -70,6 +74,7 @@ static int msu_root_avc_pre(struct kprobe *probe, struct pt_regs *regs)
             (MSU_DYN_FIELD(cred, cred, group_info) == groups ||
              MSU_DYN_FIELD(cred, cred, group_info) == su_groups)) {
             regs->regs[0] = 0;
+            regs->pstate &= ~0x00000c00ULL;
             regs->pc = regs->regs[30];
             return 1;
         }
@@ -78,6 +83,7 @@ static int msu_root_avc_pre(struct kprobe *probe, struct pt_regs *regs)
     subscription = rcu_dereference(msu_root_avc_live);
     if (subscription && subscription->eligible(subscription->owner)) {
         regs->regs[0] = 0;
+        regs->pstate &= ~0x00000c00ULL;
         regs->pc = regs->regs[30];
         handled = 1;
     }

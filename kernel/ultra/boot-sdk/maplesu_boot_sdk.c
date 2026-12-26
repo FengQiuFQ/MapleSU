@@ -601,12 +601,17 @@ static void native_legacy_reap(struct work_struct *work)
     }
     up(&native_legacy_gate);
 }
-static DECLARE_WORK(native_legacy_reap_work, native_legacy_reap);
+static struct {
+    struct work_struct work;
+    unsigned long oem_pad[4];
+} native_legacy_reap_holder = {
+    .work = __WORK_INITIALIZER(native_legacy_reap_holder.work, native_legacy_reap),
+};
 void msu_boot_sdk_legacy_authority_retired(void)
 {
     /* Owner invalidation invokes this after dropping the management table lock.
      * Reaping waits for the packet gate, so code still executing is retained. */
-    schedule_work(&native_legacy_reap_work);
+    schedule_work(&native_legacy_reap_holder.work);
 }
 /* Exit has already detached management authority. Consume the held BEGIN
  * reference even though END now returns ESTALE. Provider scope references have
@@ -643,7 +648,12 @@ static void native_legacy_abandon(struct work_struct *work)
     }
     native_legacy_packet_release();
 }
-static DECLARE_WORK(native_legacy_abandon_work, native_legacy_abandon);
+static struct {
+    struct work_struct work;
+    unsigned long oem_pad[4];
+} native_legacy_abandon_holder = {
+    .work = __WORK_INITIALIZER(native_legacy_abandon_holder.work, native_legacy_abandon),
+};
 void msu_boot_sdk_legacy_task_retired(struct task_struct *task)
 {
     unsigned long flags;
@@ -653,7 +663,7 @@ void msu_boot_sdk_legacy_task_retired(struct task_struct *task)
         (MSU_DYN_FIELD(task, task_struct, flags) & PF_EXITING);
     if (abandoned) native_legacy_packet.abandoned = true;
     raw_spin_unlock_irqrestore(&native_legacy_packet_lock, flags);
-    if (abandoned) schedule_work(&native_legacy_abandon_work);
+    if (abandoned) schedule_work(&native_legacy_abandon_holder.work);
     /* A successful exec tracepoint may return through the original JIT stack.
      * Its packet owns the code until it actually returns or reaches do_exit. */
 }

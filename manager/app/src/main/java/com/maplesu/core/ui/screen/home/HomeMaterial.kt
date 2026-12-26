@@ -317,14 +317,14 @@ internal fun MaterialStatusCard(
         // 没认主/没 root 时一律回落到原版「未安装 / 点击安装」——点了直接进安装页，
         // 否则没 root 的用户连修补 init_boot 的入口都摸不到。
 
-        val containerColor = if (state.showEnvironmentUnknown || state.showInstalledUnready) {
+        val containerColor = if (state.showEnvironmentUnknown) {
             MaterialTheme.colorScheme.secondaryContainer
         } else if (ksuActive) {
             homeStatusContainerColor()
         } else {
             MaterialTheme.colorScheme.errorContainer
         }
-        val contentColor = if (state.showEnvironmentUnknown || state.showInstalledUnready) {
+        val contentColor = if (state.showEnvironmentUnknown) {
             MaterialTheme.colorScheme.onSecondaryContainer
         } else if (ksuActive && themeArt.file != null) {
             themeArt.foreground
@@ -338,8 +338,7 @@ internal fun MaterialStatusCard(
 
         val statusIcon = when {
             state.showEnvironmentUnknown -> Icons.Rounded.Info
-            state.showEnvironmentReady -> Icons.Rounded.CheckCircle
-            ksuActive -> Icons.Rounded.Info
+            ksuActive -> Icons.Rounded.CheckCircle
             notInstalled -> Icons.Rounded.Warning
             else -> Icons.Rounded.Block
         }

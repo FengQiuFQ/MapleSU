@@ -44,8 +44,9 @@ public final class KernelIdentity {
     private static final byte[] RELEASE_MARKER = ascii("Linux version ");
     /** Longest release accepted; the longest real GKI banner observed is 76 bytes. */
     private static final int MAX_RELEASE = 128;
-    /** Vendor-compatible KMI grammar: {@code 6.6.89-android15-8-...} → {@code android15-6.6}. */
-    private static final Pattern KMI = Pattern.compile("(\\d+\\.\\d+)(?:\\S+)?(android\\d+)");
+    /** Vendor-compatible KMI grammar: {@code 6.18.32-android17-5-...} → {@code android17-6.18-kg5}. */
+    private static final Pattern KMI = Pattern.compile("(\\d+\\.\\d+)(?:\\S+)?(android\\d+)(?:-(\\d+))?");
+    private static final int[] ANDROID17_6_18_GENERATIONS = new int[]{5, 6};
 
     private KernelIdentity() {}
 
@@ -89,7 +90,33 @@ public final class KernelIdentity {
     public static String kmiOfRelease(String release) {
         if (release == null || release.isEmpty()) return UNREADABLE;
         Matcher match = KMI.matcher(release);
-        return match.find() ? match.group(2) + "-" + match.group(1) : UNREADABLE;
+        if (!match.find()) return UNREADABLE;
+        Integer generation = null;
+        String genText = match.group(3);
+        if (genText != null && !genText.isEmpty()) {
+            try {
+                generation = Integer.parseInt(genText);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return formatKmi(match.group(2), match.group(1), generation);
+    }
+
+    /** Formats a KMI name, appending {@code -kg<N>} for generation-split KMIs (matching ksud). */
+    public static String formatKmi(String androidVersion, String kernelVersion, Integer generation) {
+        String kmi = androidVersion + "-" + kernelVersion;
+        if (!"android17-6.18".equals(kmi)) return kmi;
+        int chosen = ANDROID17_6_18_GENERATIONS[ANDROID17_6_18_GENERATIONS.length - 1];
+        if (generation != null) {
+            chosen = ANDROID17_6_18_GENERATIONS[0];
+            for (int i = ANDROID17_6_18_GENERATIONS.length - 1; i >= 0; i--) {
+                if (ANDROID17_6_18_GENERATIONS[i] <= generation) {
+                    chosen = ANDROID17_6_18_GENERATIONS[i];
+                    break;
+                }
+            }
+        }
+        return kmi + "-kg" + chosen;
     }
 
     /** Vendor-compatible KMI scan over arbitrary banner text (partial or decompressed buffers). */

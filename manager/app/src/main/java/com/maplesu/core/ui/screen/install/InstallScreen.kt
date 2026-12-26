@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import com.maplesu.core.R
 import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
+import com.maplesu.core.ui.component.choosekmidialog.ChooseKmiDialog
 import com.maplesu.core.ui.component.dialog.ConfirmResult
 import com.maplesu.core.ui.component.dialog.DownloadDialog
 import com.maplesu.core.ui.component.dialog.rememberConfirmDialog
@@ -41,6 +42,8 @@ import com.maplesu.core.ui.screen.home.readInstallSignal
 import com.maplesu.core.ui.security.HiddenFactsSignal
 import com.maplesu.core.ui.security.HiddenStartupConfirm
 import com.maplesu.core.ui.util.LkmSelection
+import com.maplesu.core.ui.util.getCurrentKmi
+import com.maplesu.core.ui.util.getFileName
 import com.maplesu.core.ui.util.packagedKmiCatalog
 import com.maplesu.core.ui.util.probeRemoteBootPartitions
 import dev.maplesu.manager.installer.InstallPartitionPolicy
@@ -157,9 +160,13 @@ fun InstallScreen(
 
     // 设备当前运行内核：步骤 ③ 的"当前 boot"来源直接用它的 release（不开 root）。
     var deviceKernelRelease by remember { mutableStateOf<String?>(null) }
+    var currentDeviceKmi by remember { mutableStateOf("") }
     var kernelReleaseLoading by remember { mutableStateOf(true) }
     var initBootKmi by rememberSaveable(targetMode) { mutableStateOf<String?>(null) }
     var initBootKmis by remember(targetMode) { mutableStateOf(emptyList<String>()) }
+    var customLkmUri by rememberSaveable(targetMode) { mutableStateOf<android.net.Uri?>(null) }
+    var showChooseKmiDialog by rememberSaveable { mutableStateOf(false) }
+    var selectedImageKmi by remember { mutableStateOf<String?>(null) }
     val downloadMethod = installMethod as? InstallMethod.DownloadFile
     val partition = when {
         installMethod is InstallMethod.SelectFile && imagePartition != null -> imagePartition!!
@@ -176,9 +183,12 @@ fun InstallScreen(
             dev.maplesu.manager.workmode.switch.ModeSwitchKmi.parse(deviceKernelRelease))
     }
     LaunchedEffect(Unit) {
-        val (release, ab) = withContext(Dispatchers.IO) { readDeviceKernelRelease() to readIsAbDevice() }
+        val (release, ab, kmi) = withContext(Dispatchers.IO) {
+            Triple(readDeviceKernelRelease(), readIsAbDevice(), runCatching { getCurrentKmi() }.getOrDefault(""))
+        }
         deviceKernelRelease = release
         isAbDevice = ab
+        currentDeviceKmi = kmi
         kernelReleaseLoading = false
     }
     LaunchedEffect(targetMode) {
@@ -187,7 +197,8 @@ fun InstallScreen(
                 InstallTargetMode.ULTRA -> runCatching {
                     dev.maplesu.manager.ultrakernel.UltraKernelFlow.availableInitBootKmis(context)
                 }.getOrDefault(emptyList())
-                InstallTargetMode.NORMAL -> packagedKmiCatalog(context).orEmpty()
+                InstallTargetMode.NORMAL -> packagedKmiCatalog(context)
+                    ?: dev.maplesu.manager.installer.KsuKmiMatrix.KMIS
             }
         }
     }
@@ -232,12 +243,23 @@ fun InstallScreen(
     }
     LaunchedEffect(bootSourceKey, sourceRequest) {
         imagePartition = null
+        selectedImageKmi = null
         val uri = (installMethod as? InstallMethod.SelectFile)?.uri ?: return@LaunchedEffect
-        imagePartition = withContext(Dispatchers.IO) {
-            runCatching {
+        val (detectedPart, detectedKmi) = withContext(Dispatchers.IO) {
+            val part = runCatching {
                 context.contentResolver.openInputStream(uri)?.use(InstallPartitionPolicy::imagePartition)
             }.getOrNull()
+            val kmi = if (part == InstallPartition.BOOT) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        com.maplesu.core.core.tasks.BootKernelVersion.parseKmiFromBoot(stream)
+                    }
+                }.getOrNull()
+            } else null
+            part to kmi
         }
+        imagePartition = detectedPart
+        selectedImageKmi = detectedKmi
     }
     // 文件来源不随 uname 变化重跑（避免为了显示一行版本把几百 MB 镜像拷两遍）。
     val bootProbeKey = when (installMethod) {
@@ -341,9 +363,14 @@ fun InstallScreen(
             return@onInstall
         }
         // 预览仅供展示；执行链按本次源镜像或实际 PRE 选择并验证组件。
-        val selectedLkm = if (selectedPartition == InstallPartition.INIT_BOOT &&
-            (mode == InstallTargetMode.ULTRA || method is InstallMethod.SelectFile || method is InstallMethod.DownloadFile))
-            initBootKmi?.let { LkmSelection.KmiString(it) } ?: LkmSelection.KmiNone else LkmSelection.KmiNone
+        val selectedLkm = when {
+            mode == InstallTargetMode.NORMAL && customLkmUri != null -> LkmSelection.LkmUri(customLkmUri!!)
+            mode == InstallTargetMode.NORMAL && initBootKmi != null -> LkmSelection.KmiString(initBootKmi!!)
+            selectedPartition == InstallPartition.INIT_BOOT &&
+                (mode == InstallTargetMode.ULTRA || method is InstallMethod.SelectFile || method is InstallMethod.DownloadFile) ->
+                initBootKmi?.let { LkmSelection.KmiString(it) } ?: LkmSelection.KmiNone
+            else -> LkmSelection.KmiNone
+        }
         val request = when (method) {
             is InstallMethod.SelectFile -> {
                 val image = method.uri ?: return@onInstall
@@ -393,6 +420,22 @@ fun InstallScreen(
         navigator.push(Route.Flash(request))
     }
 
+    val selectLkmLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (it.resultCode == Activity.RESULT_OK) {
+            it.data?.data?.let { uri ->
+                val name = uri.getFileName(context) ?: uri.lastPathSegment.orEmpty()
+                if (name.endsWith(".ko", ignoreCase = true)) {
+                    customLkmUri = uri
+                    initBootKmi = null
+                } else {
+                    customLkmUri = null
+                    showMessage(resources.getString(R.string.install_only_support_ko_file))
+                }
+            }
+        }
+    }
     val selectImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -442,6 +485,8 @@ fun InstallScreen(
                 kernelRelease = deviceKernelRelease,
                 sdkInt = Build.VERSION.SDK_INT,
                 partition = partition.wire,
+                explicitKmi = initBootKmi,
+                customLkm = customLkmUri != null,
             ),
         )
     } else {
@@ -476,6 +521,7 @@ fun InstallScreen(
         vivoInputs = vivoInputs,
         initBootKmi = initBootKmi,
         initBootKmis = initBootKmis,
+        customLkmName = customLkmUri?.let { it.getFileName(context) ?: it.lastPathSegment },
     )
     LaunchedEffect(moduleChoice.keepModules, moduleChoice.show, pageResumed, state.canInstall) {
         if (installAfterModuleChoice && pageResumed && state.canInstall && !moduleChoice.show && moduleChoice.keepModules != null) {
@@ -550,6 +596,22 @@ fun InstallScreen(
         onSelectInitBootKmi = { kmi ->
             if (!selectionsLocked && pageResumed && (kmi == null || kmi in initBootKmis)) {
                 initBootKmi = kmi
+                if (kmi != null) customLkmUri = null
+            }
+        },
+        onUploadLkm = {
+            if (!selectionsLocked && pageResumed) {
+                selectLkmLauncher.launch(
+                    Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "*/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                )
+            }
+        },
+        onClearLkm = {
+            if (!selectionsLocked && pageResumed) {
+                customLkmUri = null
             }
         },
         onSelectTargetMode = { mode ->
@@ -600,7 +662,23 @@ fun InstallScreen(
         },
         onNext = {
             if (!installInFlight && !WorkModeSwitchSession.executing) {
-                onInstall()
+                val needsKmiChoice = targetMode == InstallTargetMode.NORMAL &&
+                    customLkmUri == null &&
+                    initBootKmi == null &&
+                    when (installMethod) {
+                        is InstallMethod.SelectFile -> if (partition == InstallPartition.BOOT) {
+                            selectedImageKmi.isNullOrBlank()
+                        } else {
+                            currentDeviceKmi.isBlank()
+                        }
+                        is InstallMethod.DownloadFile -> false
+                        else -> currentDeviceKmi.isBlank()
+                    }
+                if (needsKmiChoice) {
+                    showChooseKmiDialog = true
+                } else {
+                    onInstall()
+                }
             }
         },
         onToggleAdvanced = { advancedExpanded = !advancedExpanded },
@@ -636,6 +714,18 @@ fun InstallScreen(
         UiMode.Miuix -> InstallScreenMiuix(state, actions, miuixSnackbarHost)
         UiMode.Material -> InstallScreenMaterial(state, actions, snackbarHost)
     }
+    ChooseKmiDialog(
+        show = showChooseKmiDialog,
+        onDismissRequest = { showChooseKmiDialog = false },
+        onSelected = { kmi ->
+            showChooseKmiDialog = false
+            if (!kmi.isNullOrBlank()) {
+                initBootKmi = kmi
+                customLkmUri = null
+                onInstall()
+            }
+        },
+    )
     DownloadDialog(
         show = showDownloadDialog,
         onConfirm = { url ->

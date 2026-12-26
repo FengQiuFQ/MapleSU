@@ -76,7 +76,9 @@ extern asmlinkage long __arm64_sys_newfstat(const struct pt_regs *regs);
 
 static struct {
     struct kprobe probe;
+    unsigned long probe_oem_pad[16];
     struct kprobe stat_probe;
+    unsigned long stat_probe_oem_pad[16];
     struct file_operations proxy;
     const struct file_operations *original;
     struct task_struct *owner;
@@ -110,7 +112,13 @@ static void boot_remove_probe(struct work_struct *work)
     }
     mutex_unlock(&event_lifecycle);
 }
-static DECLARE_WORK(boot_remove_work, boot_remove_probe);
+static struct {
+    struct work_struct work;
+    unsigned long oem_pad[8];
+} boot_remove_work_holder = {
+    .work = __WORK_INITIALIZER(boot_remove_work_holder.work, boot_remove_probe),
+};
+#define boot_remove_work (boot_remove_work_holder.work)
 
 #if MSU_BOOT_EVENTS_RAW_RESIDENT
 static struct {

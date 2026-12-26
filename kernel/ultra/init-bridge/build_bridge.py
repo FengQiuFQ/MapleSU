@@ -432,6 +432,15 @@ def compile_ko(stage_dir: Path, kdir: Path, strip_bin: str, objcopy_bin: str) ->
     return ko_path.read_bytes()
 
 
+def has_work56_anchor(ksrc: Path) -> bool:
+    wq_path = ksrc / "include/linux/workqueue.h"
+    if not wq_path.is_file():
+        return False
+    wq_src = wq_path.read_text(encoding="utf-8")
+    pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;)"
+    return re.search(pattern, wq_src, flags=re.S) is not None
+
+
 def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path, handoff_path: Path | None) -> None:
     config_lines = set((kdir / ".config").read_text(encoding="utf-8").splitlines())
     page_bytes = detect_page_size(config_lines)
@@ -449,7 +458,7 @@ def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path, handoff_path: Pat
         ko_bytes = compile_ko(base_stage, kdir, strip_bin, objcopy_bin)
         displacement = verify_and_inspect_ko(ko_bytes, kdir, page_bytes, cfi_mode)
 
-        if kmi == "android14-6.1":
+        if has_work56_anchor(ksrc):
             work56_stage = tmp_root / "work56/kernel/ultra/init-bridge"
             work56_stage.mkdir(parents=True)
             stage_sources(work56_stage, kmi, kdir, ksrc, config_lines, page_bytes, work56_overlay=True)

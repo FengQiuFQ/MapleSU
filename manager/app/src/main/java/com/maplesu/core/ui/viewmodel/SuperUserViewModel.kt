@@ -549,7 +549,8 @@ class SuperUserViewModel(
             if (it.allowSu || it.hasCustomProfile) {
                 return@filter true
             }
-            val userFilter = !currentState.showOnlyPrimaryUserApps || it.uid / 100000 == 0
+            val primaryUserId = runCatching { ksuApp.applicationInfo.uid / 100000 }.getOrDefault(0)
+            val userFilter = !currentState.showOnlyPrimaryUserApps || it.uid / 100000 == primaryUserId
             // 🟠（v2.19）`applicationInfo` 是平台类型、会被系统裁剪，`!!` 一碰就 NPE。
             // 读不到按 flags=0 算"不是系统应用"（比 -1 安全：-1 的 FLAG_SYSTEM 位是 1，
             // 会把应用误判成系统应用从而被过滤掉），与 AppInfo.kt 的兜底思路一致。

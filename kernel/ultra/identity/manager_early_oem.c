@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/errno.h>
+#include <linux/kernel.h>
+#include <linux/mm.h>
+#include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/preempt.h>
 #include <linux/printk.h>
 #include <linux/string.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
 #include <linux/compiler.h>
 #include <asm/ptrace.h>
+#include <asm/set_memory.h>
 
 #include "manager_early_oem.h"
 #include "manager_management.h"
@@ -65,7 +70,7 @@ static struct {
     int (*resolve_cfi)(const char *, const void *, unsigned long *);
     struct oem_operation_state operations[3];
     unsigned char generation[16];
-    bool bound, initialized, closed;
+    bool bound, initialized, closed, pre_root_initialized, pre_root_done;
 } oem;
 static DEFINE_MUTEX(oem_lock);
 /* Diagnostic sequence only: never exported as a request, service or handle. */
@@ -194,30 +199,60 @@ static int add_target(struct oem_operation_state *state, u64 address, u32 symbol
     return 0;
 }
 
+static int write_state_byte(u64 address, u8 value)
+{
+    unsigned long page;
+    bool executable;
+    int error;
+    if (!copy_to_kernel_nofault((void *)(unsigned long)address, &value, sizeof(value)))
+        return 0;
+    preempt_disable();
+    executable = core_kernel_text((unsigned long)address) ||
+        __module_text_address((unsigned long)address) != NULL;
+    preempt_enable();
+    if (executable) return -EFAULT;
+    page = (unsigned long)address & PAGE_MASK;
+    error = set_memory_rw(page, 1);
+    if (error) return error;
+    error = copy_to_kernel_nofault((void *)(unsigned long)address, &value, sizeof(value)) ? -EFAULT : 0;
+    (void)set_memory_ro(page, 1);
+    return error;
+}
+
 static int read_targets(struct oem_operation_state *state, u64 attempt, u32 operation)
 {
-    u32 i;
-    int error;
+    u32 i, kept = 0;
     for (i = 0; i < state->count; ++i) {
         u32 word;
-        struct oem_entry *entry = &state->entries[i];
-        if (copy_from_kernel_nofault(&word, (void *)(unsigned long)entry->address,
-                sizeof(word))) return oem_failure(attempt, operation, "read", "read-entry", i, entry->symbol, -EFAULT, 0, 0);
-        entry->prefix = 0;
-        if (pac_or_bti(word)) {
-            entry->prefix = word;
-            entry->address += 4;
-            if (copy_from_kernel_nofault(&word,
-                    (void *)(unsigned long)entry->address, sizeof(word)))
-                return oem_failure(attempt, operation, "read", "read-prefix", i, entry->symbol, -EFAULT, entry->prefix, 0);
+        struct oem_entry entry = state->entries[i];
+        if (copy_from_kernel_nofault(&word, (void *)(unsigned long)entry.address,
+                sizeof(word))) {
+            (void)oem_failure(attempt, operation, "read", "read-entry", i, entry.symbol, -EFAULT, 0, 0);
+            continue;
         }
-        if (!msu_su_gate_instruction(word))
-            return oem_failure(attempt, operation, "instruction", "instruction", i, entry->symbol, -EOPNOTSUPP, entry->prefix, word);
-        entry->original = word;
-        error = 0;
-        if (entry->address & 3U) error = -EINVAL;
-        if (error) return oem_failure(attempt, operation, "instruction", "entry-align", i, entry->symbol, error, entry->prefix, word);
+        entry.prefix = 0;
+        if (pac_or_bti(word)) {
+            entry.prefix = word;
+            entry.address += 4;
+            if (copy_from_kernel_nofault(&word,
+                    (void *)(unsigned long)entry.address, sizeof(word))) {
+                (void)oem_failure(attempt, operation, "read", "read-prefix", i, entry.symbol, -EFAULT, entry.prefix, 0);
+                continue;
+            }
+        }
+        if ((entry.address & 3U) || !msu_su_gate_instruction(word)) {
+            (void)oem_failure(attempt, operation, "instruction", "instruction-skip",
+                i, entry.symbol, -EOPNOTSUPP, entry.prefix, word);
+            continue;
+        }
+        entry.original = word;
+        if (kept != i) state->entries[kept] = entry;
+        else state->entries[i] = entry;
+        ++kept;
     }
+    if (state->count && !kept)
+        return oem_failure(attempt, operation, "instruction", "no-usable-targets", -1, -1, -EOPNOTSUPP, 0, 0);
+    state->count = kept;
     return 0;
 }
 
@@ -290,17 +325,25 @@ static int apply_state_bytes(struct oem_operation_state *state, u64 attempt, u32
     for (i = 0; i < state->byte_count; ++i) {
         struct oem_byte_backup *backup = &state->bytes[i];
         u8 replacement = OEM_OPLUS_BOOT_STATE_ORANGE, observed;
+        int write_err;
         if (backup->original == replacement) continue;
-        if (copy_to_kernel_nofault((void *)(unsigned long)backup->address,
-                &replacement, sizeof(replacement))) return oem_failure(attempt, operation, "write", "write-state", i, i, -EFAULT, 0, 0);
+        write_err = write_state_byte(backup->address, replacement);
+        if (write_err) {
+            (void)oem_failure(attempt, operation, "write", "write-state-skip", i, i, write_err, 0, 0);
+            if (!state->count) return write_err;
+            continue;
+        }
+        if (copy_from_kernel_nofault(&observed,
+                (void *)(unsigned long)backup->address, sizeof(observed)) ||
+            observed != replacement) {
+            (void)oem_failure(attempt, operation, "verify", "verify-state-skip", i, i, -EIO, 0, 0);
+            if (!state->count) return -EIO;
+            continue;
+        }
         backup->replacement = replacement;
         backup->changed = true;
-        if (copy_from_kernel_nofault(&observed,
-                (void *)(unsigned long)backup->address, sizeof(observed)))
-            return oem_failure(attempt, operation, "verify", "verify-state", i, i, -EFAULT, 0, 0);
         pr_warn("MapleSU OEM state: attempt=%llu operation=%u stage=verify index=%u original=%u replacement=%u observed=%u\n",
             (unsigned long long)attempt, operation, i, backup->original, replacement, observed);
-        if (observed != replacement) return oem_failure(attempt, operation, "verify", "verify-state", i, i, -EIO, 0, 0);
     }
     return 0;
 }
@@ -424,8 +467,7 @@ static int revoke_unlocked(struct oem_operation_state *state, u64 attempt, u32 o
             error = error ? error : -ESTALE;
             continue;
         }
-        if (copy_to_kernel_nofault((void *)(unsigned long)backup->address,
-                &backup->original, sizeof(backup->original))) {
+        if (write_state_byte(backup->address, backup->original)) {
             oem_failure(attempt, operation, "cleanup", "restore-write", i, i, -EIO, 0, 0);
             state->quarantined = true;
             error = error ? error : -EIO;
@@ -496,7 +538,9 @@ int msu_early_oem_init(const maplesu_host_instance *host, const void *deployment
         !generation || !memchr_inv(generation, 0, 16)) error = -EINVAL;
     else if (oem.initialized && !oem.closed) error = -EALREADY;
     else {
-        memset(oem.operations, 0, sizeof(oem.operations));
+        if (!oem.pre_root_initialized || oem.closed ||
+            oem.host.low != host->low || oem.host.high != host->high)
+            memset(oem.operations, 0, sizeof(oem.operations));
         oem.host = *host; oem.deployment = *(const struct msu_deployment_namespace_record *)deployment;
         memcpy(oem.generation, generation, 16);
         oem.initialized = true; oem.closed = false;
@@ -546,7 +590,7 @@ int msu_early_oem_operation(u32 operation, u32 mode, u32 exploit, u64 value,
         goto out_error;
     }
     state = &oem.operations[operation - MSU_EARLY_FIXED_OEM_MTK];
-    if (!oem.initialized || oem.closed || state->quarantined) {
+    if ((!oem.initialized && !oem.pre_root_initialized) || oem.closed || state->quarantined) {
         error = -ESHUTDOWN;
         goto out_error;
     }
@@ -554,7 +598,16 @@ int msu_early_oem_operation(u32 operation, u32 mode, u32 exploit, u64 value,
         error = -EINVAL; kind = "argument"; failure_stage = "parameters";
         goto out_error;
     }
-    if (state->active || state->inflight) {
+    if (state->active) {
+        u32 done_effects = MSU_EARLY_FIXED_EFFECT_ATTEMPTED;
+        if (state->count || state->byte_count)
+            done_effects |= MSU_EARLY_FIXED_EFFECT_READBACK | MSU_EARLY_FIXED_EFFECT_APPLIED;
+        result_ok(result, done_effects, state->count);
+        oem_result(attempt, operation, 0, result, state);
+        mutex_unlock(&oem_lock);
+        return 0;
+    }
+    if (state->inflight) {
         error = -EBUSY;
         goto out_error;
     }
@@ -615,6 +668,31 @@ out_error:
     return error;
 }
 
+void msu_early_oem_pre_root(const maplesu_host_instance *host, const void *deployment)
+{
+    struct msu_early_fixed_result result;
+    bool run = false;
+    if (!host || !(host->low | host->high)) return;
+    mutex_lock(&oem_lock);
+    if (oem.bound && !oem.closed && !oem.pre_root_done) {
+        if (!oem.initialized && !oem.pre_root_initialized) {
+            memset(oem.operations, 0, sizeof(oem.operations));
+            oem.host = *host;
+            if (deployment && msu_deployment_namespace_valid(deployment))
+                oem.deployment = *(const struct msu_deployment_namespace_record *)deployment;
+            oem.pre_root_initialized = true;
+        }
+        if (oem.host.low == host->low && oem.host.high == host->high) {
+            oem.pre_root_done = true;
+            run = true;
+        }
+    }
+    mutex_unlock(&oem_lock);
+    if (!run) return;
+    (void)msu_early_oem_operation(MSU_EARLY_FIXED_OEM_MTK, 0, 0, 0, &result);
+    (void)msu_early_oem_operation(MSU_EARLY_FIXED_OEM_OPLUS_GUARD, 0, 0, 0, &result);
+}
+
 static bool operations_inflight(void)
 {
     u32 i;
@@ -672,6 +750,12 @@ int msu_early_oem_revoke(void *context, const maplesu_host_instance *host,
     }
     mutex_unlock(&oem_lock);
     error = revoke_operations(attempt, effects);
+    mutex_lock(&oem_lock);
+    if (!error) {
+        oem.pre_root_initialized = false;
+        oem.pre_root_done = false;
+    }
+    mutex_unlock(&oem_lock);
     oem_lifecycle(attempt, "revoke", error, *effects);
     return error;
 }
@@ -698,6 +782,12 @@ int msu_early_oem_close(u32 *effects)
     }
     mutex_unlock(&oem_lock);
     error = revoke_operations(attempt, effects);
+    mutex_lock(&oem_lock);
+    if (!error) {
+        oem.pre_root_initialized = false;
+        oem.pre_root_done = false;
+    }
+    mutex_unlock(&oem_lock);
     oem_lifecycle(attempt, "close", error, *effects);
     return error;
 }

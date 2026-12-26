@@ -220,6 +220,39 @@ class KsuInstallProducerTest {
     }
 
     @Test
+    fun explicitKmiOrCustomModulePatchesThirdPartyBootKernel() {
+        dev.maplesu.manager.installer.KsuKmiMatrix.audit()
+        assertEquals(9, dev.maplesu.manager.installer.KsuKmiMatrix.KMIS.size)
+        assertEquals("android17-6.18-kg5", dev.maplesu.image.KernelIdentity.kmiOfRelease("6.18.32-android17-5-g47cc2255"))
+        assertEquals("android17-6.18-kg6", dev.maplesu.image.KernelIdentity.kmiOfRelease("6.18.65-android17-6-g12345678"))
+
+        val thirdPartyBytes = generatedWithoutOriginalRamdisk(
+            release = "5.10.237-Fuutao-Qn_miao-source-gc28e50058",
+            kmi = "android12-5.10",
+        )
+        val runnerExplicit = KsuImageFixtures.FakeBootPatchRunner(thirdPartyBytes)
+        val candidateExplicit = produced(producer(runnerExplicit, kmiCatalog = setOf("android12-5.10"))
+            .produceCandidate(
+                source(thirdPartyBytes),
+                KsuBootPatchOptions(partition = "boot", kmi = "android12-5.10", explicitKmi = true),
+            ))
+        assertEquals("boot", candidateExplicit.partition)
+        val explicitTokens = KsuImageFixtures.splitCommandLine(runnerExplicit.commands.single())
+        assertEquals("android12-5.10", explicitTokens[explicitTokens.indexOf("--kmi") + 1])
+
+        val customKo = tmp.newFile("third_party_kernelsu.ko").apply { writeBytes(ByteArray(64)) }
+        val runnerModule = KsuImageFixtures.FakeBootPatchRunner(thirdPartyBytes)
+        val candidateModule = produced(producer(runnerModule, kmiCatalog = emptySet())
+            .produceCandidate(
+                source(thirdPartyBytes),
+                KsuBootPatchOptions(partition = "boot", module = customKo),
+            ))
+        assertEquals("boot", candidateModule.partition)
+        val moduleTokens = KsuImageFixtures.splitCommandLine(runnerModule.commands.single())
+        assertEquals(customKo.absolutePath, moduleTokens[moduleTokens.indexOf("-m") + 1])
+    }
+
+    @Test
     fun ownEmptyRamdiskOriginAllowsRepeatedBootUpdatesWithoutInventingInitReal() {
         val bytes = generatedWithoutOriginalRamdisk()
         repeat(2) {

@@ -143,6 +143,31 @@ object SuperuserControl {
         return CurrentIdentityRead.read(context, owner)
     }
 
+    internal fun readIdentity(
+        context: Context,
+        uid: Int,
+        scope: UltraAuthorization.Scope? = null,
+    ): ApplicationIdentity? {
+        if (!ApplicationIdentity.validTargetUid(uid) || !scopeCurrent(scope)) return null
+        val reply = runTool(context, scope, "identity", uid.toString()) as? RootToolOutcome.Ok ?: return null
+        if (!scopeCurrent(scope)) return null
+        return snapshotOf(reply)?.grants?.get(uid)
+    }
+
+    internal fun readCrossUserPackages(
+        context: Context,
+        scope: UltraAuthorization.Scope? = null,
+    ): Pair<List<Int>, List<android.content.pm.PackageInfo>>? {
+        if (!scopeCurrent(scope)) return null
+        val reply = runTool(context, scope, "cross-user-packages") as? RootToolOutcome.Ok ?: return null
+        if (!scopeCurrent(scope)) return null
+        val usersToken = reply.payload.substringAfter("users=", "").substringBefore(' ')
+        val packagesToken = reply.payload.substringAfter("packages=", "").substringBefore(' ')
+        val users = usersToken.split(',').mapNotNull { it.trim().toIntOrNull() }.distinct().sorted()
+        val packages = CrossUserPackagesWire.decode(packagesToken)
+        return if (scopeCurrent(scope)) (users.ifEmpty { listOf(0) } to packages) else null
+    }
+
     @JvmStatic
     fun grant(context: Context, uid: Int): Result = commit(context, "grant", uid.toString(), targetUid = uid)
 

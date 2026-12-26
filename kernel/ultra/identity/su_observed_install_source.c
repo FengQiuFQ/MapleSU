@@ -54,7 +54,6 @@ struct msu_observed_pin {
 struct msu_observed_uid { u32 uid; struct msu_observed_pin *pin;
     struct msu_su_saved_grant *grant; int error, last_error; bool dirty; };
 struct msu_observed_mark {
-    struct fsnotify_mark mark;
     struct msu_observed_mark *next;
     struct msu_su_observed_provider *provider;
     struct file *directory;
@@ -62,6 +61,8 @@ struct msu_observed_mark {
     u32 kind;
     bool active;
     char path[128], child[32];
+    struct fsnotify_mark mark;
+    unsigned long mark_oem_pad[16];
 };
 struct msu_su_observed_provider {
     struct mutex operation, scan;
@@ -70,6 +71,7 @@ struct msu_su_observed_provider {
     struct fsnotify_group *group;
     struct msu_observed_mark *marks;
     struct delayed_work work;
+    unsigned long work_oem_pad[8];
     struct msu_observed_uid uids[MSU_SU_REGISTRY_MAX_UIDS];
     u32 count;
     u64 candidate;
@@ -536,9 +538,9 @@ static int msu_observed_watch_path(struct msu_su_observed_provider *provider,
     if (!watch) return -ENOMEM;
     error = msu_kernel_stat_protected_path(path,true,&watch->directory,&stat);
     if (error) { kfree(watch); return error; }
+    fsnotify_init_mark(&watch->mark,provider->group);
     watch->provider = provider; watch->user = user; watch->kind = kind; watch->active = true;
     memcpy(watch->path,path,strlen(path)+1); memcpy(watch->child,child,strlen(child)+1);
-    fsnotify_init_mark(&watch->mark,provider->group);
     watch->mark.mask = FS_CREATE | FS_DELETE | FS_MOVE | FS_CLOSE_WRITE |
         FS_ATTRIB | FS_DELETE_SELF | FS_MOVE_SELF | FS_UNMOUNT | FS_EVENT_ON_CHILD;
     error = fsnotify_add_inode_mark(&watch->mark,msu_dynamic_file_inode(watch->directory),0);

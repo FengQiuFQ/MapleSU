@@ -107,8 +107,29 @@ object AppIconCache {
         return lruCache.get(key)?.takeIf { !it.isRecycled }
     }
 
+    @Suppress("DEPRECATION")
+    private fun loadArchiveOrFallbackIcon(
+        context: Context,
+        loader: AppIconLoader,
+        applicationInfo: ApplicationInfo,
+    ): Bitmap {
+        val archivePath = applicationInfo.sourceDir?.takeIf { it.isNotBlank() }
+        if (archivePath != null) {
+            runCatching {
+                val archiveInfo = context.packageManager.getPackageArchiveInfo(archivePath, 0)?.applicationInfo
+                if (archiveInfo != null) {
+                    archiveInfo.sourceDir = archivePath
+                    archiveInfo.publicSourceDir = archivePath
+                    archiveInfo.uid = Process.myUid()
+                    return loader.loadIcon(archiveInfo)
+                }
+            }
+        }
+        return loader.loadIcon(context.applicationInfo)
+    }
+
     /**
-     * Load icon bitmap using AppIconLoader with cross-profile fallback.
+     * Load icon bitmap using AppIconLoader with cross-profile and archive fallback.
      * Called on IO thread, returns a software bitmap.
      */
     private fun loadIconBitmap(context: Context, applicationInfo: ApplicationInfo, size: Int): Bitmap {
@@ -117,14 +138,18 @@ object AppIconCache {
         }
 
         return if (isOtherProfileGroupUser(applicationInfo.uid)) {
-            loader.loadIcon(applicationInfo.withMainUserUid(context))
+            runCatching { loader.loadIcon(applicationInfo.withMainUserUid(context)) }
+                .getOrElse { loadArchiveOrFallbackIcon(context, loader, applicationInfo) }
         } else {
             try {
                 loader.loadIcon(applicationInfo)
             } catch (_: SecurityException) {
                 Log.d(TAG, "SecurityException loading icon for userId ${userId(applicationInfo.uid)}, retrying with main user uid")
                 markOtherProfileGroupUser(applicationInfo.uid)
-                loader.loadIcon(applicationInfo.withMainUserUid(context))
+                runCatching { loader.loadIcon(applicationInfo.withMainUserUid(context)) }
+                    .getOrElse { loadArchiveOrFallbackIcon(context, loader, applicationInfo) }
+            } catch (_: Exception) {
+                loadArchiveOrFallbackIcon(context, loader, applicationInfo)
             }
         }
     }

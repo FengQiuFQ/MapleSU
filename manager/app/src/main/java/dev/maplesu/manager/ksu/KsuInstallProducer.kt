@@ -254,23 +254,34 @@ class KsuInstallProducer(
         val knownEmptyRamdisk = options.partition == "boot" && !sourceReport.hasInitReal &&
             hasEmptyRamdiskOrigin(source, sourceReport)
 
-        // boot 自带目标内核；init_boot 的 KMI 保留调用方明确目标或 ksud 当前设备默认。
-        val targetOptions = if (options.partition == "boot") {
-            val parsed = runCatching { BootKernelVersion.parseKmiFromBoot(source) }
-            val targetKmi = parsed.getOrNull()?.takeIf { it.isNotBlank() }
-                ?: return KsuProduceResult.Rejected(
-                    "PRODUCE_TARGET_KMI_UNAVAILABLE",
-                    "target boot KMI unavailable: ${source.absolutePath}" +
-                        parsed.exceptionOrNull()?.let { ": ${it.javaClass.simpleName}: ${it.message}" }.orEmpty(),
-                )
-            onStdout("- kmi-source=target-kernel kmi=$targetKmi image=${source.absolutePath}")
-            options.copy(kmi = targetKmi)
-        } else {
-            onStdout(if (options.kmi.isNullOrBlank()) "- kmi-source=ksud-current-default"
-                else "- kmi-source=options kmi=${options.kmi}")
-            options
+        // 自定义 LKM (.ko) 直接交给 ksud -m；显式指定 KMI（三方内核手动选择）优先于 boot banner 自动解析。
+        val targetOptions = when {
+            options.module != null -> {
+                onStdout("- lkm-source=custom-module module=${options.module.absolutePath}")
+                options.copy(kmi = null)
+            }
+            options.explicitKmi && !options.kmi.isNullOrBlank() -> {
+                onStdout("- kmi-source=explicit kmi=${options.kmi}")
+                options
+            }
+            options.partition == "boot" -> {
+                val parsed = runCatching { BootKernelVersion.parseKmiFromBoot(source) }
+                val targetKmi = parsed.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: return KsuProduceResult.Rejected(
+                        "PRODUCE_TARGET_KMI_UNAVAILABLE",
+                        "target boot KMI unavailable: ${source.absolutePath}" +
+                            parsed.exceptionOrNull()?.let { ": ${it.javaClass.simpleName}: ${it.message}" }.orEmpty(),
+                    )
+                onStdout("- kmi-source=target-kernel kmi=$targetKmi image=${source.absolutePath}")
+                options.copy(kmi = targetKmi)
+            }
+            else -> {
+                onStdout(if (options.kmi.isNullOrBlank()) "- kmi-source=ksud-current-default"
+                    else "- kmi-source=options kmi=${options.kmi}")
+                options
+            }
         }
-        val requestedKmi = targetOptions.kmi?.trim().orEmpty()
+        val requestedKmi = if (targetOptions.module != null) "" else targetOptions.kmi?.trim().orEmpty()
         if (requestedKmi.isNotEmpty()) {
             when (val selection = KsuKmiSelector.select(requestedKmi, kmiCatalog())) {
                 is KsuKmiSelection.Ready ->

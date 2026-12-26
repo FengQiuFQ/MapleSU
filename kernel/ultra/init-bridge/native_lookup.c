@@ -181,7 +181,11 @@ int msu_init_bridge_lookup_init(void)
     return -EOPNOTSUPP;
 #endif
 #else
-    struct kprobe probe = { .symbol_name = "kallsyms_lookup_name" };
+    struct {
+        struct kprobe kp;
+        unsigned long oem_pad[16];
+    } probe_holder = { .kp = { .symbol_name = "kallsyms_lookup_name" } };
+#define probe (probe_holder.kp)
     unsigned long address, entry = 0;
     typeof(native_lookup) lookup;
 #if MSU_INIT_BRIDGE_CFI_KCFI
@@ -199,6 +203,7 @@ int msu_init_bridge_lookup_init(void)
     if (error) return error;
     address = (unsigned long)probe.addr;
     unregister_kprobe(&probe);
+#undef probe
     if (!address || (address & 3)) return -EOPNOTSUPP;
 #if MSU_INIT_BRIDGE_CFI_KCFI
     /* Reads follow unregister, after the native instruction is restored. */

@@ -55,11 +55,18 @@ static bool branch(u64 from, u64 to, u32 *word)
 }
 bool msu_su_gate_instruction(u32 word)
 {
-    /* Relocate direct B veneers; the remaining accepted prologue instructions
-     * are position-independent. BL and other PC-relative shapes stay rejected. */
+    /* Relocate direct B veneers and ADRP; the remaining accepted prologue
+     * instructions are position-independent. BL and other PC-relative shapes
+     * stay rejected. */
     return (word & 0xfc000000U) == 0x14000000U ||
+        (word & 0x9f000000U) == 0x90000000U || /* ADRP */
         word == 0xd503201fU ||
+        word == 0xd65f03c0U || /* RET */
         (word & 0x1f000000U) == 0x11000000U || /* ADD/SUB immediate */
+        (word & 0x1f800000U) == 0x12000000U || /* logical immediate */
+        (word & 0x1f800000U) == 0x12800000U || /* MOVN/MOVZ/MOVK wide immediate */
+        (word & 0x1f000000U) == 0x0a000000U || /* logical shifted register */
+        (word & 0x1f000000U) == 0x0b000000U || /* ADD/SUB shifted/extended register */
         (word & 0x3e000000U) == 0x28000000U || /* integer pair load/store */
         (word & 0x3b000000U) == 0x39000000U || /* integer load/store immediate */
         (word & 0x3b000000U) == 0x38000000U || /* integer pre/post-index, SCS prologue */
@@ -84,6 +91,17 @@ static int continuation(struct msu_su_encoder *e, u64 base,
             if (target > ~0ULL - (u64)delta) return -ERANGE;
             target += (u64)delta;
         }
+    } else if ((instruction & 0x9f000000U) == 0x90000000U) {
+        u32 immlo = (instruction >> 29) & 3U;
+        u32 immhi = (instruction >> 5) & 0x7ffffU;
+        s64 imm = (s64)((immhi << 2) | immlo);
+        u64 page;
+        if (imm & 0x100000) imm -= 0x200000;
+        page = (control->entry_address & ~0xfffULL) + (u64)(imm * 4096);
+        address(e, instruction & 0x1fU, page);
+    } else if (instruction == 0xd65f03c0U) {
+        emit(e, instruction);
+        return e->error;
     } else emit(e, instruction);
     if (!branch(base + (u64)e->count * 4, target, &word)) return -ERANGE;
     emit(e, word);

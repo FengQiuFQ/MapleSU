@@ -127,7 +127,12 @@ internal fun InstallScreenMiuix(
                     InstallUltraStatusSection(uiState, Modifier.padding(top = 12.dp))
                     if (uiState.hasInstallSource) {
                         Card(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                            InstallTargetStepSection(state = uiState, onSelectInitBootKmi = actions.onSelectInitBootKmi)
+                            InstallTargetStepSection(
+                                state = uiState,
+                                onSelectInitBootKmi = actions.onSelectInitBootKmi,
+                                onUploadLkm = actions.onUploadLkm,
+                                onClearLkm = actions.onClearLkm,
+                            )
                         }
                     }
 

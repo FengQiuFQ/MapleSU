@@ -66,6 +66,8 @@ internal fun installTargetRequestFor(
     kernelRelease: String?,
     sdkInt: Int,
     partition: String?,
+    explicitKmi: String? = null,
+    customLkm: Boolean = false,
 ): InstallTargetRequest = InstallTargetRequest(
     target = target,
     source = when (method) {
@@ -77,8 +79,8 @@ internal fun installTargetRequestFor(
     },
     partition = partition,
     kernelRelease = kernelRelease,
-    // 页面侧不 exec ksud（无 root 也要能显示本页）：内嵌目录留 null，
-    // 真正的产物闸在修补入口用 `ksud boot-info supported-kmis` 再判一次（缺了硬失败）。
     availableKmis = null,
     sdkInt = sdkInt,
+    explicitKmi = explicitKmi,
+    customLkm = customLkm,
 )

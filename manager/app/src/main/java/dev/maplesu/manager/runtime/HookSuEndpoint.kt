@@ -78,12 +78,12 @@ internal class HookSuEndpoint(
             // 1./2. Caller identity: Binder uid, resolved through PackageManager. A
             // multi-package uid cannot be represented as one identity and is refused by
             // the shared policy (SU_CALLER_PACKAGE_AMBIGUOUS).
-            val packages = runCatching {
-                context.packageManager.getPackagesForUid(caller)?.toList()
-            }.getOrNull()
             val identity = if (caller == own) null else runCatching {
                 AndroidApplicationIdentities(context).read(caller)
             }.getOrNull()
+            val packages = runCatching {
+                context.packageManager.getPackagesForUid(caller)?.toList()
+            }.getOrNull()?.takeIf { it.isNotEmpty() } ?: identity?.members?.keys?.toList()
             /*
              * Design §2.3: a caller whose package identity cannot be resolved at all is a
              * different answer than "the installation changed". uid 0, a system uid, and

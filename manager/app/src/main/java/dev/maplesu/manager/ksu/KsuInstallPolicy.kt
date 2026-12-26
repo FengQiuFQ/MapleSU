@@ -64,6 +64,8 @@ object KsuInstallPolicy {
          * 其它调用方保持默认 `false`，"没有源镜像"仍然是显式拒绝。
          */
         directInstall: Boolean = false,
+        module: java.io.File? = null,
+        explicitKmi: Boolean = false,
     ): KsuInstallDecision {
         if (ota && !directInstall) {
             return KsuInstallDecision.Rejected(
@@ -75,12 +77,6 @@ object KsuInstallPolicy {
             return KsuInstallDecision.Rejected(
                 KsuInstallRejectReason.FORCE_BACKUP_UNSUPPORTED,
                 "backup-as-stock is owned by the switch transaction (baseline/pre), not by boot-patch",
-            )
-        }
-        if (lkmIsUri) {
-            return KsuInstallDecision.Rejected(
-                KsuInstallRejectReason.LKM_URI_UNSUPPORTED,
-                "a user-supplied .ko file is not allowed in mode B; the branch LKM is embedded",
             )
         }
         val normalizedPartition = partition?.trim()?.ifEmpty { null } ?: ALLOWED_PARTITION
@@ -106,11 +102,13 @@ object KsuInstallPolicy {
         }
         return KsuInstallDecision.Allowed(
             KsuBootPatchOptions(
-                kmi = kmi,
+                kmi = if (lkmIsUri || module != null) null else kmi,
                 allowShell = allowShell,
                 enableAdb = enableAdb,
                 partition = normalizedPartition,
                 blockModules = modules,
+                module = module,
+                explicitKmi = explicitKmi,
             ),
         )
     }

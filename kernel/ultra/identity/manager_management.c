@@ -94,7 +94,7 @@ extern struct mutex kprobe_mutex;
 #error "select exactly one native-text or resident Legacy provider"
 #endif
 
-#define MSU_MANAGEMENT_SLOTS 64U
+#define MSU_MANAGEMENT_SLOTS 128U
 #ifndef MSU_MANAGEMENT_CRED_UCOUNTS
 #error "management requires target cred field/helper selection"
 #endif
@@ -268,6 +268,7 @@ struct msu_legacy_gateway {
 struct msu_management_session {
     struct mutex operation;
     struct work_struct cleanup;
+    unsigned long cleanup_oem_pad[4];
     struct task_struct *task;
     struct mm_struct *mm;
     const struct cred *original, *active;
@@ -339,6 +340,7 @@ struct msu_private_return_owner {
 struct msu_publication {
     struct mutex operation;
     struct work_struct cleanup;
+    unsigned long cleanup_oem_pad[4];
     struct msu_management_session *session;
     struct msu_runtime_service *service;
     maplesu_publication_control_v3 *control;
@@ -2540,7 +2542,8 @@ static int msu_publication_prepare_snapshot(struct msu_management_session *sessi
      * fields reset before a monotonically new ID makes the slot visible. Old
      * callers revalidate their ID after taking operation, never act on reuse. */
     {
-        size_t offset = offsetof(struct msu_publication, cleanup) + sizeof(publication->cleanup);
+        size_t offset = offsetof(struct msu_publication, cleanup_oem_pad) +
+            sizeof(publication->cleanup_oem_pad);
         memset((u8 *)publication + offset, 0, sizeof(*publication) - offset);
     }
     publication->reserved = true;

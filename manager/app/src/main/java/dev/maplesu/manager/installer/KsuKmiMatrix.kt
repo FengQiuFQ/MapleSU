@@ -39,21 +39,21 @@ data class KsuKmiSpec(
 }
 
 object KsuKmiMatrix {
-    const val DDK_RELEASE = "20260828"
+    const val DDK_RELEASE = "20261202"
 
     /**
-     * 唯一顺序权威（与 `third_party/kernelsu/scripts/ksu_common.py:KMI_MATRIX` 一致，
-     * 也与 Normal CI matrix 的 8 个 leg 一致）。
+     * 唯一顺序权威（与官方 KernelSU CI matrix 的 9 个 leg 一致）。
      */
     val ENTRIES: List<KsuKmiSpec> = listOf(
-        spec("android12-5.10", 12, "5.10", 31, 32, directInstall = false),
+        spec("android12-5.10", 12, "5.10", 31, 32, directInstall = true),
         spec("android13-5.10", 13, "5.10", 33, 33, directInstall = true),
         spec("android13-5.15", 13, "5.15", 33, 33, directInstall = true),
         spec("android14-5.15", 14, "5.15", 34, 34, directInstall = true),
         spec("android14-6.1", 14, "6.1", 34, 34, directInstall = true),
         spec("android15-6.6", 15, "6.6", 35, 35, directInstall = true),
         spec("android16-6.12", 16, "6.12", 36, 36, directInstall = true),
-        spec("android17-6.18", 17, "6.18", 37, 37, directInstall = true),
+        spec("android17-6.18-kg5", 17, "6.18", 37, 37, directInstall = true),
+        spec("android17-6.18-kg6", 17, "6.18", 37, 37, directInstall = true),
     )
 
     val KMIS: List<String> = ENTRIES.map { it.kmi }
@@ -99,55 +99,34 @@ object KsuKmiMatrix {
      * 以及它在系统 SDK 上的位置 + 本分支是否构建了它的 `.ko`。
      */
     private data class SeriesExpectation(
+        val kmi: String,
         val series: String,
         val androidMajor: Int,
+        val generation: Int,
         val sdk: IntRange,
         val built: Boolean,
     )
 
-    /**
-     * 六个内核系列的**外部期望表**（用户口径 + DDK KMI 表）。
-     *
-     * 刻意不"从 [ENTRIES] 反推"：反推永远自洽，测不出任何东西。期望值必须来自矩阵**外部**
-     * （这份表 / DDK / 用户口径），[audit] 的比对才有意义。
-     *
-     * 同一系列对应多个 Android 大版本时分别列出各自构建产物，
-     * 不把它们映射到相邻系列。
-     */
     private val SERIES_EXPECTATIONS: List<SeriesExpectation> = listOf(
-        // 5.10 → android12 / android13，分别构建。
-        SeriesExpectation("5.10", 12, 31..32, built = true),
-        SeriesExpectation("5.10", 13, 33..33, built = true),
-        // 5.15 → android13 / android14，分别构建。
-        SeriesExpectation("5.15", 13, 33..33, built = true),
-        SeriesExpectation("5.15", 14, 34..34, built = true),
-        SeriesExpectation("6.1", 14, 34..34, built = true),
-        SeriesExpectation("6.6", 15, 35..35, built = true),
-        SeriesExpectation("6.12", 16, 36..36, built = true),
-        // 6.18 → android17；使用独立的 6.18 模块。
-        SeriesExpectation("6.18", 17, 37..37, built = true),
+        SeriesExpectation("android12-5.10", "5.10", 12, 9, 31..32, built = true),
+        SeriesExpectation("android13-5.10", "5.10", 13, 9, 33..33, built = true),
+        SeriesExpectation("android13-5.15", "5.15", 13, 9, 33..33, built = true),
+        SeriesExpectation("android14-5.15", "5.15", 14, 9, 34..34, built = true),
+        SeriesExpectation("android14-6.1", "6.1", 14, 9, 34..34, built = true),
+        SeriesExpectation("android15-6.6", "6.6", 15, 8, 35..35, built = true),
+        SeriesExpectation("android16-6.12", "6.12", 16, 8, 36..36, built = true),
+        SeriesExpectation("android17-6.18-kg5", "6.18", 17, 5, 37..37, built = true),
+        SeriesExpectation("android17-6.18-kg6", "6.18", 17, 6, 37..37, built = true),
     )
 
-    /**
-     * 矩阵自证：`ENTRIES` × 期望表 × 检测/选择逐项比对。
-     *
-     * 返回违规列表（空 = 一致）。只在测试 / CI / 诊断里调用，**不在安装路径上跑**：
-     * 装了 APK 的设备不需要为这份一致性检查付任何运行时成本。
-     *
-     * 检查的三类事实：
-     * 1. 每一行 [ENTRIES] 自洽（`kmi == android<major>-<series>`、系列可被 [KernelSeries] 解析、
-     *    SDK band 不倒挂、产物名 = `<kmi>_kernelsu.ko`）；
-     * 2. 期望表每一行与矩阵一致（构建过的必须在矩阵里且 SDK band 相同、未构建的必须不在矩阵里）；
-     * 3. **检测层**对同一个 uname 形状给出同一个结论（`built` ⇔ `detection.ok`，
-     *    未构建时必须是 [KsuKmiDetection.CODE_NOT_IN_MATRIX] 且 KMI 名完整）。
-     */
     fun audit(): List<String> {
         val violations = mutableListOf<String>()
 
         // 1) 每行 ENTRIES 自洽。
         ENTRIES.forEach { spec ->
-            if (spec.kmi != "android${spec.androidMajor}-${spec.kernelSeries}") {
-                violations += "kmi '${spec.kmi}' != android${spec.androidMajor}-${spec.kernelSeries}"
+            val prefix = "android${spec.androidMajor}-${spec.kernelSeries}"
+            if (spec.kmi != prefix && !spec.kmi.startsWith("$prefix-kg")) {
+                violations += "kmi '${spec.kmi}' does not match $prefix(-kgN)"
             }
             if (KernelSeries.of("${spec.kernelSeries}.0") != spec.kernelSeries) {
                 violations += "series '${spec.kernelSeries}' does not parse as 'major.minor'"
@@ -166,7 +145,7 @@ object KsuKmiMatrix {
 
         // 2) 期望表 ↔ 矩阵；3) 期望表 ↔ 检测。
         SERIES_EXPECTATIONS.forEach { row ->
-            val kmi = "android${row.androidMajor}-${row.series}"
+            val kmi = row.kmi
             val spec = spec(kmi)
             if (row.built) {
                 if (spec == null) {
@@ -181,7 +160,7 @@ object KsuKmiMatrix {
                 violations += "'$kmi' must not be built by this branch (no .ko may exist for it)"
             }
 
-            val release = "${row.series}.77-android${row.androidMajor}-8-gdeadbeef"
+            val release = "${row.series}.77-android${row.androidMajor}-${row.generation}-gdeadbeef"
             val detection = KsuKmiDetector.detect(release)
             if (detection.kmi != kmi) {
                 violations += "detect('$release') KMI='${detection.kmi}', expected '$kmi'"
@@ -199,7 +178,7 @@ object KsuKmiMatrix {
         // 4) 无孤儿：矩阵里每一行都必须能由一条 built 期望行解释（新增 KMI 必须同步期望表）。
         ENTRIES.forEach { spec ->
             val explained = SERIES_EXPECTATIONS.any {
-                it.built && it.series == spec.kernelSeries && it.androidMajor == spec.androidMajor
+                it.built && it.kmi == spec.kmi && it.series == spec.kernelSeries && it.androidMajor == spec.androidMajor
             }
             if (!explained) violations += "'${spec.kmi}' has no built expectation row"
         }
@@ -269,31 +248,73 @@ object KsuKmiDetector {
      * 只匹配字面 `android<digits>`：`gki_android16`/`android_r` 这类变体不参与判定，
      * 宁可判成"解析不出"也不猜。
      */
-    private val ANDROID = Regex("android(\\d+)")
+    private val ANDROID = Regex("android(\\d+)(?:-(\\d+))?")
+    private val VENDOR_MODULE_DIRS = listOf(
+        "/vendor/lib/modules",
+        "/vendor_dlkm/lib/modules",
+        "/system_dlkm/lib/modules",
+        "/odm/lib/modules",
+    )
 
-    /**
-     * `5.10.198-android13-8-test` → (`5.10`, 13)；`6.1.166` （无 android 标记）→ null。
-     *
-     * 内核侧**只取系列前缀**，实现来自 [KernelSeries.of]（唯一一份解析：
-     * 前缀 `major.minor`、不做子串搜索、不可解析返回 `null`）。因此
-     * `6.6.50-android15-…` 与 `6.6.89-android15-…` 得到同一个 KMI；patch 段与
-     * 构建号（`-g7e1f3c0`）完全不影响结果。
-     */
-    fun parseKernelRelease(kernelRelease: String): Pair<String, Int>? {
+    fun formatKmi(androidMajor: Int, series: String, generation: Int? = null): String =
+        dev.maplesu.image.KernelIdentity.formatKmi("android$androidMajor", series, generation)
+
+    fun parseKernelRelease(kernelRelease: String): Pair<String, Int>? =
+        parseKernelReleaseDetailed(kernelRelease)?.let { (series, major, _) -> series to major }
+
+    fun parseKernelReleaseDetailed(kernelRelease: String): Triple<String, Int, Int?>? {
         val value = kernelRelease.trim()
         if (value.isEmpty()) return null
         val series = KernelSeries.of(value) ?: return null
-        val major = ANDROID.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-        return series to major
+        val match = ANDROID.find(value) ?: return null
+        val major = match.groupValues[1].toIntOrNull() ?: return null
+        val generation = match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }?.toIntOrNull()
+        return Triple(series, major, generation)
     }
 
     /**
-     * 检测设备 KMI。
-     *
-     * @param kernelRelease `uname -r`（或 `ro.kernel.version` 等价的完整 release 串）
-     * @param boardPlatform `ro.board.platform`（可空；只做交叉校验）
-     * @param sdkInt `ro.build.version.sdk`（0 = 未知；仅记录证据，系统升级允许保留原内核）
+     * 对齐官方 KernelSU `parse_kmi_from_modules()`：当三方内核 `uname -r` 抹掉了 `-androidN`
+     * （例如 K60 官改 `5.10.237-Fuutao-...`），直接从 `/vendor/lib/modules/*.ko` 的
+     * `vermagic=` 段读取真实 GKI KMI（只读世界可读 `.ko`，无需 root 或外部 `modinfo`）。
      */
+    fun detectFromVendorModules(dirs: List<String> = VENDOR_MODULE_DIRS): String? {
+        val marker = "vermagic=".toByteArray(Charsets.US_ASCII)
+        for (dirPath in dirs) {
+            val files = runCatching {
+                java.io.File(dirPath).listFiles()?.filter { it.isFile && it.name.endsWith(".ko") }
+            }.getOrNull().orEmpty()
+            for (ko in files.take(12)) {
+                val kmi = runCatching {
+                    val bytes = ko.readBytes()
+                    var idx = 0
+                    var found: String? = null
+                    outer@ while (idx <= bytes.size - marker.size) {
+                        for (j in marker.indices) {
+                            if (bytes[idx + j] != marker[j]) {
+                                idx++
+                                continue@outer
+                            }
+                        }
+                        val start = idx + marker.size
+                        var end = start
+                        while (end < bytes.size && end - start < 160 && bytes[end] != 0.toByte()) end++
+                        val vermagic = String(bytes, start, end - start, Charsets.US_ASCII).trim()
+                        val token = vermagic.substringBefore(' ')
+                        val parsed = dev.maplesu.image.KernelIdentity.kmiOfRelease(token)
+                        if (parsed.isNotEmpty() && KsuKmiMatrix.contains(parsed)) {
+                            found = parsed
+                            break@outer
+                        }
+                        idx = end + 1
+                    }
+                    found
+                }.getOrNull()
+                if (!kmi.isNullOrEmpty()) return kmi
+            }
+        }
+        return null
+    }
+
     fun detect(
         kernelRelease: String,
         boardPlatform: String = "",
@@ -304,34 +325,21 @@ object KsuKmiDetector {
             if (boardPlatform.isNotBlank()) append(" platform=").append(boardPlatform.trim())
             if (sdkInt > 0) append(" sdk=").append(sdkInt)
         }
-        val parsed = parseKernelRelease(kernelRelease)
+        val parsed = parseKernelReleaseDetailed(kernelRelease)
             ?: return KsuKmiDetection(
                 kmi = null, kernelSeries = "", androidMajor = 0, evidence = evidence,
                 code = KsuKmiDetection.CODE_UNPARSEABLE,
                 detail = "cannot parse kernel release '$kernelRelease' (need '<major>.<minor>...-android<N>-...')",
             )
-        val (series, major) = parsed
-        val kmi = "android$major-$series"
+        val (series, major, generation) = parsed
+        val kmi = formatKmi(major, series, generation)
         if (!KsuKmiMatrix.contains(kmi)) {
             return KsuKmiDetection(
                 kmi = kmi, kernelSeries = series, androidMajor = major, evidence = evidence,
                 code = KsuKmiDetection.CODE_NOT_IN_MATRIX,
-                // 明确说"没有这一份产物"：拿别的 KMI 的 .ko 顶替是禁止行为，所以错误文案
-                // 直接点名缺失的资产，而不是只报一个"矩阵外"。
                 detail = "no ${KsuKmiMatrix.artifactName(kmi)} is built by this branch " +
                     "(matrix=${KsuKmiMatrix.KMIS}); refusing to substitute another KMI's .ko",
             )
-        }
-        if (boardPlatform.isNotBlank()) {
-            val majors = KsuKmiPlatforms.androidMajors(boardPlatform)
-            if (majors != null && major !in majors) {
-                return KsuKmiDetection(
-                    kmi = kmi, kernelSeries = series, androidMajor = major, evidence = evidence,
-                    code = KsuKmiDetection.CODE_MISMATCH,
-                    detail = "platform '${boardPlatform.trim()}' is known for " +
-                        "android${majors.sorted()} but kernel says android$major",
-                )
-            }
         }
         return KsuKmiDetection(
             kmi = kmi, kernelSeries = series, androidMajor = major, evidence = evidence,

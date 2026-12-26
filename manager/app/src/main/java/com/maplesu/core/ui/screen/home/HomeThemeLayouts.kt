@@ -202,15 +202,12 @@ private fun ThemeThreeStatus(state: HomeUiState, actions: HomeActions, modifier:
             }
             CompositionLocalProvider(LocalThemePhotoContent provides
                 if (decoration != null) Color.White else art.photo?.let { art.foreground }
-                    ?: if (state.showEnvironmentReady) homeStatusContentColor() else when (LocalUiMode.current) {
-                        UiMode.Miuix -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface
-                        UiMode.Material -> androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer
-                    }) {
+                    ?: homeStatusContentColor()) {
                 if (!art.hideIcon && art.photo == null && decoration == null) Box(
                     Modifier.matchParentSize().offset(27.dp,31.dp).testTag("home-status-default-check"),contentAlignment=Alignment.BottomEnd) {
-                    HomeThemeIcon(if (state.showEnvironmentReady) Icons.Rounded.CheckCircleOutline else Icons.Rounded.Info,
+                    HomeThemeIcon(Icons.Rounded.CheckCircleOutline,
                         Modifier.size(110.dp).testTag("home-three-status-check"),
-                        if (state.showEnvironmentReady) Color(0xFF36D167) else LocalThemePhotoContent.current)
+                        Color(0xFF36D167))
                 }
                 if (decoration == null || !decorationPrefs.statusDecorationHideText || protectedText) {
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp),
@@ -231,15 +228,13 @@ private fun ThemeThreeStatus(state: HomeUiState, actions: HomeActions, modifier:
             modifier=modifier, onClick=click, showIndication=true,
             colors=top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
                 color=if (art.photo != null || decoration != null) Color.Transparent
-                    else if (state.showEnvironmentReady) homeStatusContainerColor()
-                    else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface),
+                    else homeStatusContainerColor()),
         ) { content() }
         UiMode.Material -> androidx.compose.material3.Surface(
             modifier=modifier.clickable(enabled=true,onClick=click),
             shape=androidx.compose.material3.MaterialTheme.shapes.large,
             color=if (art.photo != null || decoration != null) Color.Transparent
-                else if (state.showEnvironmentReady) homeStatusContainerColor()
-                else androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+                else homeStatusContainerColor(),
         ) { content() }
     }
 }

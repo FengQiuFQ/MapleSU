@@ -69,13 +69,14 @@ struct msu_owner_watch_name {
     char name[];
 };
 struct msu_owner_watch_mark {
-    struct fsnotify_mark mark;
     struct msu_owner_watch_mark *next;
     struct msu_manager_owner_watch *watch;
     struct msu_owner_watch_name *names;
     struct inode *inode;
     bool active;
     bool invalidated;
+    struct fsnotify_mark mark;
+    unsigned long mark_oem_pad[16];
 };
 struct msu_manager_owner_watch {
     struct msu_manager_owner *owner;
@@ -246,11 +247,11 @@ static int msu_owner_watch_inode(void *context, struct inode *inode,
     }
     entry = kzalloc(sizeof(*entry), GFP_KERNEL);
     if (!entry) { error = -ENOMEM; goto out; }
+    fsnotify_init_mark(&entry->mark, watch->group);
     entry->watch = watch;
     entry->inode = inode;
     error = msu_owner_watch_name(entry, name);
-    if (error) { kfree(entry); goto out; }
-    fsnotify_init_mark(&entry->mark, watch->group);
+    if (error) { fsnotify_put_mark(&entry->mark); goto out; }
     entry->mark.mask = FS_CREATE | FS_DELETE | FS_MOVE | FS_CLOSE_WRITE |
         FS_MODIFY | FS_ATTRIB | FS_DELETE_SELF | FS_MOVE_SELF |
         FS_UNMOUNT | FS_EVENT_ON_CHILD;

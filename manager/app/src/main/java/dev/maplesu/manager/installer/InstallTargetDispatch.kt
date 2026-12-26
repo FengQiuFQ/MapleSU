@@ -112,6 +112,10 @@ data class InstallTargetRequest(
     val sdkInt: Int = 0,
     /** Current-slot nodes, when observed; null keeps compatibility with file-only callers. */
     val availablePartitions: Collection<String>? = null,
+    /** 用户显式选择的 KMI（如三方内核在 ChooseKmiDialog / 下拉菜单中指定）。 */
+    val explicitKmi: String? = null,
+    /** 用户显式选择了本地 `.ko` 模块文件（LkmSelection.LkmUri）。 */
+    val customLkm: Boolean = false,
 ) {
     companion object {
         /** Normal 的默认分区（B v1 = 独立 `init_boot` + LKM，与 `KsuInstallPolicy` 一致）。 */
@@ -203,10 +207,15 @@ object InstallTargetDispatch {
     /** File targets resolve their KMI from the actual source during candidate generation. */
     private fun decideNormal(request: InstallTargetRequest): InstallTargetDecision {
         val release = request.kernelRelease?.trim().orEmpty()
+        val chosenExplicitKmi = request.explicitKmi?.trim()?.takeIf { it.isNotEmpty() }
         val detection = KsuKmiDetector.detect(release, request.boardPlatform, request.sdkInt)
+        val vendorFallbackKmi = if (!detection.ok && chosenExplicitKmi == null && !request.customLkm) {
+            KsuKmiDetector.detectFromVendorModules()
+        } else null
+        val effectiveKmiHint = chosenExplicitKmi ?: detection.kmi ?: vendorFallbackKmi
         val partition = when (val resolution =
             InstallPartitionPolicy.resolve(InstallTargetMode.NORMAL, request.partition,
-                request.availablePartitions, detection.kmi)) {
+                request.availablePartitions, effectiveKmiHint)) {
             is InstallPartitionResolution.Ready -> resolution.partition
             is InstallPartitionResolution.Rejected -> return InstallTargetDecision.Blocked(
                 target = InstallTargetMode.NORMAL,
@@ -216,7 +225,7 @@ object InstallTargetDispatch {
             )
         }
 
-        if (request.source != InstallSourceKind.CURRENT_PARTITION) {
+        if (request.customLkm) {
             return InstallTargetDecision.Ready(
                 target = InstallTargetMode.NORMAL,
                 path = InstallPatchPath.NORMAL_KSU_LKM,
@@ -225,16 +234,26 @@ object InstallTargetDispatch {
             )
         }
 
-        if (release.isEmpty()) {
-            return blocked(
-                code = InstallTargetCodes.KMI_UNPARSEABLE,
-                blocker = InstallTargetBlocker.KMI_UNPARSEABLE,
-                detail = "device kernel release is unknown; refusing to guess the KMI",
+        if (request.source != InstallSourceKind.CURRENT_PARTITION) {
+            return InstallTargetDecision.Ready(
+                target = InstallTargetMode.NORMAL,
+                path = InstallPatchPath.NORMAL_KSU_LKM,
+                workMode = WorkMode.KSU,
+                partition = partition.wire,
+                kmi = chosenExplicitKmi,
+                kmiArtifact = chosenExplicitKmi?.let(KsuKmiMatrix::artifactName),
             )
         }
-        if (!detection.ok) {
-            // 归一化稳定码：检测层的 KMI_NOT_IN_MATRIX 与选择层的 KSU_KMI_NOT_IN_MATRIX 是同一件事，
-            // 对外只暴露后者（KSU 契约里的机器码），避免同一个 blocker 出现两个码。
+
+        val kmi = chosenExplicitKmi ?: detection.kmi?.takeIf { detection.ok } ?: vendorFallbackKmi
+        if (kmi == null) {
+            if (release.isEmpty()) {
+                return blocked(
+                    code = InstallTargetCodes.KMI_UNPARSEABLE,
+                    blocker = InstallTargetBlocker.KMI_UNPARSEABLE,
+                    detail = "device kernel release is unknown; refusing to guess the KMI",
+                )
+            }
             val outOfMatrix = detection.code == KsuKmiDetection.CODE_NOT_IN_MATRIX
             return InstallTargetDecision.Blocked(
                 target = InstallTargetMode.NORMAL,
@@ -248,7 +267,6 @@ object InstallTargetDispatch {
                 kmi = detection.kmi,
             )
         }
-        val kmi = requireNotNull(detection.kmi)
         return when (val selection = KsuKmiSelector.select(kmi, request.availableKmis)) {
             is KsuKmiSelection.Ready -> InstallTargetDecision.Ready(
                 target = InstallTargetMode.NORMAL,

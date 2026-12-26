@@ -9,7 +9,10 @@ import android.util.Log
 import com.topjohnwu.superuser.ipc.RootService
 import com.maplesu.core.IKsuInterface
 import dev.maplesu.manager.runtime.ManagerCallerVerifier
+import dev.maplesu.manager.runtime.authorization.SystemPackageSnapshotSource
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.parcelablelist.ParcelableListSlice
+import java.io.File
 
 /**
  * @author weishu
@@ -22,6 +25,14 @@ class KsuService : RootService() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            HiddenApiBypass.addHiddenApiExemptions(
+                "Landroid/os/UserManager;",
+                "Landroid/app/ApplicationPackageManager;",
+                "Landroid/content/pm/IPackageManager;",
+                "Landroid/content/pm/UserInfo;",
+            )
+        }
         callerVerifier = ManagerCallerVerifier(this)
     }
 
@@ -48,17 +59,26 @@ class KsuService : RootService() {
     }
 
     private fun getAllUserIds(): IntArray {
-        val um = getSystemService(USER_SERVICE) as UserManager
-        // getAliveUsers() was added in API 31
-        try {
-            val method = um.javaClass.getMethod("getAliveUsers")
-            val users = method.invoke(um) as List<*>
-            return extractUserIds(users)
-        } catch (e: Exception) {
-            Log.e(TAG, "getAliveUsers reflection failed", e)
+        val ids = linkedSetOf(0)
+        val um = getSystemService(USER_SERVICE) as? UserManager
+        if (um != null) {
+            val users = runCatching {
+                um.javaClass.getMethod("getAliveUsers").invoke(um) as? List<*>
+            }.getOrNull() ?: runCatching {
+                um.javaClass.getMethod("getUsers").invoke(um) as? List<*>
+            }.getOrNull()
+            extractUserIds(users).forEach { if (it >= 0) ids += it }
         }
-
-        return intArrayOf(0)
+        for (dirPath in arrayOf("/data/user_de", "/data/user")) {
+            runCatching {
+                File(dirPath).listFiles()?.forEach { child ->
+                    val id = child.name.toIntOrNull()
+                    if (id != null && id >= 0 && child.isDirectory) ids += id
+                }
+            }
+        }
+        runCatching { SystemPackageSnapshotSource(0).allUserIds().forEach { ids += it } }
+        return ids.sorted().toIntArray()
     }
 
     private fun extractUserIds(users: List<*>?): IntArray {
@@ -85,18 +105,25 @@ class KsuService : RootService() {
 
     @Suppress("UNCHECKED_CAST")
     private fun getInstalledPackagesAsUser(flags: Int, userId: Int): List<PackageInfo> {
-        return try {
+        val effectiveFlags = flags or
+            PackageManager.MATCH_DIRECT_BOOT_AWARE or
+            PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+        val reflected = try {
             val pm: PackageManager = packageManager
             val method = pm.javaClass.getDeclaredMethod(
                 "getInstalledPackagesAsUser",
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType
             )
-            method.invoke(pm, flags, userId) as List<PackageInfo>
+            (method.invoke(pm, effectiveFlags, userId) as? List<PackageInfo>).orEmpty()
         } catch (e: Throwable) {
-            Log.e(TAG, "err", e)
-            ArrayList()
+            Log.w(TAG, "getInstalledPackagesAsUser failed for user $userId, falling back to IPackageManager", e)
+            emptyList()
         }
+        if (reflected.isNotEmpty()) return reflected
+        return runCatching {
+            SystemPackageSnapshotSource(0).installedPackagesForUser(userId, flags)
+        }.getOrDefault(emptyList())
     }
 
     private inner class Stub : IKsuInterface.Stub() {

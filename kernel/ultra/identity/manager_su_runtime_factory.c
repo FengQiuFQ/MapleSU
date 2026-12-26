@@ -59,6 +59,7 @@ static struct {
     bool initialized, bound, closed, started, published, work_initialized;
     bool installation_bound, installation_closed, start_pending;
     struct delayed_work start_work;
+    unsigned long start_work_oem_pad[8];
     char system_directory[25]; /* /data/ + 17 bytes + slash + NUL */
 } runtime;
 static DEFINE_MUTEX(msu_su_runtime_mutex);

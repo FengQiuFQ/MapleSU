@@ -26,6 +26,7 @@ struct msu_uid_snapshot {
     refcount_t references;
     struct rcu_head reclaim_rcu;
     struct work_struct reclaim_work;
+    unsigned long reclaim_work_oem_pad[4];
     struct msu_uid_snapshot_metadata metadata;
     bool published;
     struct msu_uid_snapshot_record records[];

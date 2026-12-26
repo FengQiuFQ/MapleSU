@@ -90,7 +90,12 @@ internal fun InstallScreenMaterial(
             }
 
             if (uiState.hasInstallSource) {
-                InstallTargetStepSection(state = uiState, onSelectInitBootKmi = actions.onSelectInitBootKmi)
+                InstallTargetStepSection(
+                    state = uiState,
+                    onSelectInitBootKmi = actions.onSelectInitBootKmi,
+                    onUploadLkm = actions.onUploadLkm,
+                    onClearLkm = actions.onClearLkm,
+                )
             }
 
             InstallAdvancedOptions(uiState, actions)

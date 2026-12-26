@@ -143,7 +143,11 @@ int msu_legacy_bootstrap_lookup(typeof(&kallsyms_lookup_name) *result)
 
     const char *name = "kallsyms_lookup_name";
     const char *canonical = "kallsyms_lookup_name.cfi_jt";
-    struct kprobe probe = { .symbol_name = canonical };
+    struct {
+        struct kprobe kp;
+        unsigned long oem_pad[16];
+    } probe_holder = { .kp = { .symbol_name = canonical } };
+#define probe (probe_holder.kp)
     typeof(&kallsyms_lookup_name) lookup;
     unsigned long entry, target, body;
     int error;
@@ -156,6 +160,7 @@ int msu_legacy_bootstrap_lookup(typeof(&kallsyms_lookup_name) *result)
     if (error) return error;
     entry = (unsigned long)probe.addr;
     unregister_kprobe(&probe);
+#undef probe
     error = msu_legacy_probe_entry(entry, canonical, &entry);
     if (error) return error;
     error = msu_legacy_jump_target(entry, &target);

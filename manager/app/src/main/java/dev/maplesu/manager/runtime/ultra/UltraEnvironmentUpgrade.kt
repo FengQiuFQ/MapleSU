@@ -574,7 +574,8 @@ object UltraEnvironmentUpgrade {
                 UltraSdkSession.bootstrap(app, installBoot)
                 UltraSdkSession.current(app)?.let { UltraSdkSession.ensure(app, it) { true } }
             }
-            val preflight = if (!repairFault && currentEnvState == "NotInstalled") {
+            val preflight = if (!repairFault &&
+                (currentEnvState == "NotInstalled" || (fullInstall && currentEnvState != "Running"))) {
                 null
             } else {
                 runCatchingCancellable {

@@ -1,7 +1,10 @@
 package com.maplesu.core.theme
 
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+
+private const val MAX_SPLASH_HOLD_MS = 800L
 
 private class ThemeStartupState {
     val resources = mutableStateMapOf<Any, Boolean>()
@@ -15,6 +18,14 @@ private val LocalThemeStartup = staticCompositionLocalOf<ThemeStartupState?> { n
 internal fun ThemeStartupHost(onReady: () -> Unit, content: @Composable () -> Unit) {
     val startup = remember { ThemeStartupState() }
     val ready by rememberUpdatedState(onReady)
+    LaunchedEffect(startup) {
+        delay(MAX_SPLASH_HOLD_MS)
+        if (!startup.released) {
+            startup.released = true
+            startup.resources.clear()
+            ready()
+        }
+    }
     LaunchedEffect(startup) {
         snapshotFlow { startup.resources.toMap() }.collectLatest { resources ->
             if (!startup.released && resources.values.all { it }) {

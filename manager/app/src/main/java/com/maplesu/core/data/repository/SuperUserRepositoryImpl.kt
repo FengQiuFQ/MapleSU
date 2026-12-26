@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -234,30 +235,83 @@ class SuperUserRepositoryImpl : SuperUserRepository {
         }
     }
 
-    /** Hook publishes a restricted SU endpoint; application discovery uses PackageManager. */
+    @Suppress("DEPRECATION")
+    private fun loadAppLabel(pm: PackageManager, info: PackageInfo, ai: ApplicationInfo): String {
+        val myUserId = ksuApp.applicationInfo.uid / 100_000
+        val sameUser = ai.uid / 100_000 == myUserId
+        val direct = runCatching { ai.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (direct != null && (sameUser || direct != info.packageName)) return direct
+        val archivePath = ai.sourceDir?.takeIf { it.isNotBlank() }
+        if (archivePath != null) {
+            val fromArchive = runCatching {
+                pm.getPackageArchiveInfo(archivePath, 0)?.applicationInfo?.apply {
+                    sourceDir = archivePath
+                    publicSourceDir = archivePath
+                }?.loadLabel(pm)?.toString()
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (fromArchive != null) return fromArchive
+        }
+        return direct ?: info.packageName
+    }
+
+    /** Hook publishes a restricted SU endpoint; application discovery uses PackageManager + cross-user snapshot. */
     private suspend fun loadHookAppList(): Pair<List<AppInfo>, List<Int>> {
-        val (grants, delivery) = PageReadDeadline.onWorker(PageReadDeadline.limitNanos(5_000L)) {
-            readHookPageSnapshot()
+        val (grants, delivery, crossUser) = PageReadDeadline.onWorker(PageReadDeadline.limitNanos(5_000L)) {
+            val (g, d, scope) = readHookPageSnapshotWithScope()
+            val extra = runCatching { SuperuserControl.readCrossUserPackages(ksuApp, scope) }.getOrNull()
+            Triple(g, d, extra)
         }
         val scan = currentCoroutineContext()
         val activation = ModeRuntime.activation
         val pm = ksuApp.packageManager
-        val apps = pm.getInstalledPackages(0).filter { info ->
-            val ai = info.applicationInfo ?: return@filter false
-            ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0
-        }.map { info ->
+        val myUserId = ksuApp.applicationInfo.uid / 100_000
+        val mergedPackages = LinkedHashMap<Pair<String, Int>, PackageInfo>()
+        for (info in pm.getInstalledPackages(0)) {
+            val ai = info.applicationInfo ?: continue
+            if (ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0) {
+                mergedPackages[info.packageName to ai.uid] = info
+            }
+        }
+        crossUser?.second?.forEach { info ->
+            val ai = info.applicationInfo ?: return@forEach
+            if (ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0) {
+                mergedPackages.putIfAbsent(info.packageName to ai.uid, info)
+            }
+        }
+        val apps = mergedPackages.values.map { info ->
             scan.ensureActive()
             check(ModeRuntime.activation === activation) { "PAGE_QUERY_CONTEXT_CHANGED" }
             val ai = requireNotNull(info.applicationInfo)
-            AppInfo(label = ai.loadLabel(pm).toString(), packageInfo = info,
+            AppInfo(label = loadAppLabel(pm, info, ai), packageInfo = info,
                 profile = grants.profile(info.packageName, ai.uid),
                 authorizationStale = grants.isStale(info.packageName, ai.uid), authorizationPending = grants.pendingApply)
                 .apply { currentDeliveryRead = delivery }
+        }.toMutableList()
+        runCatching { pm.getApplicationInfo("android", 0) }.getOrNull()?.let { system ->
+            val systemInfo = ApplicationInfo(system).apply { uid = WEBVIEW_ZYGOTE_UID }
+            val placeholder = PackageInfo().apply {
+                packageName = ""
+                applicationInfo = systemInfo
+            }
+            apps += AppInfo(
+                label = "WebView Zygote",
+                packageInfo = placeholder,
+                profile = Natives.Profile(WEBVIEW_ZYGOTE_PROFILE_KEY, currentUid = WEBVIEW_ZYGOTE_UID, allowSu = false),
+                profileKey = WEBVIEW_ZYGOTE_PROFILE_KEY,
+                special = true,
+            )
         }
-        return apps to listOf(ksuApp.applicationInfo.uid / 100_000)
+        val userIds = (listOf(myUserId) + crossUser?.first.orEmpty() +
+            mergedPackages.values.mapNotNull { it.applicationInfo?.uid?.div(100_000) }).distinct().sorted()
+        return apps to userIds
     }
 
     private fun readHookPageSnapshot(): Pair<HookAppListSnapshot, ManagerAuthorizations.CurrentDeliveryRead?> {
+        val (grants, delivery, _) = readHookPageSnapshotWithScope()
+        return grants to delivery
+    }
+
+    private fun readHookPageSnapshotWithScope(): Triple<HookAppListSnapshot, ManagerAuthorizations.CurrentDeliveryRead?, UltraAuthorization.Scope?> {
         val hookBackend = HookRootExecutor.production(ksuApp).available()
         val scope = if (hookBackend) null else UltraAuthorization.captureScope(ksuApp)
         val grants = readHookSnapshot(scope)
@@ -266,11 +320,11 @@ class SuperUserRepositoryImpl : SuperUserRepository {
             scope != null -> ManagerAuthorizations.currentDeliveryRead(scope, scope.client.suUidProfiles(), grants.authorityEnabled)
             else -> ManagerAuthorizations.currentDeliveryRead(ksuApp)
         }
-        return grants to delivery
+        return Triple(grants, delivery, scope)
     }
 
     private fun readHookSnapshot(scope: UltraAuthorization.Scope?): HookAppListSnapshot {
-        val identities = AndroidApplicationIdentities(ksuApp)
+        val identities = AndroidApplicationIdentities(ksuApp, scope)
         return HookAppListSnapshot.read(
             snapshot = {
                 val read = SuperuserControl.snapshotDetailed(ksuApp, scope)
@@ -284,23 +338,81 @@ class SuperUserRepositoryImpl : SuperUserRepository {
     }
 
     /**
-     * KSU 模式：应用清单来自 PackageManager，授权状态来自 KSU 后端
-     * （`Natives.getAppProfile().allowSu` —— Natives 门面在 KSU 下只走 KSU JNI / W14 适配）。
-     *
-     * **不调用** 任何 Lite runtime：不问 `KsuCli.SHELL`、不 bind libsu RootService、
-     * 不走 `DirectPolicy`/`SuDelivery`；KSU 后端不可用时显式失败，不回退 Lite。
+     * KSU 模式：支持全用户（主空间 + 系统分身 / 应用双开 / 工作资料）枚举与授权。
+     * 优先通过 KsuService RootService 枚举全部 Android user 的应用；若 RootService 不可用则回退主用户 + SuperuserTool。
      */
-    private fun loadKsuAppList(): Result<Pair<List<AppInfo>, List<Int>>> = runCatching {
+    private suspend fun loadKsuAppList(): Result<Pair<List<AppInfo>, List<Int>>> = runCatching {
         val ksuAvailable = runCatching { Natives.version > 0 && Natives.isManager }.getOrDefault(false)
         if (!ksuAvailable) throw SuperUserKsuBackendUnavailableException()
         val pm = ksuApp.packageManager
-        val apps = pm.getInstalledPackages(0).filter { info ->
-            val ai = info.applicationInfo ?: return@filter false
-            ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0
-        }.mapNotNull { info ->
+        val myUserId = ksuApp.applicationInfo.uid / 100_000
+        val mergedPackages = LinkedHashMap<Pair<String, Int>, PackageInfo>()
+        val discoveredUsers = linkedSetOf(0, myUserId)
+
+        val serviceLoaded = if (runCatching { KsuCli.SHELL.isRoot }.getOrDefault(false)) {
+            runCatching {
+                val result = connectKsuService { Log.w(TAG, "KsuService disconnected") }
+                var currentBinder = result.first
+                var currentConnection = result.second
+                try {
+                    suspend fun reconnect(): IKsuInterface {
+                        withContext(Dispatchers.Main) { RootService.unbind(currentConnection) }
+                        val retry = connectKsuService { Log.w(TAG, "KsuService disconnected") }
+                        currentBinder = retry.first
+                        currentConnection = retry.second
+                        return IKsuInterface.Stub.asInterface(currentBinder)
+                    }
+                    var iface = IKsuInterface.Stub.asInterface(currentBinder)
+                    val idsArray = try {
+                        iface.userIds
+                    } catch (_: Exception) {
+                        iface = reconnect()
+                        iface.userIds
+                    }
+                    val slice = try {
+                        iface.getPackages(0)
+                    } catch (_: Exception) {
+                        iface = reconnect()
+                        iface.getPackages(0)
+                    }
+                    idsArray.forEach { if (it >= 0) discoveredUsers += it }
+                    for (info in slice.list) {
+                        val ai = info.applicationInfo ?: continue
+                        if (ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0) {
+                            mergedPackages[info.packageName to ai.uid] = info
+                            discoveredUsers += ai.uid / 100_000
+                        }
+                    }
+                    true
+                } finally {
+                    withContext(Dispatchers.Main) { RootService.unbind(currentConnection) }
+                }
+            }.onFailure { Log.w(TAG, "KsuService package query failed, using fallback", it) }.getOrDefault(false)
+        } else false
+
+        if (!serviceLoaded || mergedPackages.isEmpty()) {
+            for (info in pm.getInstalledPackages(0)) {
+                val ai = info.applicationInfo ?: continue
+                if (ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0) {
+                    mergedPackages.putIfAbsent(info.packageName to ai.uid, info)
+                }
+            }
+            runCatching { SuperuserControl.readCrossUserPackages(ksuApp) }.getOrNull()?.let { (users, pkgs) ->
+                users.forEach { if (it >= 0) discoveredUsers += it }
+                for (info in pkgs) {
+                    val ai = info.applicationInfo ?: continue
+                    if (ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0) {
+                        mergedPackages.putIfAbsent(info.packageName to ai.uid, info)
+                        discoveredUsers += ai.uid / 100_000
+                    }
+                }
+            }
+        }
+
+        val apps = mergedPackages.values.mapNotNull { info ->
             val ai = info.applicationInfo ?: return@mapNotNull null
             AppInfo(
-                label = ai.loadLabel(pm).toString(),
+                label = loadAppLabel(pm, info, ai),
                 packageInfo = info,
                 profile = Natives.getAppProfile(info.packageName, ai.uid),
             )
@@ -321,7 +433,7 @@ class SuperUserRepositoryImpl : SuperUserRepository {
                 special = true,
             )
         }
-        Pair(apps, listOf(0))
+        Pair(apps, discoveredUsers.sorted())
     }
 
     /**
@@ -343,9 +455,24 @@ class SuperUserRepositoryImpl : SuperUserRepository {
         val scan = currentCoroutineContext()
         val activation = ModeRuntime.activation
         var delivery: ManagerAuthorizations.CurrentDeliveryRead? = null
+        var crossUserUsers: List<Int> = emptyList()
         val (packages, grants) = UltraAppListSnapshot.withPackages(
             packages = {
-                val installed = traceUltraListStage("pm_enumerate") { pm.getInstalledPackages(0) }
+                val installed = traceUltraListStage("pm_enumerate") {
+                    val merged = LinkedHashMap<Pair<String, Int>, PackageInfo>()
+                    for (info in pm.getInstalledPackages(0)) {
+                        val ai = info.applicationInfo ?: continue
+                        merged[info.packageName to ai.uid] = info
+                    }
+                    runCatching { SuperuserControl.readCrossUserPackages(application) }.getOrNull()?.let { (users, pkgs) ->
+                        crossUserUsers = users
+                        for (info in pkgs) {
+                            val ai = info.applicationInfo ?: continue
+                            merged.putIfAbsent(info.packageName to ai.uid, info)
+                        }
+                    }
+                    merged.values.toList()
+                }
                 traceUltraListStage("labels") {
                     installed.mapNotNull { info ->
                         scan.ensureActive()
@@ -353,7 +480,7 @@ class SuperUserRepositoryImpl : SuperUserRepository {
                         val ai = info.applicationInfo ?: return@mapNotNull null
                         if (ai.uid == WEBVIEW_ZYGOTE_UID || (ai.flags and ApplicationInfo.FLAG_HAS_CODE) == 0)
                             return@mapNotNull null
-                        info to ai.loadLabel(pm).toString()
+                        info to loadAppLabel(pm, info, ai)
                     }
                 }
             },
@@ -392,7 +519,9 @@ class SuperUserRepositoryImpl : SuperUserRepository {
 
         Log.i(TAG, "ultra load cost: ${SystemClock.elapsedRealtime() - start} apps=${newApps.size} " +
             "granted=${grants.size}")
-        return newApps to newApps.map { it.uid / 100_000 }.distinct().sorted()
+        val allUsers = (listOf(application.applicationInfo.uid / 100_000) + crossUserUsers +
+            newApps.filterNot { it.isWebViewZygote }.map { it.uid / 100_000 }).distinct().sorted()
+        return newApps to allUsers
     }
 
     override suspend fun refreshProfiles(currentApps: List<AppInfo>): Result<List<AppInfo>> {

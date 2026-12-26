@@ -53,11 +53,12 @@ struct source_snapshot {
     struct source_record records[MSU_SU_NONROOT_MOUNT_MAX_ENTRIES];
 };
 struct source_watch {
-    struct fsnotify_mark mark;
     struct msu_su_nonroot_mount_source *source;
     struct file *file;
     unsigned int slot;
     bool active;
+    struct fsnotify_mark mark;
+    unsigned long mark_oem_pad[16];
 };
 struct msu_su_nonroot_mount_source {
     raw_spinlock_t lock;
@@ -69,6 +70,7 @@ struct msu_su_nonroot_mount_source {
     struct source_snapshot *snapshot;
     atomic64_t generation;
     struct work_struct work;
+    unsigned long work_oem_pad[8];
     struct fsnotify_group *group;
     struct source_watch *watches[SOURCE_WATCHES];
     u32 users;
@@ -251,8 +253,8 @@ static int watch_file(struct msu_su_nonroot_mount_source *source,struct file *fi
     drop_watch(source,slot);
     watch = kzalloc(sizeof(*watch),GFP_KERNEL);
     if (!watch) return -ENOMEM;
-    watch->source = source; watch->slot = slot; watch->file = msu_dynamic_get_file(file);
     fsnotify_init_mark(&watch->mark,source->group); /* group-owned initial ref */
+    watch->source = source; watch->slot = slot; watch->file = msu_dynamic_get_file(file);
     watch->mark.mask = FS_MODIFY | FS_CLOSE_WRITE | FS_ATTRIB | FS_CREATE | FS_DELETE |
         FS_MOVE | FS_DELETE_SELF | FS_MOVE_SELF | FS_UNMOUNT | FS_EVENT_ON_CHILD;
     WRITE_ONCE(watch->active,true);

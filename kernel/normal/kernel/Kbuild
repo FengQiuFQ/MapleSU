@@ -39,6 +39,7 @@ endif
 kernelsu-objs += policy/allowlist.o
 kernelsu-objs += policy/app_profile.o
 kernelsu-objs += policy/feature.o
+kernelsu-objs += policy/uid_policy.o
 
 kernelsu-objs += runtime/boot_event.o
 kernelsu-objs += runtime/ksud_integration.o
@@ -187,8 +188,8 @@ $(eval KSU_VERSION=$(KSU_VERSION_PIN))
 $(info -- KernelSU version (pinned by KSU_VERSION_PIN): $(KSU_VERSION))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
 else ifdef KSU_GIT_VERSION_VALID
-# ksu_version: retain monotonic progression above pre-refactor baseline 32650
-$(eval KSU_VERSION=$(shell expr 32650 + $(KSU_GIT_VERSION)))
+# ksu_version: retain monotonic progression above official CI 32777
+$(eval KSU_VERSION=$(shell expr 32760 + $(KSU_GIT_VERSION)))
 $(info -- KernelSU version: $(KSU_VERSION))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
 else

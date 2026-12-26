@@ -1,10 +1,20 @@
 package dev.maplesu.manager.runtime.authorization
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Parcel
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.Locale
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 /**
  * The package facts one authorization decision needs, behind a tiny seam.
@@ -82,14 +92,32 @@ internal class SystemPackageSnapshotSource(private val managerUid: Int) : Packag
                 it.parameterTypes[2] == Int::class.javaPrimitiveType
         }
     }
+    private val installedPackagesMethod by lazy {
+        manager?.javaClass?.methods?.firstOrNull {
+            it.name == "getInstalledPackages" &&
+                it.parameterTypes.size == 2 &&
+                it.parameterTypes[1] == Int::class.javaPrimitiveType
+        }
+    }
 
     override fun packagesForUid(uid: Int): List<String>? {
         val packageManager = manager ?: return null
-        val method = packagesMethod ?: return null
-        val names = runCatching { method.invoke(packageManager, uid) }.getOrNull() as? Array<*>
-            ?: return null
-        if (names.any { it !is String }) return null
-        return names.map { it as String }
+        val method = packagesMethod
+        val direct = if (method != null) {
+            val names = runCatching { method.invoke(packageManager, uid) }.getOrNull() as? Array<*>
+            if (names != null && names.isNotEmpty() && names.all { it is String }) {
+                names.map { it as String }
+            } else null
+        } else null
+        if (!direct.isNullOrEmpty()) return direct
+        if (uid >= 100_000) {
+            val fallback = installedPackagesForUser(userIdOf(uid), 0)
+                .filter { it.applicationInfo?.uid == uid }
+                .mapNotNull { it.packageName?.takeIf { name -> name.isNotBlank() } }
+                .distinct()
+            if (fallback.isNotEmpty()) return fallback
+        }
+        return direct
     }
 
     override fun packageInfo(packageName: String): PackageInfo? = packageInfo(packageName, managerUid)
@@ -97,16 +125,79 @@ internal class SystemPackageSnapshotSource(private val managerUid: Int) : Packag
     override fun packageInfo(packageName: String, uid: Int): PackageInfo? {
         val packageManager = manager ?: return null
         val method = packageInfoMethod ?: return null
-        // The AIDL signature widened from int flags to long flags on API 33. Both are
-        // accepted here so the same APK works on the minSdk 31 baseline and on this
-        // device; the selected method's own parameter type decides which box we pass.
-        val flags = when (method.parameterTypes[1]) {
-            Long::class.javaPrimitiveType -> PackageManager.GET_SIGNING_CERTIFICATES.toLong()
-            Int::class.javaPrimitiveType -> PackageManager.GET_SIGNING_CERTIFICATES
-            else -> return null
+        val directBootFlags = PackageManager.GET_SIGNING_CERTIFICATES or
+            PackageManager.MATCH_DIRECT_BOOT_AWARE or
+            PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+        fun query(rawFlags: Int): PackageInfo? {
+            // The AIDL signature widened from int flags to long flags on API 33. Both are
+            // accepted here so the same APK works on the minSdk 31 baseline and on this
+            // device; the selected method's own parameter type decides which box we pass.
+            val flags = when (method.parameterTypes[1]) {
+                Long::class.javaPrimitiveType -> rawFlags.toLong()
+                Int::class.javaPrimitiveType -> rawFlags
+                else -> return null
+            }
+            return runCatching { method.invoke(packageManager, packageName, flags, userIdOf(uid)) }
+                .getOrNull() as? PackageInfo
         }
-        return runCatching { method.invoke(packageManager, packageName, flags, userIdOf(uid)) }
-            .getOrNull() as? PackageInfo
+        return query(directBootFlags) ?: query(PackageManager.GET_SIGNING_CERTIFICATES)
+    }
+
+    fun allUserIds(): List<Int> {
+        val ids = linkedSetOf(0, userIdOf(managerUid))
+        val um = PackageManagerBridge.userManager()
+        if (um != null) {
+            val userList = runCatching {
+                um.javaClass.methods.firstOrNull {
+                    it.name == "getAliveUsers" && it.parameterTypes.isEmpty()
+                }?.invoke(um) as? List<*>
+            }.getOrNull() ?: runCatching {
+                um.javaClass.methods.firstOrNull {
+                    it.name == "getUsers" && it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                }?.invoke(um, true) as? List<*>
+            }.getOrNull() ?: runCatching {
+                um.javaClass.methods.firstOrNull {
+                    it.name == "getUsers" && it.parameterTypes.size == 3 &&
+                        it.parameterTypes.all { p -> p == Boolean::class.javaPrimitiveType }
+                }?.invoke(um, true, true, true) as? List<*>
+            }.getOrNull()
+            userList?.forEach { user ->
+                val id = runCatching { user?.javaClass?.getField("id")?.getInt(user) }.getOrNull()
+                if (id != null && id >= 0) ids += id
+            }
+        }
+        for (dirPath in arrayOf("/data/user_de", "/data/user")) {
+            runCatching {
+                File(dirPath).listFiles()?.forEach { child ->
+                    val id = child.name.toIntOrNull()
+                    if (id != null && id >= 0 && child.isDirectory) ids += id
+                }
+            }
+        }
+        return ids.sorted()
+    }
+
+    fun installedPackagesForUser(userId: Int, flags: Int = 0): List<PackageInfo> {
+        val packageManager = manager ?: return emptyList()
+        val method = installedPackagesMethod ?: return emptyList()
+        val effectiveFlags = flags or
+            PackageManager.MATCH_DIRECT_BOOT_AWARE or
+            PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+        fun invoke(rawFlags: Int): List<PackageInfo> {
+            val boxedFlags = when (method.parameterTypes[0]) {
+                Long::class.javaPrimitiveType -> rawFlags.toLong()
+                Int::class.javaPrimitiveType -> rawFlags
+                else -> return emptyList()
+            }
+            val raw = runCatching { method.invoke(packageManager, boxedFlags, userId) }.getOrNull()
+                ?: return emptyList()
+            val list = (raw as? List<*>)
+                ?: runCatching { raw.javaClass.getMethod("getList").invoke(raw) as? List<*> }.getOrNull()
+                ?: return emptyList()
+            return list.filterIsInstance<PackageInfo>()
+        }
+        return invoke(effectiveFlags).ifEmpty { invoke(flags) }
     }
 
     companion object {
@@ -175,20 +266,114 @@ internal class PackageIdentityReader(
  */
 private object PackageManagerBridge {
     private const val APP_GLOBALS = "android.app.AppGlobals"
-    private const val APP_GLOBALS_DESCRIPTOR = "Landroid/app/AppGlobals;"
-    private const val PACKAGE_MANAGER_DESCRIPTOR = "Landroid/content/pm/IPackageManager;"
+    private const val SERVICE_MANAGER = "android.os.ServiceManager"
+    private const val USER_MANAGER_STUB = "android.os.IUserManager\$Stub"
+    private val EXEMPTIONS = arrayOf(
+        "Landroid/app/AppGlobals;",
+        "Landroid/content/pm/IPackageManager;",
+        "Landroid/os/ServiceManager;",
+        "Landroid/os/IUserManager;",
+        "Landroid/content/pm/UserInfo;",
+    )
 
-    fun packageManager(): Any? {
-        direct()?.let { return it }
+    private fun ensureBypass() {
         runCatching {
             val bypass = Class.forName("org.lsposed.hiddenapibypass.HiddenApiBypass")
             bypass.getDeclaredMethod("addHiddenApiExemptions", Array<String>::class.java)
-                .invoke(null, arrayOf(APP_GLOBALS_DESCRIPTOR, PACKAGE_MANAGER_DESCRIPTOR))
+                .invoke(null, EXEMPTIONS)
         }
+    }
+
+    fun packageManager(): Any? {
+        direct()?.let { return it }
+        ensureBypass()
         return direct()
+    }
+
+    fun userManager(): Any? {
+        directUserManager()?.let { return it }
+        ensureBypass()
+        return directUserManager()
     }
 
     private fun direct(): Any? = runCatching {
         Class.forName(APP_GLOBALS).getDeclaredMethod("getPackageManager").invoke(null)
     }.getOrNull()
+
+    private fun directUserManager(): Any? = runCatching {
+        val binder = Class.forName(SERVICE_MANAGER)
+            .getDeclaredMethod("getService", String::class.java)
+            .invoke(null, "user") ?: return@runCatching null
+        Class.forName(USER_MANAGER_STUB)
+            .getDeclaredMethod("asInterface", android.os.IBinder::class.java)
+            .invoke(null, binder)
+    }.getOrNull()
+}
+
+internal object CrossUserPackagesWire {
+    fun encode(packages: List<PackageInfo>): String {
+        if (packages.isEmpty()) return "-"
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { gzip ->
+            val data = DataOutputStream(gzip)
+            val marshalled = ArrayList<ByteArray>(packages.size)
+            for (info in packages) {
+                val ai = info.applicationInfo ?: continue
+                val pkgName = info.packageName ?: continue
+                val clean = PackageInfo().apply {
+                    packageName = pkgName
+                    versionName = info.versionName
+                    longVersionCode = info.longVersionCode
+                    sharedUserId = info.sharedUserId
+                    sharedUserLabel = info.sharedUserLabel
+                    firstInstallTime = info.firstInstallTime
+                    lastUpdateTime = info.lastUpdateTime
+                    applicationInfo = ApplicationInfo(ai).apply { metaData = null }
+                }
+                val parcel = Parcel.obtain()
+                try {
+                    clean.writeToParcel(parcel, 0)
+                    marshalled += parcel.marshall()
+                } finally {
+                    parcel.recycle()
+                }
+            }
+            data.writeInt(marshalled.size)
+            for (bytes in marshalled) {
+                data.writeInt(bytes.size)
+                data.write(bytes)
+            }
+            data.flush()
+        }
+        return Base64.getEncoder().encodeToString(out.toByteArray())
+    }
+
+    fun decode(encoded: String): List<PackageInfo> {
+        if (encoded.isBlank() || encoded == "-") return emptyList()
+        return runCatching {
+            val raw = Base64.getDecoder().decode(encoded)
+            GZIPInputStream(ByteArrayInputStream(raw)).use { gzip ->
+                val data = DataInputStream(gzip)
+                val count = data.readInt().coerceIn(0, 16_384)
+                val list = ArrayList<PackageInfo>(count)
+                repeat(count) {
+                    val len = data.readInt()
+                    if (len in 1..(2 * 1024 * 1024)) {
+                        val bytes = ByteArray(len)
+                        data.readFully(bytes)
+                        val parcel = Parcel.obtain()
+                        try {
+                            parcel.unmarshall(bytes, 0, bytes.size)
+                            parcel.setDataPosition(0)
+                            runCatching { PackageInfo.CREATOR.createFromParcel(parcel) }
+                                .getOrNull()?.let { list += it }
+                        } finally {
+                            parcel.recycle()
+                        }
+                    }
+                }
+                list
+            }
+        }.getOrDefault(emptyList())
+    }
 }

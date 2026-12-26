@@ -137,7 +137,12 @@ object KsuCommands {
             "-o", outDir.absolutePath,
             "--out-name", outName,
         )
-        options.kmi?.let { cmd += listOf("--kmi", it) }
+        if (options.module != null) {
+            require(options.module.isFile) { "lkm module missing: ${options.module.absolutePath}" }
+            cmd += listOf("-m", options.module.absolutePath)
+        } else {
+            options.kmi?.let { cmd += listOf("--kmi", it) }
+        }
         if (options.allowShell) cmd += "--allow-shell"
         if (options.enableAdb) cmd += "--enable-adbd"
         options.forceFeatures.toSortedMap().forEach { (k, v) ->
@@ -316,6 +321,8 @@ data class KsuBootPatchOptions(
     val forceFeatures: Map<String, Long> = emptyMap(),
     val blockModules: List<String> = emptyList(),
     val partition: String = "init_boot",
+    val module: File? = null,
+    val explicitKmi: Boolean = false,
 )
 
 /** `ksud boot-info` 的机器接口子命令（7K `cli.rs:248-262`）。 */
