@@ -64,8 +64,20 @@ fun installTargetBanner(
 ): String {
     val current = resources.getString(R.string.install_target_mode_current, ready.target.productName)
     return when (ready.path) {
-        InstallPatchPath.ULTRA_ULTRA_KERNEL ->
-            "$current · ${resources.getString(R.string.install_target_mode_ultra_summary)}"
+        InstallPatchPath.ULTRA_ULTRA_KERNEL -> buildString {
+            append(current)
+            append(" · ")
+            val summary = resources.getString(R.string.install_target_mode_ultra_summary)
+            if (ready.partition == "init_boot") {
+                append(summary.replace("boot", "init_boot"))
+            } else {
+                append(summary)
+                if (!ready.partition.isNullOrBlank() && ready.partition != "boot") {
+                    append(" · ")
+                    append(ready.partition)
+                }
+            }
+        }
 
         InstallPatchPath.NORMAL_KSU_LKM -> buildString {
             append(current)

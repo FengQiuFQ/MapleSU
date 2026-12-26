@@ -209,33 +209,68 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         fail("IMAGE_UNVERIFIED");
     const bool cross_image = build_id.empty() || build_id != bundle.build_id;
     if (cross_image) {
-        auto contract = bundle.compatibility;
-        if (!contract || contract->functions.empty() || btf.empty()) fail("IMAGE_UNVERIFIED");
+        if (btf.empty()) fail("IMAGE_UNVERIFIED");
         if (!bundle.layout) fail("LAYOUT_MISSING");
     }
     const auto functions = cross_image && bundle.compatibility ? bundle.compatibility->functions :
         std::vector<KernelFunctionAbi>{};
-    auto fallback_symbol_name = [](std::string_view sym) -> std::string {
-        if (sym == "__kmalloc_cache_noprof") return "kmalloc_trace";
-        if (sym == "kmalloc_trace") return "__kmalloc_cache_noprof";
+    auto fallback_symbols = [](std::string_view sym) -> std::vector<std::string> {
+        if (sym == "__kmalloc_cache_noprof") return {"kmalloc_trace", "kmem_cache_alloc_trace"};
+        if (sym == "kmalloc_trace") return {"__kmalloc_cache_noprof", "kmem_cache_alloc_trace"};
+        if (sym == "kmem_cache_alloc_trace") return {"kmalloc_trace", "__kmalloc_cache_noprof"};
+        if (sym == "find_vma") return {"__find_vma"};
+        if (sym == "__find_vma") return {"find_vma"};
+        if (sym == "printk") return {"_printk"};
+        if (sym == "_printk") return {"printk"};
+        if (sym == "__fortify_panic") return {"fortify_panic"};
+        if (sym == "fortify_panic") return {"__fortify_panic"};
+        if (sym == "__list_add_valid_or_report") return {"__list_add_valid"};
+        if (sym == "__list_add_valid") return {"__list_add_valid_or_report"};
+        if (sym == "__list_del_entry_valid_or_report") return {"__list_del_entry_valid"};
+        if (sym == "__list_del_entry_valid") return {"__list_del_entry_valid_or_report"};
+        if (sym == "ebitmap_equal") return {"ebitmap_cmp"};
+        if (sym == "ebitmap_cmp") return {"ebitmap_equal"};
+        if (sym == "__alloc_pages_nodemask") return {"__alloc_pages", "__alloc_pages_noprof"};
+        if (sym == "__alloc_pages") return {"__alloc_pages_noprof", "__alloc_pages_nodemask"};
+        if (sym == "__alloc_pages_noprof") return {"__alloc_pages", "__alloc_pages_nodemask"};
+        if (sym == "caches_clean_inval_pou") return {"__flush_icache_range"};
+        if (sym == "__flush_icache_range") return {"caches_clean_inval_pou"};
+        if (sym == "__pi_scs_patch") return {"scs_patch"};
+        if (sym == "scs_patch") return {"__pi_scs_patch"};
         constexpr std::string_view suffix = "_noprof";
         if (sym.size() > suffix.size() && sym.ends_with(suffix))
-            return std::string(sym.substr(0, sym.size() - suffix.size()));
-        if (sym == "vmalloc" || sym == "__kmalloc" || sym == "__alloc_pages")
-            return std::string(sym) + "_noprof";
+            return {std::string(sym.substr(0, sym.size() - suffix.size()))};
+        if (sym == "vmalloc" || sym == "__kmalloc")
+            return {std::string(sym) + "_noprof"};
         return {};
     };
+    auto is_optional_disabled_static_key = [](std::string_view sym) -> bool {
+        return sym == "kasan_flag_enabled" || sym == "mem_alloc_profiling_key";
+    };
     std::map<std::string, uint64_t> resolved;
-    auto lookup = [&](const char* n) {
+    std::vector<std::string> optional_zero_keys;
+    auto lookup = [&](const char* n) -> uint64_t {
         auto it = resolved.find(n);
         if (it != resolved.end()) return it->second;
         uint64_t address = 0;
+        bool found = false;
         try {
             address = io.native_symbol(n);
+            found = true;
         } catch (...) {
-            const auto alt = fallback_symbol_name(n);
-            if (alt.empty()) throw;
-            address = io.native_symbol(alt.c_str());
+            for (const auto& alt : fallback_symbols(n)) {
+                try {
+                    address = io.native_symbol(alt.c_str());
+                    found = true;
+                    break;
+                } catch (...) {}
+            }
+            if (!found && is_optional_disabled_static_key(n)) {
+                if (std::find(optional_zero_keys.begin(), optional_zero_keys.end(), n) == optional_zero_keys.end())
+                    optional_zero_keys.emplace_back(n);
+                return 0;
+            }
+            if (!found) throw;
         }
         if (address < 0xffff000000000000ULL) fail("SYMBOL_ADDRESS");
         resolved.emplace(n, address);
@@ -245,7 +280,21 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
     auto callable = [&](const char* n) {
         auto it = callable_symbols.find(n);
         if (it != callable_symbols.end()) return it->second;
-        auto address = io.lookup(n);
+        uint64_t address = 0;
+        bool found = false;
+        try {
+            address = io.lookup(n);
+            found = true;
+        } catch (...) {
+            for (const auto& alt : fallback_symbols(n)) {
+                try {
+                    address = io.lookup(alt.c_str());
+                    found = true;
+                    break;
+                } catch (...) {}
+            }
+            if (!found) throw;
+        }
         if (address < 0xffff000000000000ULL) fail("SYMBOL_ADDRESS");
         callable_symbols.emplace(n, address);
         return address;
@@ -253,45 +302,45 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
 
     struct CandidateImage {
         std::span<const uint8_t> image;
-        const std::vector<std::pair<std::string, std::string>>* overrides = nullptr;
+        std::span<const std::pair<std::string_view, std::string_view>> overrides{};
         size_t variant_mismatches = 0;
         size_t total_mismatches = 0;
         size_t index = 0;
     };
-    std::vector<CandidateImage> candidates{{bundle.image, nullptr, 0, 0, 0}};
+    std::vector<CandidateImage> candidates{{bundle.image, {}, 0, 0, 0}};
     if (cross_image && bundle.compatibility) {
         const auto& contract = *bundle.compatibility;
         for (size_t i = 0; i < contract.payload_variants.size(); ++i)
-            candidates.push_back({contract.payload_variants[i].image, &contract.payload_variants[i].config, 0, 0, i + 1});
+            candidates.push_back({contract.payload_variants[i].image, contract.payload_variants[i].config, 0, 0, i + 1});
         const auto config_values = parse_config_values(config);
-        std::vector<std::string> variant_keys;
+        std::vector<std::string_view> variant_keys;
         for (const auto& variant : contract.payload_variants)
             for (const auto& [key, _] : variant.config)
                 if (std::find(variant_keys.begin(), variant_keys.end(), key) == variant_keys.end())
                     variant_keys.push_back(key);
-        auto expected_for = [&](const CandidateImage& candidate, const std::string& key) -> std::string {
-            if (candidate.overrides) {
-                auto it = std::find_if(candidate.overrides->begin(), candidate.overrides->end(),
+        auto expected_for = [&](const CandidateImage& candidate, std::string_view key) -> std::string_view {
+            if (!candidate.overrides.empty()) {
+                auto it = std::find_if(candidate.overrides.begin(), candidate.overrides.end(),
                     [&](const auto& pair) { return pair.first == key; });
-                if (it != candidate.overrides->end()) return it->second;
+                if (it != candidate.overrides.end()) return it->second;
             }
             auto base_it = std::find_if(contract.config.begin(), contract.config.end(),
                 [&](const auto& pair) { return pair.first == key; });
-            return base_it != contract.config.end() ? base_it->second : std::string{};
+            return base_it != contract.config.end() ? base_it->second : std::string_view{};
         };
         if (!config_values.empty()) {
             for (auto& candidate : candidates) {
                 for (const auto& key : variant_keys) {
                     const auto expected = expected_for(candidate, key);
                     if (expected.empty()) continue;
-                    auto found = config_values.find(key);
-                    const std::string actual = found == config_values.end() ? "n" : found->second;
+                    auto found = config_values.find(std::string(key));
+                    const std::string_view actual = found == config_values.end() ? std::string_view("n") : std::string_view(found->second);
                     if (actual != expected) ++candidate.variant_mismatches;
                 }
                 for (const auto& [key, base_expected] : contract.config) {
-                    const auto expected = candidate.overrides ? expected_for(candidate, key) : base_expected;
-                    auto found = config_values.find(key);
-                    const std::string actual = found == config_values.end() ? "n" : found->second;
+                    const auto expected = !candidate.overrides.empty() ? expected_for(candidate, key) : base_expected;
+                    auto found = config_values.find(std::string(key));
+                    const std::string_view actual = found == config_values.end() ? std::string_view("n") : std::string_view(found->second);
                     if (actual != expected) ++candidate.total_mismatches;
                 }
             }
@@ -349,13 +398,54 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
                                   std::string_view(bundle.cache_function) != "__flush_icache_range"))
         fail("CACHE_FUNCTION");
     callable(bundle.cache_function);
-    if (payload.alternative_bytes) callable("apply_alternatives_module");
+    bool alternatives_returns_status = bundle.alternatives_returns_status;
+    if (payload.alternative_bytes) {
+        callable("apply_alternatives_module");
+        if (!btf.empty()) {
+            try {
+                auto desc = describe_kernel_layout(btf, {}, {"apply_alternatives_module"});
+                if (!desc.functions.empty() && !desc.functions[0].signature.empty())
+                    alternatives_returns_status = !desc.functions[0].signature.starts_with("fv(");
+            } catch (...) {}
+        }
+    }
     bool patch_scs = false;
+    uint8_t scs_arguments = bundle.scs_arguments;
     if (bundle.dynamic_scs) {
         if (bundle.scs_arguments != 2 && bundle.scs_arguments != 3) fail("SCS_ARGUMENTS");
         if (!bundle.scs_function || (std::string_view(bundle.scs_function) != "__pi_scs_patch" &&
                                     std::string_view(bundle.scs_function) != "scs_patch")) fail("SCS_FUNCTION");
         callable(bundle.scs_function);
+        if (!btf.empty()) {
+            for (const char* scs_candidate : {bundle.scs_function,
+                    std::string_view(bundle.scs_function) == "__pi_scs_patch" ? "scs_patch" : "__pi_scs_patch"}) {
+                try {
+                    auto desc = describe_kernel_layout(btf, {}, {scs_candidate});
+                    if (!desc.functions.empty()) {
+                        const auto& sig = desc.functions[0].signature;
+                        auto open = sig.find('(');
+                        if (open != std::string::npos) {
+                            int paren_depth = 0;
+                            int brace_depth = 0;
+                            size_t top_params = 0;
+                            for (size_t idx = open; idx < sig.size(); ++idx) {
+                                char ch = sig[idx];
+                                if (ch == '(') ++paren_depth;
+                                else if (ch == ')') {
+                                    --paren_depth;
+                                    if (paren_depth == 0) break;
+                                } else if (ch == '{') ++brace_depth;
+                                else if (ch == '}') --brace_depth;
+                                else if (ch == ';' && paren_depth == 1 && brace_depth == 0) ++top_params;
+                            }
+                            if (top_params == 2 || top_params == 3)
+                                scs_arguments = static_cast<uint8_t>(top_params);
+                        }
+                        break;
+                    }
+                } catch (...) {}
+            }
+        }
         callable("static_key_count");
         lookup("dynamic_scs_enabled");
     }
@@ -397,6 +487,8 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         const auto base = (allocation + 65535) & ~uint64_t(65535);
         activation = base + payload.image.size();
         if (activation + page_size > allocation + total) fail("ACTIVATION_ALLOCATION");
+        for (const auto& optional_key : optional_zero_keys)
+            resolved[optional_key] = activation + 64;
         relocate_policy_payload(payload, base, resolved);
         std::array<std::vector<uint8_t>, std::size(hooks)> dispatches;
         for (unsigned i = 0; i < dispatches.size(); ++i) {
@@ -423,6 +515,13 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         std::array<uint8_t, 4> gate{};
         io.read(activation, gate);
         if (gate != disabled) fail("ACTIVATION_READBACK");
+        if (!optional_zero_keys.empty()) {
+            const std::array<uint8_t, 32> zero_static_key{};
+            io.write(activation + 64, zero_static_key);
+            std::array<uint8_t, 32> observed_static_key{};
+            io.read(activation + 64, observed_static_key);
+            if (observed_static_key != zero_static_key) fail("ACTIVATION_READBACK");
+        }
         io.progress("write-payload");
         io.write(base, payload.image);
         std::vector<uint8_t> observed(payload.image.size());
@@ -430,7 +529,7 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         if (observed != payload.image) fail("READBACK");
         if (payload.alternative_bytes)
             call("apply_alternatives_module", base + payload.alternatives, payload.alternative_bytes,
-                 bundle.alternatives_returns_status);
+                 alternatives_returns_status);
         if (patch_scs) {
             // Follow native module_finalize: alternatives, dynamic SCS, cache
             // publication, then executable permissions. No callback runs yet.
@@ -447,7 +546,7 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
             const std::array<uint64_t, 3> args{base + payload.scs_frames, payload.scs_frame_bytes, 1};
             io.progress(bundle.scs_function);
             if (static_cast<int32_t>(io.call(callable(bundle.scs_function),
-                    std::span(args).first(bundle.scs_arguments)))) fail("KERNEL_CALL");
+                    std::span(args).first(scs_arguments)))) fail("KERNEL_CALL");
             // One readback for the image, not one SDK round-trip per site.
             io.read(base, observed);
             if (observed != expected) fail("SCS_READBACK");

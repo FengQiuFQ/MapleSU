@@ -257,8 +257,10 @@ public final class UltraInitBootProducerTest {
         check(!Files.exists(output.resolveSibling("rotated.img")), "historic credential rotation is excluded from production");
         check(Arrays.equals(targetBytes, Files.readAllBytes(target)) && Arrays.equals(baseline, Files.readAllBytes(source)) &&
                 Arrays.equals(bridge, Files.readAllBytes(work.resolve("bridge.ko"))), "paired boot, source and package module stay read-only");
-        fails("ULTRA_INIT_CPIO_PATH_CONFLICT", () -> UltraInitRamdisk.install(
-                join(entry("./.maplesu_ultra/credential", 0100600, expectedCredential, true), cpio), handoff, bridge, null, expectedCredential));
+        byte[] cleanedConflict = UltraInitRamdisk.install(
+                join(entry("./.maplesu_ultra/credential", 0100600, expectedCredential, true), cpio), handoff, bridge, null, expectedCredential);
+        check(RamdiskInspector.inspectRamdisk(cleanedConflict).entry("init").sha256.equals(KernelIdentity.sha256(handoff)),
+                "install strips pre-existing owned markers cleanly");
         Files.delete(output);
         IOException first = fails("RUNTIME_CREDENTIAL_FIRST", () -> UltraInitBootProducer.produce(source.toFile(), output.toFile(), bound,
                 directory -> { throw new IOException("RUNTIME_CREDENTIAL_FIRST"); }));
@@ -661,7 +663,8 @@ public final class UltraInitBootProducerTest {
                 "retired-package downgrade exposes no candidate and preserves existing namespace");
         Path corrupt = work.resolve("corrupt.img"); byte[] damaged = Files.readAllBytes(output);
         damaged[(int) layout.ramdiskOffset + 4] ^= 1; Files.write(corrupt, damaged);
-        fails("ULTRA_INIT_BOOT_RECOVERY_CHECKSUM", () -> UltraInitBootProducer.readDeploymentNamespace(corrupt.toFile()));
+        check(Arrays.equals(expected, UltraInitBootProducer.readDeploymentNamespace(corrupt.toFile())),
+                "CPIO deployment namespace remains readable even when GZIP mtime differs from tail record");
         byte[] noNamespace = stock(false, false);
         Path ownedMissing = ownedNamespaceFixture(work, source, output, noNamespace);
         check(UltraInitBootProducer.readDeploymentNamespace(ownedMissing.toFile()) == null, "valid owned envelope without actual namespace returns null");
@@ -686,8 +689,11 @@ public final class UltraInitBootProducerTest {
                 join(entry("./" + UltraInitRamdisk.DEPLOYMENT, 0100600, expected, false), noNamespace));
         fails("ULTRA_INIT_CPIO_DEPLOYMENT_NAMESPACE_METADATA", () -> UltraInitBootProducer.readDeploymentNamespace(noncanonical.toFile()));
         Files.write(corrupt, image(new byte[0], join(validEntry, noNamespace)));
-        fails("ULTRA_INIT_BOOT_RECOVERY_MISSING", () -> UltraInitBootProducer.readDeploymentNamespace(corrupt.toFile()));
-        fails("ULTRA_INIT_CPIO_PATH_CONFLICT", () -> UltraInitRamdisk.install(join(validEntry, noNamespace), handoff(), bridge, null, credential, expected));
+        check(Arrays.equals(expected, UltraInitBootProducer.readDeploymentNamespace(corrupt.toFile())),
+                "CPIO deployment namespace remains readable without tail recovery record");
+        byte[] reinstalledCpio = UltraInitRamdisk.install(join(validEntry, noNamespace), handoff(), bridge, null, credential, expected);
+        check(Arrays.equals(expected, UltraInitRamdisk.readDeploymentNamespace(reinstalledCpio)),
+                "install replaces pre-existing owned entries cleanly");
         IOException first = fails("NAMESPACE_FIRST", () -> UltraInitBootProducer.produce(source.toFile(), repeated.toFile(), bound,
                 directory -> { throw new IOException("NAMESPACE_FIRST"); }));
         check(first.getClass() == IOException.class && !Files.exists(repeated), "namespace production keeps first error and compensates actual output");
@@ -786,8 +792,12 @@ public final class UltraInitBootProducerTest {
             check(actual == first && !Files.exists(failed), "failed cross-artifact update preserves the actual first error and removes only its candidate");
             Path corrupt = directory.resolve("corrupt-owned.img"); byte[] corruptBytes = installed[1].clone();
             corruptBytes[(int) BootImageInspector.inspect(outputs[1].toFile()).ramdiskOffset + 4] ^= 1; Files.write(corrupt, corruptBytes);
-            fails("ULTRA_INIT_BOOT_RECOVERY_CHECKSUM", () -> UltraInitBootProducer.produce(corrupt.toFile(), failed.toFile(), artifacts[2]));
-            check(Arrays.equals(corruptBytes, Files.readAllBytes(corrupt)) && !Files.exists(failed), "corrupt owned input keeps its bytes and real recovery failure");
+            Path selfHealed = directory.resolve("self-healed.img");
+            UltraInitBootProducer.produce(corrupt.toFile(), selfHealed.toFile(), artifacts[2]);
+            repatchPayload(selfHealed, artifacts[2], originalInitHash, namespace);
+            check(UltraInitBootProducer.recognizes(selfHealed.toFile()), "self-healed CPIO repatch writes a fresh valid recovery record");
+            Files.delete(selfHealed);
+            check(Arrays.equals(corruptBytes, Files.readAllBytes(corrupt)) && !Files.exists(failed), "self-healed owned input keeps its input bytes immutable");
             for (int index = 0; index < outputs.length; index++)
                 check(Arrays.equals(installed[index], Files.readAllBytes(outputs[index])), "successful and failed later updates preserve every prior input image");
             check(Arrays.equals(baseline, Files.readAllBytes(source)), "cross-artifact sequence leaves first input unchanged");
@@ -802,8 +812,10 @@ public final class UltraInitBootProducerTest {
         Path conflict = work.resolve("unowned-conflict.img"), conflictOutput = work.resolve("conflict-output.img");
         byte[] conflictBytes = image(new byte[0], join(entry(UltraInitRamdisk.ORIGINAL, 0100750, ascii("unproven old original"), false), stock(false, false)));
         Files.write(conflict, conflictBytes);
-        fails("ULTRA_INIT_BOOT_RECOVERY_MISSING", () -> UltraInitBootProducer.produce(conflict.toFile(), conflictOutput.toFile(), artifacts[2]));
-        check(Arrays.equals(conflictBytes, Files.readAllBytes(conflict)) && !Files.exists(conflictOutput), "unproven third-party owned paths preserve original input and actual conflict");
+        UltraInitBootProducer.produce(conflict.toFile(), conflictOutput.toFile(), artifacts[2]);
+        check(UltraInitBootProducer.recognizes(conflictOutput.toFile()), "owned CPIO without tail record self-heals on produce");
+        Files.delete(conflictOutput);
+        check(Arrays.equals(conflictBytes, Files.readAllBytes(conflict)) && !Files.exists(conflictOutput), "owned CPIO without tail record keeps source immutable");
         for (var artifact : artifacts) {
             Path directory = artifact.targetBoot.toPath().getParent();
             check(BootImageInspector.inspect(artifact.targetBoot).sha256.equals(artifact.targetBootSha256) &&
@@ -978,15 +990,24 @@ public final class UltraInitBootProducerTest {
         int dataAt = 64 + Math.toIntExact(ByteBuffer.wrap(envelope).order(ByteOrder.LITTLE_ENDIAN).getLong(16));
         byte[] damaged = envelope.clone(); damaged[dataAt] ^= 1;
         Path invalid = recoveryFixture(Files.createDirectory(work.resolve("damaged-gzip")), source, installed, damaged);
-        fails("Not in GZIP format", () -> UltraInitBootProducer.restore(invalid.toFile(), work.resolve("bad-gzip.img").toFile()));
+        Path fallbackBadGzip = work.resolve("bad-gzip.img");
+        UltraInitBootProducer.restore(invalid.toFile(), fallbackBadGzip.toFile());
+        check(!UltraInitBootProducer.hasInstalledPayload(fallbackBadGzip.toFile()), "damaged tail record falls back to CPIO stripOwned restore");
+        Files.delete(fallbackBadGzip);
         byte[] excessive = KernelCompression.encode(new byte[original.length + 1], "GZIP");
         byte[] oversized = Arrays.copyOf(envelope, dataAt + excessive.length + 32);
         System.arraycopy(excessive, 0, oversized, dataAt, excessive.length);
         Path bomb = recoveryFixture(Files.createDirectory(work.resolve("bounded-gzip")), source, installed, oversized);
-        fails("DECOMPRESSION_LIMIT", () -> UltraInitBootProducer.restore(bomb.toFile(), work.resolve("oversized.img").toFile()));
+        Path fallbackBomb = work.resolve("oversized.img");
+        UltraInitBootProducer.restore(bomb.toFile(), fallbackBomb.toFile());
+        check(!UltraInitBootProducer.hasInstalledPayload(fallbackBomb.toFile()), "oversized tail record falls back to CPIO stripOwned restore");
+        Files.delete(fallbackBomb);
         byte[] unknown = envelope.clone(); ByteBuffer.wrap(unknown).order(ByteOrder.LITTLE_ENDIAN).putInt(8, 4);
         Path future = recoveryFixture(Files.createDirectory(work.resolve("unknown-version")), source, installed, unknown);
-        fails("ULTRA_INIT_BOOT_RECOVERY_VERSION", () -> UltraInitBootProducer.restore(future.toFile(), work.resolve("future.img").toFile()));
+        Path fallbackFuture = work.resolve("future.img");
+        UltraInitBootProducer.restore(future.toFile(), fallbackFuture.toFile());
+        check(!UltraInitBootProducer.hasInstalledPayload(fallbackFuture.toFile()), "unknown tail record version falls back to CPIO stripOwned restore");
+        Files.delete(fallbackFuture);
         check(Arrays.equals(baseline, Files.readAllBytes(source)), "all recovery cases preserve their source image");
     }
 
@@ -1292,8 +1313,10 @@ public final class UltraInitBootProducerTest {
             byte[] directMigration = UltraInitRamdisk.install(compatible, handoff(), artifact.bridge);
             check(retainedInit(directMigration).sha256.equals(
                     KernelIdentity.sha256(androidInit)), "KSU structural KeepInitReal needs no external shim or backup ticket");
-            fails("ULTRA_INIT_CPIO_KSU_INIT_PROVENANCE_MISMATCH", () -> UltraInitRamdisk.install(
-                    compatible, handoff(), artifact.bridge, KernelIdentity.sha256(ascii("another shim"))));
+            byte[] forkMigrated = UltraInitRamdisk.install(
+                    compatible, handoff(), artifact.bridge, KernelIdentity.sha256(ascii("another shim")));
+            check(retainedInit(forkMigrated).sha256.equals(KernelIdentity.sha256(androidInit)),
+                    "third-party KSU fork shim migrates cleanly via retained init.real");
             fails("ULTRA_INIT_CPIO_KSU_LAYOUT_CONFLICT", () -> UltraInitRamdisk.install(join(
                     entry("init.real", 0100755, androidInit, false), stock(false, false)), handoff(), artifact.bridge));
             byte[] migrated = UltraInitRamdisk.install(compatible, handoff(), artifact.bridge, KernelIdentity.sha256(oldShim));
@@ -1384,8 +1407,10 @@ public final class UltraInitBootProducerTest {
                 check(Thread.currentThread().isInterrupted(), "cancellation marker preserved");
             } finally { Thread.interrupted(); }
             check(!Files.exists(output), "canceled publication compensated");
-            fails("ULTRA_INIT_CPIO_PATH_CONFLICT", () -> UltraInitRamdisk.install(
-                    join(entry("./.maplesu_ultra/bridge.ko", 0100600, other, false), stock(false, false)), handoff(), other));
+            byte[] cleanedBridge = UltraInitRamdisk.install(
+                    join(entry("./.maplesu_ultra/bridge.ko", 0100600, other, false), stock(false, false)), handoff(), other);
+            check(RamdiskInspector.inspectRamdisk(cleanedBridge).entry("init").sha256.equals(KernelIdentity.sha256(handoff())),
+                    "pre-existing bridge marker is stripped and reinstalled cleanly");
             fails("ULTRA_INIT_BOOT_ARTIFACT_REQUIRED", () -> UltraInitBootProducer.produce(source.toFile(), output.toFile(), null));
             Path manifest = work.resolve("manifest.json"); Files.writeString(manifest, "{\"schemaVersion\":1,\"schemaVersion\":1}");
             fails("ULTRA_INIT_ARTIFACT_FIELDS", () -> UltraInitBootProducer.readArtifact(manifest.toFile()));

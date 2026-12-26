@@ -225,7 +225,7 @@ fn assemble_bootstrap() {
 fn main() {
     assemble_bootstrap();
 
-    let (code, name) = match get_git_version() {
+    let (mut code, name) = match get_git_version() {
         Ok((code, name)) => (code, name),
         Err(_) => {
             // show warning if git is not installed
@@ -233,6 +233,11 @@ fn main() {
             (0, "0.0.0".to_string())
         }
     };
+    if let Ok(override_code) = env::var("KSU_VERSION_CODE")
+        && let Ok(parsed) = override_code.trim().parse::<u32>()
+    {
+        code = parsed;
+    }
     if env::var("KSU_PACKAGE_NAME").is_err() {
         println!("cargo:rustc-env=KSU_PACKAGE_NAME=dev.maplesu.manager");
     }

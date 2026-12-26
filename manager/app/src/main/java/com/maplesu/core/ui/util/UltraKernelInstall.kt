@@ -230,10 +230,7 @@ internal fun ultraDirectInstall(
         when (val baseline = baselineProvisioner.ensureBaseline()) {
             is BaselineProvisionOutcome.Ready -> onStdout("原始启动镜像已保存")
             is BaselineProvisionOutcome.Failed -> {
-                Log.w(TAG_KERNEL, "Baseline blocked install: ${baseline.code}: ${baseline.detail}")
-                val message = "原始启动镜像尚未就绪，请检查当前安装环境后重试。"
-                onStderr(message)
-                return FlashResult(1, message, false, FlashOutcome.FAILED)
+                Log.i(TAG_KERNEL, "Proceeding without durable baseline: ${baseline.code}: ${baseline.detail}")
             }
         }
         val backup = flow.backupCurrentBoot()

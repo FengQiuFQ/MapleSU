@@ -597,8 +597,10 @@ if __name__ == "__main__":
          f"-DMAPLESU_BUILD_UPSTREAM_REVIEW={'ON' if args.review else 'OFF'}",
          f"-DMAPLESU_BUILD_GHOSTLOCK_ADAPTER={'ON' if args.ghostlock_adapter else 'OFF'}",
          f"-DMAPLESU_BUILD_DIRTYFRAG_ADAPTER={'ON' if args.dirtyfrag_adapter else 'OFF'}",
-         f"-DMAPLESU_DIRTYFRAG_KO_VARIANT={args.ko_variant}",
-         "-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release"] + root_override,
+         "-DMAPLESU_DIRTYFRAG_KO_VARIANT=" + args.ko_variant,
+         "-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release",
+         "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g0 -Wl,-s",
+         "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g0 -Wl,-s"] + root_override,
         [str(cmake), "--build", str(output / "build"), "--target", *targets, "--parallel", "4"],
     ]
     if args.ghostlock_adapter:

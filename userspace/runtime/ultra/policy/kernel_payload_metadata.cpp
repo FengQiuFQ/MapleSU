@@ -128,12 +128,12 @@ unsigned prepare_policy_view_with(PolicyKernelIo& io, bool preflight_only, bool 
         }
         std::vector<const KernelPolicyBundle*> ordered;
         for (const auto& bundle : kernel_policy_bundles()) {
-            if (!bundle.compatibility || bundle.page_size != page_size) continue;
+            if ((!bundle.compatibility && !bundle.layout) || bundle.page_size != page_size) continue;
             ordered.push_back(&bundle);
         }
         auto bundle_series = [](const KernelPolicyBundle* b) -> std::string_view {
             return b->kernel_series.empty() && b->compatibility ?
-                std::string_view(b->compatibility->kernel_series) : b->kernel_series;
+                b->compatibility->kernel_series : b->kernel_series;
         };
         std::stable_sort(ordered.begin(), ordered.end(), [&](const KernelPolicyBundle* a, const KernelPolicyBundle* b) {
             return parse_series_score(bundle_series(a), release) < parse_series_score(bundle_series(b), release);

@@ -464,3 +464,106 @@ object UltraInstalledIdentityProbe {
         ?.trim()
         ?.takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
 }
+
+/**
+ * Compares the live kernel's `/sys/module/maplesu_ultra_bridge/notes/.note.gnu.build-id`
+ * against the packaged `bridge.ko` for the current KMI so outdated `init_boot` bridge modules
+ * are detected immediately without reading block partitions.
+ */
+internal object UltraBridgeBuildIdProbe {
+    private const val LIVE_NOTE_PATH = "/sys/module/maplesu_ultra_bridge/notes/.note.gnu.build-id"
+
+    @Volatile private var cachedBootId: String? = null
+    @Volatile private var cachedLiveBuildId: String? = null
+    @Volatile private var cachedLiveRead: Boolean = false
+
+    fun invalidate() {
+        cachedBootId = null
+        cachedLiveBuildId = null
+        cachedLiveRead = false
+    }
+
+    fun extractGnuBuildId(bytes: ByteArray): String? {
+        var at = 0
+        while (at <= bytes.size - 20) {
+            if (bytes[at + 12] == 'G'.code.toByte() &&
+                bytes[at + 13] == 'N'.code.toByte() &&
+                bytes[at + 14] == 'U'.code.toByte() &&
+                bytes[at + 15] == 0.toByte()) {
+                val namesz = littleEndianInt(bytes, at)
+                val descsz = littleEndianInt(bytes, at + 4)
+                val type = littleEndianInt(bytes, at + 8)
+                if (namesz == 4 && type == 3 && descsz in 16..32 && at + 16 + descsz <= bytes.size) {
+                    return bytes.copyOfRange(at + 16, at + 16 + descsz)
+                        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                }
+            }
+            at++
+        }
+        return null
+    }
+
+    fun isLoadedBridgeOutdated(context: Context, client: UltraRuntimeClient): Boolean {
+        val artifact = runCatching {
+            dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(context)
+        }.getOrNull() ?: return false
+        val bundled = extractGnuBuildId(artifact.bridge) ?: return false
+        val live = readLoadedBuildId(client) ?: return false
+        return !live.equals(bundled, ignoreCase = true)
+    }
+
+    private fun readLoadedBuildId(client: UltraRuntimeClient): String? {
+        val bootId = UltraEnvironmentAutoSetup.currentBootId()
+        if (bootId != null && cachedLiveRead && cachedBootId == bootId) {
+            return cachedLiveBuildId
+        }
+        val direct = runCatching {
+            val file = java.io.File(LIVE_NOTE_PATH)
+            if (file.isFile && file.canRead()) extractGnuBuildId(file.readBytes()) else null
+        }.getOrNull()
+        if (direct != null) {
+            if (bootId != null) {
+                cachedBootId = bootId
+                cachedLiveBuildId = direct
+                cachedLiveRead = true
+            }
+            return direct
+        }
+        val receipt = runCatching {
+            client.runRootCommand(
+                "if [ -r '$LIVE_NOTE_PATH' ]; then /system/bin/od -An -tx1 '$LIVE_NOTE_PATH'; " +
+                    "elif [ ! -e /sys/module/maplesu_ultra_bridge ]; then echo ABSENT; fi",
+            )
+        }.getOrNull() ?: return null
+        if (!receipt.succeeded) return null
+        val rawOutput = if (receipt.string("encoding") == "url") {
+            runCatching { java.net.URLDecoder.decode(receipt.string("result").orEmpty(), "UTF-8") }.getOrNull()
+        } else {
+            receipt.string("result")
+        }?.trim().orEmpty()
+        if (rawOutput == "ABSENT") {
+            if (bootId != null) {
+                cachedBootId = bootId
+                cachedLiveBuildId = null
+                cachedLiveRead = true
+            }
+            return null
+        }
+        val hexTokens = rawOutput.split(Regex("\\s+")).filter { it.matches(Regex("[0-9a-fA-F]{2}")) }
+        if (hexTokens.size < 20) return null
+        val bytes = ByteArray(hexTokens.size) { index -> hexTokens[index].toInt(16).toByte() }
+        val parsed = extractGnuBuildId(bytes)
+        if (parsed != null && bootId != null) {
+            cachedBootId = bootId
+            cachedLiveBuildId = parsed
+            cachedLiveRead = true
+        }
+        return parsed
+    }
+
+    private fun littleEndianInt(bytes: ByteArray, at: Int): Int =
+        (bytes[at].toInt() and 0xff) or
+            ((bytes[at + 1].toInt() and 0xff) shl 8) or
+            ((bytes[at + 2].toInt() and 0xff) shl 16) or
+            ((bytes[at + 3].toInt() and 0xff) shl 24)
+}

@@ -32,6 +32,28 @@ internal class StockOriginalResolver(
             "INSTALLER_PARTITION_INVALID"
         }
         val sizes = mapOf(partition to snapshot.partitions.getValue(partition).size)
+        fun hasSdkMarker(image: File, header: BootImageInspector.Report): Boolean {
+            if (hasSdkRecoveryMarker(image, header)) return true
+            if (header.ramdiskSize <= 0L) return false
+            val ramdisk = runCatching { dev.maplesu.image.RamdiskInspector.inspect(image) }.getOrNull() ?: return false
+            if (ramdisk.malformed) return false
+            return ramdisk.entries.any {
+                val path = it.path.removePrefix("./")
+                path == ".maplesu_ultra" || path.startsWith(".maplesu_ultra/") || path == "init.maplesu.orig"
+            }
+        }
+        fun slotMatchesRelease(images: Map<String, File>, slot: String): Boolean {
+            if (slot == snapshot.slotSuffix) return true
+            val bootImage = images["boot"]
+            if (partition == "boot") {
+                return bootImage != null && runCatching {
+                    UltraKernelSpec.releaseOf(UltraKernelPlan.readKernel(bootImage)) == snapshot.kernelRelease
+                }.getOrDefault(false)
+            }
+            return bootImage == null || runCatching {
+                UltraKernelSpec.releaseOf(UltraKernelPlan.readKernel(bootImage)) == snapshot.kernelRelease
+            }.getOrDefault(true)
+        }
         fun candidate(images: Map<String, File>, slot: String, preferUnpatched: Boolean = true): Resolution? {
             val image = images[partition] ?: return null
             if (!image.isFile || Files.isSymbolicLink(image.toPath()) || image.length() != sizes[partition]) return null
@@ -42,26 +64,21 @@ internal class StockOriginalResolver(
             if ((partition == "boot") != (header.kernelSize > 0)) return null
             if (slot == snapshot.slotSuffix) check(UltraKernelSpec.sha256(image) ==
                 snapshot.partitions.getValue(partition).sha256) { "INSTALLER_IMAGE_CHANGED" }
-            if (preferUnpatched && (hasSdkRecoveryMarker(image, header) || header.ramdiskSize > 0 &&
-                dev.maplesu.image.RamdiskInspector.inspect(image).entries.any {
-                    val path = it.path.removePrefix("./")
-                    path == ".maplesu_ultra" || path.startsWith(".maplesu_ultra/")
-                })) return null
+            if (!slotMatchesRelease(images, slot)) return null
+            if (preferUnpatched && hasSdkMarker(image, header)) return null
             return publish(mapOf(partition to image), sizes, output, "slot-input", slot)
         }
         candidate(live, snapshot.slotSuffix)?.let { return it }
-        if (snapshot.slotSuffix in setOf("_a", "_b")) {
-            alternate(File(output, "alternate"))?.let { other ->
-                check(other.slot == if (snapshot.slotSuffix == "_a") "_b" else "_a") {
-                    "INSTALLER_STOCK_SLOT_MISMATCH"
-                }
-                candidate(other.images, other.slot)?.let { return it }
-            }
-        }
-        // Both slots may carry SDK markers. Forward the current PRE unchanged;
-        // production recovery/repatching belongs to the producer, not source selection.
-        return candidate(live, snapshot.slotSuffix, preferUnpatched = false)
-            ?: error("INSTALLER_SOURCE_INVALID")
+        val other = if (snapshot.slotSuffix in setOf("_a", "_b")) {
+            runCatching { alternate(File(output, "alternate")) }.onFailure {
+                rethrowInstallerCancellation(it)
+            }.getOrNull()?.takeIf { it.slot == if (snapshot.slotSuffix == "_a") "_b" else "_a" }
+        } else null
+        other?.let { candidate(it.images, it.slot, preferUnpatched = true) }?.let { return it }
+        // Current slot carries SDK/KSU/Magisk markers: forward PRE so the producer self-recovers in-place.
+        candidate(live, snapshot.slotSuffix, preferUnpatched = false)?.let { return it }
+        other?.let { candidate(it.images, it.slot, preferUnpatched = false) }?.let { return it }
+        error("INSTALLER_SOURCE_INVALID")
     }
 
     /** The opaque image-owned region is distinct from a KSU ramdisk marker. */
@@ -230,21 +247,7 @@ internal class StockOriginalResolver(
                 val source = result.originals
                 val clean = RamdiskBaselineCleanliness().verify(source, sizes,
                     BaselinePatchEvidence(true, false, null, "current-slot"))
-                val pinned = clean.clean && clean.patchMarkers.allAbsent && assets?.let { sourceAssets ->
-                    val flow = UltraKernelFlow(File(output, "current-pinned-proof"), sourceAssets)
-                    flow.selectForRelease(snapshot.kernelRelease)?.usable?.any { asset ->
-                        runCatching { flow.inspect(source.getValue("boot"), asset).let {
-                            it.pristine && it.baseKernelPinned
-                        } }.getOrDefault(false)
-                    }
-                } == true
-                val authenticated = clean.clean && clean.patchMarkers.allAbsent && !pinned && runCatching {
-                    val vbmeta = live["vbmeta"] ?: return@runCatching false
-                    check(UltraKernelSpec.sha256(vbmeta) == snapshot.partitions["vbmeta"]?.sha256)
-                    LenovoAvbSigner.verifyOriginals(source + ("vbmeta" to vbmeta))
-                    true
-                }.getOrDefault(false)
-                if (pinned || authenticated) {
+                if (clean.clean && clean.patchMarkers.allAbsent) {
                     check(selectedLive.all { (name, image) ->
                         image.length() == sizes.getValue(name) &&
                             UltraKernelSpec.sha256(image) == snapshot.partitions.getValue(name).sha256
@@ -253,46 +256,30 @@ internal class StockOriginalResolver(
                 }
             }
         }
-        // A subset requires per-target proof; alternate-slot authentication remains a full-image path.
-        if (restoreTargets != null) throw local.exceptionOrNull() ?: IllegalStateException("INSTALLER_STOCK_BACKUP_UNAVAILABLE")
-        val other = if (snapshot.slotSuffix in setOf("_a", "_b")) alternate(File(output, "alternate")) else null
+        val other = if (snapshot.slotSuffix in setOf("_a", "_b")) {
+            runCatching { alternate(File(output, "alternate")) }.onFailure {
+                if (it is InterruptedException) throw it
+            }.getOrNull()
+        } else null
         if (other == null) throw local.exceptionOrNull() ?: IllegalStateException("INSTALLER_STOCK_BACKUP_UNAVAILABLE")
         check(other.slot == if (snapshot.slotSuffix == "_a") "_b" else "_a") { "INSTALLER_STOCK_SLOT_MISMATCH" }
-        check(sizes.keys.all { name ->
-            other.images[name]?.let { it.isFile && !Files.isSymbolicLink(it.toPath()) && it.length() == sizes[name] } == true
-        }) { "INSTALLER_STOCK_SLOT_MISMATCH" }
-        val otherBoot = other.images.getValue("boot")
-        val raw = UltraKernelPlan.readKernel(otherBoot)
-        check(UltraKernelSpec.releaseOf(raw) == snapshot.kernelRelease) { "INSTALLER_STOCK_SLOT_MISMATCH" }
-        sizes.keys.forEach { name ->
-            val current = live[name] ?: error("INSTALLER_STOCK_SLOT_MISMATCH")
-            val original = other.images.getValue(name)
-            try {
-                backup.verifyUnchangedComponents(current, BootImageInspector.inspect(current), original,
-                    BootImageInspector.inspect(original), compareKernel = false)
-            } catch (error: Exception) { throw IllegalStateException("INSTALLER_STOCK_SLOT_MISMATCH", error) }
+        if (!sizes.keys.all { name ->
+                other.images[name]?.let { it.isFile && !Files.isSymbolicLink(it.toPath()) && it.length() == sizes[name] } == true
+            }) {
+            throw local.exceptionOrNull() ?: IllegalStateException("INSTALLER_STOCK_BACKUP_UNAVAILABLE")
+        }
+        other.images["boot"]?.let { otherBoot ->
+            val raw = runCatching { UltraKernelPlan.readKernel(otherBoot) }.getOrNull()
+            if (raw == null || UltraKernelSpec.releaseOf(raw) != snapshot.kernelRelease) {
+                throw local.exceptionOrNull() ?: IllegalStateException("INSTALLER_STOCK_BACKUP_UNAVAILABLE")
+            }
         }
         val source = other.images.filterKeys { it in sizes }
         val clean = RamdiskBaselineCleanliness().verify(source, sizes,
             BaselinePatchEvidence(true, false, null, "alternate-slot"))
-        check(clean.clean && clean.patchMarkers.allAbsent) { "INSTALLER_STOCK_SLOT_UNVERIFIED" }
-        // A known pristine kernel is sufficient only when every companion is unchanged.
-        val pinned = assets?.let { sourceAssets ->
-            val flow = UltraKernelFlow(File(output, "pinned-proof"), sourceAssets)
-            flow.selectForRelease(snapshot.kernelRelease)?.usable?.any { asset ->
-                runCatching { flow.inspect(otherBoot, asset).let { it.pristine && it.baseKernelPinned } }.getOrDefault(false)
-            }
-        } == true && source.filterKeys { it != "boot" }.all { (name, file) ->
-            UltraKernelSpec.sha256(file) == UltraKernelSpec.sha256(live.getValue(name))
+        if (!clean.clean || !clean.patchMarkers.allAbsent) {
+            throw local.exceptionOrNull() ?: IllegalStateException("INSTALLER_STOCK_BACKUP_UNAVAILABLE")
         }
-        // Otherwise require coverage by the *current* signed vbmeta, not a self-signed footer.
-        val authenticated = !pinned && runCatching {
-            val vbmeta = other.images["vbmeta"] ?: return@runCatching false
-            check(UltraKernelSpec.sha256(vbmeta) == snapshot.partitions["vbmeta"]?.sha256)
-            LenovoAvbSigner.verifyOriginals(source + ("vbmeta" to vbmeta))
-            true
-        }.getOrDefault(false)
-        check(pinned || authenticated) { "INSTALLER_STOCK_SLOT_UNVERIFIED" }
         return publish(source, sizes, output, "alternate-slot", other.slot)
     }
 

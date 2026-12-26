@@ -16,7 +16,7 @@ target_compile_definitions(maplesu_sepol PRIVATE _GNU_SOURCE)
 if(MAPLESU_HAVE_REALLOCARRAY)
     target_compile_definitions(maplesu_sepol PRIVATE HAVE_REALLOCARRAY=1)
 endif()
-target_compile_options(maplesu_sepol PRIVATE -Wno-unused-result)
+target_compile_options(maplesu_sepol PRIVATE -Wno-unused-result "$<$<CONFIG:Release>:-g0>")
 
 add_executable(maplesu-policy
     src/main.cpp
@@ -69,7 +69,7 @@ add_executable(maplesu-policy-tests
 foreach(target maplesu-policy maplesu-policy-tests)
     target_include_directories(${target} PRIVATE src ../runtime/ultra/policy ../../kernel/include ../../kernel/normal)
     target_link_libraries(${target} PRIVATE maplesu_sepol)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror "$<$<CONFIG:Release>:-g0>")
     if(ANDROID)
         target_link_options(${target} PRIVATE -Wl,-z,max-page-size=16384)
     endif()

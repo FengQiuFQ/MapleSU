@@ -56,15 +56,17 @@ internal object InstallerPartitionReader {
                 it in snapshot.partitions && (sourcePartitions == null || it in sourcePartitions)
             }) {
                 try { Os.lstat(InstallerSnapshotParser.partitionPath(name, slot)) }
-                catch (error: ErrnoException) { if (error.errno == OsConstants.ENOENT) return null else throw error }
-                val handle = PartitionHandle(name, slot)
-                handles[name] = handle
-                check(handle.size == snapshot.partitions.getValue(name).size &&
-                    snapshot.partitions.values.none { it.identity?.deviceNumber == handle.identity.st_rdev } &&
-                    handles.filterKeys { it != name }.values.none { it.identity.st_rdev == handle.identity.st_rdev }) {
-                    "INSTALLER_STOCK_SLOT_MISMATCH"
+                catch (error: ErrnoException) { if (error.errno == OsConstants.ENOENT) continue else throw error }
+                val handle = runCatching { PartitionHandle(name, slot) }.getOrNull() ?: continue
+                if (handle.size != snapshot.partitions.getValue(name).size ||
+                    snapshot.partitions.values.any { it.identity?.deviceNumber == handle.identity.st_rdev } ||
+                    handles.filterKeys { it != name }.values.any { it.identity.st_rdev == handle.identity.st_rdev }) {
+                    handle.close()
+                    continue
                 }
+                handles[name] = handle
             }
+            if (handles.isEmpty()) return null
             val before = handles.mapValues { it.value.digest() }
             val images = handles.mapValues { (name, handle) ->
                 val target = File(directory, "$name.img")

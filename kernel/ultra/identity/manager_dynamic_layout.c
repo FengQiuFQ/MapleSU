@@ -402,7 +402,7 @@ const u32 msu_runtime_layout_alignments[MSU_RUNTIME_LAYOUT_FIELD_COUNT]
         [MSU_DYN_file_f_flags] = __alignof__(((struct file *)0)->f_flags),
         [MSU_DYN_file_f_cred] = __alignof__(((struct file *)0)->f_cred),
         [MSU_DYN_file_private_data] = __alignof__(((struct file *)0)->private_data),
-        [MSU_DYN_files_struct_file_lock] = __alignof__(((struct files_struct *)0)->file_lock),
+        [MSU_DYN_files_struct_file_lock] = __alignof__(spinlock_t),
         [MSU_DYN_files_struct_fdt] = __alignof__(((struct files_struct *)0)->fdt),
         [MSU_DYN_files_struct_count] = __alignof__(((struct files_struct *)0)->count),
         [MSU_DYN_files_struct_next_fd] = __alignof__(((struct files_struct *)0)->next_fd),
@@ -414,28 +414,6 @@ const u32 msu_runtime_layout_alignments[MSU_RUNTIME_LAYOUT_FIELD_COUNT]
         [MSU_DYN_task_struct_atomic_flags] = __alignof__(((struct task_struct *)0)->atomic_flags),
         [MSU_DYN_fs_struct_pwd] = __alignof__(((struct fs_struct *)0)->pwd),
 };
-static struct task_struct *msu_dynamic_btf_task_struct __attribute__((used));
-static struct cred *msu_dynamic_btf_cred __attribute__((used));
-static struct fs_struct *msu_dynamic_btf_fs_struct __attribute__((used));
-static struct file *msu_dynamic_btf_file __attribute__((used));
-static struct files_struct *msu_dynamic_btf_files_struct __attribute__((used));
-static struct fdtable *msu_dynamic_btf_fdtable __attribute__((used));
-static struct inode *msu_dynamic_btf_inode __attribute__((used));
-static struct dentry *msu_dynamic_btf_dentry __attribute__((used));
-static struct qstr *msu_dynamic_btf_qstr __attribute__((used));
-static struct super_block *msu_dynamic_btf_super_block __attribute__((used));
-static struct file_operations *msu_dynamic_btf_file_operations __attribute__((used));
-static struct mm_struct *msu_dynamic_btf_mm_struct __attribute__((used));
-static struct vm_area_struct *msu_dynamic_btf_vm_area_struct __attribute__((used));
-static struct sighand_struct *msu_dynamic_btf_sighand_struct __attribute__((used));
-static struct seccomp *msu_dynamic_btf_seccomp __attribute__((used));
-static struct thread_info *msu_dynamic_btf_thread_info __attribute__((used));
-static struct signal_struct *msu_dynamic_btf_signal_struct __attribute__((used));
-static struct nsproxy *msu_dynamic_btf_nsproxy __attribute__((used));
-#ifdef MSU_DYNAMIC_HAS_MOUNT
-static struct mount *msu_dynamic_btf_mount __attribute__((used));
-#endif
-static struct vfsmount *msu_dynamic_btf_vfsmount __attribute__((used));
 
 #define MSU_DYN_NAME(type, member) #type "." #member "\0"
 const char msu_runtime_layout_names[]
@@ -450,6 +428,23 @@ const char msu_runtime_layout_aliases[]
 #undef MSU_DYN_ALIAS
 
 #if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
+static bool dynamic_address_only_aggregate(unsigned int index)
+{
+    switch (index) {
+    case MSU_DYN_task_struct_alloc_lock:
+    case MSU_DYN_task_struct_thread_info:
+    case MSU_DYN_task_struct_seccomp:
+    case MSU_DYN_fs_struct_lock:
+    case MSU_DYN_mm_struct_mmap_lock:
+    case MSU_DYN_sighand_struct_siglock:
+    case MSU_DYN_mount_mnt:
+    case MSU_DYN_files_struct_file_lock:
+        return true;
+    default:
+        return false;
+    }
+}
+
 int msu_runtime_layout_init(msu_runtime_field_query query)
 {
     struct msu_runtime_layout_table next = msu_runtime_layout;
@@ -477,11 +472,13 @@ int msu_runtime_layout_init(msu_runtime_field_query query)
             name += strlen(name) + 1;
             continue;
         }
+        if (alignment > sizeof(unsigned long)) alignment = sizeof(unsigned long);
         error = query(owner, dot + 1, &field);
         if (error == -ENOENT && i == MSU_DYN_vfsmount_mnt_user_ns)
             error = query(owner, "mnt_userns", &field);
-        if (!error && (!width || field.bytes != width || !alignment ||
-            (alignment & (alignment - 1)) || field.offset % alignment ||
+        if (!error && (!width ||
+            (dynamic_address_only_aggregate(i) ? field.bytes < width : field.bytes != width) ||
+            !alignment || (alignment & (alignment - 1)) || field.offset % alignment ||
             !field.owner_bytes || field.offset > field.owner_bytes ||
             field.bytes > field.owner_bytes - field.offset)) error = -EOPNOTSUPP;
         if (error) {

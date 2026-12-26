@@ -110,6 +110,33 @@ android {
                 )
             }
         }
+        val bundledKsuKernelVersion = run {
+            val ksudSo = file("src/main/jniLibs/arm64-v8a/libksud_ksu.so")
+            if (!ksudSo.isFile) 0 else {
+                val marker = "MAPLESU_KSUD_BUILD_V1 version=".toByteArray(Charsets.US_ASCII)
+                val bytes = ksudSo.readBytes()
+                var version = 0
+                outer@ for (i in 0..(bytes.size - marker.size - 1)) {
+                    for (j in marker.indices) {
+                        if (bytes[i + j] != marker[j]) continue@outer
+                    }
+                    var cursor = i + marker.size
+                    var parsed = 0
+                    var digits = 0
+                    while (cursor < bytes.size && bytes[cursor].toInt().toChar().isDigit() && digits < 9) {
+                        parsed = parsed * 10 + (bytes[cursor].toInt() - '0'.code)
+                        cursor++
+                        digits++
+                    }
+                    if (digits > 0) {
+                        version = parsed
+                        break
+                    }
+                }
+                version
+            }
+        }
+        buildConfigField("int", "BUNDLED_KSU_KERNEL_VERSION", bundledKsuKernelVersion.toString())
         buildConfigField("String", "ULTRA_SDK_BUILD_ID", javaString(ultraSdkIdentity.buildId))
         buildConfigField("String", "ULTRA_SDK_APP_VERSION", javaString(ultraComponentAppVersion))
         buildConfigField("String", "ULTRA_SDK_UPSTREAM_VERSION", javaString(ultraSdkIdentity.sdkVersion))
@@ -202,24 +229,15 @@ android {
     packaging.dex.useLegacyPackaging = true
     packaging.jniLibs {
         useLegacyPackaging = true
+        // Only retain exact bytes for binaries whose build-time SHA-256 is verified against a manifest;
+        // those targets are stripped during their own build step. AGP strips all remaining JNI libs.
         keepDebugSymbols += listOf(
-            "**/libmaplesu_runtime.so",
-            "**/libmaplesu_su.so",
-            "**/libmaplesu_patch.so",
-            "**/libmaplesu_policy.so",
             "**/libmaplesu_policy_boot.so",
-            "**/libmaplesu_parasite.so",
-            "**/libmaplesu_tools.so",
             "**/libdfroot.so",
             "**/libmaplesu_dirtyfrag_bootstrap.so",
             "**/libmaplesu_root_consumer.so",
             "**/libmaplesu_ghostlock_provider.so",
             "**/libmaplesu_ghostlock_extract.so",
-            "**/libmaplesu_ultra_bridge.so",
-            "**/libmaplesu_ksu.so",
-            "**/libksud_ksu.so",
-            "**/libadbroot.so",
-            "**/libmaplesu_l3_su.so",
         )
     }
 }

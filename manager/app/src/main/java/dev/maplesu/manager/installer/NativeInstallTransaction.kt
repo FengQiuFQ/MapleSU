@@ -178,7 +178,7 @@ internal object NativeInstallTransaction {
                 val requireSignedOwnedRestore = if (operation == "RESTORE_STOCK")
                     stockSelection?.coverage == "FULL_SIGNED_INSTALL"
                 else
-                    carrierRestore == null || signingMode.isNotEmpty()
+                    signingMode.isNotEmpty()
                 record.put("requireSignedOwnedRestore", requireSignedOwnedRestore)
                 val restoreTargets = carrierRestore?.let(::setOf)
                     ?: stockSelection?.takeIf { it.sourceProofs.isNotEmpty() }?.targets
@@ -707,8 +707,17 @@ internal object NativeInstallTransaction {
         receipts: File?, retainedOriginals: List<File>, restoreTargets: Set<String>? = null,
         forRemoval: Boolean = false, requireSignedOwnedRestore: Boolean = true,
         installPartition: String? = null): StockOriginalResolver.Resolution {
+        val alternateTargets = when {
+            installPartition != null -> setOf(installPartition, "boot")
+            restoreTargets != null -> restoreTargets + "boot"
+            else -> null
+        }
         val resolver = StockOriginalResolver(assets, receipts, retainedOriginals,
-            alternate = { InstallerPartitionReader.captureAlternate(snapshot, it, installPartition?.let(::setOf)) })
+            alternate = {
+                runCatching { InstallerPartitionReader.captureAlternate(snapshot, it, alternateTargets) }
+                    .onFailure { err -> rethrowInstallerCancellation(err) }
+                    .getOrNull()
+            })
         if (installPartition != null) return resolver.resolveForInstall(snapshot, live, output,
             installPartition)
         val baseline = if (restoreTargets == null) NativeStockBaseline.originals(snapshot, output, assets, receipts, retainedOriginals)

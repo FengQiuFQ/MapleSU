@@ -115,7 +115,10 @@ object UltraEnvironmentUpgrade {
         return CapturedIdentity(migrationClient, ::legacyCurrent, legacyVersion)
     }
 
-    internal fun invalidateObservation() = installedKernel.invalidate()
+    internal fun invalidateObservation() {
+        installedKernel.invalidate()
+        UltraBridgeBuildIdProbe.invalidate()
+    }
 
     /** Only a visible user check opens the existing authenticated partition reader. */
     internal fun checkInstalledKernel(context: Context): Boolean {
@@ -200,6 +203,10 @@ object UltraEnvironmentUpgrade {
                 .getOrElse { InstalledIdentity.unknown() }
                 .takeIf { it.source == Source.Readback }
         }
+        val bridgeOutdated = if (state == UltraEnvironmentProbe.State.Running) {
+            runCatchingCancellable { UltraBridgeBuildIdProbe.isLoadedBridgeOutdated(app, client) }
+                .getOrDefault(false)
+        } else false
         val facts = versions.copy(
             running = state == UltraEnvironmentProbe.State.Running,
             // 读不到暂停标记时按"已暂停"处理：宁可不提示，也不在不确定时写环境。
@@ -216,6 +223,8 @@ object UltraEnvironmentUpgrade {
             bundledAppVersion = UltraSdkBuild.APP_VERSION,
             observationScope = scope,
             freshKernelInstall = versions.freshKernelInstall && identity?.known != true,
+            installedBridgeOutdated = bridgeOutdated,
+            installedKernelOutdated = installedKernelUpdateRequired(app),
         )
         val checked = if (scope != null && scope == observationScope(app) && binding.current()) facts
             else facts.copy(quiescing = true, readUnknown = true, observationScope = null)
@@ -561,46 +570,51 @@ object UltraEnvironmentUpgrade {
             val currentEnvState = runCatchingCancellable { client.environmentState() }.getOrNull()
                 ?.takeIf { it.succeeded }?.string("state")
             val completeRecovery = fullInstall || repairFault
-            if (completeRecovery) {
-                if (dev.maplesu.manager.runtime.HookRootExecutor.production(app).available()) {
-                    UltraSdkSession.bootstrap(app, installBoot)
-                    UltraSdkSession.current(app)?.let { UltraSdkSession.ensure(app, it) { true } }
-                }
-                val preflight = if (!repairFault && currentEnvState == "NotInstalled") {
-                    null
-                } else {
-                    runCatchingCancellable {
-                        dev.maplesu.manager.installer.UltraKernelEnvironmentUpgrade.preflight(app)
-                    }.getOrNull()
-                }
-                if (preflight?.required == true) {
-                    val prefs = app.ultraPreferences(PREFS, Context.MODE_PRIVATE)
-                    val previousCarrier = prefs.all[KEY_FULL_INSTALL_BOOT] as? String
-                    val previousStage = prefs.all[KEY_FULL_INSTALL_STAGE] as? String
-                    check(prefs.edit().putString(KEY_FULL_INSTALL_BOOT, installBoot)
-                        .putString(KEY_FULL_INSTALL_STAGE, "VERIFY").commit()) { "SDK_UPGRADE_CONTINUATION_STORE_FAILED" }
-                    phase = "kernel"
-                    val result = submitKernelUpdate(app, installActivation, installBoot, preflight, onVerified = {
-                        check(prefs.edit().putString(KEY_FULL_INSTALL_STAGE, "INSTALL").commit()) {
-                            "SDK_UPGRADE_CONTINUATION_STORE_FAILED"
-                        }
-                    })
-                    if (result != Result.SUBMITTED && !submittedThisBoot(app))
-                        check(prefs.edit().putString(KEY_FULL_INSTALL_BOOT, previousCarrier)
-                            .putString(KEY_FULL_INSTALL_STAGE, previousStage).commit()) {
-                            "SDK_UPGRADE_CONTINUATION_STORE_FAILED"
-                        }
-                    return result
-                }
+            if (completeRecovery && dev.maplesu.manager.runtime.HookRootExecutor.production(app).available()) {
+                UltraSdkSession.bootstrap(app, installBoot)
+                UltraSdkSession.current(app)?.let { UltraSdkSession.ensure(app, it) { true } }
             }
-            if (!completeRecovery && currentEnvState != "NotInstalled") {
-                val preflight = runCatchingCancellable {
+            val preflight = if (!repairFault && currentEnvState == "NotInstalled") {
+                null
+            } else {
+                runCatchingCancellable {
                     dev.maplesu.manager.installer.UltraKernelEnvironmentUpgrade.preflight(app)
                 }.getOrNull()
-                if (preflight?.required == true) {
-                    phase = "kernel"
-                    return submitKernelUpdate(app, installActivation, installBoot, preflight)
-                }
+            }
+            if (preflight?.required == true) {
+                val refreshedInPlace = if (currentEnvState == "Running") {
+                    runCatchingCancellable {
+                        val refreshed = UltraEnvironmentInstaller.install(
+                            app,
+                            client = client,
+                            intent = UltraEnvironmentInstaller.Intent.RefreshToBundledBuild,
+                        )
+                        refreshed.ok && refreshed.verified
+                    }.getOrDefault(false)
+                } else false
+                val prefs = app.ultraPreferences(PREFS, Context.MODE_PRIVATE)
+                val previousCarrier = prefs.all[KEY_FULL_INSTALL_BOOT] as? String
+                val previousEnvBoot = prefs.all[KEY_FULL_INSTALL_ENV_BOOT] as? String
+                val previousStage = prefs.all[KEY_FULL_INSTALL_STAGE] as? String
+                check(prefs.edit().putString(KEY_FULL_INSTALL_BOOT, installBoot)
+                    .apply {
+                        if (refreshedInPlace) putString(KEY_FULL_INSTALL_ENV_BOOT, installBoot)
+                    }
+                    .putString(KEY_FULL_INSTALL_STAGE, "VERIFY").commit()) { "SDK_UPGRADE_CONTINUATION_STORE_FAILED" }
+                phase = "kernel"
+                val result = submitKernelUpdate(app, installActivation, installBoot, preflight, onVerified = {
+                    val nextStage = if (refreshedInPlace) "VERIFY" else "INSTALL"
+                    check(prefs.edit().putString(KEY_FULL_INSTALL_STAGE, nextStage).commit()) {
+                        "SDK_UPGRADE_CONTINUATION_STORE_FAILED"
+                    }
+                })
+                if (result != Result.SUBMITTED && !submittedThisBoot(app) && !refreshedInPlace)
+                    check(prefs.edit().putString(KEY_FULL_INSTALL_BOOT, previousCarrier)
+                        .putString(KEY_FULL_INSTALL_ENV_BOOT, previousEnvBoot)
+                        .putString(KEY_FULL_INSTALL_STAGE, previousStage).commit()) {
+                        "SDK_UPGRADE_CONTINUATION_STORE_FAILED"
+                    }
+                return result
             }
             UltraInstalledIdentityProbe.invalidate()
             // Retain only the operation lifecycle; environment observations do not authorize SDK calls.

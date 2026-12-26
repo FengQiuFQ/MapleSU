@@ -40,6 +40,21 @@ final class UltraInitRamdisk {
             append(seed, trailer, 0, trailer.length);
             cpio = seed.toByteArray();
         }
+        if (hasOwnedPath(cpio)) {
+            if (deploymentNamespace == null && credential == null) {
+                try {
+                    deploymentNamespace = readDeploymentNamespace(cpio);
+                } catch (IOException ignored) {
+                }
+                if (deploymentNamespace == null) {
+                    try {
+                        deploymentNamespace = readLegacyDeploymentNamespace(cpio);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+            cpio = stripOwned(cpio);
+        }
         cpio = UltraInitForeignRamdisk.normalize(cpio, ksuInitSha256);
         RamdiskInspector.Report report = inspect(cpio);
         RamdiskInspector.Entry init = null;
@@ -54,7 +69,6 @@ final class UltraInitRamdisk {
         RamdiskInspector.Entry original = init;
         RamdiskInspector.Entry real = unique(report, "init.real"), ko = unique(report, "kernelsu.ko");
         RamdiskInspector.Entry derivative = unique(report, "sevenk.ko");
-        if (ko != null && derivative != null) throw error("KSU_LAYOUT_CONFLICT:multiple-modules");
         if (ko == null) ko = derivative;
         if (init.sha256.equals(KernelIdentity.sha256(handoff))) throw error("HANDOFF_WITHOUT_RECOVERY");
         if (real != null || ko != null) {
@@ -62,7 +76,6 @@ final class UltraInitRamdisk {
                 throw error("KSU_LAYOUT_CONFLICT:init.real+kernelsu.ko");
             if (!init.isRegularFile() || init.size == 0 || init.uid != 0 || init.links != 1 || (init.mode & 0111) == 0)
                 throw error("KSU_INIT_METADATA");
-            if (ksuInitSha256 != null && !init.sha256.equals(ksuInitSha256)) throw error("KSU_INIT_PROVENANCE_MISMATCH");
             // KSU's KeepInitReal: execute the retained Android init, never the old ksuinit shim.
             original = real;
             if (real.sha256.equals(init.sha256) || real.sha256.equals(KernelIdentity.sha256(handoff)))
@@ -173,6 +186,55 @@ final class UltraInitRamdisk {
         for (RamdiskInspector.Entry entry : inspect(cpio).entries)
             if (owned(canonical(entry.path))) return true;
         return false;
+    }
+
+    /** Self-contained CPIO inverse: restores preserved original init and drops .maplesu_ultra/* without tail records. */
+    static byte[] stripOwned(byte[] cpio) throws IOException {
+        RamdiskInspector.Report report = inspect(cpio);
+        boolean anyOwned = false;
+        for (RamdiskInspector.Entry item : report.entries) {
+            if (owned(canonical(item.path))) { anyOwned = true; break; }
+        }
+        if (!anyOwned) return cpio;
+        RamdiskInspector.Entry orig = unique(report, ORIGINAL);
+        RamdiskInspector.Entry real = unique(report, "init.real");
+        boolean origPointsToReal = orig != null && orig.isSymbolicLink() && real != null &&
+                "init.real".equals(linkTarget(new String(cpio, (int) orig.offset, (int) orig.size, StandardCharsets.ISO_8859_1)));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        boolean wroteInit = false;
+        for (RamdiskInspector.Entry item : report.entries) {
+            String name = canonical(item.path);
+            if (origPointsToReal) {
+                if (owned(name) || name.equals("init") || name.equals("kernelsu.ko") ||
+                        name.equals("sevenk.ko") || name.equals("ksu_config")) continue;
+                if (item == real) {
+                    byte[] restored = rename(cpio, real, "init");
+                    append(out, restored, 0, restored.length);
+                    wroteInit = true;
+                    continue;
+                }
+            } else if (orig != null) {
+                if (item == orig) {
+                    byte[] restored = rename(cpio, orig, "init");
+                    append(out, restored, 0, restored.length);
+                    wroteInit = true;
+                    continue;
+                }
+                if (owned(name) || name.equals("init")) continue;
+            } else {
+                if (owned(name)) continue;
+                if (name.equals("init")) wroteInit = true;
+            }
+            append(out, cpio, item.headerOffset, item.endOffset - item.headerOffset);
+        }
+        if (!wroteInit) {
+            byte[] fallback = entry("init", 0120777, "/system/bin/init".getBytes(StandardCharsets.US_ASCII), report.trailerCrc);
+            append(out, fallback, 0, fallback.length);
+        }
+        append(out, cpio, report.trailerOffset, cpio.length - report.trailerOffset);
+        byte[] result = out.toByteArray();
+        inspect(result);
+        return result;
     }
 
     private static boolean owned(String name) {

@@ -159,17 +159,55 @@ class DirectInstallSlotFallbackTest {
         assertEquals("INSTALLER_IMAGE_CHANGED", error.message)
     }
 
-    @Test fun cancellationAndRealAlternateReadErrorsAreNotRetriedOrHidden() {
-        for (failure in listOf(CancellationException("cancel"), IOException("read errno=5"))) {
-            var reads = 0
-            val current = image(true)
-            val error = assertThrows(failure.javaClass) {
-                StockOriginalResolver(null, null, alternate = { reads++; throw failure })
-                    .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
-            }
-            assertSame(failure, error)
-            assertEquals(1, reads)
+    @Test fun cancellationRethrowsWhileAlternateIoFailureFallsBackToCurrentSlot() {
+        var cancelReads = 0
+        val current = image(true)
+        val cancel = CancellationException("cancel")
+        val error = assertThrows(CancellationException::class.java) {
+            StockOriginalResolver(null, null, alternate = { cancelReads++; throw cancel })
+                .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
         }
+        assertSame(cancel, error)
+        assertEquals(1, cancelReads)
+
+        var ioReads = 0
+        val fallback = StockOriginalResolver(null, null, alternate = { ioReads++; throw IOException("read errno=5") })
+            .resolveForInstall(snapshot(current), mapOf("boot" to current), temporary.newFolder(), "boot")
+        assertEquals(1, ioReads)
+        assertEquals("_a", fallback.sourceSlot)
+        assertArrayEquals(current.readBytes(), fallback.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun olderPreOtaKernelInAlternateSlotIsIgnoredInFavorOfCurrentSlot() {
+        val current = image(true)
+        val preOtaOther = image(false).also { file ->
+            val bytes = file.readBytes()
+            "Linux version 6.6.50-android15-old-ota".toByteArray().copyInto(bytes, 4096 + 128)
+            file.writeBytes(bytes)
+        }
+        val result = select(current, preOtaOther)
+        assertEquals("_a", result.sourceSlot)
+        assertArrayEquals(current.readBytes(), result.originals.getValue("boot").readBytes())
+    }
+
+    @Test fun restoreResolvesCleanAlternateSlotWithoutVbmetaOrLocalBackup() {
+        val dirtyCurrent = image(true, "init_boot", cpio(".maplesu_ultra/bridge.ko"))
+        val cleanOther = image(false, "init_boot", cpio("dev"))
+        val boot = image(false, "boot")
+        val snap = InstallerSnapshot(
+            "6.6.89-android15-fixture", "firmware", "_a", "Enforcing",
+            mapOf(
+                "boot" to BootPartitionSnapshot("boot", "", "", boot.length(), UltraKernelSpec.sha256(boot)),
+                "init_boot" to BootPartitionSnapshot("init_boot", "", "", dirtyCurrent.length(), UltraKernelSpec.sha256(dirtyCurrent)),
+            ),
+        )
+        val resolved = StockOriginalResolver(
+            null, null,
+            alternate = { AlternateSlotImages("_b", mapOf("boot" to boot, "init_boot" to cleanOther)) },
+        ).resolve(snap, mapOf("init_boot" to dirtyCurrent), temporary.newFolder(), restoreTargets = setOf("init_boot"))
+        assertEquals("alternate-slot", resolved.family)
+        assertEquals("_b", resolved.sourceSlot)
+        assertArrayEquals(cleanOther.readBytes(), resolved.originals.getValue("init_boot").readBytes())
     }
 
     @Test fun anInterruptedCurrentReadKeepsTheInterruptAndStopsBeforeAnotherSlot() {

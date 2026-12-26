@@ -10,9 +10,12 @@ target_include_directories(maplesu_patch_core PUBLIC upstream src
 target_compile_definitions(maplesu_patch_core PRIVATE MAPLESU_LIBRARY NDEBUG _CONSOLE
     CAPSTONE_HAS_ARM64 CAPSTONE_USE_SYS_DYN_MEM ASMJIT_STATIC=)
 set_target_properties(maplesu_patch_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(maplesu_patch_core PRIVATE "$<$<CONFIG:Release>:-g0>")
 add_executable(maplesu-kernel-analyze src/analyze_main.cpp)
+target_compile_options(maplesu-kernel-analyze PRIVATE "$<$<CONFIG:Release>:-g0>")
 target_link_libraries(maplesu-kernel-analyze PRIVATE maplesu_patch_core)
 add_executable(maplesu-kernel-patch src/patch_main.cpp)
+target_compile_options(maplesu-kernel-patch PRIVATE "$<$<CONFIG:Release>:-g0>")
 target_link_libraries(maplesu-kernel-patch PRIVATE maplesu_patch_core)
 if(ANDROID)
     target_link_options(maplesu-kernel-patch PRIVATE -Wl,-z,max-page-size=16384,-z,common-page-size=16384)

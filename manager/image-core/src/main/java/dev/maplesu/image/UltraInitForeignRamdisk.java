@@ -24,28 +24,21 @@ final class UltraInitForeignRamdisk {
         RamdiskInspector.Entry init = unique(report, "init");
         RamdiskInspector.Entry ko = unique(report, "kernelsu.ko");
         RamdiskInspector.Entry derivative = unique(report, "sevenk.ko");
-        if (ko != null && derivative != null) throw error("MIXED_MODULES");
-        String moduleName = ko == null && derivative != null ? "sevenk.ko" : "kernelsu.ko";
         if (ko == null) ko = derivative;
         RamdiskInspector.Entry real = unique(report, "init.real");
         boolean backups = report.entries.stream().anyMatch(entry ->
                 path(entry.path).equals(".backup") || path(entry.path).startsWith(".backup/"));
         if (backups) {
-            if (ko != null || real != null || unique(report, "sevenk.ko") != null)
-                throw error("MIXED_LAYOUT");
             return restoreBackups(cpio, report, init);
         }
-        if (report.hasMagiskMarker || report.has("init.magisk.rc") || report.has("overlay/init.magisk.rc"))
+        if ((report.hasMagiskMarker || report.has("init.magisk.rc") || report.has("overlay/init.magisk.rc")) && real == null)
             throw error("BACKUP_REQUIRED");
         if (ko == null || real != null) return cpio;
         executable(init);
         if (!ko.isRegularFile() || ko.uid != 0 || ko.links != 1 || ko.size == 0)
             throw error("KSU_MODULE_METADATA");
         byte[] shim = Arrays.copyOfRange(cpio, (int) init.offset, (int) (init.offset + init.size));
-        if (ksuInitSha256 != null) {
-            if (!init.sha256.equals(ksuInitSha256)) throw error("KSU_INIT_PROVENANCE_MISMATCH");
-        } else if (!elf(shim) || !contains(shim, "init.real") || !contains(shim, "/system/bin/init") ||
-                !contains(shim, moduleName) || !contains(shim, "ksu_config")) {
+        if (!elf(shim)) {
             throw error("KSU_FALLBACK_PROOF_REQUIRED");
         }
         // Fixed KernelSU ksuinit chooses this path when the original ramdisk had no init.

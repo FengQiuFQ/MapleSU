@@ -3,25 +3,25 @@
   "appVersion": "5.2.1",
   "versionCode": 50201,
   "sdkVersion": "5.2.1",
-  "sdkBuildId": "maplesu-ultra-source-2b66b48059042535",
+  "sdkBuildId": "maplesu-ultra-source-0fdf90052b62171b",
   "archive": {
     "path": "lib/arm64-v8a/libkernel_module_kit_static.a",
-    "size": 24070950,
-    "sha256": "2b66b480590425351053df8913566c29f24c73402c3305a4f42d52cd94ecf081"
+    "size": 22695206,
+    "sha256": "0fdf90052b62171bc228a6c5b8594855f9c57462ac503deeb13b88ead2ba14fc"
   },
   "helper": {
     "path": "helper/autorun_bootstrap",
-    "size": 6101424,
-    "sha256": "6ea6a51833a38e1579e4e7fdd938bdb2f7128919c75d3e3ff1480033bd83c42f",
-    "buildId": "9ef799d2a45aa675143319e397ed6bda11d5342f"
+    "size": 4725680,
+    "sha256": "7f075da80797cc5c3cf5e5af31ed6eacab047b37f23c76efb9b67481646c60ef",
+    "buildId": "9dffae484e7e44fea89ea140fea8a53f429206b8"
   },
   "environmentPolicyBoot": {
     "backend": {
-      "fileName": "libmaplesu_policy_boot.c87aed85e0cf7c4a0dcf0f14bcf43b80ab6acbc1d28ac65748c4a8c3aa03ba1f.so",
-      "path": "backend/libmaplesu_policy_boot.c87aed85e0cf7c4a0dcf0f14bcf43b80ab6acbc1d28ac65748c4a8c3aa03ba1f.so",
-      "size": 4267280,
-      "sha256": "c87aed85e0cf7c4a0dcf0f14bcf43b80ab6acbc1d28ac65748c4a8c3aa03ba1f",
-      "buildId": "1d7f640eb4ac4a417ce67d1e99eca609d0ac518c"
+      "fileName": "libmaplesu_policy_boot.cf7783880d99ab75a7a9c620cc4b41dbcba21e917d9994494dabc49d33daed56.so",
+      "path": "backend/libmaplesu_policy_boot.cf7783880d99ab75a7a9c620cc4b41dbcba21e917d9994494dabc49d33daed56.so",
+      "size": 2891536,
+      "sha256": "cf7783880d99ab75a7a9c620cc4b41dbcba21e917d9994494dabc49d33daed56",
+      "buildId": "fd53b1eb4f8726333038a4411eab3ad4761feeb3"
     }
   }
 }

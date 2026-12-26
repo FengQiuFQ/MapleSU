@@ -97,6 +97,10 @@ data class UltraEnvFacts(
     val freshKernelInstall: Boolean = false,
     /** Display only: an explicit SDK absence receipt in this observation scope. */
     val installationMissing: Boolean = false,
+    /** Live loaded maplesu_ultra_bridge ELF build-id differs from packaged KMI bridge.ko. */
+    val installedBridgeOutdated: Boolean = false,
+    /** Explicit partition observation confirmed kernel/init_boot carrier needs update. */
+    val installedKernelOutdated: Boolean = false,
 )
 
 /** A display observation; retained facts never replace the upgrade's fresh preflight. */
@@ -142,6 +146,9 @@ object UltraEnvUpgradePolicy {
         // 兜底规则（与 5.0.5 之前一致）：上游版本更高就要升级，不需要身份也能判断。
         if (bundled > installed) return UltraEnvUpgrade.Available(from = current, to = target)
         if (installed > bundled) return UltraEnvUpgrade.None
+        if (facts.installedBridgeOutdated || facts.installedKernelOutdated) {
+            return UltraEnvUpgrade.Available(from = current, to = target)
+        }
         // 上游版本不更高：只有身份才能说明「同一版本的新构建」。
         if (!facts.identityKnown) return UltraEnvUpgrade.None
         val installedSha = UltraInstalledIdentityProbe.normalizeSha(facts.installedHelperSha256)

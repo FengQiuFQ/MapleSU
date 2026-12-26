@@ -56,7 +56,7 @@ def build(ndk: Path, output: Path):
         CC_aarch64_linux_android=str(compiler),
         AR_aarch64_linux_android=str(archive),
         CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(compiler),
-        CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,-z,max-page-size=16384",
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-s",
     )
     target_dir = Path(env.get("MAPLESU_GHOSTLOCK_CARGO_TARGET_DIR", str(output / "cargo")))
     build_temp = target_dir.parent / "tmp"

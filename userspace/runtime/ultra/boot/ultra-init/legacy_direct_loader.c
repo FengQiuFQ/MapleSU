@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 static int write_value(const char *path, const char *value, size_t length)
@@ -93,20 +94,86 @@ static int valid_kallsyms_type(char type)
 
 /*
  * Rank symbol matches so exact global kernel exports always win over local
- * duplicate names or ThinLTO-suffixed symbols (`.llvm.<hash>` / `$`), without
- * failing on duplicate static names in vmlinux kallsyms.
+ * duplicate names, ThinLTO-suffixed symbols (`.llvm.<hash>` / `$`), or
+ * cross-config fallback aliases, without failing on duplicate static names.
  */
 static unsigned char match_rank(const char *raw_name, size_t base_len, char type,
-    const char *target, size_t target_len)
+    const char *target, size_t target_len, unsigned char base_score)
 {
     const unsigned char global = isupper((unsigned char)type) ? 1 : 0;
     if (strlen(raw_name) == target_len && !memcmp(raw_name, target, target_len)) {
-        return global ? 4 : 3;
+        return (unsigned char)(base_score + (global ? 4 : 3));
     }
     if (base_len == target_len && !memcmp(raw_name, target, target_len)) {
-        return global ? 2 : 1;
+        return (unsigned char)(base_score + (global ? 2 : 1));
     }
     return 0;
+}
+
+static char *symbol_fallback_alias(const char *name)
+{
+    if (!name || !*name) return NULL;
+    if (!strcmp(name, "__fortify_panic")) return strdup("fortify_panic");
+    if (!strcmp(name, "fortify_panic")) return strdup("__fortify_panic");
+    if (!strcmp(name, "__list_add_valid_or_report")) return strdup("__list_add_valid");
+    if (!strcmp(name, "__list_add_valid")) return strdup("__list_add_valid_or_report");
+    if (!strcmp(name, "__list_del_entry_valid_or_report")) return strdup("__list_del_entry_valid");
+    if (!strcmp(name, "__list_del_entry_valid")) return strdup("__list_del_entry_valid_or_report");
+    if (!strcmp(name, "sized_strscpy")) return strdup("strscpy");
+    if (!strcmp(name, "strscpy")) return strdup("sized_strscpy");
+    if (!strcmp(name, "__kmalloc_cache_noprof")) return strdup("kmalloc_trace");
+    const size_t len = strlen(name);
+    if (len > 7 && !strcmp(name + len - 7, "_noprof")) {
+        char *stripped = malloc(len - 6);
+        if (!stripped) return NULL;
+        memcpy(stripped, name, len - 7);
+        stripped[len - 7] = 0;
+        return stripped;
+    }
+    return NULL;
+}
+
+struct proc_mount_scope {
+    int created;
+    int mounted;
+    int restore_devkmsg;
+    char saved_devkmsg[32];
+};
+
+static int enter_proc_scope(struct proc_mount_scope *scope)
+{
+    memset(scope, 0, sizeof(*scope));
+    if (access("/proc/kallsyms", R_OK) != 0) {
+        scope->created = mkdir("/proc", 0755) == 0;
+        if (!scope->created && errno != EEXIST) return -errno;
+        if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) < 0) {
+            const int err = -errno;
+            if (scope->created) (void)rmdir("/proc");
+            scope->created = 0;
+            return err;
+        }
+        scope->mounted = 1;
+    }
+    FILE *devkmsg = fopen("/proc/sys/kernel/printk_devkmsg", "re");
+    if (devkmsg) {
+        if (fgets(scope->saved_devkmsg, sizeof(scope->saved_devkmsg), devkmsg) && !ferror(devkmsg)) {
+            scope->restore_devkmsg = write_value("/proc/sys/kernel/printk_devkmsg", "on\n", 3) == 0;
+        }
+        (void)fclose(devkmsg);
+    }
+    return 0;
+}
+
+static int leave_proc_scope(struct proc_mount_scope *scope)
+{
+    int error = 0;
+    if (scope->restore_devkmsg) {
+        (void)write_value("/proc/sys/kernel/printk_devkmsg",
+            scope->saved_devkmsg, strlen(scope->saved_devkmsg));
+    }
+    if (scope->mounted && umount2("/proc", MNT_DETACH) < 0) error = -errno;
+    if (scope->created && rmdir("/proc") < 0 && !error) error = -errno;
+    return error;
 }
 
 static int resolve_boot_symbols(void *context, const char *const *names, uint64_t *addresses, size_t count)
@@ -115,33 +182,20 @@ static int resolve_boot_symbols(void *context, const char *const *names, uint64_
     if (!count) return 0;
 
     size_t *name_lens = calloc(count, sizeof(*name_lens));
+    char **aliases = calloc(count, sizeof(*aliases));
+    size_t *alias_lens = calloc(count, sizeof(*alias_lens));
     unsigned char *ranks = calloc(count, sizeof(*ranks));
-    if (!name_lens || !ranks) {
+    if (!name_lens || !aliases || !alias_lens || !ranks) {
         free(name_lens);
+        free(aliases);
+        free(alias_lens);
         free(ranks);
         return -ENOMEM;
     }
     for (size_t i = 0; i < count; ++i) {
         name_lens[i] = strlen(names[i]);
-    }
-
-    int mounted = 0;
-    int created = mkdir("/proc", 0755) == 0;
-    if (!created && errno != EEXIST) {
-        const int err = -errno;
-        free(name_lens);
-        free(ranks);
-        return err;
-    }
-    if (access("/proc/kallsyms", R_OK) != 0) {
-        if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) < 0) {
-            const int err = -errno;
-            if (created) (void)rmdir("/proc");
-            free(name_lens);
-            free(ranks);
-            return err;
-        }
-        mounted = 1;
+        aliases[i] = symbol_fallback_alias(names[i]);
+        if (aliases[i]) alias_lens[i] = strlen(aliases[i]);
     }
 
     int restore = 0;
@@ -176,8 +230,14 @@ static int resolve_boot_symbols(void *context, const char *const *names, uint64_
             const size_t base_len = stripped_symbol_len(name);
             const char first = name[0];
             for (size_t index = 0; index < count; ++index) {
-                if (ranks[index] == 4 || names[index][0] != first) continue;
-                const unsigned char rank = match_rank(name, base_len, type, names[index], name_lens[index]);
+                if (ranks[index] == 8) continue;
+                unsigned char rank = 0;
+                if (names[index][0] == first) {
+                    rank = match_rank(name, base_len, type, names[index], name_lens[index], 4);
+                }
+                if (!rank && ranks[index] < 4 && aliases[index] && aliases[index][0] == first) {
+                    rank = match_rank(name, base_len, type, aliases[index], alias_lens[index], 0);
+                }
                 if (rank > ranks[index]) {
                     ranks[index] = rank;
                     addresses[index] = address;
@@ -192,9 +252,10 @@ static int resolve_boot_symbols(void *context, const char *const *names, uint64_
     if (restore) {
         (void)write_value("/proc/sys/kernel/kptr_restrict", saved, strlen(saved));
     }
-    if (mounted && umount2("/proc", MNT_DETACH) < 0 && !error) error = -errno;
-    if (created && rmdir("/proc") < 0 && !error) error = -errno;
 
+    for (size_t i = 0; i < count; ++i) free(aliases[i]);
+    free(aliases);
+    free(alias_lens);
     free(name_lens);
     free(ranks);
     return error;
@@ -234,6 +295,21 @@ static int component_log_magic(int fd, const char *current, char required[256])
     return matched;
 }
 
+static void apply_uname_vermagic(unsigned char **module, size_t *bytes, char current[256])
+{
+    struct utsname uts;
+    if (uname(&uts) != 0 || !uts.release[0]) return;
+    const char *space = strchr(current, ' ');
+    if (!space || space == current) return;
+    char candidate[256];
+    const int written = snprintf(candidate, sizeof(candidate), "%s%s", uts.release, space);
+    if (written <= 0 || (size_t)written >= sizeof(candidate)) return;
+    if (!strcmp(candidate, current)) return;
+    if (!msu_replace_component_vermagic(module, bytes, current, candidate)) {
+        memcpy(current, candidate, (size_t)written + 1);
+    }
+}
+
 long msu_load_bridge_fd(int fd, const char *parameters)
 {
     struct stat status;
@@ -256,26 +332,37 @@ long msu_load_bridge_fd(int fd, const char *parameters)
         if (selected < 0) error = -selected;
     }
     if (!error) {
-        const int bound = msu_bind_legacy_direct(module, bytes, resolve_boot_symbols, NULL);
-        if (bound < 0) error = -bound;
-        else {
-            char current[256] = {0}, required[256] = {0};
-            const int has_vermagic = msu_component_vermagic(module, bytes, current, sizeof(current));
-            if (has_vermagic < 0) error = -has_vermagic;
+        struct proc_mount_scope proc_scope;
+        const int proc_err = enter_proc_scope(&proc_scope);
+        if (proc_err < 0) {
+            error = -proc_err;
+        } else {
+            const int bound = msu_bind_legacy_direct(module, bytes, resolve_boot_symbols, NULL);
+            if (bound < 0) error = -bound;
             else {
-                const int log_fd = has_vermagic > 0 ? open_component_log() : -1;
-                result = syscall(SYS_init_module, module, bytes, parameters);
-                if (result < 0) {
-                    error = errno;
-                    if (has_vermagic > 0 && log_fd >= 0 &&
-                        component_log_magic(log_fd, current, required) == 1 &&
-                        !msu_replace_component_vermagic(&module, &bytes, current, required)) {
-                        result = syscall(SYS_init_module, module, bytes, parameters);
-                        error = result < 0 ? errno : 0;
+                char current[256] = {0}, required[256] = {0};
+                const int has_vermagic = msu_component_vermagic(module, bytes, current, sizeof(current));
+                if (has_vermagic < 0) error = -has_vermagic;
+                else {
+                    if (has_vermagic > 0) {
+                        apply_uname_vermagic(&module, &bytes, current);
                     }
+                    const int log_fd = has_vermagic > 0 ? open_component_log() : -1;
+                    result = syscall(SYS_init_module, module, bytes, parameters);
+                    if (result < 0) {
+                        error = errno;
+                        if (has_vermagic > 0 && log_fd >= 0 &&
+                            component_log_magic(log_fd, current, required) == 1 &&
+                            !msu_replace_component_vermagic(&module, &bytes, current, required)) {
+                            result = syscall(SYS_init_module, module, bytes, parameters);
+                            error = result < 0 ? errno : 0;
+                        }
+                    }
+                    if (log_fd >= 0) (void)close(log_fd);
                 }
-                if (log_fd >= 0) (void)close(log_fd);
             }
+            const int leave_err = leave_proc_scope(&proc_scope);
+            if (leave_err < 0 && !error && result < 0) error = -leave_err;
         }
     }
     free(module);

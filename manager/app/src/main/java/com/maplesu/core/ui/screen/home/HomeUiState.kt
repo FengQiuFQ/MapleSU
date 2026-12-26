@@ -180,7 +180,8 @@ data class HomeUiState(
     // 「本 APK 内嵌的那份 .ko 的版本号」，且用 `>` 而非 `!=`——语义才是「有可用更新」，
     // 也免疫 bundled 比 running 更旧（浅克隆下 KSU_VERSION 会变小）的情况。
     val showLkmUpdate: Boolean
-        get() = false
+        get() = isManager && lkmMode == true && ksuVersion != null &&
+            com.maplesu.core.BuildConfig.BUNDLED_KSU_KERNEL_VERSION > ksuVersion
 
     val showCustomLkmBadge: Boolean
         get() = lkmMode == true && !isLkmBundled

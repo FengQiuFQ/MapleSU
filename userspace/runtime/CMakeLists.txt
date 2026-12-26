@@ -14,7 +14,7 @@ target_link_options(maplesu-runtime PRIVATE -Wl,--gc-sections -Wl,-z,relro,-z,no
 add_executable(maplesu-su src/su_main.cpp)
 # The keyless su executable uses the existing Binder bootstrap and libc only.
 target_compile_features(maplesu-su PRIVATE cxx_std_20)
-target_compile_options(maplesu-su PRIVATE -Wall -Wextra -Werror)
+target_compile_options(maplesu-su PRIVATE -Wall -Wextra -Werror "$<$<CONFIG:Release>:-g0>")
 target_link_options(maplesu-su PRIVATE -Wl,--gc-sections -Wl,-z,relro,-z,now)
 
 add_executable(maplesu-relay-buffer-test EXCLUDE_FROM_ALL tests/relay_buffer_test.cpp)
@@ -23,7 +23,7 @@ target_compile_options(maplesu-relay-buffer-test PRIVATE -Wall -Wextra -Werror)
 
 add_library(maplesu_bootstrap SHARED src/su_bootstrap.cpp src/session_process.cpp src/block_partition_access.cpp)
 target_compile_features(maplesu_bootstrap PRIVATE cxx_std_20)
-target_compile_options(maplesu_bootstrap PRIVATE -Wall -Wextra -Werror)
+target_compile_options(maplesu_bootstrap PRIVATE -Wall -Wextra -Werror "$<$<CONFIG:Release>:-g0>")
 target_link_options(maplesu_bootstrap PRIVATE -Wl,-z,relro,-z,now)
 
 add_executable(maplesu-block-partition-test EXCLUDE_FROM_ALL tests/block_partition_ioctl_test.cpp)
@@ -41,7 +41,7 @@ target_compile_options(maplesu-module-control-wait-test PRIVATE -Wall -Wextra -W
 # start script through a su channel the app domain can execute, silently on success".
 add_library(maplesu_parasite SHARED src/parasite/parasite_loader.cpp)
 target_compile_features(maplesu_parasite PRIVATE cxx_std_20)
-target_compile_options(maplesu_parasite PRIVATE -Wall -Wextra -Werror)
+target_compile_options(maplesu_parasite PRIVATE -Wall -Wextra -Werror "$<$<CONFIG:Release>:-g0>")
 target_link_libraries(maplesu_parasite PRIVATE log)
 target_link_options(maplesu_parasite PRIVATE -Wl,-z,relro,-z,now)
 
@@ -70,9 +70,9 @@ add_library(maplesu_policy_boot SHARED EXCLUDE_FROM_ALL
 target_include_directories(maplesu_policy_boot PRIVATE "${MAPLESU_ULTRA_SDK_DIRECTORY}/sdk/include")
 target_compile_features(maplesu_policy_boot PRIVATE cxx_std_20)
 target_compile_options(maplesu_policy_boot PRIVATE -Wall -Wextra -Werror -fexceptions -fno-rtti
-    -ffunction-sections -fdata-sections)
+    -ffunction-sections -fdata-sections "$<$<CONFIG:Release>:-g0>")
 target_link_options(maplesu_policy_boot PRIVATE -Wl,--no-undefined -Wl,--gc-sections
-    -Wl,-z,relro,-z,now -Wl,-z,max-page-size=65536)
+    -Wl,-z,relro,-z,now -Wl,-z,max-page-size=65536 "$<$<CONFIG:Release>:-Wl,-s>")
 target_link_libraries(maplesu_policy_boot PRIVATE maplesu_ultra_sdk z log dl)
 
 # Explicitly supplied generated candidates only. No payload or new SDK startup
@@ -83,7 +83,7 @@ if(MAPLESU_POLICY_BUNDLE_SOURCE)
     # archive is extracted only when the selected SDK has not already supplied it.
     add_library(maplesu_kernel_layout STATIC EXCLUDE_FROM_ALL ultra/policy/kernel_layout.cpp)
     target_compile_features(maplesu_kernel_layout PRIVATE cxx_std_20)
-    target_compile_options(maplesu_kernel_layout PRIVATE -Wall -Wextra -Werror -fexceptions)
+    target_compile_options(maplesu_kernel_layout PRIVATE -Wall -Wextra -Werror -fexceptions "$<$<CONFIG:Release>:-g0>")
     target_link_libraries(maplesu_policy_boot PRIVATE maplesu_kernel_layout)
     target_sources(maplesu_policy_boot PRIVATE
         ultra/policy/kernel_payload.cpp
@@ -160,7 +160,7 @@ target_compile_definitions(maplesu_ultra_bridge PRIVATE
     MAPLESU_APP_VERSION="${MAPLESU_APP_VERSION}")
 # -fexceptions is explicit: the bridge converts C++ exceptions into error receipts and
 # must not rely on an inherited default.
-target_compile_options(maplesu_ultra_bridge PRIVATE -fexceptions -ffunction-sections -fdata-sections)
+target_compile_options(maplesu_ultra_bridge PRIVATE -fexceptions -ffunction-sections -fdata-sections "$<$<CONFIG:Release>:-g0>")
 set(MAPLESU_UNINSTALL_CALLBACK_SYMBOL
     maplesu_module_uninstall_callback)
 target_link_options(maplesu_ultra_bridge PRIVATE

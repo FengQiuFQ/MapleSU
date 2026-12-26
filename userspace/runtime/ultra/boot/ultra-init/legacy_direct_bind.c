@@ -64,14 +64,29 @@ static int ignored_undef_symbol(const char *name)
         !strcmp(name, "_GLOBAL_OFFSET_TABLE_");
 }
 
+static int optional_zero_static_key(const char *name)
+{
+    return name && (!strcmp(name, "mem_alloc_profiling_key") ||
+        !strcmp(name, "kasan_flag_enabled"));
+}
+
+static void neutralize_section(unsigned char *module, const Elf64_Ehdr *header, size_t index)
+{
+    Elf64_Shdr empty;
+    memset(&empty, 0, sizeof(empty));
+    memcpy(module + header->e_shoff + index * sizeof(empty), &empty, sizeof(empty));
+}
+
 /*
  * Align with KSU ksuinit: resolve all SHN_UNDEF kernel symbols in the module's
  * .symtab to SHN_ABS using /proc/kallsyms so the kernel module loader skips
  * missing/__versions CRC checks and CONFIG_MODULE_SIG_PROTECT export gates.
  *
- * Symbols prefixed with `msu_direct_target_` map to the unprefixed kernel symbol
- * name and must resolve; ordinary undefined symbols bind when found in vmlinux
- * kallsyms and stay SHN_UNDEF otherwise for the kernel loader to handle.
+ * Also strip module .BTF / .BTF.base sections so kernels with
+ * CONFIG_DEBUG_INFO_BTF_MODULES=y and CONFIG_MODULE_ALLOW_BTF_MISMATCH=n never
+ * reject the module when OEM struct sizes (e.g. task_struct) differ from DDK,
+ * and bind compiled-out optional static keys (e.g. mem_alloc_profiling_key on
+ * CONFIG_MEM_ALLOC_PROFILING=n OEM kernels) to zeroed module .bss.
  */
 int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resolver, void *context)
 {
@@ -81,11 +96,30 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
     if (has_module_signature(module, bytes)) return 0;
     if (parse_elf_header(module, bytes, &header)) return -EINVAL;
 
-    Elf64_Shdr symtab = {0};
-    size_t symtab_count = 0;
+    Elf64_Shdr shnames = {0};
+    const int has_shnames = !section_at(module, bytes, &header, header.e_shstrndx, &shnames) &&
+        shnames.sh_type == SHT_STRTAB;
+
+    Elf64_Shdr symtab = {0}, bss = {0};
+    size_t symtab_count = 0, bss_index = 0;
+    size_t codetag_index = 0, rela_codetag_index = 0;
     for (size_t index = 1; index < header.e_shnum; ++index) {
         Elf64_Shdr section;
         if (section_at(module, bytes, &header, index, &section)) return -EINVAL;
+        const char *sec_name = has_shnames ? string_at(module, &shnames, section.sh_name) : NULL;
+        if (sec_name && (!strcmp(sec_name, ".BTF") || !strcmp(sec_name, ".BTF.base") ||
+                !strcmp(sec_name, ".rela.BTF") || !strcmp(sec_name, ".rela.BTF.base"))) {
+            neutralize_section(module, &header, index);
+            continue;
+        }
+        if (sec_name && !strcmp(sec_name, ".bss") && section.sh_type == SHT_NOBITS && !bss_index) {
+            bss = section;
+            bss_index = index;
+        } else if (sec_name && !strcmp(sec_name, ".codetag.alloc_tags")) {
+            codetag_index = index;
+        } else if (sec_name && !strcmp(sec_name, ".rela.codetag.alloc_tags")) {
+            rela_codetag_index = index;
+        }
         if (section.sh_type == SHT_SYMTAB) {
             symtab = section;
             ++symtab_count;
@@ -144,6 +178,8 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
     }
 
     int bound_any = 0;
+    int bss_dirty = 0;
+    int missing_alloc_profiling = 0;
     if (!error && count > 0) {
         error = resolver(context, requested, addresses, count);
         if (error > 0) error = -EINVAL;
@@ -157,16 +193,41 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
         }
         if (!error) {
             for (size_t i = 0; i < count; ++i) {
-                if (!addresses[i]) continue;
                 const size_t sym_idx = sym_indexes[i];
-                Elf64_Sym symbol;
-                memcpy(&symbol, module + symtab.sh_offset + sym_idx * sizeof(symbol), sizeof(symbol));
-                symbol.st_shndx = SHN_ABS;
-                symbol.st_value = addresses[i];
-                memcpy(module + symtab.sh_offset + sym_idx * sizeof(symbol), &symbol, sizeof(symbol));
-                bound_any = 1;
+                if (addresses[i]) {
+                    Elf64_Sym symbol;
+                    memcpy(&symbol, module + symtab.sh_offset + sym_idx * sizeof(symbol), sizeof(symbol));
+                    symbol.st_shndx = SHN_ABS;
+                    symbol.st_value = addresses[i];
+                    memcpy(module + symtab.sh_offset + sym_idx * sizeof(symbol), &symbol, sizeof(symbol));
+                    bound_any = 1;
+                } else if (!must_resolve[i] && bss_index && optional_zero_static_key(requested[i])) {
+                    const uint64_t aligned = (bss.sh_size + 15ULL) & ~15ULL;
+                    Elf64_Sym symbol;
+                    memcpy(&symbol, module + symtab.sh_offset + sym_idx * sizeof(symbol), sizeof(symbol));
+                    symbol.st_info = ELF64_ST_INFO(ELF64_ST_BIND(symbol.st_info), STT_OBJECT);
+                    symbol.st_shndx = (uint16_t)bss_index;
+                    symbol.st_value = aligned;
+                    symbol.st_size = 16ULL;
+                    memcpy(module + symtab.sh_offset + sym_idx * sizeof(symbol), &symbol, sizeof(symbol));
+                    bss.sh_size = aligned + 16ULL;
+                    if (bss.sh_addralign < 16ULL) bss.sh_addralign = 16ULL;
+                    bss_dirty = 1;
+                    bound_any = 1;
+                    if (!strcmp(requested[i], "mem_alloc_profiling_key")) {
+                        missing_alloc_profiling = 1;
+                    }
+                }
             }
         }
+    }
+
+    if (!error && bss_dirty) {
+        memcpy(module + header.e_shoff + bss_index * sizeof(bss), &bss, sizeof(bss));
+    }
+    if (!error && missing_alloc_profiling) {
+        if (codetag_index) neutralize_section(module, &header, codetag_index);
+        if (rela_codetag_index) neutralize_section(module, &header, rela_codetag_index);
     }
 
     free(requested);
