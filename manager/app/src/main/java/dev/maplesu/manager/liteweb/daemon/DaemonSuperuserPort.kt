@@ -88,17 +88,24 @@ class DaemonSuperuserPort(
 
 /** Strict pm output parser: malformed or truncated catalogs are unknown, never an empty success. */
 internal object DaemonSuPackageCatalog {
-    private val line = Regex("^package:([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*)\\s+uid:(\\d+)$")
+    private val line = Regex("^package:([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_-]+)+)\\s+uid:(\\d+)(?:,\\S+)?$")
     fun parse(output: String): List<LiteWebSuApplication>? {
-        if (output.length > 2 * 1024 * 1024) return null
+        if (output.length > 4 * 1024 * 1024) return null
         val result = linkedSetOf<LiteWebSuApplication>()
+        var sawNonBlank = false
         for (raw in output.lineSequence()) {
-            if (raw.isBlank()) continue
-            val match = line.matchEntire(raw.trim()) ?: return null
-            val uid = match.groupValues[2].toIntOrNull()?.takeIf { it >= 0 } ?: return null
-            result += LiteWebSuApplication(match.groupValues[1], uid)
-            if (result.size > 10_000) return null
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            sawNonBlank = true
+            if (!trimmed.startsWith("package:")) continue
+            val match = line.matchEntire(trimmed) ?: continue
+            val pkg = match.groupValues[1]
+            if (!LiteWebSuperuserManager.validPackage(pkg)) continue
+            val uid = match.groupValues[2].toIntOrNull()?.takeIf { it >= 0 } ?: continue
+            result += LiteWebSuApplication(pkg, uid)
+            if (result.size > 20_000) return null
         }
+        if (sawNonBlank && result.isEmpty()) return null
         return result.toList()
     }
 }
@@ -130,9 +137,8 @@ private class DaemonSuSdk(
 
     override fun packages(): LiteWebSuResult<Set<String>> = withClient { client ->
         if (bootAuthority) {
-            val packages = authority(client)?.packages()
-                ?: return@withClient LiteWebSuResult.Failed("SU_AUTH_AUTHORITY_UNAVAILABLE", unavailable = true)
-            return@withClient LiteWebSuResult.Ok(packages)
+            val authPackages = authority(client)?.packages()
+            if (authPackages != null) return@withClient LiteWebSuResult.Ok(authPackages)
         }
         val snapshot = client.suAuthSnapshot()
         if (!snapshot.receipt.succeeded) return@withClient failed(snapshot.receipt)
@@ -145,8 +151,11 @@ private class DaemonSuSdk(
 
     override fun setAllowed(packageName: String, allowed: Boolean): LiteWebSuResult<Unit> = withClient { client ->
         if (bootAuthority) {
-            return@withClient if (authority(client)?.setAllowed(packageName, allowed) == true) LiteWebSuResult.Ok(Unit)
-            else LiteWebSuResult.Failed("SU_AUTH_AUTHORITY_SYNC_PENDING", rollback = "pending-apply")
+            val auth = authority(client)
+            if (auth != null) {
+                return@withClient if (auth.setAllowed(packageName, allowed)) LiteWebSuResult.Ok(Unit)
+                else LiteWebSuResult.Failed("SU_AUTH_AUTHORITY_SYNC_PENDING", rollback = "pending-apply")
+            }
         }
         outcome(if (allowed) client.addSuAuth(packageName) else client.removeSuAuth(packageName))
     }

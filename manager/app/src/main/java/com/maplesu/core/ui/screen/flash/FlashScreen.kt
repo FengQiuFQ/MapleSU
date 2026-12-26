@@ -258,20 +258,37 @@ fun FlashScreen(flashIt: FlashIt, onBackEnabledChange: (Boolean) -> Unit) {
                 if (chosen != null && dev.maplesu.manager.workmode.ModeRuntime.active ==
                     dev.maplesu.manager.workmode.WorkMode.LITE &&
                     dev.maplesu.manager.ModuleArchiveInspector.Feature.SELINUX_POLICY in report.features) {
-                    val warn = withContext(Dispatchers.IO) {
+                    val policySnapshot = withContext(Dispatchers.IO) {
                         val repository = dev.maplesu.manager.modules.UltraModulePolicyRepository
                         val state = runCatching { repository.read(context.applicationContext) }
                             .getOrDefault(repository.peek())
-                        state.shouldWarn(true, repository.warningSuppressed(context.applicationContext))
+                        state to state.shouldWarn(true, repository.warningSuppressed(context.applicationContext))
                     }
-                    if (warn) {
-                        val request = ModulePolicyNoticeRequest(name)
+                    val policyState = policySnapshot.first
+                    if (policySnapshot.second) {
+                        val request = ModulePolicyNoticeRequest(
+                            moduleName = name,
+                            canEnableNow = !policyState.loadRequested,
+                        )
                         modulePolicyNotice = request
                         try {
-                            if (request.result.await() == true) withContext(Dispatchers.IO) {
-                                runCatching { dev.maplesu.manager.modules.UltraModulePolicyRepository
-                                    .suppressWarning(context.applicationContext) }.onFailure {
-                                    showMessage(resources.getString(R.string.ui_polish_setting_failed))
+                            val decision = request.result.await()
+                            if (decision != null) withContext(Dispatchers.IO) {
+                                if (decision.enablePolicyLoading) {
+                                    runCatching {
+                                        dev.maplesu.manager.modules.UltraModulePolicyRepository
+                                            .save(context.applicationContext, 1)
+                                    }.onFailure {
+                                        showMessage(resources.getString(R.string.ui_polish_setting_failed))
+                                    }
+                                }
+                                if (decision.suppressFutureNotice) {
+                                    runCatching {
+                                        dev.maplesu.manager.modules.UltraModulePolicyRepository
+                                            .suppressWarning(context.applicationContext)
+                                    }.onFailure {
+                                        showMessage(resources.getString(R.string.ui_polish_setting_failed))
+                                    }
                                 }
                             }
                         } finally {

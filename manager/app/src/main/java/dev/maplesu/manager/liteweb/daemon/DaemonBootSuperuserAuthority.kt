@@ -103,12 +103,20 @@ internal class DaemonBootSuperuserAuthority(
 
     companion object {
         fun production(shell: DaemonShell, root: String, managerPackage: String, client: UltraRuntimeClient): DaemonBootSuperuserAuthority? {
-            val identity = runCatching { RecoveryIdentity.parse(File(root, "identity.json").readText()) }.getOrNull()
-                ?.takeIf { it.packageName == managerPackage } ?: return null
-            val identities = PackageIdentityReader(SystemPackageSnapshotSource(identity.uid))
-            val user = identity.uid / 100000
-            fun execute(op: String, args: List<String>) = SuperuserOps.run(identity.uid,
-                Paths.get("/data/user/$user/$managerPackage/no_backup/authorizations.bin"),
+            val savedIdentity = runCatching { RecoveryIdentity.parse(File(root, "identity.json").readText()) }.getOrNull()
+                ?.takeIf { it.packageName == managerPackage }
+            val resolvedUid = savedIdentity?.uid ?: runCatching {
+                val pm = shell.run("/system/bin/pm list packages -U --user 0 '$managerPackage' 2>/dev/null")
+                if (pm.code == 0) DaemonSuPackageCatalog.parse(pm.output)
+                    ?.firstOrNull { it.packageName == managerPackage }?.uid
+                else null
+            }.getOrNull() ?: return null
+            val user = resolvedUid / 100000
+            val authStore = Paths.get("/data/user/$user/$managerPackage/no_backup/authorizations.bin")
+            if (!authStore.parent.toFile().isDirectory) return null
+            val identities = PackageIdentityReader(SystemPackageSnapshotSource(resolvedUid))
+            fun execute(op: String, args: List<String>) = SuperuserOps.run(resolvedUid,
+                authStore,
                 Paths.get(root, "superuser-audit.log"), op, args)
             val catalog by lazy {
                 val result = shell.run("pm list packages -U --user all")

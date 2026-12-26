@@ -50,6 +50,8 @@ object ModuleToolDeployment {
      */
     private const val BUSYBOX_ENTRY = "libmaplesu_busybox.so"
     private const val BUSYBOX_NAME = "busybox"
+    private const val SU_ENTRY = "libmaplesu_su.so"
+    private const val SU_NAME = "su"
     /** Tool name -> symlink to the host. Mirrors `assets.rs:26-28`. */
     private val links = listOf("resetprop")
 
@@ -183,6 +185,8 @@ MAPLESU_LIFECYCLE_ASSET
             publish_binary $POLICY_NAME $POLICY_ENTRY MAPLESU_TOOL_POLICY
             tool_stage=busybox
             publish_binary $BUSYBOX_NAME $BUSYBOX_ENTRY MAPLESU_TOOL_BUSYBOX
+            tool_stage=su
+            publish_binary $SU_NAME $SU_ENTRY MAPLESU_TOOL_SU
             # Shell functions do not survive exec. Publish ui_print as a command so
             # lifecycle, metamodule and nested module shells all receive it.
             tool_stage=ui-print
@@ -266,12 +270,41 @@ case "${'$'}1" in
     shift
     exec /data/adb/maplesu/bin/sepolicy "${'$'}@"
     ;;
+  resetprop)
+    shift
+    exec /data/adb/maplesu/bin/resetprop "${'$'}@"
+    ;;
+  feature)
+    case "${'$'}2" in
+      check)
+        echo "unsupported"
+        exit 0
+        ;;
+      get)
+        exit 1
+        ;;
+    esac
+    exit 2
+    ;;
+  debug)
+    case "${'$'}2" in
+      version)
+        echo "Kernel Version: 32704"
+        exit 0
+        ;;
+      info)
+        printf 'userspace_version: 32704\nuserspace_uapi_version: 7\nversion: 32704\nflags: 0x1\nuapi_version: 7\nfeatures: 0x0\nlkm: true\nbundled: false\nlate_load: false\nruntime_mode: lkm\npr_build: false\n'
+        exit 0
+        ;;
+    esac
+    exit 2
+    ;;
   --version|-v|version)
     echo "ksud (MapleSU compatibility entry)"
     exit 0
     ;;
   "")
-    echo "usage: ksud <sepolicy check|apply|patch|--version>" >&2
+    echo "usage: ksud <sepolicy|resetprop|debug|--version>" >&2
     exit 2
     ;;
   *)
@@ -285,6 +318,12 @@ MAPLESU_KSUD_SHIM
             /system/bin/chcon ${TOOL_CONTEXT} "${'$'}ksud"
             test -x "${'$'}ksud"
             /system/bin/printf 'MAPLESU_TOOL_KSUD:updated %s\n' "${'$'}(/system/bin/sha256sum "${'$'}ksud" | /system/bin/cut -d ' ' -f 1)"
+            for ksu_entry in su ksud; do
+                ksu_link="/data/adb/ksu/bin/${'$'}ksu_entry"
+                if [ ! -e "${'$'}ksu_link" ] || [ -L "${'$'}ksu_link" ]; then
+                    /system/bin/ln -sf ${quote(BINARY_DIR)}/"${'$'}ksu_entry" "${'$'}ksu_link"
+                fi
+            done
             # A previous build published `magisk` directly in BINARY_DIR. Its presence
             # makes the Manager's Magisk probe succeed, which the module page reports as
             # "conflict with Magisk: all modules unavailable". The shim now lives in

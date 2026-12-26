@@ -1,8 +1,8 @@
 #pragma once
 
 #include "module_err_def.h"
-#include "../../../ultra/authorization/request_protocol.h"
-#include "../../../ultra/authorization/legacy_module_credential.h"
+#include "../../../runtime/ultra/authorization/request_protocol.h"
+#include "../../../runtime/ultra/authorization/legacy_module_credential.h"
 
 /* SDK-local constants mirror the private command31 seam without including
  * kernel-only provider headers; numeric values are not public ABI. */

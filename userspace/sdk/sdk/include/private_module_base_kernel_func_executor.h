@@ -7,7 +7,7 @@
 
 #include "module_err_def.h"
 #include "aarch64_asm_helper.h"
-#include "../../../ultra/authorization/execution_frame.h"
+#include "../../../runtime/ultra/authorization/execution_frame.h"
 
 namespace kernel_module {
 

@@ -57,8 +57,8 @@ object LiteHiddenRuntime {
     @Volatile
     private var realReadAttempts = 0
 
-    /** 是否还值得再读一次（最多 3 次：启动早期 root/Ultra 通道可能尚未就绪）。 */
-    fun needsRealRead(): Boolean = realReadAttempts < MAX_REAL_READ_ATTEMPTS
+    /** 是否还需要真实读取（尚未拿到过真实 root 读取结果时持续允许重试，避免启动早期失败导致永久锁定）。 */
+    fun needsRealRead(): Boolean = !realObserved
 
     fun markRealReadAttempted() {
         realReadAttempts += 1
@@ -104,7 +104,7 @@ object LiteHiddenRuntime {
             if (read.isSuccess) {
                 lastKnownSeed = read.getOrNull() == true
                 state = if (lastKnownSeed) LiteHiddenState.ON else LiteHiddenState.OFF
-                observed = read.getOrNull() != null
+                observed = true
                 loaded = true
             }
         }

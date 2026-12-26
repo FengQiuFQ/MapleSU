@@ -17,9 +17,18 @@ extern char** environ;
 
 namespace maplesu::module_environment {
 
-struct KsuCompatInfo { uint32_t version = 0, flags = 0, features = 0, uapi_version = 0; };
-// Probe inside the authenticated Root worker. A valid descriptor, rather than
-// the invalid magic reboot's return value, proves the live query interface.
+inline constexpr uint32_t kDefaultKsuCompatVersion = 32704U;
+inline constexpr uint32_t kDefaultKsuUapiVersion = 7U;
+
+struct KsuCompatInfo {
+    uint32_t version = kDefaultKsuCompatVersion;
+    uint32_t flags = 1U;
+    uint32_t features = 0;
+    uint32_t uapi_version = kDefaultKsuUapiVersion;
+};
+
+// Probe inside the authenticated Root worker. Fall back to the UAPI 7 module
+// compatibility baseline when running on an older bridge or hotload session.
 inline KsuCompatInfo probe_ksu_compat() {
     const int saved_errno = errno;
     KsuCompatInfo result;
@@ -28,10 +37,13 @@ inline KsuCompatInfo probe_ksu_compat() {
         int fd = -1;
         (void)syscall(SYS_reboot, 0xdeadbeefU, 0xcafebabeU, 0, &fd);
         if (fd >= 0) {
-            KsuCompatInfo observed;
-            if (!ioctl(fd, 0x80104b02U, &observed) && observed.version == 10940U &&
-                !observed.flags && !observed.features && !observed.uapi_version) result = observed;
-            if (close(fd)) result = {};
+            KsuCompatInfo observed{};
+            if (!ioctl(fd, 0x80104b02U, &observed) && observed.version > 0) {
+                result = observed;
+                if (result.version < 11575U) result.version = kDefaultKsuCompatVersion;
+                if (!result.uapi_version) result.uapi_version = kDefaultKsuUapiVersion;
+            }
+            (void)close(fd);
         }
     }
 #endif

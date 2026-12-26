@@ -861,3 +861,104 @@ int msu_kernel_verify_manager_installation(
 {
     return msu_kernel_verify_manager_installation_watched(policy, generation, NULL);
 }
+
+static u32 msu_parse_packages_list_appid(const u8 *data, size_t length, const char *pkg)
+{
+    const size_t pkg_len = strlen(pkg);
+    size_t i = 0;
+    while (i < length) {
+        size_t line_start = i, line_end, pos, digits = 0;
+        u64 val = 0;
+        while (i < length && data[i] != '\n') ++i;
+        line_end = i;
+        if (i < length) ++i;
+        if (line_end - line_start <= pkg_len + 1) continue;
+        if (memcmp(data + line_start, pkg, pkg_len) != 0 || data[line_start + pkg_len] != ' ')
+            continue;
+        pos = line_start + pkg_len + 1;
+        while (pos < line_end && data[pos] == ' ') ++pos;
+        while (pos < line_end && data[pos] >= '0' && data[pos] <= '9') {
+            val = val * 10 + (u64)(data[pos] - '0');
+            ++pos;
+            ++digits;
+            if (val > 99999ULL) break;
+        }
+        if (digits > 0 && (pos == line_end || data[pos] == ' ' || data[pos] == '\r') &&
+            val >= 10000ULL && val <= 19999ULL) {
+            return (u32)val;
+        }
+    }
+    return ~0U;
+}
+
+int msu_kernel_discover_manager_appid_watched(
+    const struct msu_internal_manager_policy *policy, u32 *out_appid,
+    const struct msu_install_monitor *monitor)
+{
+    struct msu_install_snapshot *snapshot;
+    struct msu_apk_source source;
+    struct msu_io_scope scope;
+    struct msu_record_bytes docs[3];
+    u32 candidate_appid = ~0U, result = 0;
+    unsigned int i;
+    int rc;
+    if (out_appid) *out_appid = ~0U;
+    if (!out_appid || !policy || !policy->manager_package || !policy->sha256 ||
+        (monitor && !monitor->watch_directory)) return -EINVAL;
+    snapshot = kzalloc(sizeof(*snapshot), GFP_KERNEL);
+    if (!snapshot) return -ENOMEM;
+    snapshot->policy = policy;
+    snapshot->monitor = monitor;
+    snapshot->installation.user_id = 0;
+    rc = msu_io_enter(&scope);
+    if (rc) goto free_snapshot;
+    rc = msu_pid1_root(&snapshot->root);
+    if (rc) goto out;
+    rc = msu_read_snapshot_docs(snapshot);
+    if (rc) goto out;
+    candidate_appid = msu_parse_packages_list_appid(
+        snapshot->docs[0].bytes, snapshot->docs[0].length, policy->manager_package);
+    if (candidate_appid == ~0U) { rc = -ENOENT; goto out; }
+    snapshot->workspace = kvzalloc(sizeof(*snapshot->workspace), GFP_KERNEL);
+    if (!snapshot->workspace) { rc = -ENOMEM; goto out; }
+    for (i = 0; i < 3; ++i) {
+        docs[i].data = snapshot->docs[i].bytes;
+        docs[i].length = snapshot->docs[i].length;
+    }
+    rc = msu_read_install_records(docs[0], docs[1], docs[2], candidate_appid,
+        policy->manager_package, snapshot->workspace, &snapshot->installation);
+    if (rc) { rc = -ENOENT; goto out; }
+    snapshot->apk = msu_open_protected(&snapshot->root, snapshot->installation.apk_path, false, snapshot->monitor);
+    if (IS_ERR(snapshot->apk)) { rc = (int)PTR_ERR(snapshot->apk); snapshot->apk = NULL; goto out; }
+    rc = msu_stat(snapshot->apk, &snapshot->apk_stat);
+    if (rc) goto out;
+    if (snapshot->apk_stat.size <= 0 || !snapshot->apk_stat.nlink) { rc = -ENOENT; goto out; }
+    memset(&source, 0, sizeof(source));
+    source.context = snapshot;
+    source.length = (u64)snapshot->apk_stat.size;
+    source.read_at = msu_apk_read;
+    source.sha256 = msu_apk_sha;
+    source.cert_scratch = snapshot->workspace->cert_scratch;
+    source.cert_scratch_bytes = sizeof(snapshot->workspace->cert_scratch);
+    if (!msu_manager_apk_identity(&source, &policy->pin, &result)) {
+        struct msu_manager_apk_pin current_signer;
+        rc = msu_read_install_signing(docs[1], policy->manager_package,
+            snapshot->workspace, &policy->pin, snapshot, msu_apk_sha, &current_signer);
+        if (rc || !msu_manager_installed_apk_identity(&source, &current_signer, &result)) {
+            rc = -EPERM;
+            goto out;
+        }
+    }
+    if (result < policy->pin.minimum_generation) { rc = -EPERM; goto out; }
+    *out_appid = candidate_appid;
+    rc = 0;
+out:
+    if (snapshot->apk) fput(snapshot->apk);
+    for (i = 0; i < 3; ++i) msu_drop_doc(&snapshot->docs[i]);
+    kvfree(snapshot->workspace);
+    if (snapshot->root.dentry) path_put(&snapshot->root);
+    msu_io_leave(&scope);
+free_snapshot:
+    kfree(snapshot);
+    return rc;
+}

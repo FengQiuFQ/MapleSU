@@ -515,7 +515,8 @@ fun listModules(): String {
         it.id32 == dev.maplesu.manager.modules.LiteScriptModuleBackend.ZYGISK_HOST_ID &&
             it.runState == dev.maplesu.manager.ultra.model.MapleSuModRunState.RUNNING
     }
-    val lite = JSONArray(dev.maplesu.manager.modules.LiteScriptModuleBackend.get(ksuApp).listJson(zygiskAvailable))
+    val inventory = dev.maplesu.manager.modules.LiteScriptModuleBackend.get(ksuApp).readListInventory()
+    val lite = JSONArray(inventory.toJson(zygiskAvailable || inventory.providesZygisk))
     for (index in 0 until lite.length()) {
         merged.put(lite.getJSONObject(index))
     }

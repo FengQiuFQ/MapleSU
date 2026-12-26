@@ -612,7 +612,7 @@ common() {
   # Preserve MapleSU hooks and support KSU's public /data/adb/<stage>.d contract.
   for directory in "/data/adb/$stage.d" "$working/$stage.d"; do
     [ -d "$directory" ] && [ ! -L "$directory" ] || continue
-    for file in "$directory"/*; do
+    for file in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
       [ -f "$file" ] && [ -x "$file" ] && [ ! -L "$file" ] || continue
       launch "$directory" "$stage" "$deadline" "${file##*/}"
     done
@@ -711,7 +711,24 @@ policies() {
     compatibility=$(umask 077; mktemp "$state/.next-policy.XXXXXX")
     code=$?
     if [ "$code" = 0 ]; then
-      printf '%s\n' 'allow init zygote process ptrace' > "$compatibility"
+      cat > "$compatibility" <<'MAPLESU_ZYGISK_COMPAT_RULES'
+allow init domain process ptrace
+allow init init process execmem
+allow init adb_data_file dir { getattr open read search }
+allow init adb_data_file file { execute execute_no_trans getattr map open read }
+allow init adb_data_file lnk_file { getattr read }
+allow zygote init fd use
+allow zygote init unix_stream_socket { connectto getattr getopt read setopt write }
+allow webview_zygote init fd use
+allow webview_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
+allow app_zygote init fd use
+allow app_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
+allow system_server init fd use
+allow system_server init unix_stream_socket { connectto getattr getopt read setopt write }
+allow appdomain init fd use
+allow appdomain init unix_stream_socket { connectto getattr getopt read setopt write }
+allow zygote adb_data_file dir search
+MAPLESU_ZYGISK_COMPAT_RULES
       code=$?
       [ "$code" != 0 ] || set -- "$@" --rules "$compatibility"
     fi

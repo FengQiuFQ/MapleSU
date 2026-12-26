@@ -64,7 +64,14 @@ class SdkIo final : public PolicyKernelIo {
         // Keep the loader's existing boot-retention contract in native vmalloc;
         // its transient authenticated EXEC frame still belongs to the worker.
         const std::array<uint64_t, 1> args{size};
-        return call(lookup(allocation_function), args);
+        uint64_t fn = 0;
+        try {
+            fn = lookup(allocation_function);
+        } catch (...) {
+            const char* alt = std::string_view(allocation_function) == "vmalloc_noprof" ? "vmalloc" : "vmalloc_noprof";
+            fn = lookup(alt);
+        }
+        return call(fn, args);
     }
     void release(uint64_t address) override {
         const std::array<uint64_t, 1> args{address};

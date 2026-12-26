@@ -20,8 +20,8 @@
 #include "maplesu_request_private.h"
 #include "maplesu_request_identity.h"
 #include "maplesu_operation_wait_private.h"
-#include "../../../../ultra/authorization/kernel_read_metadata.h"
-#include "../../../../ultra/authorization/legacy_hook_private.h"
+#include "../../../../runtime/ultra/authorization/kernel_read_metadata.h"
+#include "../../../../runtime/ultra/authorization/legacy_hook_private.h"
 
 namespace kernel_module {
 namespace {

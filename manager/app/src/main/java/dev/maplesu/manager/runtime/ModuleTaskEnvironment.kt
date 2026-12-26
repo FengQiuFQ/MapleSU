@@ -18,8 +18,8 @@ internal object ModuleTaskEnvironment {
             add("KSU=true")
             add("KSU_VER=MapleSU $major.$minor.$patch")
             add("KSU_VER_CODE=${major.toLong() * 10000 + minor.toLong() * 100 + patch}")
-            add("KSU_KERNEL_VER_CODE=0")
-            add("KSU_UAPI_VER=0")
+            add("KSU_KERNEL_VER_CODE=32704")
+            add("KSU_UAPI_VER=${MapleSuRuntime.API_VERSION}")
             add("MAPLESU_KSU_COMPAT=1")
             add("KSU_FACT_SOURCE=${if (hook) "hook" else "legacy"}")
             if (hook) {

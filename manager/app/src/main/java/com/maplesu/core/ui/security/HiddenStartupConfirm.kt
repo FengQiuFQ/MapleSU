@@ -63,8 +63,7 @@ object HiddenStartupConfirm {
         realObservation: Boolean,
     ): Boolean = when {
         transitionPending -> true
-        !hiddenObserved -> true
-        hiddenSeedOn && !realObservation -> true
+        hiddenSeedOn && (!hiddenObserved || !realObservation) -> true
         else -> false
     }
 
@@ -105,13 +104,13 @@ object HiddenStartupConfirm {
             hiddenSeedOn = LiteHiddenRuntime.lastKnownOn() || LiteHiddenRuntime.currentState() == LiteHiddenState.ON,
             realObservation = LiteHiddenRuntime.hasRealObservation(),
         )
-    }.getOrDefault(true)
+    }.getOrDefault(false)
 
     fun masking(context: Context): Boolean = runCatching {
         val mode = displayMode(context)
         if (mode == WorkMode.KSU) normalState(context) == 1
         else masks(LiteHiddenRuntime.currentState(), LiteHiddenRuntime.lastKnownOn(), mode)
-    }.getOrDefault(true)
+    }.getOrDefault(false)
 
     /**
      * 隐藏是否生效（决定首页是否走「未安装」伪装）。
@@ -136,7 +135,25 @@ object HiddenStartupConfirm {
             if (ModeRuntime.active != WorkMode.LITE) return
             if (!LiteHiddenRuntime.needsRealRead() && !(isPending(context) && !transitionActive)) return
             LiteHiddenRuntime.markRealReadAttempted()
-            val state = runCatching { LiteHiddenController.readState() }.getOrNull()
+            var state = runCatching { LiteHiddenController.readState() }.getOrNull()
+            // In Ultra mode, genuine parasite mode uninstalls dev.maplesu.manager and keeps
+            // host/<pkg>/host.manifest. If this Manager APK is installed with no active host
+            // manifest (e.g. stale lite_hidden=1 carried over from Normal stealth or init_boot
+            // direct install), clear the orphan flag immediately so the user is never locked out.
+            if (!transitionActive && !isPending(context) && state == LiteHiddenState.ON) {
+                val probe = runCatching {
+                    dev.maplesu.manager.runtime.RootExec.execute(
+                        context,
+                        "found=0; for m in /data/adb/maplesu/recovery/host/*/host.manifest; do " +
+                            "[ -s \"\$m\" ] && found=1 && break; done; echo \"HOST_MANIFEST=\$found\"",
+                    )
+                }.getOrNull()
+                if (probe?.ok == true && probe.output.lineSequence().any { it.trim() == "HOST_MANIFEST=0" }) {
+                    if (LiteHiddenController.setEnabled(false) == dev.maplesu.manager.litehidden.LiteHiddenOutcome.SUCCESS) {
+                        state = LiteHiddenState.OFF
+                    }
+                }
+            }
             synchronized(this) {
                 if (!transitionActive && state in setOf(LiteHiddenState.ON, LiteHiddenState.OFF)) {
                     setPending(context, false)

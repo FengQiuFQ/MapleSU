@@ -76,7 +76,6 @@ class SettingsViewModel(
     private val ultraPolicyReads = BoundedPageRead<Result<dev.maplesu.manager.modules.UltraModulePolicyState>>()
     private var ultraPolicyGeneration = 0L
     private var ultraPolicyRead: Job? = null
-    private var ultraPolicyBootFailureActivation: Any? = null
     private var ultraPolicyPending = 0
     private var ultraPolicyCommitted = dev.maplesu.manager.modules.UltraModulePolicyRepository.peek()
     private val jailbreakSelinuxHideMutex = Mutex()
@@ -531,30 +530,14 @@ class SettingsViewModel(
                 result.onSuccess { state ->
                     ultraPolicyCommitted = state
                     _uiState.update { it.copy(ultraModulePolicy = state) }
-                    state.error?.let { reportSettingFailure("modulePolicy/read", it) }
-                    reportUltraPolicyBootFailure(state, activation)
                 }.onFailure { error ->
                     android.util.Log.w("MapleSUModulePolicy", "Settings read failed", error)
                     _uiState.update { it.copy(ultraModulePolicy = it.ultraModulePolicy.copy(
                         loaded = true, error = error.message ?: "MODULE_POLICY_READ_FAILED")) }
-                    reportSettingFailure("modulePolicy/read", error)
                 }
                 SettingsSnapshotCache.store(_uiState.value)
             }
         }
-    }
-
-    private fun reportUltraPolicyBootFailure(
-        state: dev.maplesu.manager.modules.UltraModulePolicyState,
-        activation: Any,
-    ) {
-        if (!state.hideFailed) {
-            ultraPolicyBootFailureActivation = null
-            return
-        }
-        if (state.error != null || ultraPolicyBootFailureActivation === activation) return
-        ultraPolicyBootFailureActivation = activation
-        reportSettingFailure("modulePolicy/boot", ksuApp.getString(R.string.ultra_module_policy_hide_fallback))
     }
 
     private fun refreshJailbreakSelinuxHide() {
@@ -593,8 +576,9 @@ class SettingsViewModel(
                 result.onSuccess { state ->
                     jailbreakSelinuxHideCommitted = state
                     _uiState.update { it.copy(jailbreakSelinuxHide = state) }
-                    state.error?.let { reportSettingFailure("jailbreakSelinuxHide/read", it) }
-                }.onFailure { reportSettingFailure("jailbreakSelinuxHide/read", it) }
+                }.onFailure { error ->
+                    android.util.Log.w("MapleSUModulePolicy", "Jailbreak SELinux hide read failed", error)
+                }
             }
         }
     }
@@ -675,7 +659,6 @@ class SettingsViewModel(
                     if (activation !== dev.maplesu.manager.workmode.ModeRuntime.activation) return@withLock
                     result.onSuccess {
                         ultraPolicyCommitted = it
-                        reportUltraPolicyBootFailure(it, activation)
                     }
                     if (generation == ultraPolicyGeneration) {
                         _uiState.update { it.copy(ultraModulePolicy = ultraPolicyCommitted) }

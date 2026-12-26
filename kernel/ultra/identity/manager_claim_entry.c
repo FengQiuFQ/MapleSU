@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <linux/version.h>
 #include <linux/errno.h>
+#include <linux/mutex.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
@@ -13,6 +14,7 @@
 #include "protected_install_kernel.h"
 #include "manager_owner.h"
 #include "manager_owner_claim.h"
+#include "manager_owner_watch.h"
 
 static int msu_manager_sha256(const void *bytes, size_t length, u8 digest[32])
 {
@@ -76,4 +78,40 @@ int msu_manager_owner_claim_entry(struct msu_manager_owner *owner, u32 *epoch)
     if (epoch) *epoch = 0;
     if (!owner || !epoch) return -EINVAL;
     return msu_manager_owner_claim(owner, &msu_manager_policy, epoch);
+}
+
+static DEFINE_MUTEX(msu_discovered_appid_lock);
+static u32 msu_discovered_appid_epoch;
+static u32 msu_discovered_appid_value = ~0U;
+
+int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid)
+{
+    struct msu_install_monitor monitor;
+    u32 epoch, candidate = ~0U;
+    int error;
+    if (!owner || !appid) return -EINVAL;
+    *appid = ~0U;
+    epoch = msu_manager_owner_epoch(owner);
+    if (!epoch) return -ESTALE;
+    mutex_lock(&msu_discovered_appid_lock);
+    if (msu_discovered_appid_epoch == epoch) {
+        *appid = msu_discovered_appid_value;
+        mutex_unlock(&msu_discovered_appid_lock);
+        return 0;
+    }
+    error = msu_manager_owner_watch_monitor(owner, &monitor);
+    if (!error) {
+        error = msu_kernel_discover_manager_appid_watched(&msu_manager_policy, &candidate, &monitor);
+        if (error == -ENOENT || error == -EPERM) {
+            candidate = ~0U;
+            error = 0;
+        }
+    }
+    if (!error && msu_manager_owner_epoch(owner) == epoch) {
+        msu_discovered_appid_epoch = epoch;
+        msu_discovered_appid_value = candidate;
+        *appid = candidate;
+    }
+    mutex_unlock(&msu_discovered_appid_lock);
+    return 0;
 }

@@ -293,14 +293,6 @@ fun AppProfileScreen(uid: Int) {
             lastWrite = null
             lastSubmitted = null
         }
-        if (observed.readFailed) {
-            val detail = UltraSdkLogging.redact(
-                listOfNotNull(
-                    "package=$packageName fullUID=$uid code=${observed.code} deliveryConfirmed=${observed.deliveryConfirmed}",
-                    observed.detail.takeIf(String::isNotBlank),
-                ).joinToString("\n"))
-            OperationErrors.report(context.getString(R.string.app_profile_operation_read), detail)
-        }
         loading = false
     }
     fun showMessage(message: String, operation: Int = R.string.app_profile_operation_save) {

@@ -10,5 +10,6 @@
  * A successful return is not a user response: the shared gateway still validates
  * the epoch and publishes its own versioned response before returning. */
 int msu_manager_owner_claim_entry(struct msu_manager_owner *owner, u32 *epoch);
+int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid);
 
 #endif

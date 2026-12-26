@@ -156,8 +156,12 @@ static void msu_ksu_put(void)
 static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
     const struct msu_ksu_descriptor *descriptor = MSU_DYN_FIELD(file, file, private_data);
-    struct msu_ksu_compat_info info = { MSU_KSU_COMPAT_VERSION, 0, 0, 0 };
+    struct msu_ksu_compat_info info = {
+        MSU_KSU_COMPAT_VERSION, MSU_KSU_COMPAT_FLAG_LKM, 0, MSU_KSU_COMPAT_UAPI_VERSION
+    };
     struct msu_ksu_compat_uid uid;
+    struct msu_ksu_compat_safemode safemode = { 0 };
+    struct msu_ksu_compat_feature feature;
     enum msu_su_non_root_umount_policy policy;
     u32 appid = MSU_KSU_COMPAT_INVALID_APPID;
     bool granted = false;
@@ -165,6 +169,7 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     size_t size;
     int error;
     if (command != MSU_KSU_COMPAT_GET_INFO && command != MSU_KSU_COMPAT_GET_INFO_LEGACY &&
+        command != MSU_KSU_COMPAT_CHECK_SAFEMODE && command != MSU_KSU_COMPAT_GET_FEATURE &&
         command != MSU_KSU_COMPAT_UID_GRANTED_ROOT && command != MSU_KSU_COMPAT_UID_SHOULD_UMOUNT &&
         command != MSU_KSU_COMPAT_GET_MANAGER_APPID) return -ENOTTY;
     error = msu_ksu_root();
@@ -174,6 +179,14 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     if (command == MSU_KSU_COMPAT_GET_INFO || command == MSU_KSU_COMPAT_GET_INFO_LEGACY) {
         size = command == MSU_KSU_COMPAT_GET_INFO ? sizeof(info) : 3 * sizeof(u32);
         return copy_to_user(output, &info, size) ? -EFAULT : 0;
+    }
+    if (command == MSU_KSU_COMPAT_CHECK_SAFEMODE)
+        return copy_to_user(output, &safemode, sizeof(safemode)) ? -EFAULT : 0;
+    if (command == MSU_KSU_COMPAT_GET_FEATURE) {
+        if (copy_from_user(&feature, output, sizeof(feature))) return -EFAULT;
+        feature.value = 0;
+        feature.supported = 0;
+        return copy_to_user(output, &feature, sizeof(feature)) ? -EFAULT : 0;
     }
     error = msu_manager_resident_ksu_appid(&appid);
     if (error) return error;
@@ -190,8 +203,14 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     if (command == MSU_KSU_COMPAT_UID_GRANTED_ROOT && !uid.uid)
         granted = msu_native_root_subject_current();
 #endif
-    uid.value = command == MSU_KSU_COMPAT_UID_GRANTED_ROOT ? granted :
-        policy == MSU_SU_NON_ROOT_UMOUNT_ENABLED;
+    if (command == MSU_KSU_COMPAT_UID_GRANTED_ROOT) {
+        uid.value = granted ? 1 : 0;
+    } else {
+        const u32 app_uid = uid.uid % 100000U;
+        const bool regular_app = app_uid >= 10000U && app_uid <= 19999U;
+        uid.value = (!granted && regular_app &&
+            policy != MSU_SU_NON_ROOT_UMOUNT_DISABLED) ? 1 : 0;
+    }
     error = msu_su_runtime_ksu_validate(descriptor->fence);
     if (error) return error;
     return copy_to_user(output, &uid, sizeof(uid)) ? -EFAULT : 0;
@@ -236,6 +255,7 @@ const u32 msu_ksu_compat_layout[MSU_KSU_COMPAT_LAYOUT_WORDS]
 #undef MSU_KSU_FIELD
 _Static_assert(sizeof(struct msu_ksu_compat_uid) == 8, "KSU fullUID query ABI");
 _Static_assert(sizeof(struct msu_ksu_compat_info) == 16, "KSU GET_INFO ABI");
+_Static_assert(sizeof(struct msu_ksu_compat_feature) == 24, "KSU GET_FEATURE ABI");
 
 static void msu_ksu_install_resume(struct callback_head *callback)
 {

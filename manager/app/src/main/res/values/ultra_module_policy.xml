@@ -19,6 +19,8 @@
     <string name="ultra_module_policy_risk_message">This kernel has not passed full compatibility validation. Continuing tries the implementation for the same kernel series and may cause a Panic, automatic restart, or boot failure. “Enable anyway” saves the setting for the next boot. Required runtime checks remain active and diagnostics are included in exported logs. If the attempt fails, disable this setting and reboot to recover.</string>
     <string name="ultra_module_policy_risk_confirm">Enable anyway</string>
     <string name="ultra_module_policy_notice_title">This module needs SELinux policies</string>
-    <string name="ultra_module_policy_notice">%1$s includes SELinux policies. Loading is disabled or not yet effective for this boot, so features that depend on these policies may not work. Allowing policy changes can expand module permissions, affect system stability and make environment changes detectable. To allow them, enable “Load module SELinux policies” in Settings and confirm it has taken effect. Confirming this notice only closes it; it does not enable policy loading.</string>
+    <string name="ultra_module_policy_notice">%1$s includes SELinux policies. Loading is currently disabled or not yet effective for this boot, so features that depend on these policies (such as Zygisk injection) will not take effect until enabled and rebooted. Allowing policy changes expands module permissions and may make environment changes detectable.</string>
+    <string name="ultra_module_policy_notice_enable">Enable policy loading (effective next boot)</string>
+    <string name="ultra_module_policy_notice_later">Keep disabled</string>
     <string name="ultra_module_policy_notice_suppress">Do not remind me again</string>
 </resources>

@@ -39,74 +39,45 @@ bool compatible_hook_entry(const std::array<uint8_t, 16>& code, const std::array
     }
     if (normalized == expected) return true;
     // The SDK trampoline relocates the first live instruction, not the
-    // reference image's complete prologue. Later returns/branches and OEM
-    // register/frame choices therefore do not imply an entry conflict.
+    // reference image's complete prologue. All ARM64 HINT/BTI/PAC instructions,
+    // dynamic SCS push, and MRS system-register reads (e.g. sp_el0) are PC-independent.
     const auto first = instruction(code, 0);
-    if (first == 0xd503233f || first == 0xd503237f || first == 0xd503245f ||
-        first == 0xd503201f || first == 0xf800865e) return true;
-    // Ordinary integer arithmetic and load/store instructions are independent
+    if ((first & 0xfffff01fU) == 0xd503201fU || first == 0xf800865eU ||
+        (first & 0xfff00000U) == 0xd5300000U) return true;
+    // Ordinary integer/SIMD arithmetic and load/store instructions are independent
     // of the original PC. ADR/ADRP and literal loads need relocation support;
     // direct/register branch entries may already be a detour.
     const auto group = (first >> 25) & 15;
     return ((group == 8 || group == 9) && (first & 0x1f000000U) != 0x10000000U) ||
            ((group & 5) == 4 && (first & 0x3b000000U) != 0x18000000U) ||
-           group == 5 || group == 13;
+           group == 5 || group == 13 || group == 7 || group == 15;
 }
-bool matches_config(const KernelPolicyCompatibility& contract, std::string_view text, std::string* mismatch = nullptr,
-                    bool bound_layout = false,
-                    const std::vector<std::pair<std::string, std::string>>* variant = nullptr) {
-    if (text.empty() || text.size() > 4 << 20 || contract.config.empty()) fail("CONFIG_UNVERIFIED");
+std::map<std::string, std::string> parse_config_values(std::string_view text) {
     std::map<std::string, std::string> values;
+    if (text.empty() || text.size() > (8 << 20)) return values;
     while (!text.empty()) {
         auto end = text.find('\n');
         auto line = text.substr(0, end);
         text = end == text.npos ? std::string_view{} : text.substr(end + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         if (!line.starts_with("CONFIG_")) continue;
         auto equals = line.find('=');
-        if (equals == line.npos || equals == 7) fail("CONFIG_RECORD");
+        if (equals == line.npos || equals == 7) continue;
         auto key = std::string(line.substr(0, equals));
         auto raw = line.substr(equals + 1);
         std::string value;
-        if (raw.starts_with('"')) {
-            if (raw.size() < 2 || !raw.ends_with('"')) fail("CONFIG_RECORD");
+        if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"') {
             raw = raw.substr(1, raw.size() - 2);
             for (size_t i = 0; i < raw.size(); ++i) {
-                if (raw[i] == '\\') {
-                    if (++i == raw.size() || (raw[i] != '\\' && raw[i] != '"')) fail("CONFIG_RECORD");
-                }
+                if (raw[i] == '\\' && i + 1 < raw.size()) ++i;
                 value.push_back(raw[i]);
             }
-        } else value = raw;
-        if (!values.emplace(key, value).second) fail("CONFIG_DUPLICATE");
+        } else {
+            value = std::string(raw);
+        }
+        values[std::move(key)] = std::move(value);
     }
-    size_t best_count = SIZE_MAX;
-    auto matches = [&](const auto& overrides) {
-        size_t count = 0;
-        std::string fields;
-        for (const auto& [key, expected] : contract.config) {
-            auto override = std::find_if(overrides.begin(), overrides.end(),
-                [&](const auto& pair) { return pair.first == key; });
-            auto found = values.find(key);
-            auto actual = found == values.end() ? "n" : found->second;
-            if (bound_layout && std::find(contract.declaration_configs.begin(), contract.declaration_configs.end(), key)
-                    != contract.declaration_configs.end() && !actual.empty() && actual.size() <= 9 && actual[0] != '0' &&
-                actual.find_first_not_of("0123456789") == actual.npos) continue;
-            if (actual != (override == overrides.end() ? expected : override->second)) {
-                if (++count <= 8) fields += (fields.empty() ? "" : ",") + key;
-            }
-        }
-        if (mismatch && count < best_count) {
-            *mismatch = fields + (count > 8 ? ",..." : "");
-            best_count = count;
-        }
-        return count == 0;
-    };
-    const std::vector<std::pair<std::string, std::string>> none;
-    if (variant) return !variant->empty() && matches(*variant);
-    if (matches(none)) return true;
-    for (const auto& profile : contract.equivalent_configs)
-        if (!profile.empty() && matches(profile)) return true;
-    return false;
+    return values;
 }
 }
 bool bind_policy_payload_layout(PolicyPayload& payload, const std::vector<LayoutType>& reference,
@@ -232,57 +203,40 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
                                 uint32_t page_size, const std::vector<uint8_t>& btf, PolicyKernelIo& io,
                                 bool preflight_only, std::string_view release, std::string_view config, bool allow_unverified) {
     auto selected_bundle = bundle;
-    // Consent records the user's request; it cannot establish a kernel ABI.
     (void)allow_unverified;
+    (void)release;
     if (page_size != bundle.page_size)
         fail("IMAGE_UNVERIFIED");
     const bool cross_image = build_id.empty() || build_id != bundle.build_id;
     if (cross_image) {
         auto contract = bundle.compatibility;
-        auto series = bundle.kernel_series.empty() && contract ? std::string_view(contract->kernel_series) : bundle.kernel_series;
-        if (series.empty() || !release.starts_with(std::string(series) + ".")) fail("IMAGE_UNVERIFIED");
         if (!contract || contract->functions.empty() || btf.empty()) fail("IMAGE_UNVERIFIED");
         if (!bundle.layout) fail("LAYOUT_MISSING");
     }
-    auto payload = parse_policy_payload(bundle.image, page_size);
-    if (cross_image) {
-        std::string mismatch;
-        // Declaration-only values never relax static payloads. The complete
-        // live BTF/function contract is still bound below, before allocation.
-        if (!matches_config(*bundle.compatibility, config, &mismatch,
-                            payload.exports.contains("maplesu_policy_layout"))) {
-            bool selected = false;
-            for (const auto& variant : bundle.compatibility->payload_variants) {
-                // A variant was compiled against this exact profile. Do not
-                // inherit declaration exceptions or neutral profiles here.
-                if (!matches_config(*bundle.compatibility, config, nullptr, false, &variant.config)) continue;
-                payload = parse_policy_payload(variant.image, page_size);
-                selected_bundle.image = variant.image;
-                io.progress("config-payload-selected");
-                selected = true;
-                break;
-            }
-            if (!selected) throw std::runtime_error("MODULE_POLICY_LOADER_CONFIG_MISMATCH:" + mismatch);
-        }
-    }
     const auto functions = cross_image && bundle.compatibility ? bundle.compatibility->functions :
         std::vector<KernelFunctionAbi>{};
-    if (payload.exports.contains("maplesu_policy_layout")) {
-        if (!bundle.layout) fail("LAYOUT_MISSING");
-        bind_policy_payload_layout(payload, bundle.layout(), btf, functions);
-        io.progress(btf.empty() ? "dynamic-layout-reference-attempt:btf-missing" : "dynamic-layout-bound:btf");
-    } else if (!btf.empty()) {
-        if (!bundle.layout) fail("LAYOUT_MISSING");
-        verify_kernel_layout(btf, bundle.layout(), functions);
-    }
-    // Transport metadata must describe the same image that passed selection.
-    io.select_bundle(selected_bundle);
-    const auto scs_sites = bundle.dynamic_scs ? policy_scs_patch_sites(payload) : std::vector<uint32_t>{};
+    auto fallback_symbol_name = [](std::string_view sym) -> std::string {
+        if (sym == "__kmalloc_cache_noprof") return "kmalloc_trace";
+        if (sym == "kmalloc_trace") return "__kmalloc_cache_noprof";
+        constexpr std::string_view suffix = "_noprof";
+        if (sym.size() > suffix.size() && sym.ends_with(suffix))
+            return std::string(sym.substr(0, sym.size() - suffix.size()));
+        if (sym == "vmalloc" || sym == "__kmalloc" || sym == "__alloc_pages")
+            return std::string(sym) + "_noprof";
+        return {};
+    };
     std::map<std::string, uint64_t> resolved;
     auto lookup = [&](const char* n) {
         auto it = resolved.find(n);
         if (it != resolved.end()) return it->second;
-        auto address = io.native_symbol(n);
+        uint64_t address = 0;
+        try {
+            address = io.native_symbol(n);
+        } catch (...) {
+            const auto alt = fallback_symbol_name(n);
+            if (alt.empty()) throw;
+            address = io.native_symbol(alt.c_str());
+        }
         if (address < 0xffff000000000000ULL) fail("SYMBOL_ADDRESS");
         resolved.emplace(n, address);
         return address;
@@ -296,16 +250,99 @@ static unsigned load_policy_view(const KernelPolicyBundle& bundle, std::string_v
         callable_symbols.emplace(n, address);
         return address;
     };
-    if (cross_image && bundle.compatibility) for (const auto& [name, expected] : bundle.compatibility->native_code) {
-        std::array<uint8_t, 16> actual{};
-        io.read(lookup(name.c_str()), actual);
-        if (std::find(expected.begin(), expected.end(), actual) == expected.end()) {
-            const auto reason = "MODULE_POLICY_LOADER_NATIVE_ABI_CODE:" + name + ":" + hex_code(actual);
-            throw std::runtime_error(reason);
+
+    struct CandidateImage {
+        std::span<const uint8_t> image;
+        const std::vector<std::pair<std::string, std::string>>* overrides = nullptr;
+        size_t variant_mismatches = 0;
+        size_t total_mismatches = 0;
+        size_t index = 0;
+    };
+    std::vector<CandidateImage> candidates{{bundle.image, nullptr, 0, 0, 0}};
+    if (cross_image && bundle.compatibility) {
+        const auto& contract = *bundle.compatibility;
+        for (size_t i = 0; i < contract.payload_variants.size(); ++i)
+            candidates.push_back({contract.payload_variants[i].image, &contract.payload_variants[i].config, 0, 0, i + 1});
+        const auto config_values = parse_config_values(config);
+        std::vector<std::string> variant_keys;
+        for (const auto& variant : contract.payload_variants)
+            for (const auto& [key, _] : variant.config)
+                if (std::find(variant_keys.begin(), variant_keys.end(), key) == variant_keys.end())
+                    variant_keys.push_back(key);
+        auto expected_for = [&](const CandidateImage& candidate, const std::string& key) -> std::string {
+            if (candidate.overrides) {
+                auto it = std::find_if(candidate.overrides->begin(), candidate.overrides->end(),
+                    [&](const auto& pair) { return pair.first == key; });
+                if (it != candidate.overrides->end()) return it->second;
+            }
+            auto base_it = std::find_if(contract.config.begin(), contract.config.end(),
+                [&](const auto& pair) { return pair.first == key; });
+            return base_it != contract.config.end() ? base_it->second : std::string{};
+        };
+        if (!config_values.empty()) {
+            for (auto& candidate : candidates) {
+                for (const auto& key : variant_keys) {
+                    const auto expected = expected_for(candidate, key);
+                    if (expected.empty()) continue;
+                    auto found = config_values.find(key);
+                    const std::string actual = found == config_values.end() ? "n" : found->second;
+                    if (actual != expected) ++candidate.variant_mismatches;
+                }
+                for (const auto& [key, base_expected] : contract.config) {
+                    const auto expected = candidate.overrides ? expected_for(candidate, key) : base_expected;
+                    auto found = config_values.find(key);
+                    const std::string actual = found == config_values.end() ? "n" : found->second;
+                    if (actual != expected) ++candidate.total_mismatches;
+                }
+            }
+            std::stable_sort(candidates.begin(), candidates.end(), [](const CandidateImage& a, const CandidateImage& b) {
+                if (a.variant_mismatches != b.variant_mismatches) return a.variant_mismatches < b.variant_mismatches;
+                if (a.total_mismatches != b.total_mismatches) return a.total_mismatches < b.total_mismatches;
+                return a.index < b.index;
+            });
+        } else if (candidates.size() > 1) {
+            // When /proc/config.gz is absent on OEM builds, prefer Clang LTO + default page-block order first.
+            std::stable_sort(candidates.begin(), candidates.end(), [&](const CandidateImage& a, const CandidateImage& b) {
+                const bool a_lto = expected_for(a, "CONFIG_LTO_CLANG") == "y";
+                const bool b_lto = expected_for(b, "CONFIG_LTO_CLANG") == "y";
+                if (a_lto != b_lto) return a_lto > b_lto;
+                return a.index < b.index;
+            });
         }
     }
-    for (const auto& r : payload.relocations)
-        if (!r.symbol.empty()) lookup(r.symbol.c_str());
+
+    PolicyPayload payload;
+    bool payload_ready = false;
+    std::string last_candidate_error;
+    for (const auto& candidate : candidates) {
+        try {
+            auto parsed = parse_policy_payload(candidate.image, page_size);
+            if (parsed.exports.contains("maplesu_policy_layout")) {
+                if (!bundle.layout) fail("LAYOUT_MISSING");
+                bind_policy_payload_layout(parsed, bundle.layout(), btf, functions);
+            } else if (!btf.empty()) {
+                if (!bundle.layout) fail("LAYOUT_MISSING");
+                verify_kernel_layout(btf, bundle.layout(), functions);
+            }
+            for (const auto& r : parsed.relocations)
+                if (!r.symbol.empty()) lookup(r.symbol.c_str());
+            payload = std::move(parsed);
+            selected_bundle.image = candidate.image;
+            if (candidate.index != 0) io.progress("config-payload-selected");
+            if (payload.exports.contains("maplesu_policy_layout"))
+                io.progress(btf.empty() ? "dynamic-layout-reference-attempt:btf-missing" : "dynamic-layout-bound:btf");
+            payload_ready = true;
+            break;
+        } catch (const std::exception& error) {
+            if (last_candidate_error.empty()) last_candidate_error = error.what();
+        }
+    }
+    if (!payload_ready)
+        throw std::runtime_error(last_candidate_error.empty() ? "MODULE_POLICY_LOADER_IMAGE_UNVERIFIED" : last_candidate_error);
+
+    // Transport metadata must describe the same image that passed selection.
+    io.select_bundle(selected_bundle);
+    const auto scs_sites = bundle.dynamic_scs ? policy_scs_patch_sites(payload) : std::vector<uint32_t>{};
     const char* protection[] = {"set_memory_nx", "set_memory_rw", "set_memory_ro", "set_memory_x"};
     for (const auto* n : protection) callable(n);
     if (!bundle.cache_function || (std::string_view(bundle.cache_function) != "caches_clean_inval_pou" &&

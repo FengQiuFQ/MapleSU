@@ -38,7 +38,7 @@ object JailbreakRuntimeFact {
     /** 读取当前运行事实；会做少量文件读取，只应在 IO/后台线程调用。 */
     fun active(): Boolean {
         val app = ksuApp
-        val hidden = runCatching { HiddenStartupConfirm.masking(app) }.getOrDefault(true)
+        val hidden = runCatching { HiddenStartupConfirm.masking(app) }.getOrDefault(false)
         val mode = runCatching { ModeRuntime.active }.getOrNull()
         val lateLoad = runCatching { Natives.isLateLoadMode }.getOrDefault(false)
         val trustedJailbreakOrigin = runCatching {

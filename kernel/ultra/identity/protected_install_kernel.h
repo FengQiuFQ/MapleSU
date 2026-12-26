@@ -30,6 +30,9 @@ int msu_kernel_verify_manager_installation(
 int msu_kernel_verify_manager_installation_watched(
     const struct msu_internal_manager_policy *policy, u32 *generation,
     const struct msu_install_monitor *monitor);
+int msu_kernel_discover_manager_appid_watched(
+    const struct msu_internal_manager_policy *policy, u32 *out_appid,
+    const struct msu_install_monitor *monitor);
 /* Internal installation producer only; PID1 root, every ancestor protected.
  * Caller owns the successful file reference and must fput it. */
 struct file *msu_kernel_open_installation_path(const char *absolute, bool directory);

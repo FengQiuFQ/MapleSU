@@ -1,8 +1,8 @@
 #pragma once
 
 #include "maplesu_request_identity.h"
-#include "../../../../ultra/authorization/kernel_read_metadata.h"
-#include "../../../../ultra/authorization/legacy_hook_private.h"
+#include "../../../../runtime/ultra/authorization/kernel_read_metadata.h"
+#include "../../../../runtime/ultra/authorization/legacy_hook_private.h"
 
 namespace {
 struct LegacyHookAllocation { uint64_t handle; uint32_t bytes; };

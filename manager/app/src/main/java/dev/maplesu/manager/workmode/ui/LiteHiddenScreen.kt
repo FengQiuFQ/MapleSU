@@ -267,7 +267,7 @@ private fun HiddenPageBody(ui: LiteHiddenPageUi, viewModel: LiteHiddenViewModel)
             HiddenFlowText(stringResource(ui.statusRes), secondary = true)
         }
         if (ui.status == LiteHiddenStatus.UNKNOWN && !ui.checkingState) {
-            HiddenFlowButton(stringResource(R.string.lite_hidden_retry_state), viewModel::refresh,
+            HiddenFlowButton(stringResource(R.string.lite_hidden_retry_state), { viewModel.refresh(reportErrors = true) },
                 Modifier.fillMaxWidth(), enabled = !ui.preparingLink && !ui.stoppingWebUi &&
                     !ui.hostPicker.visible && !ui.deactivate.visible && !ui.confirmStopWebUi)
         }

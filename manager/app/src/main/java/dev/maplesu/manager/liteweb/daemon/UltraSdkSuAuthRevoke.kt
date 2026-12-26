@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.zip.CRC32
 import java.util.zip.ZipFile
 
 class UltraSdkSuAuthRevoke(
@@ -29,14 +30,35 @@ class UltraSdkSuAuthRevoke(
             )
         }
         return runCatching {
-            // The durable revoke and its full-UID mirror/readback are one existing
-            // authority flow. A user-0 package projection cannot verify other users.
-            val revoked = DaemonBootSuperuserAuthority.production(shell, recoveryRoot, managerPackage, sdk.client)
-                ?.setAllowedDetailed(hostPackage, false)
-            if (revoked?.ok == true) DaemonRevokeResult(true,
-                detail = "authority=revoked;mirror=verified;id=${sdk.source};${revoked.detail}")
-            else DaemonRevokeResult(false, LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
-                "authority_sync_pending;${revoked?.detail ?: "authority_unavailable"}")
+            val authority = DaemonBootSuperuserAuthority.production(shell, recoveryRoot, managerPackage, sdk.client)
+            if (authority != null) {
+                val revoked = authority.setAllowedDetailed(hostPackage, false)
+                if (revoked.ok) {
+                    return@runCatching DaemonRevokeResult(
+                        true,
+                        detail = "authority=revoked;mirror=verified;id=${sdk.source};${revoked.detail}",
+                    )
+                }
+            }
+            // Fallback to direct SDK allowlist revocation when manager authority files are absent.
+            val removed = sdk.client.removeSuAuth(hostPackage)
+            val snapshot = sdk.client.suAuthSnapshot()
+            val readable = snapshot.receipt.succeeded && snapshot.receipt.array("packages") != null
+            if (!removed.succeeded && (!readable || snapshot.packages.contains(hostPackage))) {
+                DaemonRevokeResult(
+                    false,
+                    LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
+                    "sdk_remove_failed;error=${removed.sdkError};code=${removed.sdkErrorCode}",
+                )
+            } else {
+                SuAuthReadbackPolicy.verify(
+                    hostPackage = hostPackage,
+                    packages = snapshot.packages.takeIf { readable },
+                    listReadable = readable,
+                    remaining = snapshot.packages.size,
+                    source = sdk.source,
+                )
+            }
         }.getOrElse {
             DaemonRevokeResult(false, LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
                 "${it.javaClass.simpleName}: ${it.message.orEmpty()}")
@@ -94,16 +116,32 @@ class DaemonUltraSdkAccess(
         val dir = File(recoveryRoot, "native")
         val target = File(dir, SDK_LIBRARY)
         val apk = File(recoveryRoot, APK_NAME)
+        val installedApks = installedManagerApks()
         val candidates = (classpathApks.mapNotNull { path ->
             File(path).takeIf { it.isAbsolute && it.extension == "apk" && it.isFile && it.canRead() }
-        } + listOfNotNull(apk.takeIf { it.isFile && it.canRead() })).distinctBy { it.absolutePath }
-        // Each process loads SDK bytes from its current packaged source.
-        if (candidates.isEmpty()) return null
+        } + listOfNotNull(apk.takeIf { it.isFile && it.canRead() }) + installedApks)
+            .distinctBy { it.absolutePath }
         for (candidate in candidates) {
             extractSdkLibrary(candidate, dir, target)?.let { return it }
         }
-        return null
+        for (installedApk in installedApks) {
+            val siblingLib = File(installedApk.parentFile, "lib/arm64/$SDK_LIBRARY")
+            if (siblingLib.isFile && siblingLib.length() > 0L) return siblingLib.absolutePath
+        }
+        return target.takeIf { it.isFile && it.length() > 0L }?.absolutePath
     }
+
+    private fun installedManagerApks(): List<File> = runCatching {
+        val out = shell.run("/system/bin/pm path '$managerPackage' 2>/dev/null")
+        if (out.code != 0) emptyList()
+        else out.output.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("package:") }
+            .mapNotNull { line ->
+                File(line.removePrefix("package:").trim()).takeIf { it.isAbsolute && it.isFile && it.canRead() }
+            }
+            .toList()
+    }.getOrDefault(emptyList())
 
     private fun currentClasspathApks(): List<String> = buildList {
         DaemonClasspathApk.path()?.let { add(it) }
@@ -111,53 +149,73 @@ class DaemonUltraSdkAccess(
         addAll(System.getenv("CLASSPATH").orEmpty().split(File.pathSeparatorChar))
     }
 
+    private fun fileMatchesEntry(file: File, expectedSize: Long, expectedCrc: Long): Boolean {
+        if (!file.isFile || expectedSize <= 0L || file.length() != expectedSize) return false
+        if (expectedCrc < 0L) return true
+        return runCatching {
+            val crc = CRC32()
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    crc.update(buf, 0, n)
+                }
+            }
+            crc.value == expectedCrc
+        }.getOrDefault(false)
+    }
+
     private fun extractSdkLibrary(apk: File, dir: File, target: File): String? {
         if (!apk.isFile || !apk.canRead()) return null
         return runCatching {
             ZipFile(apk).use { zip ->
-                val entries = zip.entries().asSequence()
-                    .filter {
-                        val name = it.name.substringAfterLast('/')
-                        !it.isDirectory && it.name == "$LIB_PREFIX$name" && name.endsWith(".so")
-                    }
-                    // The manager also packages large patch/policy/provider libraries. They must
-                    // never consume the extraction budget before the recovery SDK itself.
-                    .sortedByDescending { it.name == "$LIB_PREFIX$SDK_LIBRARY" }
-                    .toList()
+                val wantedNames = setOf(SDK_LIBRARY, "libc++_shared.so")
+                val entries = wantedNames.mapNotNull { name -> zip.getEntry("$LIB_PREFIX$name") }
                 val sdk = entries.firstOrNull { it.name == "$LIB_PREFIX$SDK_LIBRARY" } ?: return null
-                if (sdk.size <= 0 || sdk.size > MAX_LIB_BYTES) return null
+                if (sdk.size == 0L || sdk.size > MAX_LIB_BYTES) return null
                 if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return null
-                var total = 0L
                 var sdkExtracted = false
                 for (entry in entries) {
                     val name = entry.name.substringAfterLast('/')
                     if (name.isEmpty() || name.contains("..") || name.contains('/')) continue
-                    val size = entry.size
-                    if (size <= 0 || size > MAX_LIB_BYTES) continue
-                    if (total + size > MAX_TOTAL_LIB_BYTES) continue
+                    val declaredSize = entry.size
+                    if (declaredSize == 0L || declaredSize > MAX_LIB_BYTES) continue
                     val out = File(dir, name)
+                    if (declaredSize > 0L && fileMatchesEntry(out, declaredSize, entry.crc)) {
+                        if (name == SDK_LIBRARY) sdkExtracted = true
+                        continue
+                    }
                     val temp = File(dir, "$name.tmp")
                     try {
+                        var copied = 0L
                         zip.getInputStream(entry).use { input ->
                             temp.outputStream().use { output ->
-                                val buffer = ByteArray(16 * 1024)
-                                var copied = 0L
+                                val buffer = ByteArray(64 * 1024)
                                 while (true) {
                                     val read = input.read(buffer)
                                     if (read < 0) break
                                     copied += read
-                                    check(copied <= size) { "sdk_library_size_mismatch" }
+                                    check(copied <= MAX_LIB_BYTES) { "sdk_library_too_large" }
+                                    if (declaredSize > 0L) {
+                                        check(copied <= declaredSize) { "sdk_library_size_mismatch" }
+                                    }
                                     output.write(buffer, 0, read)
                                 }
-                                check(copied == size) { "sdk_library_size_mismatch" }
+                                check(copied > 0L && (declaredSize < 0L || copied == declaredSize)) {
+                                    "sdk_library_size_mismatch"
+                                }
                             }
                         }
-                        Files.move(temp.toPath(), out.toPath(),
-                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                        try {
+                            Files.move(temp.toPath(), out.toPath(),
+                                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                        } catch (_: Exception) {
+                            Files.move(temp.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        }
                     } finally {
                         temp.delete()
                     }
-                    total += size
                     if (name == SDK_LIBRARY) sdkExtracted = true
                     runCatching {
                         Files.setPosixFilePermissions(
@@ -175,8 +233,7 @@ class DaemonUltraSdkAccess(
         const val APK_NAME = "manager.apk"
         const val SDK_LIBRARY = "libmaplesu_ultra_bridge.so"
         const val LIB_PREFIX = "lib/arm64-v8a/"
-        const val MAX_LIB_BYTES: Long = 16L * 1024 * 1024
-        const val MAX_TOTAL_LIB_BYTES: Long = 48L * 1024 * 1024
+        const val MAX_LIB_BYTES: Long = 128L * 1024 * 1024
     }
 }
 

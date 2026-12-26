@@ -2,6 +2,7 @@
 // Shared image/layout selection: SDK and temporary Hook use one qualifier.
 #include "kernel_payload_loader.h"
 #include "module_policy_config.h"
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <ctime>
@@ -38,22 +39,44 @@ std::vector<uint8_t> read_file(const char* path, size_t limit, bool optional) {
     return bytes;
 }
 std::string kernel_config() {
-    auto compressed = read_file("/proc/config.gz", 2 << 20, false);
-    std::string config(4 << 20, '\0');
+    auto compressed = read_file("/proc/config.gz", 4 << 20, true);
+    if (compressed.empty()) return {};
+    std::string config(8 << 20, '\0');
     z_stream stream{};
     stream.next_in = compressed.data();
     stream.avail_in = compressed.size();
     stream.next_out = reinterpret_cast<Bytef*>(config.data());
     stream.avail_out = config.size();
     if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK)
-        throw std::runtime_error("MODULE_POLICY_KERNEL_CONFIG_INIT");
+        return {};
     auto result = inflate(&stream, Z_FINISH);
     auto size = stream.total_out;
     bool complete = result == Z_STREAM_END && !stream.avail_in;
     inflateEnd(&stream);
-    if (!complete) throw std::runtime_error("MODULE_POLICY_KERNEL_CONFIG_GZIP");
+    if (!complete) return {};
     config.resize(size);
     return config;
+}
+int parse_series_score(std::string_view series, std::string_view release) {
+    auto parse_ver = [](std::string_view text) -> int {
+        auto dot = text.find('.');
+        if (dot == text.npos) return -1;
+        int major = 0, minor = 0;
+        for (size_t i = 0; i < dot; ++i) {
+            if (text[i] < '0' || text[i] > '9') return -1;
+            major = major * 10 + (text[i] - '0');
+        }
+        size_t j = dot + 1;
+        if (j >= text.size() || text[j] < '0' || text[j] > '9') return -1;
+        while (j < text.size() && text[j] >= '0' && text[j] <= '9') {
+            minor = minor * 10 + (text[j] - '0');
+            ++j;
+        }
+        return major * 1000 + minor;
+    };
+    int s = parse_ver(series), r = parse_ver(release);
+    if (s < 0 || r < 0) return 1000000;
+    return s == r ? 0 : (s < r ? (r - s) : (s - r + 500));
 }
 }
 unsigned prepare_policy_view_with(PolicyKernelIo& io, bool preflight_only, bool allow_unverified) {
@@ -103,21 +126,32 @@ unsigned prepare_policy_view_with(PolicyKernelIo& io, bool preflight_only, bool 
         catch (const std::runtime_error& error) {
             diagnostic += std::string("configUnavailable=") + error.what() + "\n";
         }
+        std::vector<const KernelPolicyBundle*> ordered;
         for (const auto& bundle : kernel_policy_bundles()) {
-            auto series = bundle.kernel_series.empty() && bundle.compatibility ?
-                std::string_view(bundle.compatibility->kernel_series) : bundle.kernel_series;
-            if (!bundle.compatibility || bundle.page_size != page_size ||
-                series.empty() || !release.starts_with(std::string(series) + ".")) continue;
-            try { preflight_policy_view(bundle, id, page_size, btf, io, release, config); }
+            if (!bundle.compatibility || bundle.page_size != page_size) continue;
+            ordered.push_back(&bundle);
+        }
+        auto bundle_series = [](const KernelPolicyBundle* b) -> std::string_view {
+            return b->kernel_series.empty() && b->compatibility ?
+                std::string_view(b->compatibility->kernel_series) : b->kernel_series;
+        };
+        std::stable_sort(ordered.begin(), ordered.end(), [&](const KernelPolicyBundle* a, const KernelPolicyBundle* b) {
+            return parse_series_score(bundle_series(a), release) < parse_series_score(bundle_series(b), release);
+        });
+        for (const auto* candidate : ordered) {
+            const auto series = bundle_series(candidate);
+            const bool exact_series = !series.empty() && release.starts_with(std::string(series) + ".");
+            if (selected && !exact_series) break;
+            try { preflight_policy_view(*candidate, id, page_size, btf, io, release, config); }
             catch (const std::runtime_error& error) {
-                rejection = error.what();
+                if (exact_series || rejection.empty()) rejection = error.what();
                 if (diagnostic.size() < 6000)
-                    diagnostic += "candidate=" + std::string(bundle.build_id) + " rejected=" + rejection + "\n";
+                    diagnostic += "candidate=" + std::string(candidate->build_id) + " rejected=" + error.what() + "\n";
                 continue;
             }
-            if (selected) throw std::runtime_error("MODULE_POLICY_LOADER_IMAGE_AMBIGUOUS");
-            selected = &bundle;
+            selected = candidate;
             already_checked = true;
+            break;
         }
     }
     if (!selected) throw std::runtime_error(rejection.empty() ? "MODULE_POLICY_LOADER_IMAGE_UNVERIFIED" : rejection);

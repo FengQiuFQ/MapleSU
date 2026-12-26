@@ -10,10 +10,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalContext
-import com.maplesu.core.R
-import com.maplesu.core.ui.component.OperationErrors
-import dev.maplesu.manager.runtime.ultra.UltraSdkLogging
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.maplesu.core.ui.LocalUiMode
@@ -23,8 +19,6 @@ import com.maplesu.core.ui.navigation3.Navigator
 import com.maplesu.core.ui.navigation3.Route
 import com.maplesu.core.ui.viewmodel.SuperUserViewModel
 import dev.maplesu.manager.workmode.ModeRuntime
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChangedBy
 
 @Composable
 fun SuperUserPager(
@@ -32,7 +26,6 @@ fun SuperUserPager(
     bottomInnerPadding: Dp,
     isCurrentPage: Boolean = true,
 ) {
-    val context = LocalContext.current
     val viewModel = viewModel<SuperUserViewModel>()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeMode by produceState(ModeRuntime.active) {
@@ -49,14 +42,6 @@ fun SuperUserPager(
                 viewModel.initializePreferences()
                 viewModel.loadAppList()
             }
-            viewModel.uiState
-                .distinctUntilChangedBy { it.blockedReason to it.error }
-                .collect { current ->
-                    if (current.error != null || current.blockedReason != null) {
-                        val detail = listOfNotNull(current.blockedReason, current.error?.toString()).joinToString("\n")
-                        OperationErrors.report(context.getString(R.string.superuser_operation_read), UltraSdkLogging.redact(detail))
-                    }
-                }
         } else if (!uiState.searchStatus.isCollapsed()) {
             viewModel.updateSearchStatus(uiState.searchStatus.copy(searchText = "", current = SearchStatus.Status.COLLAPSED))
         }

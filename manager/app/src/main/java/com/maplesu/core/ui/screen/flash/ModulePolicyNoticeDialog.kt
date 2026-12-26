@@ -33,10 +33,16 @@ import kotlinx.coroutines.CompletableDeferred
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+internal data class ModulePolicyNoticeDecision(
+    val enablePolicyLoading: Boolean,
+    val suppressFutureNotice: Boolean,
+)
+
 internal data class ModulePolicyNoticeRequest(
     val moduleName: String,
+    val canEnableNow: Boolean = true,
     // null = dismissed without confirming; it never persists the checkbox.
-    val result: CompletableDeferred<Boolean?> = CompletableDeferred(),
+    val result: CompletableDeferred<ModulePolicyNoticeDecision?> = CompletableDeferred(),
 )
 
 @Composable
@@ -61,18 +67,39 @@ internal fun ModulePolicyNoticeDialog(request: ModulePolicyNoticeRequest) {
             }
         }
     }
-    val confirm: @Composable () -> Unit = {
-        HiddenFlowButton(stringResource(R.string.confirm), { request.result.complete(suppress) },
-            Modifier.fillMaxWidth(), primary = true)
+    val actions: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (request.canEnableNow) {
+                HiddenFlowButton(
+                    stringResource(R.string.ultra_module_policy_notice_enable),
+                    { request.result.complete(ModulePolicyNoticeDecision(enablePolicyLoading = true, suppressFutureNotice = suppress)) },
+                    Modifier.fillMaxWidth(),
+                    primary = true,
+                )
+                HiddenFlowButton(
+                    stringResource(R.string.ultra_module_policy_notice_later),
+                    { request.result.complete(ModulePolicyNoticeDecision(enablePolicyLoading = false, suppressFutureNotice = suppress)) },
+                    Modifier.fillMaxWidth(),
+                    primary = false,
+                )
+            } else {
+                HiddenFlowButton(
+                    stringResource(R.string.confirm),
+                    { request.result.complete(ModulePolicyNoticeDecision(enablePolicyLoading = false, suppressFutureNotice = suppress)) },
+                    Modifier.fillMaxWidth(),
+                    primary = true,
+                )
+            }
+        }
     }
     when (LocalUiMode.current) {
         UiMode.Miuix -> WindowDialog(show = true, title = title, backgroundColor = miuixDialogColor(),
             onDismissRequest = { request.result.complete(null) }) {
             body()
-            Column(Modifier.fillMaxWidth().padding(top = 20.dp)) { confirm() }
+            Column(Modifier.fillMaxWidth().padding(top = 20.dp)) { actions() }
         }
         UiMode.Material -> AlertDialog(onDismissRequest = { request.result.complete(null) },
             containerColor = materialDialogColor(), title = { HiddenFlowText(title, title = true) },
-            text = body, confirmButton = confirm)
+            text = body, confirmButton = actions)
     }
 }

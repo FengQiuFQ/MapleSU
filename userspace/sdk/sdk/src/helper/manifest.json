@@ -18,13 +18,13 @@
     "src/helper/helper_platform_android.cpp"
   ],
   "repoSources": [
-    "runtime/ultra/boot/su-isolation/helper_su_backend.cpp",
-    "runtime/ultra/policy/environment_loader.c",
-    "runtime/ultra/policy/environment_backend_publish.cpp",
-    "runtime/ultra/upgrade/executable_publish.cpp",
-    "runtime/ultra/identity/environment_start.c",
-    "runtime/ultra/modules/helper_module_gate.c",
-    "runtime/ultra/boot/bootstrap_finish.c"
+    "userspace/runtime/ultra/boot/su-isolation/helper_su_backend.cpp",
+    "userspace/runtime/ultra/policy/environment_loader.c",
+    "userspace/runtime/ultra/policy/environment_backend_publish.cpp",
+    "userspace/runtime/ultra/upgrade/executable_publish.cpp",
+    "userspace/runtime/ultra/identity/environment_start.c",
+    "userspace/runtime/ultra/modules/helper_module_gate.c",
+    "userspace/runtime/ultra/boot/bootstrap_finish.c"
   ],
   "link": {
     "driver": "clang++",

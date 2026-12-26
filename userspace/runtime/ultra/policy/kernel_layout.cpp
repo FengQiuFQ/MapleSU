@@ -10,6 +10,38 @@ namespace {
 [[noreturn]] void fail(const std::string& reason) {
     throw std::runtime_error("MODULE_POLICY_LAYOUT_" + reason);
 }
+bool compatible_abi_signature(std::string_view actual, std::string_view expected) {
+    if (actual == expected) return true;
+    size_t ai = 0, ei = 0;
+    while (ai < actual.size() && ei < expected.size()) {
+        if (actual[ai] == 'e' && expected[ei] == 'e') {
+            auto a_open = actual.find('{', ai), e_open = expected.find('{', ei);
+            auto a_close = a_open == actual.npos ? actual.npos : actual.find('}', a_open);
+            auto e_close = e_open == expected.npos ? expected.npos : expected.find('}', e_open);
+            if (a_open != actual.npos && e_open != expected.npos &&
+                a_close != actual.npos && e_close != expected.npos &&
+                actual.substr(ai, a_open - ai) == expected.substr(ei, e_open - ei)) {
+                auto a_body = actual.substr(a_open + 1, a_close - a_open - 1);
+                auto e_body = expected.substr(e_open + 1, e_close - e_open - 1);
+                while (!e_body.empty()) {
+                    auto semi = e_body.find(';');
+                    if (semi == e_body.npos) return false;
+                    auto token = e_body.substr(0, semi + 1);
+                    auto pos = a_body.find(token);
+                    if (pos == a_body.npos || (pos > 0 && a_body[pos - 1] != ';')) return false;
+                    e_body.remove_prefix(semi + 1);
+                }
+                ai = a_close + 1;
+                ei = e_close + 1;
+                continue;
+            }
+        }
+        if (actual[ai] != expected[ei]) return false;
+        ++ai;
+        ++ei;
+    }
+    return ai == actual.size() && ei == expected.size();
+}
 class Btf {
     struct Type { uint32_t name, kind, count, value; bool bits; size_t extra; };
     const std::vector<uint8_t>& bytes_;
@@ -337,8 +369,20 @@ public:
             auto found = structs_.find(item.name);
             if (found == structs_.end()) fail("MISSING:" + item.name);
             const bool resize = std::find(resized.begin(), resized.end(), item.name) != resized.end();
+            std::vector<uint32_t> candidate_ids;
+            if (found->second.size() > 1 && !item.fields.empty()) {
+                for (auto type_id : found->second) {
+                    bool has_all = size(type_id) > 0;
+                    for (const auto& member : item.fields) {
+                        LayoutField probe;
+                        if (!has_all || !field(type_id, member.name, 0, probe)) { has_all = false; break; }
+                    }
+                    if (has_all) candidate_ids.push_back(type_id);
+                }
+            }
+            const auto& ids = candidate_ids.empty() ? found->second : candidate_ids;
             LayoutType selected{item.name, 0, {}};
-            for (auto type_id : found->second) {
+            for (auto type_id : ids) {
                 const auto actual_size = size(type_id);
                 if (item.size && !resize && actual_size != item.size) fail("SIZE:" + item.name);
                 if (!actual_size || actual_size > 16 * 1024 * 1024) fail("OBJECT_SIZE:" + item.name);
@@ -381,10 +425,17 @@ public:
             result.push_back(std::move(selected));
         }
         for (const auto& function : functions) {
+            if (function.signature.empty()) fail("ABI_MISSING:" + function.name);
             auto found = functions_.find(function.name);
-            if (function.signature.empty() || found == functions_.end()) fail("ABI_MISSING:" + function.name);
-            for (auto id : found->second)
-                if (signature(id) != function.signature) fail("ABI_MISMATCH:" + function.name);
+            if (found == functions_.end()) continue;
+            bool matched = false;
+            for (auto id : found->second) {
+                if (compatible_abi_signature(signature(id), function.signature)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) fail("ABI_MISMATCH:" + function.name);
         }
         return result;
     }

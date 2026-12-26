@@ -198,6 +198,6 @@ class LiteWebSuperuserManager(
     companion object {
         const val MAX_LOG_CHARS = 128 * 1024
         fun validPackage(value: String): Boolean = value == "android" || (value.length <= 255 &&
-            value.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")))
+            value.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_][A-Za-z0-9_-]*)+")))
     }
 }

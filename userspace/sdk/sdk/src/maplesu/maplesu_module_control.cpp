@@ -1,6 +1,6 @@
 // maplesu module control implementation.
 //
-#include "../../../../ultra/modules/module_control.cpp"
+#include "../../../../runtime/ultra/modules/module_control.cpp"
 #include "compat/module_control_exports_legacy_abi.h"
 
 namespace maplesu::compat {

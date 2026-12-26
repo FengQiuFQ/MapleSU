@@ -26,8 +26,8 @@
 #include "../aarch64/branch_encoding.h"
 #include "maplesu_hook_private.h"
 #include "maplesu_request_identity.h"
-#include "../../../../ultra/authorization/kernel_read_metadata.h"
-#include "../../../../ultra/authorization/legacy_hook_private.h"
+#include "../../../../runtime/ultra/authorization/kernel_read_metadata.h"
+#include "../../../../runtime/ultra/authorization/legacy_hook_private.h"
 #include "maplesu_kernel_layout_private.h"
 #include "owner_publication_gate.h"
 

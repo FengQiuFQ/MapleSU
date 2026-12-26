@@ -1,8 +1,6 @@
 package dev.maplesu.manager.recovery
 
 import android.widget.Toast
-import android.content.Context
-import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,14 +23,14 @@ import dev.maplesu.manager.litehidden.LiteHiddenState
 import dev.maplesu.manager.litehidden.UltraEnvRootRunner
 import dev.maplesu.manager.litehidden.HiddenRootRunner
 import dev.maplesu.manager.litehidden.RootRecoveryFs
-import dev.maplesu.manager.litehidden.RecoveryIdentity
 import dev.maplesu.manager.litehidden.HostManifestCodec
 import dev.maplesu.manager.litehidden.ParasitePaths
-import dev.maplesu.manager.litehidden.ProductionHiddenEnv
-import dev.maplesu.manager.liteweb.daemon.DaemonManagerUninstall
-import dev.maplesu.manager.runtime.authorization.AndroidApplicationIdentities
-import dev.maplesu.manager.runtime.authorization.ApplicationIdentity
-import dev.maplesu.manager.workmode.Hashes
+import dev.maplesu.manager.litehidden.ParasiteScripts
+import dev.maplesu.manager.liteweb.daemon.DaemonLiteHiddenPort
+import dev.maplesu.manager.liteweb.daemon.DaemonParasiteUnhide
+import dev.maplesu.manager.liteweb.daemon.DaemonShell
+import dev.maplesu.manager.liteweb.daemon.DaemonShellResult
+import dev.maplesu.manager.liteweb.daemon.UltraSdkSuAuthRevoke
 import dev.maplesu.manager.workmode.ui.LiteHiddenRuntimeProxy
 import dev.maplesu.manager.liteweb.daemon.LiteWebDaemonConfig
 import dev.maplesu.manager.runtime.ultra.UltraSdkCredentials
@@ -43,13 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import org.json.JSONObject
-import org.json.JSONArray
-import java.io.File
-import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URI
 
@@ -61,12 +53,9 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
     private var confirming by mutableStateOf(false)
     private var failureCode by mutableStateOf<String?>(null)
     private var restoreRevision by mutableLongStateOf(0L)
-    private data class Partial(val manager: ApplicationIdentity, val target: ApplicationIdentity,
-        val generation: String, val sourceGeneration: String, val host: String, val boot: String, val activation: Any?)
-    private data class Pending(val nonce: String?, val config: LiteWebDaemonConfig, val partial: Partial? = null)
+    private data class Partial(val host: String, val boot: String, val activation: Any?)
+    private data class Pending(val nonce: String?, val config: LiteWebDaemonConfig?, val partial: Partial? = null)
     private data class ConfirmationResult(val ok: Boolean, val code: String = "", val nextPending: Pending? = null)
-    private val partialRecords by lazy { activity.getSharedPreferences("manager_restore_operations", Context.MODE_PRIVATE) }
-    private var partialDispatched by mutableStateOf(false)
 
     /** Must be hosted inside KernelSUTheme so both skins use the same application dialog. */
     @Composable
@@ -83,7 +72,7 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
                 else R.string.manager_restore_confirm_done),
             onConfirm = { confirm(restored) },
             dismissLabel = stringResource(R.string.manager_restore_confirm_later),
-            confirmEnabled = !confirming && !(restored.partial != null && partialDispatched),
+            confirmEnabled = !confirming,
             dismissEnabled = !confirming,
         ) {
             HiddenFlowText(stringResource(if (restored.partial != null) R.string.manager_restore_partial_message
@@ -108,11 +97,15 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
                 // Identity recovery runs asynchronously on startup. Missing keys are
                 // retriable observations, and each foreground entry gets a fresh attempt.
                 val restored = readRestoreOnceReady(attempts = 30, load = { load() })
-                    ?: return@repeatOnLifecycle
+                if (restored == null) {
+                    if (LiteHiddenRuntime.currentState() == LiteHiddenState.OFF) {
+                        restoreRevision++
+                    }
+                    return@repeatOnLifecycle
+                }
                 if (activity.isFinishing || activity.isDestroyed) return@repeatOnLifecycle
                 if (restored.partial == null) observeRestore()
-                partialDispatched = restored.partial?.let { partialRecords.contains(it.sourceGeneration) } == true
-                failureCode = if (partialDispatched) "RESTORE_PARTIAL_ALREADY_SUBMITTED" else null
+                failureCode = null
                 pending = restored
             }
         }
@@ -134,136 +127,80 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
     private fun boot() = dev.maplesu.manager.runtime.BootId.read().orEmpty()
 
     private fun partialCurrent(partial: Partial): Boolean = runCatching {
-        val identities = AndroidApplicationIdentities(activity)
         ModeRuntime.activation === partial.activation && ModeRuntime.active == WorkMode.LITE &&
-            boot() == partial.boot && identities.read(partial.manager.uid) == partial.manager &&
-            identities.read(partial.target.uid) == partial.target
+            boot() == partial.boot
     }.getOrDefault(false)
 
-    private fun loadPartial(config: LiteWebDaemonConfig): Pending? {
-        if (config.workMode != "LITE") return null
-        check(ModeRuntime.active == WorkMode.LITE) { "RESTORE_MODE_CHANGED" }
+    private fun loadPartial(config: LiteWebDaemonConfig?): Pending? {
+        if (config != null && config.workMode != "LITE") return null
+        if (ModeRuntime.active != WorkMode.LITE || HiddenStartupConfirm.isPending(activity)) return null
         val activation = ModeRuntime.activation
         val currentBoot = boot()
-        val identities = AndroidApplicationIdentities(activity)
-        val manager = checkNotNull(identities.read(android.os.Process.myUid()))
-        val installed = checkNotNull(manager.members[activity.packageName])
-        val sdk = UltraSdkCredentials.client(activity, UltraSdkCredentials.captureOwnerMarker(activity))
-        val runner = UltraEnvRootRunner(sdk)
+        val runner = root()
         val fs = RootRecoveryFs(HiddenRootRunner(runner::run))
         val ticket = fs.read(ManagerRestoreHandover.PATH)?.toString(Charsets.UTF_8)?.trim()
         if (ticket != null) {
-            val parsed = checkNotNull(ManagerRestoreHandover.LINE.matchEntire(ticket))
-            if (parsed.groupValues[1] == "pending") return null
-        }
-        val identity = checkNotNull(RecoveryIdentity.parse(fs.read(ParasitePaths.IDENTITY_FILE)?.toString(Charsets.UTF_8)))
-        check(identity.uid == manager.uid && identity.packageName == activity.packageName) { "RESTORE_IDENTITY_CHANGED" }
-        val receipt = fs.read(DaemonManagerUninstall.RECEIPT_PATH)?.toString(Charsets.UTF_8)?.trim()
-        check(receipt == "${DaemonManagerUninstall.MARKER} ABSENT uid=${manager.uid} data=retained") {
-            "RESTORE_REMOVAL_RECEIPT_CHANGED"
-        }
-        val verification = RecoveryBundle(fs).verify()
-        val manifest = checkNotNull(verification.manifest?.takeIf { verification.ok }) { "RESTORE_BUNDLE_CHANGED" }
-        check(manifest.packageName == activity.packageName) { "RESTORE_PACKAGE_CHANGED" }
-        // The protected APK may precede the current signed update; compare its real signer.
-        val archive = File.createTempFile("maplesu-recovery-", ".apk", activity.cacheDir)
-        try {
-            val copied = runner.run("cp '${RecoveryPaths.APK}' '${archive.absolutePath}' && " +
-                "chown ${manager.uid}:${manager.uid} '${archive.absolutePath}' && chmod 600 '${archive.absolutePath}'")
-            check(copied.code == 0 && Hashes.sha256(archive) == manifest.apkSha256) { "RESTORE_APK_CHANGED" }
-            val info = checkNotNull(activity.packageManager.getPackageArchiveInfo(archive.absolutePath,
-                PackageManager.GET_SIGNING_CERTIFICATES))
-            val signers = checkNotNull(info.signingInfo?.apkContentsSigners).map {
-                MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { value -> "%02x".format(value.toInt() and 255) }
-            }.toSet()
-            check(info.packageName == activity.packageName && signers.isNotEmpty() && signers == installed.signers) {
-                "RESTORE_SIGNER_CHANGED"
+            val parsed = ManagerRestoreHandover.LINE.matchEntire(ticket)
+            if (parsed?.groupValues?.get(1) == "pending" && config != null) {
+                return Pending(parsed.groupValues[2], config)
             }
-        } finally { archive.delete() }
-        val host = LiteHiddenRuntimeProxy.activeHostPackage()
-        check(host.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+"))) { "RESTORE_HOST_MISSING" }
-        val hostBytes = checkNotNull(fs.read(ParasitePaths.manifestPath(host)))
-        val hostManifest = checkNotNull(HostManifestCodec.decode(hostBytes.toString(Charsets.UTF_8)))
-        val hostInfo = activity.packageManager.getApplicationInfo(host, 0)
-        check(hostManifest.isComplete && hostManifest.packageName == host &&
-            hostManifest.libraryDir == hostInfo.nativeLibraryDir) { "RESTORE_HOST_CHANGED" }
-        val target = checkNotNull(identities.read(hostInfo.uid))
-        val status = restoreStatus(config)
-        val steps = status.optJSONArray("steps") ?: return null
-        val completed = (0 until steps.length()).map { steps.optString(it) }
-        if (status.optBoolean("ok", true) || status.optString("code") != RestoreCodes.DATA_VERIFY_FAILED ||
-            status.optBoolean("awaitingConfirmation", true) || status.optBoolean("completed", true) ||
-            status.optBoolean("restoring", true) || !completed.containsAll(listOf("verify:ok", "apk_sha:ok",
-                "apk_stage:ok", "pm_install:ok", "pm_path:ok", "launcher:ok")) ||
-            completed.none { it.startsWith("data:failed(") }) return null
-        val generation = Hashes.sha256((manifest.integritySha256 + "\n" + manifest.createdAt + "\n" +
-            manager.uid + "\n" + installed.firstInstallTime + "\n" + installed.lastUpdateTime + "\n" + installed.apkPath +
-            "\n" + installed.signers.sorted().joinToString(",") + "\n" + target.uid + "\n" +
-            target.members.toSortedMap().entries.joinToString("\n") { (name, member) ->
-                "$name:${member.firstInstallTime}:${member.lastUpdateTime}:${member.apkPath}:${member.signers.sorted()}"
-            } + "\n" + Hashes.sha256(hostBytes))
-            .toByteArray(Charsets.UTF_8))
-        val sourceGeneration = Hashes.sha256((manifest.integritySha256 + "\n" + manifest.createdAt + "\n" +
-            Hashes.sha256(hostBytes)).toByteArray(Charsets.UTF_8))
-        val partial = Partial(manager, target, generation, sourceGeneration, host, currentBoot, activation)
-        check(partialCurrent(partial)) { "RESTORE_SESSION_CHANGED" }
-        return Pending(null, config, partial)
-    }
-
-    private fun restoreStatus(config: LiteWebDaemonConfig): JSONObject {
-        val connection = URI("http://127.0.0.1:${config.port}/x7k9f/${config.token}/api/restore/status")
-            .toURL().openConnection() as HttpURLConnection
-        return try {
-            connection.requestMethod = "GET"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 3_000
-            connection.readTimeout = 3_000
-            check(connection.responseCode == 200) { "RESTORE_STATUS_UNAVAILABLE" }
-            JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-        } finally { connection.disconnect() }
+        }
+        val discoveredHosts = runner.run(
+            "for d in '${ParasitePaths.RECOVERY}/host'/*; do " +
+                "[ -d \"\$d\" ] && [ -s \"\$d/host.manifest\" ] && basename \"\$d\"; done",
+        ).takeIf { it.code == 0 }?.output?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) }
+            ?.toList()
+            .orEmpty()
+        val validHosts = discoveredHosts.filter { candidate ->
+            val manifestBytes = fs.read(ParasitePaths.manifestPath(candidate)) ?: return@filter false
+            HostManifestCodec.decode(manifestBytes.toString(Charsets.UTF_8))?.isComplete == true
+        }
+        if (validHosts.isEmpty()) {
+            // No active parasite host exists while Manager APK is installed: heal orphan lite_hidden=1 directly.
+            val cleared = runner.run(
+                "${ParasiteScripts.daemonStop()}\n" +
+                    "printf '0' > '${RecoveryPaths.HIDDEN_STATE}' && chmod 600 '${RecoveryPaths.HIDDEN_STATE}' && " +
+                    "[ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null)\" = 0 ] && echo MAPLESU_ORPHAN_CLEARED",
+            )
+            if (cleared.code == 0 && cleared.output.contains("MAPLESU_ORPHAN_CLEARED")) {
+                synchronized(LiteHiddenController) {
+                    LiteHiddenRuntime.update(LiteHiddenState.OFF)
+                    HiddenStartupConfirm.setPending(activity, false)
+                }
+                LiteHiddenRuntimeProxy.setActiveHostPackage("")
+            }
+            return null
+        }
+        val preferred = LiteHiddenRuntimeProxy.activeHostPackage()
+        val host = if (preferred in validHosts) preferred else validHosts.first()
+        return Pending(null, config, Partial(host, currentBoot, activation))
     }
 
     private suspend fun finishPartial(restored: Pending): ConfirmationResult {
         val partial = checkNotNull(restored.partial)
-        if (partialRecords.contains(partial.sourceGeneration)) return ConfirmationResult(false, "RESTORE_PARTIAL_ALREADY_SUBMITTED")
-        val current = load().getOrThrow()
-        if (current != restored || !partialCurrent(partial)) return ConfirmationResult(false, "RESTORE_SESSION_CHANGED")
-        val operation = currentCoroutineContext()
-        val backend = ProductionHiddenEnv.create(activity) { operation.isActive && partialCurrent(partial) }
-            ?: return ConfirmationResult(false, "RESTORE_BACKEND_UNAVAILABLE")
-        currentCoroutineContext().ensureActive()
-        val record = JSONObject().put("phase", "submitted").put("installation", partial.generation)
-            .put("host", partial.host).put("managerUid", partial.manager.uid)
-            .put("managerFirstInstallTime", partial.manager.firstInstallTime)
-            .put("managerLastUpdateTime", partial.manager.lastUpdateTime).put("managerApkPath", partial.manager.apkPath)
-            .put("managerSigners", JSONArray(partial.manager.signers.sorted())).put("hostUid", partial.target.uid)
-            .put("hostFirstInstallTime", partial.target.firstInstallTime)
-            .put("hostLastUpdateTime", partial.target.lastUpdateTime).put("hostApkPath", partial.target.apkPath)
-            .put("hostSigners", JSONArray(partial.target.signers.sorted()))
-        if (!partialRecords.edit().putString(partial.sourceGeneration, record.toString()).commit()) {
-            return ConfirmationResult(false, "RESTORE_PARTIAL_RECORD_FAILED")
+        if (!partialCurrent(partial)) return ConfirmationResult(false, "RESTORE_SESSION_CHANGED")
+        val runner = root()
+        val shell = DaemonShell { script -> runner.run(script).let { DaemonShellResult(it.code, it.output) } }
+        val hiddenPort = DaemonLiteHiddenPort(RecoveryPaths.HIDDEN_STATE)
+        val unhide = DaemonParasiteUnhide(
+            shell = shell,
+            hiddenState = hiddenPort,
+            revokeSuAuth = UltraSdkSuAuthRevoke(shell),
+            selfStop = {
+                val stopped = runner.run(ParasiteScripts.daemonStop())
+                stopped.code == 0
+            },
+            clearIdentityOnSuccess = true,
+        )
+        val steps = unhide.deactivate()
+        val failed = steps.firstOrNull { !it.ok && it.name != "cleanup_stale_backups" }
+        if (failed != null) {
+            return ConfirmationResult(false, failed.error.ifEmpty { "RESTORE_PARTIAL_FAILED" })
         }
-        partialDispatched = true
-        val result = try { backend.deactivate(partial.host) } catch (error: Exception) {
-            runCatching {
-                partialRecords.edit().putString(partial.sourceGeneration, record.put("phase", "unknown")
-                    .put("exception", error.javaClass.name).put("detail", error.message).toString()).commit()
-            }
-            if (error is CancellationException) throw error
-            return ConfirmationResult(false, "RESTORE_PARTIAL_RESULT_UNKNOWN")
-        }
-        val saved = record.put("phase", "returned").put("ok", result.success).put("code", result.code)
-            .put("hostSoRestored", result.hostSoRestored).put("suAuthRevoked", result.suAuthRevoked)
-            .put("daemonStopped", result.daemonStopped).put("failedStep", result.failedStep)
-            .put("steps", JSONArray(result.steps.map { step ->
-                JSONObject().put("step", step.step).put("ok", step.ok).put("code", step.code).put("detail", step.detail)
-                    .put("commands", JSONArray(step.rootReceipts.map { command ->
-                        JSONObject().put("code", command.code).put("output", command.output).put("detail", command.detail)
-                            .put("notSubmitted", command.notSubmitted).put("nativeReceipt", command.nativeReceipt)
-                    }))
-            }))
-        runCatching { partialRecords.edit().putString(partial.sourceGeneration, saved.toString()).commit() }
-        return ConfirmationResult(result.success, result.code.ifEmpty { "RESTORE_PARTIAL_FAILED" })
+        unhide.archiveRestoredBackups()
+        return ConfirmationResult(true)
     }
 
     private fun load(): Result<Pending?> = runCatching {
@@ -272,7 +209,7 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
         val result = root().run(
             "[ \"\$(id -u)\" = 0 ] && " +
                 "if [ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null)\" = 1 ]; then " +
-                "printf 'MAPLESU_RESTORE_PARTIAL\\n'; cat '${RecoveryPaths.WEBUI_CONFIG}'; " +
+                "printf 'MAPLESU_RESTORE_PARTIAL\\n'; cat '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null || true; " +
                 "elif [ ! -e '${ManagerRestoreHandover.PATH}' ]; then printf 'MAPLESU_RESTORE_NONE\\n'; " +
                 "else hidden=\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null) || exit 1; " +
                 "case \"\$hidden\" in 0) cat '${ManagerRestoreHandover.PATH}' && printf '\\n' && " +
@@ -282,7 +219,7 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
         val lines = result.output.lineSequence().filter(String::isNotBlank).toList()
         if (lines.firstOrNull() == "MAPLESU_RESTORE_NONE") return@runCatching null
         if (lines.firstOrNull() == "MAPLESU_RESTORE_PARTIAL") {
-            val config = checkNotNull(LiteWebDaemonConfig.parse(lines.drop(1).joinToString("\n")))
+            val config = LiteWebDaemonConfig.parse(lines.drop(1).joinToString("\n"))
             return@runCatching loadPartial(config)
         }
         val ticket = checkNotNull(ManagerRestoreHandover.LINE.matchEntire(lines.firstOrNull().orEmpty())) {
@@ -337,7 +274,7 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
     }
 
     private fun postConfirmation(restored: Pending): ConfirmationResult {
-        val config = restored.config
+        val config = restored.config ?: return ConfirmationResult(false, "RESTORE_CONFIG_INVALID")
         val url = "http://127.0.0.1:${config.port}/x7k9f/${config.token}/api/manager/confirm"
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         return try {

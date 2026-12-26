@@ -96,7 +96,7 @@ internal fun currentWorkModeHiddenMask(): Boolean {
                 lastKnownOn = com.maplesu.core.ui.security.LiteHiddenRuntime.lastKnownOn(),
                 active = active,
             )
-        }.getOrDefault(true)
+        }.getOrDefault(false)
     } else {
         false
     }

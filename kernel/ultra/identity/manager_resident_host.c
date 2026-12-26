@@ -294,9 +294,13 @@ int msu_manager_resident_deployment(struct msu_deployment_namespace_record *outp
 }
 int msu_manager_resident_ksu_appid(u32 *appid)
 {
+    int error;
     if (!appid) return -EINVAL;
     if (!smp_load_acquire(&host.initialized)) return -EAGAIN;
-    return msu_manager_owner_appid(&host.owner, appid);
+    error = msu_manager_owner_appid(&host.owner, appid);
+    if (!error && *appid == ~0U)
+        return msu_manager_owner_discover_appid(&host.owner, appid);
+    return error;
 }
 
 /* Only the authenticated helper session supplies principal/epoch. The template

@@ -3,17 +3,22 @@
 #define MAPLESU_MANAGER_KSU_COMPAT_H
 #include <linux/types.h>
 
-/* The four read-only queries used by official Zygisk Next 1.5.3. This is not
- * a claim that the complete KernelSU UAPI 6 or its mutation commands exist. */
-#define MSU_KSU_COMPAT_VERSION 10940U
+/* Read-only KernelSU compatibility queries used by Zygisk Next and UAPI 7 modules. */
+#define MSU_KSU_COMPAT_VERSION 32704U
+#define MSU_KSU_COMPAT_UAPI_VERSION 7U
+#define MSU_KSU_COMPAT_FLAG_LKM (1U << 0)
 #define MSU_KSU_COMPAT_GET_INFO 0x80104b02U
 #define MSU_KSU_COMPAT_GET_INFO_LEGACY 0x80004b02U
+#define MSU_KSU_COMPAT_CHECK_SAFEMODE 0x80004b05U
 #define MSU_KSU_COMPAT_UID_GRANTED_ROOT 0xc0004b08U
 #define MSU_KSU_COMPAT_UID_SHOULD_UMOUNT 0xc0004b09U
 #define MSU_KSU_COMPAT_GET_MANAGER_APPID 0x80004b0aU
+#define MSU_KSU_COMPAT_GET_FEATURE 0xc0004b0dU
 #define MSU_KSU_COMPAT_INVALID_APPID (~0U)
 struct msu_ksu_compat_info { u32 version, flags, features, uapi_version; };
 struct msu_ksu_compat_uid { u32 uid; u8 value, reserved[3]; };
+struct msu_ksu_compat_safemode { u8 in_safe_mode; };
+struct msu_ksu_compat_feature { u32 feature_id; u64 value; u8 supported; };
 struct pt_regs;
 struct msu_resident_slot;
 int msu_ksu_compat_bind_boot_resident(const struct msu_resident_slot *slot,

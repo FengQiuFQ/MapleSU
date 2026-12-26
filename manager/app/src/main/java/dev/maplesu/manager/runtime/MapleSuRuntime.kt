@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Readiness means that the selected task transport opened an executor as UID 0. */
 object MapleSuRuntime {
-    const val API_VERSION = 1
+    const val API_VERSION = 7
     private data class Observation(val ready: Boolean = false, val observedAt: Long = -1,
         val current: () -> Boolean = { true })
     private var observation by mutableStateOf(Observation())

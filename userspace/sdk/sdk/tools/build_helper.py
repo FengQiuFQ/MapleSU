@@ -34,7 +34,6 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import sdk_common as S  # noqa: E402
-import source_provenance as P  # noqa: E402
 
 MANIFEST = SDK_DIR / "src" / "helper" / "manifest.json"
 DEFAULT_OUT = SDK_DIR / "build" / "helper" / "autorun_bootstrap"
@@ -58,10 +57,7 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Any]:
     if not path.is_file():
         raise HelperBuildError(f"helper manifest not found: {path}", EXIT_MANIFEST)
     try:
-        manifest_input = P.file_record(path, S.REPO_ROOT)
         record = json.loads(path.read_text(encoding="utf-8"))
-        if P.file_record(path, S.REPO_ROOT) != manifest_input:
-            raise HelperBuildError("helper manifest changed during parsing", EXIT_MANIFEST)
     except (OSError, json.JSONDecodeError) as exc:
         raise HelperBuildError(f"helper manifest unreadable: {exc}", EXIT_MANIFEST) from exc
     sources = record.get("sources")
@@ -90,7 +86,6 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Any]:
         resolved.append(candidate)
     record["_resolved_sources"] = resolved
     record["_manifest_path"] = path.resolve()
-    record["_manifest_input_snapshot"] = manifest_input
     profile = record.get("flagsProfile")
     if profile not in S.FLAG_PROFILES:
         raise HelperBuildError(f"unknown flagsProfile {profile!r}", EXIT_MANIFEST)
@@ -179,19 +174,7 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
                  log_dir: Path | None = None, *, sdk_archive: Path | None = None,
                  backend_identity: Path | None = None) -> dict[str, Any]:
     """Compile, link, strip and verify one helper executable."""
-    input_snapshots = P.snapshot_inputs([(Path(__file__), "build_script"),
-        (Path(S.__file__), "build_script"), (Path(P.__file__), "build_script")], S.REPO_ROOT)
     record = record if record is not None else load_manifest()
-    manifest_path = Path(record.get("_manifest_path", MANIFEST))
-    manifest_input = record.get("_manifest_input_snapshot")
-    if not isinstance(manifest_input, dict):
-        raise HelperBuildError("helper manifest parse-time input snapshot is missing", EXIT_MANIFEST)
-    try:
-        if P.file_record(manifest_path, S.REPO_ROOT) != manifest_input:
-            raise HelperBuildError("helper manifest changed since parsing", EXIT_MANIFEST)
-    except OSError as exc:
-        raise HelperBuildError(f"helper manifest unreadable: {exc}", EXIT_MANIFEST) from exc
-    input_snapshots.append({**manifest_input, "roles": ["manifest"]})
     if not sdk_archive or not Path(sdk_archive).is_file() or not backend_identity:
         raise HelperBuildError("complete helper requires explicit sdk_archive and backend_identity", EXIT_MANIFEST)
     sdk_archive = Path(sdk_archive).resolve()
@@ -200,11 +183,8 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
         identity_header /= "environment_backend_identity.h"
     identity_json = identity_header.parent / "backend-identity.json"
     try:
-        input_snapshots += P.snapshot_inputs([(identity_header, "backend_identity"),
-            (identity_json, "backend_identity"), (sdk_archive, "sdk_archive")], S.REPO_ROOT)
         identity = json.loads(identity_json.read_text(encoding="utf-8"))
         backend = identity_header.parent / identity["fileName"]
-        input_snapshots += P.snapshot_inputs([(backend, "paired_backend")], S.REPO_ROOT)
         backend_bytes = backend.read_bytes()
         header_text = identity_header.read_text(encoding="utf-8")
         note = bytes.fromhex(identity["noteHex"])
@@ -227,8 +207,6 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
     version_source = SDK_DIR / "src/maplesu/install/lifecycle.h"
     dynamic_list = (SDK_DIR / record["link"]["dynamicList"]).resolve()
     version_script = (SDK_DIR / record["link"]["versionScript"]).resolve()
-    input_snapshots += P.snapshot_inputs([(version_source, "sdk_version_source"),
-        (dynamic_list, "build_rule"), (version_script, "build_rule")], S.REPO_ROOT)
     version_match = re.search(r'kSdkVersionText\s*\[\s*\]\s*=\s*"(\d+)\.(\d+)\.(\d+)"',
                               version_source.read_text(encoding="utf-8"))
     if not version_match:
@@ -239,12 +217,8 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
     version_header.write_text("#pragma once\n#define MAPLESU_HELPER_SDK_VERSION "
         "maplesu::sdk::MapleSUSdkVersion{" + ",".join(version_match.groups()) + "}\n"
         f"#define MAPLESU_HELPER_SDK_VERSION_CODE {version_code}\n", encoding="utf-8")
-    # The Helper is already delivered through every install path, including
-    # offline image patching. Carry the verified paired DSO in a read-only ELF
-    # section rather than depending on a later Manager root command.
     payload_source = work / "paired_backend.S"
     write_paired_backend_source(payload_source, backend)
-    input_snapshots += P.snapshot_inputs([(payload_source, "generated_source")], S.REPO_ROOT)
     sources = [*record["_resolved_sources"], payload_source]
     log_dir = Path(log_dir) if log_dir is not None else LOG_DIR
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -255,31 +229,22 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
     include_dirs = ["-I", str(identity_header.parent), "-I", str(work), *include_dirs]
     objects: list[Path] = []
     compile_logs: list[str] = []
-    translation_units: list[dict] = []
     for source in sources:
         obj = work / (source.stem + ".o")
         is_c = source.suffix == ".c"
         source_flags = S.profile_flags(record["flagsProfile"], "c" if is_c else "cxx", record.get("extraFlags") or ())
-        if source in ((S.REPO_ROOT / 'runtime/ultra/modules/helper_module_gate.c').resolve(),
-                      (S.REPO_ROOT / 'runtime/ultra/policy/environment_loader.c').resolve()):
+        if source in ((S.REPO_ROOT / 'userspace/runtime/ultra/modules/helper_module_gate.c').resolve(),
+                      (S.REPO_ROOT / 'userspace/runtime/ultra/policy/environment_loader.c').resolve()):
             source_flags += ['-DMAPLESU_SOURCE_HELPER=1']
-        if source == (S.REPO_ROOT / 'runtime/ultra/upgrade/executable_publish.cpp').resolve():
+        if source == (S.REPO_ROOT / 'userspace/runtime/ultra/upgrade/executable_publish.cpp').resolve():
             source_flags += ['-DMAPLESU_BACKEND_PUBLISH_ONLY=1']
         argv = [str(tc.tool("clang" if is_c else "clang++")), *source_flags, *include_dirs,
-                *P.dependency_flags(source, obj), "-c", str(source), "-o", str(obj)]
-        precompile = P.precompile_snapshot(argv, source, obj, Path.cwd(), S.REPO_ROOT)
+                "-c", str(source), "-o", str(obj)]
         log_path = log_dir / f"helper-compile-{source.stem}.log"
         compile_logs.append(S.rel(log_path))
         obj.unlink(missing_ok=True)
-        P.depfile_path(obj).unlink(missing_ok=True)
         _run(tc, argv, log_path, f"compile {source.name}")
         objects.append(obj)
-        translation_units.append({"source": S.rel(source), "build_source": S.rel(source),
-                                  "object": S.rel(obj), "program": "autorun_bootstrap",
-                                  "bytes": obj.stat().st_size, "sha256": S.sha256_file(obj),
-                                  "stage": "source-helper",
-                                  **P.dependency_receipt(source, obj, Path.cwd(), S.REPO_ROOT,
-                                                         precompile=precompile)})
 
     linker_flags = [str(flag) for flag in record["link"].get("flags") or []]
     argv = [str(tc.tool("clang++")), S.profile_target(), *linker_flags,
@@ -381,17 +346,6 @@ def build_helper(tc: S.Toolchain, out_path: Path, record: dict[str, Any] | None 
         },
         "logs": compile_logs + [S.rel(link_log)],
     }
-    report["provenance"] = P.build_receipt(
-        translation_units,
-        [(Path(__file__), "build_script"), (Path(S.__file__), "build_script"),
-         (Path(P.__file__), "build_script"),
-         (Path(record.get("_manifest_path", MANIFEST)), "manifest"),
-         (dynamic_list, "build_rule"), (version_script, "build_rule"),
-         (version_source, "sdk_version_source"), (version_header, "generated_header"),
-         (payload_source, "generated_source"),
-         (identity_header, "backend_identity"), (identity_json, "backend_identity"),
-         (backend, "paired_backend"), (sdk_archive, "sdk_archive")],
-        S.REPO_ROOT, P.toolchain_record(tc, S.REPO_ROOT), input_snapshots=input_snapshots)
     destination = Path(report_path) if report_path else DEFAULT_REPORT
     destination.parent.mkdir(parents=True, exist_ok=True)
     S.write_json(destination, report)

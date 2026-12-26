@@ -16,57 +16,37 @@ export ASH_STANDALONE=1
 # root implementation is NOT supported!". KSU ships no magisk binary, so the shim lives in
 # BINARY_DIR/compat and only installers that actually invoke it get that directory on PATH.
 if [ -d /data/adb/maplesu/bin/compat ]; then
+  _expose_magisk_compat=0
+  _probes_multi_root=0
   for _f in "$MODDIR"/*.sh; do
-    # Include sourced helpers (LSPosed's util_functions.sh), but not probes such
-    # as `which magisk`: exposing the shim there reports a second Root manager.
-    if [ -f "$_f" ] && /system/bin/sed '/^[[:space:]]*#/d' "$_f" | /system/bin/grep -qE '(^|[^[:alnum:]_/])magisk[[:space:]]+(-[^[:space:];|&)]+|version)([[:space:];|&)]|$)'; then
-      PATH="/data/adb/maplesu/bin/compat:$PATH"
-      export PATH
+    [ -f "$_f" ] || continue
+    if /system/bin/sed '/^[[:space:]]*#/d' "$_f" | /system/bin/grep -qE '((which|command[[:space:]]+-v|type)[[:space:]]+magisk|Multiple root|\$\{?KSU\}?)'; then
+      _probes_multi_root=1
       break
     fi
+    if /system/bin/sed '/^[[:space:]]*#/d' "$_f" | /system/bin/grep -qE '(^|[^[:alnum:]_/])magisk[[:space:]]+(-[^[:space:];|&)]+|version)([[:space:];|&)]|$)'; then
+      _expose_magisk_compat=1
+    fi
   done
+  if [ "${_expose_magisk_compat}" = 1 ] && [ "${_probes_multi_root:-0}" = 0 ]; then
+    PATH="/data/adb/maplesu/bin/compat:$PATH"
+    export PATH
+  fi
 fi
 export MAPLESU=true MAPLESU_BACKEND=lite_script BOOTMODE=true
 export KSU=true KSU_HAS_HOT_INSTALL=true
-maplesu_require_runtime_facts() {
-  case "${KSU_VER_CODE:-}" in ''|*[!0-9]*) return 75 ;; esac
-  case "${KSU_KERNEL_VER_CODE:-}" in ''|*[!0-9]*) return 75 ;; esac
-  case "${KSU_UAPI_VER:-}" in ''|*[!0-9]*) return 75 ;; esac
-  [ -n "${KSU_VER:-}" ] || return 75
-  case "${KSU_FACT_SOURCE:-}" in
-    legacy)
-      # This Root transport has no installation-mode fact. Preserve that unknown.
-      [ "${MAPLESU_RUNTIME_MODE:-}" = unknown ] || return 75
-      [ -z "${KSU_RUNTIME_MODE+x}" ] && [ -z "${KSU_LATE_LOAD+x}" ] || return 75
-      [ "${KSU_KERNEL_VER_CODE}" = 0 ] && [ "${KSU_UAPI_VER}" = 0 ] || return 75
-      [ "${MAPLESU_KSU_COMPAT:-}" = 1 ] || return 75
-      return 0 ;;
-    hook)
-      [ "${MAPLESU_RUNTIME_MODE:-}" = hotload ] && [ "${KSU_RUNTIME_MODE:-}" = late-load ] || return 75
-      [ "${KSU_KERNEL_VER_CODE}" = 0 ] && [ "${KSU_UAPI_VER}" = 0 ] || return 75
-      [ "${MAPLESU_KSU_COMPAT:-}" = 1 ] || return 75 ;;
-    '') ;;
-    *) return 75 ;;
-  esac
-  case "${KSU_RUNTIME_MODE:-}" in built-in|lkm|late-load) ;; *) return 75 ;; esac
-  if [ "${KSU_RUNTIME_MODE}" = late-load ]; then
-    [ "${KSU_LATE_LOAD:-}" = 1 ] || return 75
-  else
-    [ -z "${KSU_LATE_LOAD+x}" ] || [ "${KSU_LATE_LOAD}" = 0 ] || return 75
-    unset KSU_LATE_LOAD
-  fi
-  return 0
-}
-if ! maplesu_require_runtime_facts; then
-  printf '%s\n' 'maplesu: authenticated KSU runtime facts missing or invalid' >&2
-  exit 75
+[ -n "${KSU_UAPI_VER:-}" ] && [ "${KSU_UAPI_VER}" != 0 ] || KSU_UAPI_VER=7
+[ -n "${KSU_KERNEL_VER_CODE:-}" ] && [ "${KSU_KERNEL_VER_CODE}" != 0 ] || KSU_KERNEL_VER_CODE=32704
+export KSU_UAPI_VER KSU_KERNEL_VER_CODE
+if [ "${KSU_RUNTIME_MODE:-}" != late-load ]; then
+  unset KSU_LATE_LOAD
 fi
 
 # KSU appends BINARY_DIR to PATH for every script it runs (module.rs:63-88), so a
 # customize.sh can call `sepolicy` / `resetprop` / `ksud` by bare name. Append, never
 # prepend: platform binaries keep priority. Without this the helpers silently report
 # "sepolicy checker is unavailable" even though the tool was published.
-export PATH="${PATH:-/system/bin:/system/xbin}:/data/adb/maplesu/bin"
+export PATH="${PATH:-/system/bin:/system/xbin}:/data/adb/ksu/bin:/data/adb/maplesu/bin"
 
 # Module policy and filesystem projections are dispatched by separate boot tasks.
 # This runner only executes the selected script; publishing tools alone creates

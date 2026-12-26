@@ -444,9 +444,9 @@ class HomeViewModel(
     }
 
     private fun readHiddenFacts(): HomeHiddenFacts = HomeHiddenFacts(
-        masking = runCatching { HiddenStartupConfirm.masking(ksuApp) }.getOrDefault(true),
-        confirming = runCatching { HiddenStartupConfirm.current(ksuApp) }.getOrDefault(true),
-        transitionPending = runCatching { HiddenStartupConfirm.isPending(ksuApp) }.getOrDefault(true),
+        masking = runCatching { HiddenStartupConfirm.masking(ksuApp) }.getOrDefault(false),
+        confirming = runCatching { HiddenStartupConfirm.current(ksuApp) }.getOrDefault(false),
+        transitionPending = runCatching { HiddenStartupConfirm.isPending(ksuApp) }.getOrDefault(false),
     )
 
     /**

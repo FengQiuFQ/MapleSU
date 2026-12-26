@@ -91,7 +91,7 @@ class LiteHiddenViewModel : ViewModel() {
         if (elapsed > 0L) completedOperationDurations[key] = elapsed
     }
 
-    fun refresh() {
+    fun refresh(reportErrors: Boolean = false) {
         val card = _uiState.value
         if (refreshJob?.isActive == true || card.hostPicker.visible || card.deactivate.visible ||
             card.preparingLink || card.stoppingWebUi || card.confirmStopWebUi) return
@@ -150,7 +150,9 @@ class LiteHiddenViewModel : ViewModel() {
                 if (mode == dev.maplesu.manager.workmode.WorkMode.LITE)
                     com.maplesu.core.ui.security.LiteHiddenRuntime.update(snapshot.state)
                 if (!ui.webUiLinkAvailable) webUiToken = tokenOf(snapshot.cachedUrl)
-                readFailure?.let { reportFailure(R.string.lite_hidden_title, failureDetail("HIDDEN_STATE_READ_FAILED", error = it)) }
+                if (reportErrors) {
+                    readFailure?.let { reportFailure(R.string.lite_hidden_title, failureDetail("HIDDEN_STATE_READ_FAILED", error = it)) }
+                }
                 val status = LiteHiddenStatusPolicy.status(snapshot.state)
                 val applyPort = readFailure == null && !portWriteActive && portRevision == portEditRevision && portSaveJob?.isActive != true
                 if (applyPort) savedPortText = snapshot.port.toString()

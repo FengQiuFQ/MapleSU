@@ -65,15 +65,20 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
     )
 
     /** One immutable display observation; projecting host capabilities performs no I/O. */
-    class ListInventory internal constructor(private val json: String, zygiskRows: Set<Int>) {
+    class ListInventory internal constructor(
+        private val json: String,
+        zygiskRows: Set<Int>,
+        val providesZygisk: Boolean = false,
+    ) {
         private val zygiskRows = zygiskRows.toSet()
 
         fun toJson(zygiskAvailable: Boolean): String {
-            if (!zygiskAvailable || zygiskRows.isEmpty()) return json
+            val effectiveZygisk = zygiskAvailable || providesZygisk
+            if (!effectiveZygisk || zygiskRows.isEmpty()) return json
             return JSONArray(json).apply {
                 zygiskRows.forEach { index ->
                     getJSONObject(index).put("unsupported", JSONArray(
-                        LiteModuleRuntimeState.unsupportedCapabilities(true, zygiskAvailable)))
+                        LiteModuleRuntimeState.unsupportedCapabilities(true, true)))
                 }
             }.toString()
         }
@@ -94,6 +99,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             "MODULE_ARCHIVE_INVENTORY_FAILED:$catalogReadError"
         }
         val zygiskRows = mutableSetOf<Int>()
+        var providesZygisk = false
         val json = JSONArray().apply {
             currentEntries.filter { it.report.type == ModuleType.KERNEL_SU }.forEach { entry ->
                 val report = entry.report
@@ -132,6 +138,10 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                     else -> "late_pending"
                 }
                 val errorCode = currentStages.values.firstOrNull { it.status in setOf("failed", "interrupted") }?.exitCode
+                if (report.id in setOf("zygisksu", "rezygisk") &&
+                    installed && enabled && !snapshot(report).removed && status != "failed") {
+                    providesZygisk = true
+                }
                 val usesZygisk = hasZygisk(report)
                 if (usesZygisk) zygiskRows += length()
                 put(JSONObject().apply {
@@ -175,7 +185,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                 })
             }
         }.toString()
-        ListInventory(json, zygiskRows)
+        ListInventory(json, zygiskRows, providesZygisk)
         }
         }
     }
@@ -873,7 +883,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             export LC_ALL=C
             dir=${quote(dir)}
             if [ ! -d "${'$'}dir" ]; then /system/bin/printf 'MAPLESU_STAGE_DIR_ABSENT:%s\n' ${quote(stage)}; exit 0; fi
-            for f in "${'$'}dir"/*; do
+            for f in "${'$'}dir"/* "${'$'}dir"/.[!.]* "${'$'}dir"/..?*; do
                 [ -f "${'$'}f" ] || continue
                 [ -L "${'$'}f" ] && continue
                 name=${'$'}{f##*/}

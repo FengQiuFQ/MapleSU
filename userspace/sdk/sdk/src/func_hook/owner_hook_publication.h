@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../../ultra/authorization/publication_return_private.h"
+#include "../../../../runtime/ultra/authorization/publication_return_private.h"
 
 namespace {
 struct OwnerHookRecord {
