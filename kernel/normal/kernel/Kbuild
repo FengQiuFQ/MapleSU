@@ -187,8 +187,8 @@ $(eval KSU_VERSION=$(KSU_VERSION_PIN))
 $(info -- KernelSU version (pinned by KSU_VERSION_PIN): $(KSU_VERSION))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
 else ifdef KSU_GIT_VERSION_VALID
-# ksu_version: major * 10000 + git version + 200 for historical reasons
-$(eval KSU_VERSION=$(shell expr 30000 + $(KSU_GIT_VERSION)))
+# ksu_version: retain monotonic progression above pre-refactor baseline 32650
+$(eval KSU_VERSION=$(shell expr 32650 + $(KSU_GIT_VERSION)))
 $(info -- KernelSU version: $(KSU_VERSION))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
 else

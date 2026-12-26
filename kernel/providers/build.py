@@ -599,8 +599,10 @@ if __name__ == "__main__":
          f"-DMAPLESU_BUILD_DIRTYFRAG_ADAPTER={'ON' if args.dirtyfrag_adapter else 'OFF'}",
          "-DMAPLESU_DIRTYFRAG_KO_VARIANT=" + args.ko_variant,
          "-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release",
-         "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g0 -Wl,-s",
-         "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g0 -Wl,-s"] + root_override,
+         "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g0",
+         "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g0",
+         "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-s",
+         "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,-s"] + root_override,
         [str(cmake), "--build", str(output / "build"), "--target", *targets, "--parallel", "4"],
     ]
     if args.ghostlock_adapter:
