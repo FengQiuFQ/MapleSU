@@ -274,7 +274,7 @@ object KsuKmiDetector {
 
     /**
      * 对齐官方 KernelSU `parse_kmi_from_modules()`：当三方内核 `uname -r` 抹掉了 `-androidN`
-     * （例如 K60 官改 `5.10.237-Fuutao-...`），直接从 `/vendor/lib/modules/*.ko` 的
+     * （例如 K60 官改 `5.10.237-Fuutao-...`），直接从 `/vendor/lib/modules/` 下的 `.ko`
      * `vermagic=` 段读取真实 GKI KMI（只读世界可读 `.ko`，无需 root 或外部 `modinfo`）。
      */
     fun detectFromVendorModules(dirs: List<String> = VENDOR_MODULE_DIRS): String? {

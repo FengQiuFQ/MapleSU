@@ -1,5 +1,6 @@
 package com.maplesu.core.ui.screen.install
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -134,47 +135,48 @@ internal fun InstallTargetStepSection(
         }
         val customName = state.customLkmName
         when (LocalUiMode.current) {
-            UiMode.Material -> SegmentedColumn(
-                modifier = modifier,
-                content = buildList {
-                    if (customName == null) {
-                        add {
-                            SegmentedDropdownItem(
-                                title = stringResource(R.string.select_kmi),
-                                items = items,
-                                selectedIndex = selected,
-                                enabled = state.targetSelectable,
-                                onItemSelected = onSelected,
+            UiMode.Material -> {
+                val segmentedItems = mutableListOf<@Composable () -> Unit>()
+                if (customName == null) {
+                    segmentedItems += {
+                        SegmentedDropdownItem(
+                            title = stringResource(R.string.select_kmi),
+                            items = items,
+                            selectedIndex = selected,
+                            enabled = state.targetSelectable,
+                            onItemSelected = onSelected,
+                        )
+                    }
+                }
+                if (state.targetMode == InstallTargetMode.NORMAL) {
+                    segmentedItems += {
+                        SegmentedItemContainer {
+                            ListItem(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(
+                                        enabled = state.targetSelectable,
+                                        onClick = if (customName != null) onClearLkm else onUploadLkm,
+                                    ),
+                                headlineContent = {
+                                    androidx.compose.material3.Text(stringResource(R.string.install_upload_lkm_file))
+                                },
+                                supportingContent = if (customName != null) {
+                                    { androidx.compose.material3.Text(stringResource(R.string.selected_lkm, customName)) }
+                                } else null,
+                                colors = ListItemDefaults.colors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceBright,
+                                    supportingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
                             )
                         }
                     }
-                    if (state.targetMode == InstallTargetMode.NORMAL) {
-                        add {
-                            SegmentedItemContainer {
-                                ListItem(
-                                    modifier = Modifier.fillMaxWidth().let {
-                                        if (state.targetSelectable) {
-                                            androidx.compose.foundation.clickable(
-                                                onClick = if (customName != null) onClearLkm else onUploadLkm
-                                            ).let { clickMod -> it.then(clickMod) }
-                                        } else it
-                                    },
-                                    headlineContent = {
-                                        androidx.compose.material3.Text(stringResource(R.string.install_upload_lkm_file))
-                                    },
-                                    supportingContent = customName?.let {
-                                        { androidx.compose.material3.Text(stringResource(R.string.selected_lkm, it)) }
-                                    },
-                                    colors = ListItemDefaults.colors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceBright,
-                                        supportingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                )
-                            }
-                        }
-                    }
                 }
-            )
+                SegmentedColumn(
+                    modifier = modifier,
+                    content = segmentedItems,
+                )
+            }
             UiMode.Miuix -> Column(modifier) {
                 if (customName == null) {
                     OverlayDropdownPreference(
