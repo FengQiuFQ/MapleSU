@@ -133,7 +133,7 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
         var outputOwned = false
         var receiptOwned = false
         try {
-            val produced = UltraInitBootProducer.produce(base, output, artifact)
+            val produced = UltraInitBootProducer.produceWithForceFallback(base, output, artifact)
             outputOwned = true
             val after = BootImageInspector.inspect(output)
             check(after.kernelSize == source.kernelSize && after.headerVersion == source.headerVersion &&
@@ -303,12 +303,15 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
             cleanup()
             check(workspace.isDirectory || workspace.mkdirs()) { "ULTRA_KERNEL_WORKSPACE" }
             val retainedFile = File(workspace, "retained-recovery-${java.util.UUID.randomUUID()}.bin")
+            val sanitizedBaseFile = File(workspace, "sanitized-base-${java.util.UUID.randomUUID()}.img")
             val container = File(workspace, "kernel-${asset.id}.img")
             val snapshot = File(workspace, "container-snapshot-${java.util.UUID.randomUUID()}.bin")
             var completeRecord: File? = null
             try {
-                val hasRetainedFile = retainedRecoveryImage != null && BootImageRebuilder.extractRecoveryRecord(
-                    retainedRecoveryImage, retainedFile, BootImageRebuilder.OutputPolicy.DISCARD_INVALID_AVB_IF_ZERO_TAIL)
+                val hasRetainedFile = retainedRecoveryImage != null && runCatching {
+                    BootImageRebuilder.extractRecoveryRecord(
+                        retainedRecoveryImage, retainedFile, BootImageRebuilder.OutputPolicy.DISCARD_INVALID_AVB_IF_ZERO_TAIL)
+                }.getOrDefault(false)
                 var exactContainerRecord = false
                 var recoveryFallback: String? = null
                 val retainedInverse = if (hasRetainedFile) UltraKernelRecoveryEnvelope.read(retainedFile, workspace).use {
@@ -342,37 +345,63 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                 var usedCompleteRecord = false
                 val rebuilt = run {
                     val policy = BootImageRebuilder.OutputPolicy.DISCARD_INVALID_AVB_IF_ZERO_TAIL
+                    var rebuildBase = base
+                    var rebuildSource = source
                     if (completeRecord == null && recoveryRecord != null && retainedRecoveryRecord == null) {
                         try {
-                            val saved = BootImageRecovery.capture(base, BootImageRecovery.Component.KERNEL, snapshot, policy)
-                            check(saved.originalImageBytes == source.fileSize && saved.originalImageSha256 == source.sha256 &&
+                            val saved = try {
+                                BootImageRecovery.capture(rebuildBase, BootImageRecovery.Component.KERNEL, snapshot, policy)
+                            } catch (trailerError: BootImageRebuilder.ValidationException) {
+                                snapshot.delete()
+                                rebuildBase = UltraInitBootProducer.sanitizeBootTrailerCopy(base, sanitizedBaseFile)
+                                rebuildSource = BootImageInspector.inspect(rebuildBase)
+                                recoveryFallback = trailerError.message
+                                BootImageRecovery.capture(rebuildBase, BootImageRecovery.Component.KERNEL, snapshot, policy)
+                            }
+                            check(saved.originalImageBytes == rebuildSource.fileSize && saved.originalImageSha256 == rebuildSource.sha256 &&
                                 saved.targetComponentBytes == originalComponent.size.toLong() &&
                                 saved.targetComponentSha256 == UltraKernelSpec.sha256(originalComponent)) {
                                 "ULTRA_KERNEL_RECOVERY_SOURCE_CHANGED"
                             }
                             completeRecord = UltraKernelRecoveryEnvelope.write(recoveryRecord, snapshot,
                                 originalComponent.takeUnless { source.compression == "RAW_ARM64" }, workspace)
-                            exactContainerRecord = true
+                            exactContainerRecord = rebuildBase === base
                         } catch (error: BootImageRecovery.CapacityException) {
                             recoveryFallback = error.message
                         } catch (error: UltraKernelRecoveryEnvelope.CapacityException) {
                             recoveryFallback = error.message
+                        } catch (error: BootImageRebuilder.ValidationException) {
+                            recoveryFallback = error.message
                         }
                     }
                     val full = completeRecord
-                    val report = if (full == null) {
-                        if (recoveryRecord == null) BootImageRebuilder.rebuildWithPolicy(base, container, output, policy)
-                        else BootImageRebuilder.rebuildWithPolicy(base, container, output, recoveryRecord, policy)
-                    } else try {
-                        BootImageRebuilder.rebuildWithRecoveryFile(base, container, output, full, policy,
-                            if (hasRetainedFile) UltraKernelCatalog.MAX_IMAGE_BYTES else source.fileSize).also {
-                            usedCompleteRecord = true
+                    fun doRebuild(inputBase: File): BootImageRebuilder.Report {
+                        return if (full == null) {
+                            if (recoveryRecord == null) BootImageRebuilder.rebuildWithPolicy(inputBase, container, output, policy)
+                            else BootImageRebuilder.rebuildWithPolicy(inputBase, container, output, recoveryRecord, policy)
+                        } else try {
+                            BootImageRebuilder.rebuildWithRecoveryFile(inputBase, container, output, full, policy,
+                                if (hasRetainedFile) UltraKernelCatalog.MAX_IMAGE_BYTES else source.fileSize).also {
+                                usedCompleteRecord = true
+                            }
+                        } catch (error: BootImageRebuilder.ValidationException) {
+                            if (hasRetainedFile || error.message !in setOf("AVB_PARTITION_SIZE_LIMIT", "BOOT_IMAGE_SIZE_LIMIT",
+                                    "RECOVERY_RECORD_CAPACITY_LIMIT")) throw error
+                            recoveryFallback = error.message
+                            output.delete()
+                            BootImageRebuilder.rebuildWithPolicy(inputBase, container, output, recoveryRecord, policy)
                         }
-                    } catch (error: BootImageRebuilder.ValidationException) {
-                        if (hasRetainedFile || error.message !in setOf("AVB_PARTITION_SIZE_LIMIT", "BOOT_IMAGE_SIZE_LIMIT",
-                                "RECOVERY_RECORD_CAPACITY_LIMIT")) throw error
-                        recoveryFallback = error.message
-                        BootImageRebuilder.rebuildWithPolicy(base, container, output, recoveryRecord, policy)
+                    }
+                    val report = try {
+                        doRebuild(rebuildBase)
+                    } catch (trailerError: BootImageRebuilder.ValidationException) {
+                        if (rebuildBase !== base) throw trailerError
+                        output.delete()
+                        usedCompleteRecord = false
+                        recoveryFallback = trailerError.message
+                        val cleaned = UltraInitBootProducer.sanitizeBootTrailerCopy(base, sanitizedBaseFile)
+                        if (recoveryRecord == null) BootImageRebuilder.rebuildWithPolicy(cleaned, container, output, policy)
+                        else BootImageRebuilder.rebuildWithPolicy(cleaned, container, output, recoveryRecord, policy)
                     }
                     if (usedCompleteRecord) {
                         val readback = File(workspace, "container-readback-${java.util.UUID.randomUUID()}.bin")
@@ -458,6 +487,7 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                 snapshot.delete()
                 completeRecord?.delete()
                 retainedFile.delete()
+                sanitizedBaseFile.delete()
             }
         }
 

@@ -87,10 +87,12 @@ internal object NativeInstallTransaction {
                 operation: String = "INSTALL",
                 assets: dev.maplesu.manager.ultrakernel.UltraKernelAssetSource? = null,
                 signingMode: String = "", receipts: File? = null,
-                retainedOriginals: List<File> = emptyList()): Bundle = locked {
+                retainedOriginals: List<File> = emptyList(),
+                ota: Boolean = false): Bundle = locked {
         validId(taskId)
         require(userId >= 0) { "INSTALLER_CALLER_INVALID" }
         require(operation in setOf("INSTALL", "RESTORE_STOCK")) { "INSTALLER_TASK_INVALID" }
+        require(!ota || operation == "INSTALL") { "INSTALLER_TASK_INVALID" }
         require(signingMode.isEmpty() || when (partition) {
             "boot" -> signingMode in setOf("CHAINED", "AOSP")
             "init_boot" -> signingMode == "NON_CHAINED"
@@ -103,6 +105,7 @@ internal object NativeInstallTransaction {
         if (existing.exists()) {
             val old = read(existing)
             check(old.optString("targetMode") == targetMode && old.optString("partition") == partition &&
+                old.optBoolean("ota") == ota &&
                 old.optBoolean("requestedRestoreOriginal", old.optBoolean("restoreOriginal")) == restoreOriginal && old.optString("selectedManager") == selectedManager &&
                 old.optBoolean("conflictAccepted") == conflictAccepted && old.optInt("userId") == userId &&
                 old.optString("operation", "INSTALL") == operation && old.optString("signingMode") == signingMode) { "INSTALLER_TASK_CONFLICT" }
@@ -113,7 +116,7 @@ internal object NativeInstallTransaction {
         InstallerPending.assertNoPendingInstall(root, taskId)
         InstallerPending.assertNoPendingSwitch(control, taskId, root)
         val signedNames = signingNames(signingMode)
-        val rawSnapshot = InstallerServiceClient.decodeSnapshot(InstallerPartitionReader.observeSigning(signedNames))
+        val rawSnapshot = InstallerServiceClient.decodeSnapshot(InstallerPartitionReader.observeSigning(signedNames, ota = ota))
         val observed = withSigning(rawSnapshot, signedNames)
         require(partition in observed.partitions) { "INSTALLER_PARTITION_INVALID" }
         val stockSelection = if (operation == "RESTORE_STOCK") StockRestoreTargets.select(observed, targetMode,
@@ -135,10 +138,11 @@ internal object NativeInstallTransaction {
         val record = JSONObject().apply {
             put("kind", "NATIVE"); put("schema", 1); put("taskId", taskId); put("targetMode", targetMode)
             put("operation", operation)
-            put("vivoCompatibility", operation == "INSTALL" && VivoCompatibility.deviceSupported())
+            put("ota", ota)
+            put("vivoCompatibility", !ota && operation == "INSTALL" && VivoCompatibility.deviceSupported())
             put("signingMode", signingMode)
             put("partition", partition); put("requestedRestoreOriginal", restoreOriginal)
-            put("restoreOriginal", restoreOriginal); put("selectedManager", selectedManager)
+            put("restoreOriginal", if (ota) false else restoreOriginal); put("selectedManager", selectedManager)
             put("userId", userId)
             put("conflictAccepted", conflictAccepted); put("state", "PREPARING"); put("error", "")
             put("bootId", bootId()); put("snapshot", encode(observed)); put("attempted", JSONArray())
@@ -152,69 +156,99 @@ internal object NativeInstallTransaction {
         save(directory, record)
         try {
             val captured = capture(withSigning(observed,
-                observed.signingPartitions + listOf("vbmeta").filter { it in observed.partitions }), File(directory, "pre"))
+                observed.signingPartitions + listOf("vbmeta").filter { it in observed.partitions }),
+                File(directory, "pre"), ota = ota)
             val pre = captured.filterKeys { it in names }
+            if (ota && targetMode == "LITE") {
+                InstallerPartitionReader.readActiveSlotUltraDeploymentNamespace(directory)?.let { ns ->
+                    record.put("retainedDeploymentHex", ns.joinToString("") { "%02x".format(it.toInt() and 0xff) })
+                }
+            }
             // Resolve a carrier change once, from the immutable PRE of this installation.
-            // Unknown or modified recovery bytes retain their original failure semantics.
-            if (operation == "INSTALL") {
+            if (operation == "INSTALL" && !ota) {
                 val other = if (partition == "boot") "init_boot" else "boot"
                 val image = pre[other]
-                val ownsOther = image != null && (dev.maplesu.image.UltraInitBootProducer.hasInstalledPayload(image) ||
-                    dev.maplesu.image.RamdiskInspector.inspect(image).let { ramdisk ->
-                        ramdisk.hasKernelsuKo || ramdisk.hasKsuConfig || ramdisk.hasKsud || ramdisk.hasSevenkKo ||
-                            ramdisk.entries.any { it.path.removePrefix("./") == "stock_image.sha1" }
-                    } ||
-                    other == "boot" && assets != null &&
-                    dev.maplesu.manager.ultrakernel.UltraKernelOriginalRecovery(assets).let { recovery ->
-                        val lineage = receipts ?: File(directory, "no-receipts")
-                        recovery.generatedKernelWithDeployment(image, lineage) != null ||
-                            recovery.installedSpec(image, lineage) != null
-                    })
+                val ownsOther = image != null && runCatching {
+                    dev.maplesu.image.UltraInitBootProducer.hasInstalledPayload(image) ||
+                        dev.maplesu.image.RamdiskInspector.inspect(image).let { ramdisk ->
+                            ramdisk.hasKernelsuKo || ramdisk.hasKsuConfig || ramdisk.hasKsud || ramdisk.hasSevenkKo ||
+                                ramdisk.entries.any { it.path.removePrefix("./") == "stock_image.sha1" }
+                        } ||
+                        other == "boot" && assets != null &&
+                        dev.maplesu.manager.ultrakernel.UltraKernelOriginalRecovery(assets).let { recovery ->
+                            val lineage = receipts ?: File(directory, "no-receipts")
+                            recovery.generatedKernelWithDeployment(image, lineage) != null ||
+                                recovery.installedSpec(image, lineage) != null
+                        }
+                }.getOrDefault(false)
                 if (ownsOther) record.put("restoreOriginal", true).put("carrierRestoration", other)
             }
             if (record.getBoolean("restoreOriginal")) {
                 val destination = File(directory, "original")
-                val carrierRestore = record.optString("carrierRestoration").takeIf(String::isNotBlank)
-                val requireSignedOwnedRestore = if (operation == "RESTORE_STOCK")
-                    stockSelection?.coverage == "FULL_SIGNED_INSTALL"
-                else
-                    signingMode.isNotEmpty()
-                record.put("requireSignedOwnedRestore", requireSignedOwnedRestore)
-                val restoreTargets = carrierRestore?.let(::setOf)
-                    ?: stockSelection?.takeIf { it.sourceProofs.isNotEmpty() }?.targets
-                val installSourceOnly = operation == "INSTALL" && carrierRestore == null
-                val sources = pre + captured.filterKeys { it == "vbmeta" }
-                val resolution = resolveOriginals(observed, sources, destination, selectedManager, userId,
-                    assets, receipts, retainedOriginals, restoreTargets,
-                    forRemoval = operation == "RESTORE_STOCK" || carrierRestore != null,
-                    requireSignedOwnedRestore = requireSignedOwnedRestore,
-                    installPartition = partition.takeIf { installSourceOnly })
-                val originals = resolution.originals
-                record.put("originalSource", resolution.family).put("sourceSlot", resolution.sourceSlot)
-                record.put("installSourceOnly", installSourceOnly)
-                record.put("restorationKind", resolution.kind.name)
-                if (resolution.kind == ImageRestorationKind.OWNED_WRITES_REMOVED) {
-                    val owned = originals.keys.singleOrNull()
-                    check(owned in names && (operation == "RESTORE_STOCK" || operation == "INSTALL" &&
-                        owned == carrierRestore && owned != partition)) { "INSTALLER_STOCK_TARGETS_INVALID" }
-                    if (operation == "RESTORE_STOCK") record.put("stockRestoreTargets", JSONArray(listOf(owned)))
-                        .put("stockRestoreSources", JSONObject()).put("stockRestoreCoverage", "IMAGE_OWNED_RECORD")
-                    record.put("ownedRemovalSource", resolution.ownershipSource)
-                        .put("ownedRemovalProof", JSONObject().put(owned, observed.partitions.getValue(requireNotNull(owned)).sha256))
-                } else check(originals.keys == (if (installSourceOnly) setOf(partition) else restoreTargets ?: pre.keys)) {
-                    "INSTALLER_STOCK_BACKUP_UNAVAILABLE"
-                }
-                record.put("originals", JSONObject().apply {
-                    originals.forEach { (name, image) ->
-                        check(image.canonicalFile == File(destination, "$name.img").canonicalFile &&
-                            image.length() == observed.partitions.getValue(name).size) { "INSTALLER_STOCK_BACKUP_MISMATCH" }
-                        BootImageInspector.inspect(image)
-                        put(name, digest(image))
+                val applyOriginals: () -> Unit = {
+                    val carrierRestore = record.optString("carrierRestoration").takeIf(String::isNotBlank)
+                    val requireSignedOwnedRestore = if (operation == "RESTORE_STOCK")
+                        stockSelection?.coverage == "FULL_SIGNED_INSTALL"
+                    else
+                        signingMode.isNotEmpty()
+                    record.put("requireSignedOwnedRestore", requireSignedOwnedRestore)
+                    val restoreTargets = carrierRestore?.let(::setOf)
+                        ?: stockSelection?.takeIf { it.sourceProofs.isNotEmpty() }?.targets
+                    val installSourceOnly = operation == "INSTALL" && carrierRestore == null
+                    val sources = pre + captured.filterKeys { it == "vbmeta" }
+                    val resolution = resolveOriginals(observed, sources, destination, selectedManager, userId,
+                        assets, receipts, retainedOriginals, restoreTargets,
+                        forRemoval = operation == "RESTORE_STOCK" || carrierRestore != null,
+                        requireSignedOwnedRestore = requireSignedOwnedRestore,
+                        installPartition = partition.takeIf { installSourceOnly },
+                        ota = ota)
+                    val originals = resolution.originals
+                    record.put("originalSource", resolution.family).put("sourceSlot", resolution.sourceSlot)
+                    record.put("installSourceOnly", installSourceOnly)
+                    record.put("restorationKind", resolution.kind.name)
+                    if (resolution.kind == ImageRestorationKind.OWNED_WRITES_REMOVED) {
+                        val owned = originals.keys.singleOrNull()
+                        check(owned in names && (operation == "RESTORE_STOCK" || operation == "INSTALL" &&
+                            owned == carrierRestore && owned != partition)) { "INSTALLER_STOCK_TARGETS_INVALID" }
+                        if (operation == "RESTORE_STOCK") record.put("stockRestoreTargets", JSONArray(listOf(owned)))
+                            .put("stockRestoreSources", JSONObject()).put("stockRestoreCoverage", "IMAGE_OWNED_RECORD")
+                        record.put("ownedRemovalSource", resolution.ownershipSource)
+                            .put("ownedRemovalProof", JSONObject().put(owned, observed.partitions.getValue(requireNotNull(owned)).sha256))
+                    } else check(originals.keys == (if (installSourceOnly) setOf(partition) else restoreTargets ?: pre.keys)) {
+                        "INSTALLER_STOCK_BACKUP_UNAVAILABLE"
                     }
-                })
-                if (!installSourceOnly && restoreTargets == null && resolution.kind == ImageRestorationKind.EXACT_STOCK)
-                    record.put("baselineDirectory", NativeStockBaseline.publish(observed, originals)
-                    ?: error("INSTALLER_STOCK_BACKUP_UNAVAILABLE"))
+                    record.put("originals", JSONObject().apply {
+                        originals.forEach { (name, image) ->
+                            check(image.canonicalFile == File(destination, "$name.img").canonicalFile &&
+                                image.length() == observed.partitions.getValue(name).size) { "INSTALLER_STOCK_BACKUP_MISMATCH" }
+                            BootImageInspector.inspect(image)
+                            put(name, digest(image))
+                        }
+                    })
+                    if (!installSourceOnly && restoreTargets == null && resolution.kind == ImageRestorationKind.EXACT_STOCK)
+                        record.put("baselineDirectory", NativeStockBaseline.publish(observed, originals)
+                        ?: error("INSTALLER_STOCK_BACKUP_UNAVAILABLE"))
+                }
+                if (operation == "INSTALL") {
+                    try {
+                        applyOriginals()
+                    } catch (fallbackError: Exception) {
+                        rethrowInstallerCancellation(fallbackError)
+                        // Both slots carry issues or no clean backup exists: fall back directly to
+                        // force-patching the current slot's target partition in-place.
+                        android.util.Log.w("NativeInstall", "Clean source resolution unavailable (${fallbackError.message}); falling back to current slot $partition")
+                        destination.deleteRecursively()
+                        record.remove("carrierRestoration")
+                        record.remove("originals")
+                        record.remove("ownedRemovalSource")
+                        record.remove("ownedRemovalProof")
+                        record.put("restoreOriginal", false)
+                        record.put("originalSource", "current-slot-fallback")
+                        record.put("sourceSlot", observed.slotSuffix)
+                    }
+                } else {
+                    applyOriginals()
+                }
             }
             if (operation == "RESTORE_STOCK" && record.optString("restorationKind") != "OWNED_WRITES_REMOVED" &&
                 stockSelection?.sourceProofs?.isEmpty() == true) retainedVendorOriginal(observed)?.let { original ->
@@ -318,6 +352,7 @@ internal object NativeInstallTransaction {
 
     fun commit(taskId: String, candidate: ParcelFileDescriptor, candidateSha256: String,
                companionImages: Bundle = Bundle(),
+               daemon: File? = null,
                ensureNormalUserland: () -> Unit = { error("INSTALLER_NORMAL_USERLAND_UNWIRED") }): Bundle = locked {
         val directory = directory(taskId)
         val record = read(directory)
@@ -448,10 +483,14 @@ internal object NativeInstallTransaction {
                 }
             })
             save(directory, record)
-            val outcome = withDevices(snapshot, writable = true, onIoFailure = ioJournal(directory, record)) { devices ->
+            val isOta = record.optBoolean("ota")
+            val outcome = withDevices(snapshot, writable = true, ota = isOta, onIoFailure = ioJournal(directory, record)) { devices ->
                 NativeInstallSequence.commit(devices, pre(directory, snapshot), writes, journal(directory, record),
                     beforeReboot = {
                         deployNormalUserland(beforeReboot = true)
+                        if (isOta) {
+                            applyPostOtaBootSlot(record.getString("targetMode"), snapshot.slotSuffix, daemon)
+                        }
                     })
             }
             val outcomeError = normalUserlandFailure?.message
@@ -549,9 +588,10 @@ internal object NativeInstallTransaction {
         }
         InstallerPending.assertNoPendingSwitch(control, taskId, root)
         val snapshot = rebind(record, requirePre = false)
+        val isOtaSameBoot = record.optBoolean("ota") && record.getString("bootId") == bootId()
         record.put("restoreBootId", bootId()).put("restoreRebootRequired", record.getString("bootId") != bootId())
         val outcome = try {
-            withDevices(snapshot, writable = true, onIoFailure = ioJournal(directory, record)) { devices ->
+            withDevices(snapshot, writable = true, ota = isOtaSameBoot, onIoFailure = ioJournal(directory, record)) { devices ->
                 val order = (record.getJSONArray("attempted").let { a -> (0 until a.length()).map(a::getString) } + devices.keys).distinct()
                 NativeInstallSequence.restore(devices, pre(directory, decode(record)), order, journal(directory, record))
             }
@@ -671,14 +711,15 @@ internal object NativeInstallTransaction {
             .filter { InstallerPending.isPendingInstallState(it.second.optString("state")) }
         if (records.isEmpty()) return
         val currentBootId = bootId()
-        val observations = mutableMapOf<Set<String>, InstallerSnapshot>()
+        val observations = mutableMapOf<Pair<Set<String>, Boolean>, InstallerSnapshot>()
         for ((directory, record) in records) {
             val unwritten = record.optString("state") in setOf("PREPARING", "PREPARED")
             val observed = if (unwritten) null else {
                 val signing = signingNames(record.optString("signingMode"))
-                observations.getOrPut(signing) {
+                val observeOta = record.optBoolean("ota") && record.optString("bootId") == currentBootId
+                observations.getOrPut(signing to observeOta) {
                     InstallerServiceClient.decodeSnapshot(
-                        InstallerPartitionReader.observeSigning(signing))
+                        InstallerPartitionReader.observeSigning(signing, ota = observeOta))
                 }
             }
             val state = InstallerPending.reconciledInstallState(record, observed, currentBootId,
@@ -706,15 +747,17 @@ internal object NativeInstallTransaction {
         selectedManager: String, userId: Int, assets: dev.maplesu.manager.ultrakernel.UltraKernelAssetSource?,
         receipts: File?, retainedOriginals: List<File>, restoreTargets: Set<String>? = null,
         forRemoval: Boolean = false, requireSignedOwnedRestore: Boolean = true,
-        installPartition: String? = null): StockOriginalResolver.Resolution {
+        installPartition: String? = null, ota: Boolean = false): StockOriginalResolver.Resolution {
         val alternateTargets = when {
+            ota -> null
             installPartition != null -> setOf(installPartition, "boot")
             restoreTargets != null -> restoreTargets + "boot"
             else -> null
         }
         val resolver = StockOriginalResolver(assets, receipts, retainedOriginals,
             alternate = {
-                runCatching { InstallerPartitionReader.captureAlternate(snapshot, it, alternateTargets) }
+                if (ota) null
+                else runCatching { InstallerPartitionReader.captureAlternate(snapshot, it, alternateTargets) }
                     .onFailure { err -> rethrowInstallerCancellation(err) }
                     .getOrNull()
             })
@@ -843,7 +886,9 @@ internal object NativeInstallTransaction {
     }
     private fun rebind(record: JSONObject, requirePre: Boolean): InstallerSnapshot {
         val old = decode(record)
-        val observed = InstallerServiceClient.decodeSnapshot(InstallerPartitionReader.observeSigning(old.signingPartitions))
+        val observeOta = record.optBoolean("ota") && record.optString("bootId") == bootId()
+        val observed = InstallerServiceClient.decodeSnapshot(
+            InstallerPartitionReader.observeSigning(old.signingPartitions, ota = observeOta))
         val fresh = withSigning(InstallerSnapshot(observed.kernelRelease, observed.firmware, observed.slotSuffix,
             observed.selinux, observed.partitions.filterKeys { it in old.partitions }), old.signingPartitions)
         check(old.slotSuffix == fresh.slotSuffix && old.partitions.keys == fresh.partitions.keys) { "INSTALLER_DEVICE_CHANGED" }
@@ -862,11 +907,11 @@ internal object NativeInstallTransaction {
             check(row.sha256 == expected) { "INSTALLER_PARTITION_CHANGED" }
         }
     }
-    private fun capture(snapshot: InstallerSnapshot, directory: File): Map<String, File> {
+    private fun capture(snapshot: InstallerSnapshot, directory: File, ota: Boolean = false): Map<String, File> {
         check(directory.mkdirs()) { "INSTALLER_SNAPSHOT_WRITE_FAILED" }
         Os.chmod(directory.path, 0x1c0)
         val result = linkedMapOf<String, File>()
-        withDevices(snapshot, writable = false) { devices -> devices.forEach { (name, device) ->
+        withDevices(snapshot, writable = false, ota = ota) { devices -> devices.forEach { (name, device) ->
             val image = File(directory, "$name.img")
             FileOutputStream(image).use { output ->
                 Os.fchmod(output.fd, 0x180)
@@ -893,11 +938,14 @@ internal object NativeInstallTransaction {
         }
     }
     private fun <T> withDevices(snapshot: InstallerSnapshot, writable: Boolean,
+        ota: Boolean = false,
         onIoFailure: (JSONObject) -> Unit = {}, action: (Map<String, BlockDeviceTransaction.Device>) -> T): T {
         val devices = linkedMapOf<String, BlockDeviceTransaction.Device>()
         var failure: Throwable? = null
         try {
-            snapshot.partitions.filterKeys { it in tracked(snapshot) }.forEach { (name, _) -> devices[name] = Partition(snapshot, name, writable, onIoFailure) }
+            snapshot.partitions.filterKeys { it in tracked(snapshot) }.forEach { (name, _) ->
+                devices[name] = Partition(snapshot, name, writable, ota, onIoFailure)
+            }
             return action(devices)
         } catch (error: Throwable) {
             failure = error
@@ -913,6 +961,7 @@ internal object NativeInstallTransaction {
         }
     }
     private class Partition(private val snapshot: InstallerSnapshot, private val name: String, private val writable: Boolean,
+                            private val ota: Boolean,
                             private val onIoFailure: (JSONObject) -> Unit) : BlockDeviceTransaction.Device {
         private val row = snapshot.partitions.getValue(name)
         private val identity = requireNotNull(row.identity)
@@ -926,7 +975,7 @@ internal object NativeInstallTransaction {
                 stat.st_rdev == identity.deviceNumber && stat.st_ino == identity.inode && stat.st_dev == identity.filesystem &&
                 link.st_rdev == stat.st_rdev && link.st_ino == stat.st_ino && link.st_dev == stat.st_dev &&
                 File(row.path).canonicalPath == row.resolvedPath && Os.lseek(fd, 0, OsConstants.SEEK_END) == row.size) { "INSTALLER_PARTITION_CHANGED" }
-            InstallerPartitionReader.verifyRuntime(snapshot, true)
+            InstallerPartitionReader.verifyRuntime(snapshot, !ota, ota = ota)
         }
         override fun read(offset: Long, buffer: ByteArray, length: Int) = io("pread", offset, length) { Os.pread(fd, buffer, 0, length, offset) }
         override fun write(offset: Long, buffer: ByteArray, start: Int, length: Int): Int {
@@ -975,6 +1024,8 @@ internal object NativeInstallTransaction {
         putString("currentBootId", currentBoot)
         putString("slotSuffix", decode(record).slotSuffix)
         putString("kernelRelease", decode(record).kernelRelease)
+        putBoolean("ota", record.optBoolean("ota"))
+        putString("retainedDeploymentHex", record.optString("retainedDeploymentHex"))
         putString("partitionSha256", record.optJSONObject("expected")?.optString(record.getString("partition")).orEmpty())
         putString("signingMode", record.optString("signingMode"))
         putString("originalSource", record.optString("originalSource"))
@@ -1014,6 +1065,50 @@ internal object NativeInstallTransaction {
         if (requested >= 0 && requestBoot == bootId() && android.os.SystemClock.elapsedRealtime() - requested >= 30_000) {
             record.put("state", previous).put("error", "INSTALLER_REBOOT_NOT_OBSERVED")
             save(directory, record)
+        }
+    }
+
+    /** Matches upstream KernelSU post_ota(): activates the patched inactive slot via bootctl. */
+    private fun applyPostOtaBootSlot(targetMode: String, targetSlotSuffix: String, daemon: File?) {
+        val targetIndex = when (targetSlotSuffix) {
+            "_a" -> "0"
+            "_b" -> "1"
+            else -> return
+        }
+        val ksuBootctl = File("/data/adb/ksu/bin/bootctl")
+        if (targetMode == "KSU" && !ksuBootctl.canExecute() && daemon != null && daemon.canExecute()) {
+            runCatching {
+                ProcessBuilder(daemon.path, "install", "--stage-for-switch")
+                    .redirectErrorStream(true).start().waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        val candidates = listOf(
+            ksuBootctl,
+            File("/system/bin/bootctl"),
+            File("/vendor/bin/bootctl"),
+        ).filter { it.isFile && it.canExecute() }
+        val bootctl = candidates.firstOrNull { bin ->
+            runCatching {
+                val p = ProcessBuilder(bin.path, "hal-info").redirectErrorStream(true).start()
+                p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0
+            }.getOrDefault(false)
+        } ?: return
+        runCatching {
+            val p = ProcessBuilder(bootctl.path, "set-active-boot-slot", targetIndex)
+                .redirectErrorStream(true).start()
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        if (targetMode == "KSU") {
+            runCatching {
+                val postFsData = File("/data/adb/post-fs-data.d").apply { mkdirs() }
+                val postOtaSh = File(postFsData, "post_ota.sh")
+                postOtaSh.writeText(
+                    "\n${bootctl.path} mark-boot-successful\n" +
+                        (if (bootctl.path == ksuBootctl.path) "rm -f ${ksuBootctl.path}\n" else "") +
+                        "rm -f /data/adb/post-fs-data.d/post_ota.sh\n"
+                )
+                Os.chmod(postOtaSh.path, 0x1ed)
+            }
         }
     }
 }

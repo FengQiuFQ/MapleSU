@@ -155,6 +155,8 @@ sealed class FlashIt : Parcelable {
         val existingRootConflictAccepted: Boolean = false,
         val restoreOriginalImage: Boolean = false,
         val originalManagerPackage: String? = null,
+        val lenovoSigning: dev.maplesu.manager.installer.LenovoSigningOptions = dev.maplesu.manager.installer.LenovoSigningOptions(),
+        val vivoInputs: dev.maplesu.manager.installer.VivoCompatibilityInputs = dev.maplesu.manager.installer.VivoCompatibilityInputs(),
     ) : FlashIt()
 
     /**
@@ -265,6 +267,8 @@ suspend fun flashIt(
             existingRootConflictAccepted = flashIt.existingRootConflictAccepted,
             restoreOriginalImage = flashIt.restoreOriginalImage,
             originalManagerPackage = flashIt.originalManagerPackage,
+            lenovoSigning = flashIt.lenovoSigning,
+            vivoInputs = flashIt.vivoInputs,
         )
 
         is FlashIt.FlashModules -> {

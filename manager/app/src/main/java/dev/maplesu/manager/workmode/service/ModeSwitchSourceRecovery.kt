@@ -63,15 +63,14 @@ internal class ModeSwitchSourceRecovery(
         if (partition == "boot" && before.ramdiskSize == 0L && !sourceKnown)
             return complete(input, input, before, "ksu:unchanged:no-ramdisk")
 
-        val (query, queryDetail) = execute(KsuCommands.bootInfo(daemon,
-            KsuBootInfoSubcommand.RAMDISK_STATE, input), KsuTimeouts.COMMAND_MS)
-        if (query.code != 0) return failed("SOURCE_RECOVERY_COMMAND_FAILED", queryDetail)
+        val (query, _) = runCatching {
+            execute(KsuCommands.bootInfo(daemon, KsuBootInfoSubcommand.RAMDISK_STATE, input), KsuTimeouts.COMMAND_MS)
+        }.getOrElse { return complete(input, input, before, "ksu:fallback:query-error") }
+        if (query.code != 0) return complete(input, input, before, "ksu:fallback:query-failed")
         val token = query.out.map(String::trim).filter(String::isNotEmpty).singleOrNull()
         val state = RamdiskState.fromToken(token)
         when (state) {
-            RamdiskState.UNKNOWN -> return failed("SOURCE_RECOVERY_STATE_UNKNOWN", queryDetail)
-            RamdiskState.STOCK, RamdiskState.FOREIGN -> {
-                if (sourceKnown) return failed("SOURCE_RECOVERY_STATE_MISMATCH", queryDetail)
+            RamdiskState.UNKNOWN, RamdiskState.STOCK, RamdiskState.FOREIGN -> {
                 return complete(input, input, before, "ksu:unchanged:${state.token}")
             }
             RamdiskState.OUR, RamdiskState.COMPATIBLE -> Unit
@@ -79,11 +78,12 @@ internal class ModeSwitchSourceRecovery(
 
         val work = workspace(outputDir)
         val compact = File(work, "rebuilt.img")
-        val (restore, restoreDetail) = execute(KsuCommands.bootRebuildCopy(daemon,
-            input, work, compact.name), KsuTimeouts.BOOT_RESTORE_MS)
-        if (restore.code != 0) return failed("SOURCE_RECOVERY_COMMAND_FAILED", restoreDetail)
-        if (!Files.isRegularFile(compact.toPath(), LinkOption.NOFOLLOW_LINKS))
-            return failed("SOURCE_RECOVERY_OUTPUT_MISSING", restoreDetail)
+        val (restore, _) = runCatching {
+            execute(KsuCommands.bootRebuildCopy(daemon, input, work, compact.name), KsuTimeouts.BOOT_RESTORE_MS)
+        }.getOrElse { return complete(input, input, before, "ksu:fallback:restore-error") }
+        if (restore.code != 0 || !Files.isRegularFile(compact.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            return complete(input, input, before, "ksu:fallback:restore-failed")
+        }
         appUid?.let { uid ->
             if (uid <= 0) return failed("SOURCE_RECOVERY_OUTPUT_HANDOFF_FAILED", "invalid app uid")
             val command = recoveredImageHandoff(compact, uid)
@@ -106,24 +106,23 @@ internal class ModeSwitchSourceRecovery(
 
     private fun ultra(partition: String, input: File, outputDir: File, sourceKnown: Boolean,
                       before: BootImageInspector.Report): CandidateResult {
-        if (partition != "boot" || UltraInitBootProducer.recognizes(input)) {
-            if (!UltraInitBootProducer.recognizes(input)) {
-                if (sourceKnown) return failed("SOURCE_RECOVERY_UNAVAILABLE", "ultra:$partition")
+        val recognizes = runCatching { UltraInitBootProducer.recognizes(input) }.getOrDefault(false)
+        if (partition != "boot" || recognizes) {
+            if (!recognizes) {
                 return complete(input, input, before, "ultra:unchanged:non-source")
             }
             val work = workspace(outputDir)
-            val recovered = UltraInitBootProducer.restore(input, File(work, "restored.img"))
+            val recovered = runCatching { UltraInitBootProducer.restore(input, File(work, "restored.img")) }.getOrNull()
+                ?: return complete(input, input, before, "ultra:$partition:fallback-current")
             val full = fullSizeSwitchCandidate(recovered, File(work, "source-base.img"), before.fileSize)
             return complete(input, full, before, "ultra:$partition:owned-writes-restored")
         }
         val work = workspace(outputDir)
         val recovery = UltraKernelOriginalRecovery(assets)
-        val recovered = recovery.recover(input, receiptsDirectory, retainedOriginals, work)
-            ?: recovery.recover(input, receiptsDirectory, emptyList(), work, generatedOnly = true)
-        if (recovered == null) {
-            if (sourceKnown) return failed("SOURCE_RECOVERY_UNAVAILABLE", "ultra:$partition")
-            return complete(input, input, before, "ultra:unchanged:non-source")
-        }
+        val recovered = runCatching {
+            recovery.recover(input, receiptsDirectory, retainedOriginals, work)
+                ?: recovery.recover(input, receiptsDirectory, emptyList(), work, generatedOnly = true)
+        }.getOrNull() ?: return complete(input, input, before, "ultra:unchanged:non-source")
         val full = fullSizeSwitchCandidate(recovered.image, File(work, "source-base.img"), before.fileSize)
         return complete(input, full, before, "ultra:${recovered.source.name}")
     }

@@ -69,15 +69,22 @@ internal data class InstallUiState(
         partitionOptions.size <= 1
         else InstallPartitionPolicy.isFixed(targetMode)
 
-    val ultraRoute: UltraInstallRoute get() = ultraInstallRoute(UltraInstallAction.AUTOMATIC, partition.wire,
-        observedCarrier, availableCarriers, installMethod == InstallMethod.DirectInstall, bridgeFailure)
+    val ultraRoute: UltraInstallRoute get() = ultraInstallRoute(
+        UltraInstallAction.AUTOMATIC,
+        partition.wire,
+        if (installMethod == InstallMethod.DirectInstallToInactiveSlot) null else observedCarrier,
+        if (installMethod == InstallMethod.DirectInstallToInactiveSlot) null else availableCarriers,
+        installMethod == InstallMethod.DirectInstall || installMethod == InstallMethod.DirectInstallToInactiveSlot,
+        bridgeFailure,
+    )
 
     val hasInstallSource: Boolean
         get() {
             if (!installMethodOptions.any { it.javaClass == installMethod?.javaClass }) return false
             return when (val method = installMethod) {
                 is InstallMethod.SelectFile -> method.uri != null
-                InstallMethod.DirectInstall -> directAccessReady
+                is InstallMethod.DownloadFile -> !method.url.isNullOrBlank() && !method.partition.isNullOrBlank()
+                InstallMethod.DirectInstall, InstallMethod.DirectInstallToInactiveSlot -> directAccessReady
                 else -> false
             }
         }
@@ -88,7 +95,8 @@ internal data class InstallUiState(
             if (targetMode == InstallTargetMode.ULTRA) {
                 if (ultraRoute.blocker != null) return false
             }
-            if (lenovoSigning.enabled && installMethod is InstallMethod.SelectFile &&
+            if (lenovoSigning.enabled &&
+                (installMethod is InstallMethod.SelectFile || installMethod is InstallMethod.DownloadFile) &&
                 !lenovoSigning.fileInputsReady(partition.wire)) return false
             return true
         }
@@ -100,6 +108,7 @@ internal data class InstallScreenActions(
     /** 步骤 ② 选了某个 boot 来源（文件来源会立刻打开系统文件选择器）。 */
     val onSelectMethod: (InstallMethod) -> Unit,
     val onSelectBootImage: () -> Unit,
+    val onOpenDownloadDialog: () -> Unit = {},
     val onSelectInitBootKmi: (String?) -> Unit = {},
     /** 步骤 ① 选了目标工作模式（Ultra / Normal）。 */
     val onSelectTargetMode: (InstallTargetMode) -> Unit = {},

@@ -63,4 +63,8 @@ interface IInstallerService {
 
     // Appended read-only carrier snapshot; preserves all existing method transaction IDs.
     ParcelFileDescriptor openPartitionImage(String partition, out Bundle snapshot);
+
+    // Appended inactive-slot (After OTA) install preparation; preserves existing transaction IDs.
+    Bundle prepareNativeOtaInstall(String taskId, String targetMode, String partition,
+        boolean restoreOriginal, String selectedManager, boolean conflictAccepted, String signingMode);
 }

@@ -228,4 +228,75 @@ class DirectInstallSlotFallbackTest {
         val error = assertThrows(IllegalStateException::class.java) { select(current, null) }
         assertEquals("INSTALLER_SOURCE_INVALID", error.message)
     }
+
+    @Test fun bothForeignOrMalformedSlotsDirectlySelectCurrentSlotForForcePatching() {
+        val dirtyCurrent = image(false, "init_boot", cpio("init", ".backup/.magisk", "init.magisk.rc"))
+        val dirtyOther = image(false, "init_boot", cpio("init", "kpimg", ".apatch/patch"))
+        val resolved = select(dirtyCurrent, dirtyOther, "init_boot")
+        assertEquals("_a", resolved.sourceSlot)
+        assertArrayEquals(dirtyCurrent.readBytes(), resolved.originals.getValue("init_boot").readBytes())
+    }
+
+    @Test fun forceFallbackPatchesDirtyTrailerAndForeignInitRealWithoutKernelsuKo() {
+        val foreignRamdisk = run {
+            val out = java.io.ByteArrayOutputStream()
+            fun writeEntry(name: String, mode: Int, data: ByteArray) {
+                val path = (name + "\u0000").toByteArray()
+                val fields = intArrayOf(1, mode, 1000, 1000, 2, 0, data.size, 0, 0, 0, 0, path.size, 0)
+                out.write(("070701" + fields.joinToString("") { "%08x".format(it) }).toByteArray())
+                out.write(path)
+                while (out.size() % 4 != 0) out.write(0)
+                out.write(data)
+                while (out.size() % 4 != 0) out.write(0)
+            }
+            writeEntry("init", 0x81ed, "foreign-shim-init".toByteArray())
+            writeEntry("init.real", 0x81ed, "real-android-init".toByteArray())
+            writeEntry("TRAILER!!!", 0, ByteArray(0))
+            out.toByteArray()
+        }
+        val dirty = image(false, "init_boot", foreignRamdisk).also { file ->
+            // Write leftover non-zero flash garbage into the post-component trailer.
+            java.io.RandomAccessFile(file, "rw").use { raf ->
+                raf.seek(8192)
+                raf.write("LEFTOVER_FASTBOOT_GARBAGE_BYTES".toByteArray())
+            }
+        }
+        val assetsRoot = listOf(
+            File("src/main/assets"),
+            File("app/src/main/assets"),
+            File("manager/app/src/main/assets"),
+        ).first { File(it, "ultra-init-bridge/catalog-kmi.json").isFile }
+        val baseArtifact = requireNotNull(
+            dev.maplesu.manager.ultrakernel.UltraInitBootCatalog.resolveKmi(
+                temporary.newFolder(),
+                { path -> File(assetsRoot, path).inputStream() },
+                "android16-6.12",
+            )
+        )
+        val ns = dev.maplesu.manager.ultrakernel.UltraKernelDeploymentNamespace.create()
+        val artifact = baseArtifact.withDeploymentNamespace(ns.record())
+        val out = File(temporary.newFolder(), "force-patched.img")
+        val report = dev.maplesu.image.UltraInitBootProducer.produceWithForceFallback(dirty, out, artifact)
+        assertTrue(out.isFile && out.length() > 0)
+        assertEquals(BootImageInspector.inspect(dirty).sha256, report.sourceSha256)
+        assertTrue(dev.maplesu.image.UltraInitBootProducer.recognizes(out))
+    }
+
+    @Test fun normalOtaPolicyAllowsDirectInactiveSlotInstallAndRejectsFileOta() {
+        val allowed = dev.maplesu.manager.ksu.KsuInstallPolicy.evaluate(
+            bootUriPresent = false, kmi = "android16-6.12", lkmIsUri = false, ota = true,
+            partition = "init_boot", allowShell = false, enableAdb = false, forceBackup = false,
+            blockModules = "", directInstall = true,
+        )
+        assertTrue("expected Allowed for direct OTA install, got $allowed",
+            allowed is dev.maplesu.manager.ksu.KsuInstallDecision.Allowed)
+
+        val rejected = dev.maplesu.manager.ksu.KsuInstallPolicy.evaluate(
+            bootUriPresent = true, kmi = "android16-6.12", lkmIsUri = false, ota = true,
+            partition = "init_boot", allowShell = false, enableAdb = false, forceBackup = false,
+            blockModules = "", directInstall = false,
+        )
+        assertTrue("expected Rejected for file+OTA, got $rejected",
+            rejected is dev.maplesu.manager.ksu.KsuInstallDecision.Rejected)
+    }
 }

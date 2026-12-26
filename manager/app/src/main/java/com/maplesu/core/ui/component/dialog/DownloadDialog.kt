@@ -52,7 +52,7 @@ private fun DownloadDialogMaterial(
 ) {
     if (!show) return
 
-    var url by remember { mutableStateOf("") }
+    var url by remember(show) { mutableStateOf("") }
     ExpressiveDialog(
         onDismissRequest = onDismiss,
         containerColor = materialDialogColor(),
@@ -89,7 +89,7 @@ private fun DownloadDialogMiuix(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var url by remember { mutableStateOf("") }
+    var url by remember(show) { mutableStateOf("") }
     WindowDialog(
         show = show,
         backgroundColor = miuixDialogColor(),
@@ -129,7 +129,8 @@ private fun DownloadDialogMiuix(
 private fun isValidUrl(url: String): Boolean {
     if (url.isEmpty()) return false
     val uri = url.toUri()
-    return uri.scheme.equals("https", ignoreCase = true) &&
+    val scheme = uri.scheme
+    return (scheme.equals("https", ignoreCase = true) || scheme.equals("http", ignoreCase = true)) &&
         !uri.host.isNullOrEmpty() &&
         !uri.path.isNullOrEmpty()
 }

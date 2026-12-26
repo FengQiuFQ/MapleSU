@@ -32,14 +32,18 @@ internal class StockOriginalResolver(
             "INSTALLER_PARTITION_INVALID"
         }
         val sizes = mapOf(partition to snapshot.partitions.getValue(partition).size)
-        fun hasSdkMarker(image: File, header: BootImageInspector.Report): Boolean {
+        fun hasIssueOrSdkMarker(image: File, header: BootImageInspector.Report): Boolean {
             if (hasSdkRecoveryMarker(image, header)) return true
             if (header.ramdiskSize <= 0L) return false
-            val ramdisk = runCatching { dev.maplesu.image.RamdiskInspector.inspect(image) }.getOrNull() ?: return false
-            if (ramdisk.malformed) return false
+            val ramdisk = runCatching { dev.maplesu.image.RamdiskInspector.inspect(image) }.getOrNull()
+                ?: return true
+            if (ramdisk.malformed || ramdisk.hasMagiskMarker) return true
             return ramdisk.entries.any {
                 val path = it.path.removePrefix("./")
-                path == ".maplesu_ultra" || path.startsWith(".maplesu_ultra/") || path == "init.maplesu.orig"
+                path == ".maplesu_ultra" || path.startsWith(".maplesu_ultra/") || path == "init.maplesu.orig" ||
+                    path == ".backup" || path.startsWith(".backup/") ||
+                    path == "init.magisk.rc" || path == "overlay/init.magisk.rc" ||
+                    path == ".apatch" || path.startsWith(".apatch/") || path == "kpimg"
             }
         }
         fun slotMatchesRelease(images: Map<String, File>, slot: String): Boolean {
@@ -65,7 +69,7 @@ internal class StockOriginalResolver(
             if (slot == snapshot.slotSuffix) check(UltraKernelSpec.sha256(image) ==
                 snapshot.partitions.getValue(partition).sha256) { "INSTALLER_IMAGE_CHANGED" }
             if (!slotMatchesRelease(images, slot)) return null
-            if (preferUnpatched && hasSdkMarker(image, header)) return null
+            if (preferUnpatched && hasIssueOrSdkMarker(image, header)) return null
             return publish(mapOf(partition to image), sizes, output, "slot-input", slot)
         }
         candidate(live, snapshot.slotSuffix)?.let { return it }
@@ -75,7 +79,7 @@ internal class StockOriginalResolver(
             }.getOrNull()?.takeIf { it.slot == if (snapshot.slotSuffix == "_a") "_b" else "_a" }
         } else null
         other?.let { candidate(it.images, it.slot, preferUnpatched = true) }?.let { return it }
-        // Current slot carries SDK/KSU/Magisk markers: forward PRE so the producer self-recovers in-place.
+        // If both slots carry patch markers or structural issues, force-patch the current slot directly.
         candidate(live, snapshot.slotSuffix, preferUnpatched = false)?.let { return it }
         other?.let { candidate(it.images, it.slot, preferUnpatched = false) }?.let { return it }
         error("INSTALLER_SOURCE_INVALID")

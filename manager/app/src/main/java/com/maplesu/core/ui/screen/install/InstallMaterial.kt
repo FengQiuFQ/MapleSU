@@ -74,6 +74,7 @@ internal fun InstallScreenMaterial(
                 state = uiState,
                 onSelected = actions.onSelectMethod,
                 onSelectBootImage = actions.onSelectBootImage,
+                onOpenDownloadDialog = actions.onOpenDownloadDialog,
             )
             InstallTargetSelectionSection(
                 state = uiState,
@@ -110,10 +111,12 @@ private fun SelectInstallMethod(
     state: InstallUiState,
     onSelected: (InstallMethod) -> Unit,
     onSelectBootImage: () -> Unit,
+    onOpenDownloadDialog: () -> Unit,
 ) {
     val onClick = { option: InstallMethod ->
         when (option) {
             is InstallMethod.SelectFile -> onSelectBootImage()
+            is InstallMethod.DownloadFile -> onOpenDownloadDialog()
             else -> onSelected(option)
         }
     }
@@ -122,11 +125,17 @@ private fun SelectInstallMethod(
         SegmentedColumn(
             content = state.installMethodOptions.map { option ->
                 {
+                    val summary = when (option) {
+                        InstallMethod.DirectInstall -> stringResource(R.string.install_read_current_partition_summary)
+                        is InstallMethod.DownloadFile -> (state.installMethod as? InstallMethod.DownloadFile)?.summary ?: option.summary
+                        is InstallMethod.SelectFile -> (state.installMethod as? InstallMethod.SelectFile)?.summary ?: option.summary
+                        else -> option.summary
+                    }
                     SegmentedRadioItem(
                         title = if (option == InstallMethod.DirectInstall) {
                             stringResource(state.directInstallLabel)
                         } else stringResource(option.label),
-                        summary = if (option == InstallMethod.DirectInstall) stringResource(R.string.install_read_current_partition_summary) else option.summary,
+                        summary = summary,
                         selected = option.javaClass == state.installMethod?.javaClass,
                         enabled = state.targetSelectable,
                         onClick = { if (state.targetSelectable) onClick(option) }

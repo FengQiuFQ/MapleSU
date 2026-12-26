@@ -202,6 +202,7 @@ class InstallerPartitionService : RootService() {
         override fun commitNativeInstall(taskId: String, candidate: ParcelFileDescriptor,
                                          candidateSha256: String): Bundle = candidate.use { image ->
             writeOperation { NativeInstallTransaction.commit(taskId, image, candidateSha256,
+                daemon = File(applicationInfo.nativeLibraryDir, "libksud_ksu.so"),
                 ensureNormalUserland = ::prepareNormalUserland) }
         }
 
@@ -221,6 +222,21 @@ class InstallerPartitionService : RootService() {
             } } }
         }
 
+        override fun prepareNativeOtaInstall(taskId: String, targetMode: String, partition: String,
+            restoreOriginal: Boolean, selectedManager: String, conflictAccepted: Boolean, signingMode: String): Bundle {
+            val userId = Binder.getCallingUid() / 100_000
+            return installerPreparationOperation { writeOperation { nativeOperation(taskId) {
+                require(signingMode.isEmpty() || signingMode in setOf("CHAINED", "NON_CHAINED", "AOSP")) {
+                    "INSTALLER_SIGNING_MODE_INVALID"
+                }
+                NativeInstallTransaction.prepare(taskId, targetMode, partition, restoreOriginal = false,
+                    selectedManager = selectedManager, conflictAccepted = conflictAccepted, userId = userId,
+                    assets = dev.maplesu.manager.ultrakernel.UltraKernelContextAssets(this@InstallerPartitionService),
+                    signingMode = signingMode, receipts = receipts(userId),
+                    retainedOriginals = retainedOriginals(userId), ota = true)
+            } } }
+        }
+
         override fun commitNativeSignedInstall(taskId: String, candidate: ParcelFileDescriptor,
             candidateSha256: String, companionImages: Bundle): Bundle = candidate.use { image ->
             val descriptors = companionImages.keySet().filter { !it.endsWith(".sha256") }.mapNotNull {
@@ -229,6 +245,7 @@ class InstallerPartitionService : RootService() {
             }
             try { writeOperation { nativeOperation(taskId) {
                 NativeInstallTransaction.commit(taskId, image, candidateSha256, companionImages,
+                    daemon = File(applicationInfo.nativeLibraryDir, "libksud_ksu.so"),
                     ensureNormalUserland = ::prepareNormalUserland)
             } } }
             finally { descriptors.forEach { it.close() } }

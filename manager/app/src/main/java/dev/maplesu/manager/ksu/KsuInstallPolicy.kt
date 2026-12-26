@@ -65,10 +65,10 @@ object KsuInstallPolicy {
          */
         directInstall: Boolean = false,
     ): KsuInstallDecision {
-        if (ota) {
+        if (ota && !directInstall) {
             return KsuInstallDecision.Rejected(
                 KsuInstallRejectReason.OTA_UNSUPPORTED,
-                "OTA/inactive-slot install is not supported in mode B",
+                "OTA/inactive-slot install requires direct partition installation",
             )
         }
         if (forceBackup) {

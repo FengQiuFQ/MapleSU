@@ -18,13 +18,20 @@ import java.util.concurrent.TimeUnit
 internal object InstallerPartitionReader {
     fun observe(): Bundle = observe(null)
 
-    fun observeSigning(names: Set<String>): Bundle = observe(null, names)
+    fun observeSigning(names: Set<String>, ota: Boolean = false): Bundle = observe(null, names, ota = ota)
 
-    internal fun verifyRuntime(snapshot: InstallerSnapshot, requireKernel: Boolean) {
+    internal fun oppositeSlot(slot: String): String = when (slot) {
+        "_a" -> "_b"
+        "_b" -> "_a"
+        else -> error("INSTALLER_OTA_REQUIRES_AB_SLOT")
+    }
+
+    internal fun verifyRuntime(snapshot: InstallerSnapshot, requireKernel: Boolean, ota: Boolean = false) {
         // SELinux is not compared here: it is a recorded fact, never a reason to stop a write.
-        check(readProperty("ro.boot.slot_suffix") == snapshot.slotSuffix &&
+        val expectedActiveSlot = if (ota) oppositeSlot(snapshot.slotSuffix) else snapshot.slotSuffix
+        check(readProperty("ro.boot.slot_suffix") == expectedActiveSlot &&
             readProperty("ro.build.display.id") == snapshot.firmware &&
-            (!requireKernel || Os.uname().release == snapshot.kernelRelease)) { "INSTALLER_DEVICE_CHANGED" }
+            (ota || !requireKernel || Os.uname().release == snapshot.kernelRelease)) { "INSTALLER_DEVICE_CHANGED" }
     }
 
     fun openBootImage(directory: File): Pair<Bundle, ParcelFileDescriptor> = openPartitionImage(directory, "boot")
@@ -101,10 +108,11 @@ internal object InstallerPartitionReader {
     }
 
     private fun observe(copyBoot: ((PartitionHandle, String) -> Unit)?, signingNames: Set<String> = emptySet(),
-                        copyPartition: String = "boot"): Bundle {
+                        copyPartition: String = "boot", ota: Boolean = false): Bundle {
         check(Process.myUid() == 0) { "INSTALLER_ROOT_REQUIRED" }
-        val slot = InstallerSnapshotParser.slot(readProperty("ro.boot.slot_suffix"))
-        val kernel = Os.uname().release
+        val activeSlot = InstallerSnapshotParser.slot(readProperty("ro.boot.slot_suffix"))
+        val slot = if (ota) oppositeSlot(activeSlot) else activeSlot
+        val liveKernel = Os.uname().release
         val firmware = readProperty("ro.build.display.id")
         // Observation only (2026-11-01): the SELinux status is recorded as evidence, never a gate.
         val selinux = selinuxStatus()
@@ -123,12 +131,15 @@ internal object InstallerPartitionReader {
             }
             val before = handles.mapValues { it.value.digest() }
             copyBoot?.invoke(handles[copyPartition] ?: error("INSTALLER_PARTITION_INVALID"), before.getValue(copyPartition))
+            val kernel = if (ota && "boot" in handles) {
+                readPartitionKernelRelease(handles.getValue("boot"), before.getValue("boot")) ?: liveKernel
+            } else liveKernel
             for ((name, handle) in handles) {
                 handle.revalidate()
                 check(handle.digest() == before.getValue(name)) { "INSTALLER_PARTITION_CHANGED" }
                 handle.revalidate()
             }
-            check(readProperty("ro.boot.slot_suffix") == slot && Os.uname().release == kernel &&
+            check(readProperty("ro.boot.slot_suffix") == activeSlot && Os.uname().release == liveKernel &&
                 readProperty("ro.build.display.id") == firmware) {
                 "INSTALLER_DEVICE_CHANGED"
             }
@@ -152,6 +163,60 @@ internal object InstallerPartitionReader {
         } finally {
             handles.values.forEach { it.close() }
         }
+    }
+
+    private fun readPartitionKernelRelease(bootHandle: PartitionHandle, expectedSha256: String): String? {
+        val dir = File("/data/local/tmp").takeIf { it.isDirectory && it.canWrite() }
+            ?: InstallerDeviceLock.defaultRoot.apply { mkdirs() }
+        val temp = File.createTempFile("ota-boot-probe-", ".img", dir)
+        return try {
+            ParcelFileDescriptor.AutoCloseInputStream(bootHandle.copyReadOnly(dir, expectedSha256)).use { input ->
+                FileOutputStream(temp).use { output ->
+                    Os.fchmod(output.fd, 0x180)
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+            dev.maplesu.manager.ultrakernel.UltraKernelSpec.releaseOf(
+                dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(temp)
+            ).takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            temp.delete()
+        }
+    }
+
+    internal fun readActiveSlotUltraDeploymentNamespace(directory: File): ByteArray? {
+        if (Process.myUid() != 0) return null
+        val activeSlot = runCatching { InstallerSnapshotParser.slot(readProperty("ro.boot.slot_suffix")) }.getOrNull()
+            ?.takeIf { it == "_a" || it == "_b" } ?: return null
+        for (name in listOf("init_boot", "boot")) {
+            val path = InstallerSnapshotParser.partitionPath(name, activeSlot)
+            val exists = try { Os.lstat(path); true } catch (_: Throwable) { false }
+            if (!exists) continue
+            val temp = File(directory, "active-ns-$name.img")
+            try {
+                PartitionHandle(name, activeSlot).use { handle ->
+                    val sha = handle.digest()
+                    ParcelFileDescriptor.AutoCloseInputStream(handle.copyReadOnly(directory, sha)).use { input ->
+                        FileOutputStream(temp).use { output ->
+                            Os.fchmod(output.fd, 0x180)
+                            input.copyTo(output)
+                            output.fd.sync()
+                        }
+                    }
+                }
+                val ns = runCatching {
+                    dev.maplesu.image.UltraInitBootProducer.readDeploymentNamespaceForInstall(temp)
+                }.getOrNull()
+                if (ns != null) return ns
+            } catch (_: Throwable) {
+            } finally {
+                temp.delete()
+            }
+        }
+        return null
     }
 
     private fun readProperty(name: String): String {

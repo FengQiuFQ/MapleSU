@@ -29,6 +29,10 @@ import kotlinx.coroutines.withContext
 import com.maplesu.core.R
 import com.maplesu.core.ui.LocalUiMode
 import com.maplesu.core.ui.UiMode
+import com.maplesu.core.ui.component.dialog.ConfirmResult
+import com.maplesu.core.ui.component.dialog.DownloadDialog
+import com.maplesu.core.ui.component.dialog.rememberConfirmDialog
+import com.maplesu.core.ui.component.dialog.rememberLoadingDialog
 import com.maplesu.core.ui.navigation3.LocalNavigator
 import com.maplesu.core.ui.navigation3.Route
 import com.maplesu.core.ui.screen.flash.FlashIt
@@ -38,6 +42,7 @@ import com.maplesu.core.ui.security.HiddenFactsSignal
 import com.maplesu.core.ui.security.HiddenStartupConfirm
 import com.maplesu.core.ui.util.LkmSelection
 import com.maplesu.core.ui.util.packagedKmiCatalog
+import com.maplesu.core.ui.util.probeRemoteBootPartitions
 import dev.maplesu.manager.installer.InstallPartitionPolicy
 import dev.maplesu.manager.installer.InstallPartition
 import dev.maplesu.manager.installer.LenovoSigningOptions
@@ -93,6 +98,11 @@ fun InstallScreen(
     var installAfterModuleChoice by rememberSaveable { mutableStateOf(false) }
 
     var installMethod by rememberSaveable { mutableStateOf<InstallMethod?>(null) }
+    var showDownloadDialog by rememberSaveable { mutableStateOf(false) }
+    var downloadPartitions by rememberSaveable { mutableStateOf<List<InstallPartition>>(emptyList()) }
+    var isAbDevice by remember { mutableStateOf(false) }
+    val loadingDialog = rememberLoadingDialog()
+    val inactiveSlotDialog = rememberConfirmDialog()
     var sourceRequest by rememberSaveable { mutableIntStateOf(0) }
     var pageResumed by remember { mutableStateOf(false) }
     var existingRootConflictAccepted by rememberSaveable { mutableStateOf(false) }
@@ -150,13 +160,25 @@ fun InstallScreen(
     var kernelReleaseLoading by remember { mutableStateOf(true) }
     var initBootKmi by rememberSaveable(targetMode) { mutableStateOf<String?>(null) }
     var initBootKmis by remember(targetMode) { mutableStateOf(emptyList<String>()) }
-    val partition = if (installMethod is InstallMethod.SelectFile && imagePartition != null) imagePartition!!
-        else if (partitionTouched) storedPartition
-        else if (targetMode == InstallTargetMode.ULTRA) InstallPartitionPolicy.defaultFor(targetMode)
-        else InstallPartitionPolicy.automaticNormal(null,
+    val downloadMethod = installMethod as? InstallMethod.DownloadFile
+    val partition = when {
+        installMethod is InstallMethod.SelectFile && imagePartition != null -> imagePartition!!
+        downloadMethod != null -> {
+            val allowed = downloadPartitions.ifEmpty { InstallPartitionPolicy.optionsFor(targetMode) }
+            if (partitionTouched && storedPartition in allowed) storedPartition
+            else InstallPartition.fromWire(downloadMethod.partition)?.takeIf { it in allowed }
+                ?: allowed.firstOrNull()
+                ?: InstallPartitionPolicy.defaultFor(targetMode)
+        }
+        partitionTouched -> storedPartition
+        targetMode == InstallTargetMode.ULTRA -> InstallPartitionPolicy.defaultFor(targetMode)
+        else -> InstallPartitionPolicy.automaticNormal(null,
             dev.maplesu.manager.workmode.switch.ModeSwitchKmi.parse(deviceKernelRelease))
+    }
     LaunchedEffect(Unit) {
-        deviceKernelRelease = withContext(Dispatchers.IO) { readDeviceKernelRelease() }
+        val (release, ab) = withContext(Dispatchers.IO) { readDeviceKernelRelease() to readIsAbDevice() }
+        deviceKernelRelease = release
+        isAbDevice = ab
         kernelReleaseLoading = false
     }
     LaunchedEffect(targetMode) {
@@ -203,7 +225,9 @@ fun InstallScreen(
     var bootFlow by remember { mutableStateOf<BootFlowProfile?>(null) }
     val bootSourceKey = when (val method = installMethod) {
         is InstallMethod.SelectFile -> method.uri?.toString().orEmpty()
+        is InstallMethod.DownloadFile -> "${method.url.orEmpty()}#${partition.wire}"
         InstallMethod.DirectInstall -> "current"
+        InstallMethod.DirectInstallToInactiveSlot -> "inactive"
         else -> ""
     }
     LaunchedEffect(bootSourceKey, sourceRequest) {
@@ -217,7 +241,7 @@ fun InstallScreen(
     }
     // 文件来源不随 uname 变化重跑（避免为了显示一行版本把几百 MB 镜像拷两遍）。
     val bootProbeKey = when (installMethod) {
-        InstallMethod.DirectInstall -> deviceKernelRelease
+        InstallMethod.DirectInstall, InstallMethod.DirectInstallToInactiveSlot -> deviceKernelRelease
         else -> null
     }
     LaunchedEffect(bootSourceKey, sourceRequest, bootProbeKey, kernelReleaseLoading, targetMode, detectionRevision, pageResumed) {
@@ -228,11 +252,12 @@ fun InstallScreen(
             bootFlow = null
             return@LaunchedEffect
         }
-        // 等设备内核读完再探测：否则"当前 boot"来源会先闪一个"读不到内核版本"再变成真的。
-        if (kernelReleaseLoading && installMethod == InstallMethod.DirectInstall) return@LaunchedEffect
         val method = installMethod
+        val isDirectLike = method == InstallMethod.DirectInstall || method == InstallMethod.DirectInstallToInactiveSlot
+        // 等设备内核读完再探测：否则"当前 boot"来源会先闪一个"读不到内核版本"再变成真的。
+        if (kernelReleaseLoading && isDirectLike) return@LaunchedEffect
         val uri = (method as? InstallMethod.SelectFile)?.uri
-        if (method !is InstallMethod.DirectInstall && uri == null) {
+        if (!isDirectLike && uri == null) {
             bootFlow = null
             return@LaunchedEffect
         }
@@ -253,10 +278,16 @@ fun InstallScreen(
         }
         bootFlow = probed
     }
-    val installMethodOptions = remember(selectFileTip, directInstallSuppressed) {
+    val installMethodOptions = remember(selectFileTip, directInstallSuppressed, isAbDevice) {
         buildList {
             add(InstallMethod.SelectFile(summary = selectFileTip))
-            if (!directInstallSuppressed) add(InstallMethod.DirectInstall)
+            add(InstallMethod.DownloadFile(summary = null))
+            if (!directInstallSuppressed) {
+                add(InstallMethod.DirectInstall)
+                if (isAbDevice) {
+                    add(InstallMethod.DirectInstallToInactiveSlot)
+                }
+            }
         }
     }
 
@@ -275,17 +306,18 @@ fun InstallScreen(
         if (!pageResumed || installInFlight || WorkModeSwitchSession.executing) return@onInstall
         if (moduleChoice.show || moduleChoice.busy) return@onInstall
         val method = installMethod ?: return@onInstall
-        if (method == InstallMethod.DirectInstall && directInstallSuppressed) return@onInstall
-        if (method == InstallMethod.DirectInstall && !existingRootConflictAccepted) return@onInstall
+        val isDirectInstall = method == InstallMethod.DirectInstall || method == InstallMethod.DirectInstallToInactiveSlot
+        if (isDirectInstall && directInstallSuppressed) return@onInstall
+        if (isDirectInstall && !existingRootConflictAccepted) return@onInstall
         if (targetMode == InstallTargetMode.ULTRA) {
             val route = ultraInstallRoute(ultraAction, partition.wire, null,
-                null, method == InstallMethod.DirectInstall, null)
+                null, isDirectInstall, null)
             if (route.blocker != null) {
                 showMessage(route.blocker)
                 return@onInstall
             }
         }
-        if (method == InstallMethod.DirectInstall &&
+        if (isDirectInstall &&
             UltraDirectInstallPolicy.requiresModuleChoice(targetMode, ModeRuntime.active) &&
             moduleChoice.keepModules == null) {
             installAfterModuleChoice = true
@@ -300,17 +332,17 @@ fun InstallScreen(
         val mode = targetMode
         val selectedPartition = partition
         val requestedPartition = selectedPartition.wire
-        val resolvedAction = resolvedUltraInstallAction(ultraAction, requestedPartition, null,
-            method == InstallMethod.DirectInstall)
+        val resolvedAction = resolvedUltraInstallAction(ultraAction, requestedPartition, null, isDirectInstall)
         val signingSnapshot = signing
-        if (signingSnapshot.enabled && method is InstallMethod.SelectFile &&
+        if (signingSnapshot.enabled &&
+                (method is InstallMethod.SelectFile || method is InstallMethod.DownloadFile) &&
                 !signingSnapshot.fileInputsReady(selectedPartition.wire)) {
             showMessage(resources.getString(R.string.install_lenovo_images_required))
             return@onInstall
         }
         // 预览仅供展示；执行链按本次源镜像或实际 PRE 选择并验证组件。
         val selectedLkm = if (selectedPartition == InstallPartition.INIT_BOOT &&
-            (mode == InstallTargetMode.ULTRA || method is InstallMethod.SelectFile))
+            (mode == InstallTargetMode.ULTRA || method is InstallMethod.SelectFile || method is InstallMethod.DownloadFile))
             initBootKmi?.let { LkmSelection.KmiString(it) } ?: LkmSelection.KmiNone else LkmSelection.KmiNone
         val request = when (method) {
             is InstallMethod.SelectFile -> {
@@ -327,15 +359,28 @@ fun InstallScreen(
                 )
             }
 
-            InstallMethod.DirectInstall -> {
+            is InstallMethod.DownloadFile -> {
+                val url = method.url?.takeIf { it.isNotBlank() } ?: return@onInstall
+                FlashIt.DownloadBoot(
+                    url = url,
+                    partition = requestedPartition,
+                    lkm = selectedLkm,
+                    targetMode = mode,
+                    lenovoSigning = signingSnapshot,
+                    vivoInputs = vivoInputs,
+                )
+            }
+
+            InstallMethod.DirectInstall, InstallMethod.DirectInstallToInactiveSlot -> {
+                val isOta = method == InstallMethod.DirectInstallToInactiveSlot
                 FlashIt.FlashBoot(
                     lkm = selectedLkm,
-                    ota = false,
-                    partition = requestedPartition.takeIf { mode != InstallTargetMode.ULTRA || partitionTouched || initBootKmi != null },
+                    ota = isOta,
+                    partition = requestedPartition.takeIf { isOta || mode != InstallTargetMode.ULTRA || partitionTouched || initBootKmi != null },
                     targetMode = mode,
                     existingRootConflictAccepted = existingRootConflictAccepted,
-                    restoreOriginalImage = restoreOriginalImage,
-                    originalManagerPackage = originalManagerPackage,
+                    restoreOriginalImage = if (isOta) false else restoreOriginalImage,
+                    originalManagerPackage = if (isOta) null else originalManagerPackage,
                     lenovoSigning = signingSnapshot,
                     vivoInputs = vivoInputs,
                     forceRepatch = mode == InstallTargetMode.ULTRA && resolvedAction.forceRepatch,
@@ -359,6 +404,7 @@ fun InstallScreen(
                 imagePartition = null
                 bootFlow = null
                 restoreOriginalImage = false
+                downloadPartitions = emptyList()
                 installMethod = InstallMethod.SelectFile(uri, summary = selectFileTip)
                 sourceRequest++
                 if (vivoDevice) advancedExpanded = true
@@ -388,7 +434,7 @@ fun InstallScreen(
 
     // File KMI resolution belongs to the producer; opening a file does not wait for uname.
     val normalDecision = if (targetMode == InstallTargetMode.NORMAL &&
-        (installMethod is InstallMethod.SelectFile || !kernelReleaseLoading)) {
+        (installMethod is InstallMethod.SelectFile || installMethod is InstallMethod.DownloadFile || !kernelReleaseLoading)) {
         InstallTargetDispatch.decide(
             installTargetRequestFor(
                 method = installMethod,
@@ -408,9 +454,13 @@ fun InstallScreen(
         bootFlow = bootFlow,
         targetMode = targetMode,
         partition = partition,
-        partitionOptions = if (targetMode == InstallTargetMode.ULTRA &&
-            installMethod is InstallMethod.SelectFile && imagePartition != null) listOf(imagePartition!!)
-            else InstallPartitionPolicy.optionsFor(targetMode),
+        partitionOptions = when {
+            targetMode == InstallTargetMode.ULTRA && installMethod is InstallMethod.SelectFile && imagePartition != null ->
+                listOf(imagePartition!!)
+            installMethod is InstallMethod.DownloadFile && downloadPartitions.isNotEmpty() ->
+                downloadPartitions
+            else -> InstallPartitionPolicy.optionsFor(targetMode)
+        },
         targetSelectable = !selectionsLocked,
         normalDecision = normalDecision,
         migrationEntry = migrationEntry,
@@ -437,25 +487,50 @@ fun InstallScreen(
         onBack = dropUnlessResumed { if (!moduleChoice.busy) onBack?.invoke() ?: navigator.pop() },
         onSelectMethod = { method ->
             if (!selectionsLocked && pageResumed) {
-                if (method == InstallMethod.DirectInstall) {
-                    if (!directInstallSuppressed) {
-                        if (installMethod != InstallMethod.DirectInstall) {
-                            restoreOriginalImage = false
+                when (method) {
+                    InstallMethod.DirectInstall -> {
+                        if (!directInstallSuppressed) {
+                            if (installMethod != InstallMethod.DirectInstall) {
+                                restoreOriginalImage = false
+                            }
+                            downloadPartitions = emptyList()
+                            existingRootConflictAccepted = true
+                            installMethod = InstallMethod.DirectInstall
+                            sourceRequest++
+                            if (UltraDirectInstallPolicy.requiresModuleChoice(targetMode, ModeRuntime.active) &&
+                                moduleChoiceModel.state.value.keepModules == null) moduleChoiceModel.request()
                         }
-                        existingRootConflictAccepted = true
-                        installMethod = InstallMethod.DirectInstall
-                        sourceRequest++
-                        if (UltraDirectInstallPolicy.requiresModuleChoice(targetMode, ModeRuntime.active) &&
-                            moduleChoiceModel.state.value.keepModules == null) moduleChoiceModel.request()
                     }
-                }
-                else {
-                    moduleChoiceModel.reset()
-                    installAfterModuleChoice = false
-                    existingRootConflictAccepted = false
-                    restoreOriginalImage = false
-                    installMethod = method
-                    sourceRequest++
+
+                    InstallMethod.DirectInstallToInactiveSlot -> {
+                        if (!directInstallSuppressed && isAbDevice) {
+                            scope.launch {
+                                val confirmed = inactiveSlotDialog.awaitConfirm(
+                                    title = resources.getString(R.string.install_inactive_slot),
+                                    content = resources.getString(R.string.install_inactive_slot_warning),
+                                    markdown = true,
+                                )
+                                if (confirmed == ConfirmResult.Confirmed) {
+                                    restoreOriginalImage = false
+                                    downloadPartitions = emptyList()
+                                    existingRootConflictAccepted = true
+                                    installMethod = InstallMethod.DirectInstallToInactiveSlot
+                                    sourceRequest++
+                                    if (UltraDirectInstallPolicy.requiresModuleChoice(targetMode, ModeRuntime.active) &&
+                                        moduleChoiceModel.state.value.keepModules == null) moduleChoiceModel.request()
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        moduleChoiceModel.reset()
+                        installAfterModuleChoice = false
+                        existingRootConflictAccepted = false
+                        restoreOriginalImage = false
+                        installMethod = method
+                        sourceRequest++
+                    }
                 }
             }
         },
@@ -466,6 +541,11 @@ fun InstallScreen(
                     addCategory(Intent.CATEGORY_OPENABLE)
                 }
             )
+        },
+        onOpenDownloadDialog = {
+            if (!selectionsLocked && pageResumed) {
+                showDownloadDialog = true
+            }
         },
         onSelectInitBootKmi = { kmi ->
             if (!selectionsLocked && pageResumed && (kmi == null || kmi in initBootKmis)) {
@@ -513,6 +593,10 @@ fun InstallScreen(
                 partitionTouched = true
             }
             storedPartition = next
+            val currentDownload = installMethod as? InstallMethod.DownloadFile
+            if (currentDownload != null && next in downloadPartitions.ifEmpty { listOf(next) }) {
+                installMethod = currentDownload.copy(partition = next.wire)
+            }
         },
         onNext = {
             if (!installInFlight && !WorkModeSwitchSession.executing) {
@@ -552,6 +636,53 @@ fun InstallScreen(
         UiMode.Miuix -> InstallScreenMiuix(state, actions, miuixSnackbarHost)
         UiMode.Material -> InstallScreenMaterial(state, actions, snackbarHost)
     }
+    DownloadDialog(
+        show = showDownloadDialog,
+        onConfirm = { url ->
+            showDownloadDialog = false
+            scope.launch {
+                try {
+                    val result = loadingDialog.withLoading {
+                        probeRemoteBootPartitions(url)
+                    }
+                    val matched = result.partitions.mapNotNull(InstallPartition::fromWire).distinct()
+                    if (matched.isEmpty()) {
+                        showMessage(resources.getString(R.string.download_no_boot_partition))
+                        return@launch
+                    }
+                    val chosen = if (InstallPartition.INIT_BOOT in matched &&
+                        !deviceKernelRelease.orEmpty().contains("android12-")) {
+                        InstallPartition.INIT_BOOT
+                    } else {
+                        matched.first()
+                    }
+                    moduleChoiceModel.reset()
+                    installAfterModuleChoice = false
+                    existingRootConflictAccepted = false
+                    imagePartition = null
+                    bootFlow = null
+                    restoreOriginalImage = false
+                    downloadPartitions = matched
+                    storedPartition = chosen
+                    partitionTouched = false
+                    if (!result.kmi.isNullOrBlank() && initBootKmi == null && result.kmi in initBootKmis) {
+                        initBootKmi = result.kmi
+                    }
+                    installMethod = InstallMethod.DownloadFile(
+                        url = url,
+                        partition = chosen.wire,
+                        summary = url,
+                    )
+                    sourceRequest++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    showMessage(resources.getString(R.string.download_probe_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        },
+        onDismiss = { showDownloadDialog = false },
+    )
     UltraModuleChoiceDialog(
         state = moduleChoice,
         onKeep = moduleChoiceModel::keep,
@@ -592,4 +723,19 @@ private fun readDeviceKernelRelease(): String? {
     return runCatching { System.getProperty("os.version")?.trim() }
         .getOrNull()
         ?.takeIf { it.isNotEmpty() }
+}
+
+private fun readIsAbDevice(): Boolean {
+    fun prop(name: String): String = runCatching {
+        val process = ProcessBuilder("/system/bin/getprop", name).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) return@runCatching ""
+            process.inputStream.bufferedReader().use { it.readText().trim() }
+        } finally {
+            process.destroy()
+        }
+    }.getOrDefault("")
+    val slot = prop("ro.boot.slot_suffix")
+    if (slot == "_a" || slot == "_b") return true
+    return prop("ro.build.ab_update").equals("true", ignoreCase = true)
 }

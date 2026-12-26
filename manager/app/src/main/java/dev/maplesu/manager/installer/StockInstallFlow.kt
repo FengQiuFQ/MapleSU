@@ -29,10 +29,11 @@ internal object StockInstallFlow {
         initBootArtifact: dev.maplesu.image.UltraInitBootProducer.Artifact? = null,
         resolveInitBootArtifact: ((File) -> dev.maplesu.image.UltraInitBootProducer.Artifact?)? = null,
         onPrepareSubmitted: () -> Unit = {},
+        ota: Boolean = false,
     ): Bundle {
         InstallerServiceClient.beginInstallation(context, taskId, target)
-        val restoreManager = if (restoreOriginal) selectedManager.orEmpty() else ""
-        val prepareOriginal = restoreOriginal || selectedImage == null
+        val restoreManager = if (!ota && restoreOriginal) selectedManager.orEmpty() else ""
+        val prepareOriginal = !ota && (restoreOriginal || selectedImage == null)
         val source = File(context.cacheDir, "native-source-$taskId.img")
         var prepareAttempted = false
         var recoveredDeployment: dev.maplesu.manager.ultrakernel.UltraKernelDeploymentNamespace? = null
@@ -42,13 +43,27 @@ internal object StockInstallFlow {
                 // A root connection failure before this callback has not sent a prepare request.
                 prepareAttempted = true
                 onPrepareSubmitted()
-                if (signingOptions.enabled) it.prepareNativeSignedInstall(taskId, target.workMode.name, partition,
-                    prepareOriginal, restoreManager, conflictAccepted, signingOptions.mode(partition).name)
-                else it.prepareNativeInstall(taskId, target.workMode.name, partition, prepareOriginal,
-                    restoreManager, conflictAccepted)
+                when {
+                    ota -> it.prepareNativeOtaInstall(taskId, target.workMode.name, partition,
+                        false, restoreManager, conflictAccepted,
+                        if (signingOptions.enabled) signingOptions.mode(partition).name else "")
+                    signingOptions.enabled -> it.prepareNativeSignedInstall(taskId, target.workMode.name, partition,
+                        prepareOriginal, restoreManager, conflictAccepted, signingOptions.mode(partition).name)
+                    else -> it.prepareNativeInstall(taskId, target.workMode.name, partition, prepareOriginal,
+                        restoreManager, conflictAccepted)
+                }
             }
             check(prepared.getString("taskId") == taskId && prepared.getString("kind") == "NATIVE" &&
                 prepared.getString("state") == "PREPARED") { "INSTALLER_SERVICE_RESPONSE_INVALID" }
+            if (ota && target == InstallTargetMode.ULTRA) {
+                val hex = prepared.getString("retainedDeploymentHex").orEmpty()
+                if (hex.length == 48 && hex.matches(Regex("[0-9a-fA-F]{48}"))) {
+                    val bytes = ByteArray(24) { idx -> hex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte() }
+                    recoveredDeployment = runCatching {
+                        dev.maplesu.manager.ultrakernel.UltraKernelDeploymentNamespace.decode(bytes)
+                    }.getOrNull()
+                }
+            }
             onPrepared(prepared)
             if (target == InstallTargetMode.ULTRA && partition == "init_boot") {
                 if (initBootArtifact?.isKmiComponent != true) {
