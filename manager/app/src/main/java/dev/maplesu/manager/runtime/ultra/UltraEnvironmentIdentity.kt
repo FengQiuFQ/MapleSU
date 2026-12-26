@@ -507,7 +507,7 @@ internal object UltraBridgeBuildIdProbe {
         val artifact = runCatching {
             dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(context)
         }.getOrNull() ?: return false
-        val bundled = extractGnuBuildId(artifact.bridge) ?: return false
+        val bundled = extractGnuBuildId(artifact.bridgeBytes()) ?: return false
         val live = readLoadedBuildId(client) ?: return false
         return !live.equals(bundled, ignoreCase = true)
     }
