@@ -145,11 +145,26 @@ jobs:
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           echo "built_at_utc=$BUILT_AT_UTC" >> "$GITHUB_OUTPUT"
 
-      - name: Build Signed Release APK, Client SDK & Run Release Unit Tests
+      - name: Run Release Unit Tests Before Signing
         working-directory: manager
         run: |
-          ./gradlew :app:assembleRelease :maplesu-client:assembleRelease :app:testReleaseUnitTest \
+          ./gradlew :app:testReleaseUnitTest \
             -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false \
+            -PmaplesuManagerVersionName="${{ steps.meta.outputs.version_name }}" \
+            -PmaplesuManagerVersionCode="${{ steps.meta.outputs.version_code }}"
+
+      - name: Upload Release Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-unit-test-reports
+          path: manager/app/build/test-results/testReleaseUnitTest/TEST-*.xml
+          if-no-files-found: warn
+
+      - name: Build Signed Release APK & Client SDK
+        working-directory: manager
+        run: |
+          ./gradlew :app:assembleRelease :maplesu-client:assembleRelease \
             -PmaplesuManagerVersionName="${{ steps.meta.outputs.version_name }}" \
             -PmaplesuManagerVersionCode="${{ steps.meta.outputs.version_code }}"
 
@@ -183,6 +198,42 @@ jobs:
             --built-at-utc "${{ steps.meta.outputs.built_at_utc }}" \
             --apk "dist/${{ steps.meta.outputs.apk_name }}" \
             --out-dir dist
+
+      - name: Verify Packaged Native Libraries Against Same Build
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root = pathlib.Path("manager/app/build/intermediates/stripped_native_libs/release")
+          files = list(root.rglob("*.so"))
+          libraries = {f"lib/{file.parent.name}/{file.name}": file for file in files}
+          if not libraries or len(libraries) != len(files):
+              raise SystemExit("Missing or duplicate same-build native libraries")
+          with zipfile.ZipFile(pathlib.Path("dist") / os.environ["APK_NAME"]) as apk:
+              packaged = {name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")}
+              if packaged != set(libraries):
+                  raise SystemExit("Packaged native library inventory differs from the same build")
+              identities = {}
+              for name, file in sorted(libraries.items()):
+                  data = file.read_bytes()
+                  if apk.read(name) != data:
+                      raise SystemExit(f"Packaged native library differs: {name}")
+                  identities[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+          pathlib.Path("dist/native-identity.json").write_text(json.dumps({
+              "commit": os.environ["GITHUB_SHA"], "libraries": identities,
+          }, indent=2) + "\n", encoding="utf-8")
+          print(f"Verified {len(libraries)} same-build native libraries")
+          PY
+
+      - name: Archive Signed Release Assets And Native Libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release-assets
+          path: |
+            dist/
+            manager/app/build/intermediates/stripped_native_libs/release/
+          if-no-files-found: error
 
       - name: Publish Release
         env:

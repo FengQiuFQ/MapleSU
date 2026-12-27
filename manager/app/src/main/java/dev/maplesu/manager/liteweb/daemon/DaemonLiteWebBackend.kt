@@ -68,8 +68,9 @@ class DaemonLiteWebBackend(
     private val selfUid: () -> Int? = { DaemonProcStatus.uid() },
     private val assetsReader: DaemonLiteWebAssets = DaemonLiteWebAssets(
         apkPath = managerApkPath,
-        // 恢复备份还没做出来时（App 侧拉起 daemon），退回到正在运行的这份 APK。
-        fallbackApkPaths = listOfNotNull(DaemonClasspathApk.path()),
+        // 恢复备份缺失或替换期间，回退到当前进程 CLASSPATH 与已安装的管理器 base.apk。
+        fallbackApkPaths = DaemonClasspathApk.paths(),
+        dynamicFallbackApkPaths = { DaemonClasspathApk.paths() + DaemonClasspathApk.installedManagerApks() },
     ),
     private val moduleCatalog: DaemonModuleCatalog = DaemonModuleCatalog(modulesRoot),
     private val hiddenPortValue: DaemonLiteHiddenPort = DaemonLiteHiddenPort(hiddenStatePath),
@@ -281,6 +282,7 @@ class DaemonLiteWebAssets(
     private val maxFileBytes: Long = DaemonLiteWebLimits.MAX_ASSET_BYTES,
     private val cacheBudgetBytes: Long = DaemonLiteWebLimits.ASSET_CACHE_BYTES,
     private val cacheMaxEntries: Int = DaemonLiteWebLimits.ASSET_CACHE_ENTRIES,
+    private val dynamicFallbackApkPaths: () -> List<String> = { emptyList() },
 ) : LiteWebAssets, AutoCloseable {
     private val lock = Any()
     private val cache = LinkedHashMap<String, ByteArray>()
@@ -288,10 +290,14 @@ class DaemonLiteWebAssets(
 
     @Volatile
     private var zip: ZipFile? = null
+    private var openedPath: String? = null
+    private var openedLength: Long = -1L
+    private var openedMtime: Long = -1L
 
     override fun read(relativePath: String): ByteArray? {
         val safe = safeRelative(relativePath) ?: return null
         synchronized(lock) {
+            invalidateIfChangedLocked()
             cache[safe]?.let { return it }
             val bytes = readFromApkLocked(safe) ?: return null
             if (cache.size < cacheMaxEntries && cacheBytes + bytes.size <= cacheBudgetBytes) {
@@ -305,8 +311,27 @@ class DaemonLiteWebAssets(
     /** 供测试/重启复用：关闭底层 zip（下次 read 会重新打开）。 */
     override fun close() {
         synchronized(lock) {
-            runCatching { zip?.close() }
-            zip = null
+            closeZipLocked()
+            cache.clear()
+            cacheBytes = 0L
+        }
+    }
+
+    private fun closeZipLocked() {
+        runCatching { zip?.close() }
+        zip = null
+        openedPath = null
+        openedLength = -1L
+        openedMtime = -1L
+    }
+
+    private fun invalidateIfChangedLocked() {
+        val path = openedPath ?: return
+        val current = File(path)
+        val primary = File(apkPath)
+        val primaryRestored = path != primary.absolutePath && primary.isFile && primary.canRead()
+        if (primaryRestored || !current.isFile || current.length() != openedLength || current.lastModified() != openedMtime) {
+            closeZipLocked()
             cache.clear()
             cacheBytes = 0L
         }
@@ -314,27 +339,44 @@ class DaemonLiteWebAssets(
 
     private fun readFromApkLocked(relative: String): ByteArray? {
         val entryName = DaemonLiteWebLimits.ASSET_PREFIX + relative
-        val file = openLocked() ?: return null
-        val entry = runCatching { file.getEntry(entryName) }.getOrNull() ?: return null
-        if (entry.isDirectory || entry.size > maxFileBytes) return null
-        val bytes = runCatching {
-            file.getInputStream(entry).use { readBounded(it, maxFileBytes) }
-        }.getOrNull() ?: return null
-        if (bytes.size.toLong() > maxFileBytes) return null
-        return bytes
+        repeat(2) {
+            val file = openLocked() ?: return null
+            val bytes = runCatching {
+                val entry = file.getEntry(entryName) ?: return null
+                if (entry.isDirectory || entry.size > maxFileBytes) return null
+                file.getInputStream(entry).use { readBounded(it, maxFileBytes) }
+            }.getOrNull()
+            if (bytes != null) {
+                return if (bytes.size.toLong() > maxFileBytes) null else bytes
+            }
+            closeZipLocked()
+        }
+        return null
     }
 
     private fun openLocked(): ZipFile? {
         zip?.let { return it }
-        val candidates = buildList {
+        val explicit = buildList {
             add(apkPath)
             addAll(fallbackApkPaths)
-        }
-        for (candidate in candidates) {
+        }.distinct()
+        val discovered = runCatching { dynamicFallbackApkPaths() }.getOrDefault(emptyList())
+            .filterNot { it in explicit }
+            .distinct()
+        for ((candidate, requireWebAssetIndex) in explicit.map { it to false } + discovered.map { it to true }) {
             val apk = File(candidate)
             if (!apk.isFile || !apk.canRead()) continue
+            val length = apk.length()
+            val mtime = apk.lastModified()
             val opened = runCatching { ZipFile(apk) }.getOrNull() ?: continue
+            if (requireWebAssetIndex && runCatching { opened.getEntry("${DaemonLiteWebLimits.ASSET_PREFIX}index.html") }.getOrNull() == null) {
+                runCatching { opened.close() }
+                continue
+            }
             zip = opened
+            openedPath = apk.absolutePath
+            openedLength = length
+            openedMtime = mtime
             return opened
         }
         return null
@@ -648,11 +690,65 @@ object DaemonProcStatus {
  * code source）就返回 null —— 这只是静态资源的**备用**来源，不是必需路径。
  */
 object DaemonClasspathApk {
-    fun path(marker: Class<*> = LiteWebDaemonMain::class.java): String? = runCatching {
+    fun path(marker: Class<*> = LiteWebDaemonMain::class.java): String? =
+        codeSourcePath(marker) ?: classpathApkEntries().firstOrNull()
+
+    fun paths(marker: Class<*> = LiteWebDaemonMain::class.java): List<String> = buildList {
+        codeSourcePath(marker)?.let { add(it) }
+        addAll(classpathApkEntries())
+        addAll(procMapsManagerApks())
+    }.distinct()
+
+    fun installedManagerApks(
+        packageName: String = "dev.maplesu.manager",
+        dataAppRoot: File = File("/data/app"),
+    ): List<String> = runCatching {
+        if (!dataAppRoot.isDirectory) return emptyList()
+        val found = mutableListOf<File>()
+        val prefix = "$packageName-"
+        for (entry in dataAppRoot.listFiles().orEmpty()) {
+            if (!entry.isDirectory) continue
+            if (entry.name == packageName || entry.name.startsWith(prefix)) {
+                File(entry, "base.apk").takeIf { it.isFile && it.canRead() }?.let { found += it }
+            } else {
+                for (nested in entry.listFiles().orEmpty()) {
+                    if (nested.isDirectory && (nested.name == packageName || nested.name.startsWith(prefix))) {
+                        File(nested, "base.apk").takeIf { it.isFile && it.canRead() }?.let { found += it }
+                    }
+                }
+            }
+        }
+        found.sortedByDescending { it.lastModified() }.map { it.absolutePath }.distinct()
+    }.getOrDefault(emptyList())
+
+    private fun codeSourcePath(marker: Class<*>): String? = runCatching {
         val location = marker.protectionDomain?.codeSource?.location ?: return null
         val file = File(location.toURI())
         if (file.isFile) file.absolutePath else null
     }.getOrNull()
+
+    private fun classpathApkEntries(): List<String> =
+        (System.getenv("CLASSPATH").orEmpty().split(File.pathSeparatorChar) +
+            System.getProperty("java.class.path").orEmpty().split(File.pathSeparatorChar))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.endsWith(".apk", ignoreCase = true) }
+            .mapNotNull { candidate ->
+                runCatching { File(candidate).takeIf { it.isFile && it.canRead() }?.absolutePath }.getOrNull()
+            }
+            .distinct()
+
+    private fun procMapsManagerApks(packageName: String = "dev.maplesu.manager"): List<String> = runCatching {
+        val maps = File("/proc/self/maps")
+        if (!maps.isFile) return emptyList()
+        maps.useLines { lines ->
+            lines.mapNotNull { line ->
+                val path = line.substringAfter(" /", "").let { if (it.isEmpty()) "" else "/$it" }.trim()
+                if (path.endsWith(".apk") && path.contains(packageName)) {
+                    File(path).takeIf { it.isFile && it.canRead() }?.absolutePath
+                } else null
+            }.distinct().toList()
+        }
+    }.getOrDefault(emptyList())
 }
 
 /**

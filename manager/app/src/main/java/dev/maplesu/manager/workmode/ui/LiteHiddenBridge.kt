@@ -148,16 +148,11 @@ object LiteHiddenRuntimeProxy {
         return try {
             com.maplesu.core.ui.security.HiddenStartupConfirm.setPending(com.maplesu.core.ksuApp, true)
             val result = dev.maplesu.manager.litehidden.HiddenModeBackends.deactivate(host)
-            if (!result.success) result else if (readState().isEffectivelyOn) {
-                result.copy(
-                    success = false,
-                    failure = HiddenFailure.VERIFY_FAILED,
-                    code = HiddenFailure.VERIFY_FAILED.wire,
-                )
-            } else {
+            if (result.success) {
+                com.maplesu.core.ui.security.LiteHiddenRuntime.update(LiteHiddenState.OFF)
                 setActiveHostPackage("")
-                result
             }
+            result
         } finally {
             runCatching { com.maplesu.core.ui.security.HiddenStartupConfirm.setPending(com.maplesu.core.ksuApp, false) }
             transitionActive.set(false)

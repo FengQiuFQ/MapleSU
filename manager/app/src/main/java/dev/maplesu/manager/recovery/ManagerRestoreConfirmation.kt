@@ -13,49 +13,47 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.maplesu.core.R
+import com.maplesu.core.ui.component.OperationErrors
 import com.maplesu.core.ui.screen.host.HiddenFlowDialog
 import com.maplesu.core.ui.screen.host.HiddenFlowText
-import com.maplesu.core.ui.screen.host.hiddenFlowColors
 import com.maplesu.core.ui.security.HiddenStartupConfirm
 import com.maplesu.core.ui.security.LiteHiddenController
 import com.maplesu.core.ui.security.LiteHiddenRuntime
 import dev.maplesu.manager.litehidden.LiteHiddenState
-import dev.maplesu.manager.litehidden.UltraEnvRootRunner
 import dev.maplesu.manager.litehidden.HiddenRootRunner
-import dev.maplesu.manager.litehidden.RootRecoveryFs
-import dev.maplesu.manager.litehidden.HostManifestCodec
 import dev.maplesu.manager.litehidden.ParasitePaths
+import dev.maplesu.manager.litehidden.ParasitePolicy
 import dev.maplesu.manager.litehidden.ParasiteScripts
-import dev.maplesu.manager.liteweb.daemon.DaemonLiteHiddenPort
-import dev.maplesu.manager.liteweb.daemon.DaemonParasiteUnhide
-import dev.maplesu.manager.liteweb.daemon.DaemonShell
-import dev.maplesu.manager.liteweb.daemon.DaemonShellResult
-import dev.maplesu.manager.liteweb.daemon.UltraSdkSuAuthRevoke
-import dev.maplesu.manager.workmode.ui.LiteHiddenRuntimeProxy
-import dev.maplesu.manager.liteweb.daemon.LiteWebDaemonConfig
+import dev.maplesu.manager.litehidden.SuAuthOutcome
+import dev.maplesu.manager.litehidden.UltraEnvSuAuth
+import dev.maplesu.manager.litehidden.UltraEnvRootRunner
 import dev.maplesu.manager.runtime.ultra.UltraSdkCredentials
 import dev.maplesu.manager.workmode.ModeRuntime
 import dev.maplesu.manager.workmode.WorkMode
+import dev.maplesu.manager.workmode.ui.LiteHiddenRuntimeProxy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URI
 
-/** The daemon stays independent until a foreground manager and the user both acknowledge it. */
+/**
+ * Direct parasite cleanup & restore confirmation when Manager launches with leftover
+ * `lite_hidden=1` or an uncleaned restore ticket.
+ */
 class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
     private var job: Job? = null
     private var observationJob: Job? = null
     private var pending by mutableStateOf<Pending?>(null)
     private var confirming by mutableStateOf(false)
-    private var failureCode by mutableStateOf<String?>(null)
     private var restoreRevision by mutableLongStateOf(0L)
-    private data class Partial(val host: String, val boot: String, val activation: Any?)
-    private data class Pending(val nonce: String?, val config: LiteWebDaemonConfig?, val partial: Partial? = null)
-    private data class ConfirmationResult(val ok: Boolean, val code: String = "", val nextPending: Pending? = null)
+
+    private data class Pending(
+        val hosts: List<String>,
+        val isPartial: Boolean,
+        val activation: Any? = ModeRuntime.activation,
+    )
 
     /** Must be hosted inside KernelSUTheme so both skins use the same application dialog. */
     @Composable
@@ -65,23 +63,26 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
         }
         val restored = pending ?: return
         HiddenFlowDialog(
-            title = stringResource(if (restored.partial != null) R.string.manager_restore_partial_title
-                else R.string.manager_restore_confirm_title),
+            title = stringResource(
+                if (restored.isPartial) R.string.manager_restore_partial_title
+                else R.string.manager_restore_confirm_title,
+            ),
             onDismiss = { if (!confirming) pending = null },
-            confirmLabel = stringResource(if (confirming) R.string.manager_restore_confirm_progress
-                else R.string.manager_restore_confirm_done),
+            confirmLabel = stringResource(
+                if (confirming) R.string.manager_restore_confirm_progress
+                else R.string.manager_restore_confirm_done,
+            ),
             onConfirm = { confirm(restored) },
             dismissLabel = stringResource(R.string.manager_restore_confirm_later),
             confirmEnabled = !confirming,
             dismissEnabled = !confirming,
         ) {
-            HiddenFlowText(stringResource(if (restored.partial != null) R.string.manager_restore_partial_message
-                else R.string.manager_restore_confirm_message))
-            failureCode?.let { code ->
-                HiddenFlowText(stringResource(if (restored.partial != null) R.string.manager_restore_partial_result
-                    else R.string.manager_restore_confirm_retry_code, code),
-                    color = hiddenFlowColors().error)
-            }
+            HiddenFlowText(
+                stringResource(
+                    if (restored.isPartial) R.string.manager_restore_partial_message
+                    else R.string.manager_restore_confirm_message,
+                ),
+            )
         }
     }
 
@@ -94,8 +95,6 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
         observationJob = activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 if (pending != null || confirming) return@repeatOnLifecycle
-                // Identity recovery runs asynchronously on startup. Missing keys are
-                // retriable observations, and each foreground entry gets a fresh attempt.
                 val restored = readRestoreOnceReady(attempts = 30, load = { load() })
                 if (restored == null) {
                     if (LiteHiddenRuntime.currentState() == LiteHiddenState.OFF) {
@@ -104,8 +103,6 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
                     return@repeatOnLifecycle
                 }
                 if (activity.isFinishing || activity.isDestroyed) return@repeatOnLifecycle
-                if (restored.partial == null) observeRestore()
-                failureCode = null
                 pending = restored
             }
         }
@@ -113,7 +110,6 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
 
     private suspend fun observeRestore() {
         withContext(Dispatchers.IO) {
-            // A late hidden-state read must finish before publishing the verified OFF state.
             synchronized(LiteHiddenController) {
                 LiteHiddenRuntime.update(LiteHiddenState.OFF)
                 HiddenStartupConfirm.setPending(activity, false)
@@ -122,47 +118,65 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
         restoreRevision++
     }
 
-    private fun root() = UltraEnvRootRunner(UltraSdkCredentials.client(activity))
+    private fun runRoot(script: String): RecoveryCommandResult {
+        return UltraEnvRootRunner(UltraSdkCredentials.client(activity)).run(script)
+    }
 
-    private fun boot() = dev.maplesu.manager.runtime.BootId.read().orEmpty()
+    private fun checkedRoot(script: String, runner: HiddenRootRunner): RecoveryCommandResult {
+        val result = runner.run(script)
+        check(result.code == 0) {
+            "RESTORE_COMMAND_FAILED code=${result.code};${result.detail};${result.output}"
+        }
+        return result
+    }
 
-    private fun partialCurrent(partial: Partial): Boolean = runCatching {
-        ModeRuntime.activation === partial.activation && ModeRuntime.active == WorkMode.LITE &&
-            boot() == partial.boot
-    }.getOrDefault(false)
-
-    private fun loadPartial(config: LiteWebDaemonConfig?): Pending? {
-        if (config != null && config.workMode != "LITE") return null
-        if (ModeRuntime.active != WorkMode.LITE || HiddenStartupConfirm.isPending(activity)) return null
-        val activation = ModeRuntime.activation
-        val currentBoot = boot()
-        val runner = root()
-        val fs = RootRecoveryFs(HiddenRootRunner(runner::run))
-        val ticket = fs.read(ManagerRestoreHandover.PATH)?.toString(Charsets.UTF_8)?.trim()
-        if (ticket != null) {
-            val parsed = ManagerRestoreHandover.LINE.matchEntire(ticket)
-            if (parsed?.groupValues?.get(1) == "pending" && config != null) {
-                return Pending(parsed.groupValues[2], config)
+    private fun load(): Result<Pending?> = runCatching {
+        if (ModeRuntime.active == WorkMode.KSU) return@runCatching null
+        val probe = runRoot(
+            "[ \"\$(id -u)\" = 0 ] || exit 1\n" +
+                "H=\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null | tr -d '\\r\\n' || true)\n" +
+                "T=\$(cat '${ManagerRestoreHandover.PATH}' 2>/dev/null | tr -d '\\r\\n' || true)\n" +
+                "printf 'HIDDEN=%s\\nTICKET=%s\\n' \"\$H\" \"\$T\"\n" +
+                "for d in '${ParasitePaths.HOST_BACKUP_ROOT}'/*; do\n" +
+                "  [ -d \"\$d\" ] && printf 'HOST=%s\\n' \"\$(basename \"\$d\")\"\n" +
+                "done\n" +
+                "exit 0",
+        )
+        check(probe.code == 0) { "RESTORE_STATE_UNAVAILABLE" }
+        var hiddenValue = ""
+        var ticketValue = ""
+        val hosts = mutableListOf<String>()
+        probe.output.lineSequence().map { it.trim() }.forEach { line ->
+            when {
+                line.startsWith("HIDDEN=") -> hiddenValue = line.removePrefix("HIDDEN=").trim()
+                line.startsWith("TICKET=") -> ticketValue = line.removePrefix("TICKET=").trim()
+                line.startsWith("HOST=") -> {
+                    val pkg = line.removePrefix("HOST=").trim()
+                    if (PACKAGE_REGEX.matches(pkg)) hosts += pkg
+                }
             }
         }
-        val discoveredHosts = runner.run(
-            "for d in '${ParasitePaths.RECOVERY}/host'/*; do " +
-                "[ -d \"\$d\" ] && [ -s \"\$d/host.manifest\" ] && basename \"\$d\"; done",
-        ).takeIf { it.code == 0 }?.output?.lineSequence()
-            ?.map { it.trim() }
-            ?.filter { it.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) }
-            ?.toList()
-            .orEmpty()
-        val validHosts = discoveredHosts.filter { candidate ->
-            val manifestBytes = fs.read(ParasitePaths.manifestPath(candidate)) ?: return@filter false
-            HostManifestCodec.decode(manifestBytes.toString(Charsets.UTF_8))?.isComplete == true
+        LiteHiddenRuntimeProxy.activeHostPackage().trim().takeIf { PACKAGE_REGEX.matches(it) }?.let { hosts += it }
+        val hiddenOn = hiddenValue == "1"
+        val ticketPending = ticketValue.startsWith("pending:")
+        if (!hiddenOn && !ticketPending) {
+            if (ticketValue.isNotEmpty()) {
+                runRoot("rm -f '${ManagerRestoreHandover.PATH}' '${ManagerRestoreHandover.PATH}.tmp' 2>/dev/null || true")
+            }
+            return@runCatching null
         }
-        if (validHosts.isEmpty()) {
-            // No active parasite host exists while Manager APK is installed: heal orphan lite_hidden=1 directly.
-            val cleared = runner.run(
-                "${ParasiteScripts.daemonStop()}\n" +
+        if (hiddenOn && !ticketPending && hosts.isEmpty()) {
+            // No active parasite host directory exists while Manager is installed: heal orphan lite_hidden=1 directly.
+            val runner = UltraEnvRootRunner(UltraSdkCredentials.client(activity))
+            val stopped = checkedRoot(ParasiteScripts.daemonStop(), runner)
+            check(stopped.output.contains(dev.maplesu.manager.litehidden.ParasiteMarkers.STOPPED)) { "DAEMON_STOP_FAILED;${stopped.output}" }
+            val cleared = checkedRoot(
+                "rm -f '${ParasitePaths.CLEANUP_CHECKPOINT}' '${ParasitePaths.CLEANUP_CHECKPOINT}.tmp' " +
+                    "'${ParasitePaths.START_SCRIPT}' && " +
+                    "mkdir -p '${RecoveryPaths.HIDDEN_STATE.substringBeforeLast('/')}' && " +
                     "printf '0' > '${RecoveryPaths.HIDDEN_STATE}' && chmod 600 '${RecoveryPaths.HIDDEN_STATE}' && " +
-                    "[ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null)\" = 0 ] && echo MAPLESU_ORPHAN_CLEARED",
+                    "echo MAPLESU_ORPHAN_CLEARED",
+                runner,
             )
             if (cleared.code == 0 && cleared.output.contains("MAPLESU_ORPHAN_CLEARED")) {
                 synchronized(LiteHiddenController) {
@@ -171,140 +185,98 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
                 }
                 LiteHiddenRuntimeProxy.setActiveHostPackage("")
             }
-            return null
+            return@runCatching null
         }
-        val preferred = LiteHiddenRuntimeProxy.activeHostPackage()
-        val host = if (preferred in validHosts) preferred else validHosts.first()
-        return Pending(null, config, Partial(host, currentBoot, activation))
-    }
-
-    private suspend fun finishPartial(restored: Pending): ConfirmationResult {
-        val partial = checkNotNull(restored.partial)
-        if (!partialCurrent(partial)) return ConfirmationResult(false, "RESTORE_SESSION_CHANGED")
-        val runner = root()
-        val shell = DaemonShell { script -> runner.run(script).let { DaemonShellResult(it.code, it.output) } }
-        val hiddenPort = DaemonLiteHiddenPort(RecoveryPaths.HIDDEN_STATE)
-        val unhide = DaemonParasiteUnhide(
-            shell = shell,
-            hiddenState = hiddenPort,
-            revokeSuAuth = UltraSdkSuAuthRevoke(shell),
-            selfStop = {
-                val stopped = runner.run(ParasiteScripts.daemonStop())
-                stopped.code == 0
-            },
-            clearIdentityOnSuccess = true,
-        )
-        val steps = unhide.deactivate()
-        val failed = steps.firstOrNull { !it.ok && it.name != "cleanup_stale_backups" }
-        if (failed != null) {
-            return ConfirmationResult(false, failed.error.ifEmpty { "RESTORE_PARTIAL_FAILED" })
-        }
-        unhide.archiveRestoredBackups()
-        return ConfirmationResult(true)
-    }
-
-    private fun load(): Result<Pending?> = runCatching {
-        if (ModeRuntime.active == WorkMode.KSU) return@runCatching null
-        // The SDK root read itself proves readiness; a separate cached probe may be stale/busy.
-        val result = root().run(
-            "[ \"\$(id -u)\" = 0 ] && " +
-                "if [ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null)\" = 1 ]; then " +
-                "printf 'MAPLESU_RESTORE_PARTIAL\\n'; cat '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null || true; " +
-                "elif [ ! -e '${ManagerRestoreHandover.PATH}' ]; then printf 'MAPLESU_RESTORE_NONE\\n'; " +
-                "else hidden=\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null) || exit 1; " +
-                "case \"\$hidden\" in 0) cat '${ManagerRestoreHandover.PATH}' && printf '\\n' && " +
-                "cat '${RecoveryPaths.WEBUI_CONFIG}';; *) exit 1;; esac; fi",
-        )
-        check(result.code == 0) { "RESTORE_STATE_UNAVAILABLE" }
-        val lines = result.output.lineSequence().filter(String::isNotBlank).toList()
-        if (lines.firstOrNull() == "MAPLESU_RESTORE_NONE") return@runCatching null
-        if (lines.firstOrNull() == "MAPLESU_RESTORE_PARTIAL") {
-            val config = LiteWebDaemonConfig.parse(lines.drop(1).joinToString("\n"))
-            return@runCatching loadPartial(config)
-        }
-        val ticket = checkNotNull(ManagerRestoreHandover.LINE.matchEntire(lines.firstOrNull().orEmpty())) {
-            "RESTORE_TICKET_INVALID"
-        }
-        if (ticket.groupValues[1] != "pending") return@runCatching null
-        val config = checkNotNull(LiteWebDaemonConfig.parse(lines.drop(1).joinToString("\n"))) { "RESTORE_CONFIG_INVALID" }
-        if (config.workMode != "LITE") return@runCatching null
-        Pending(ticket.groupValues[2], config)
+        Pending(hosts = hosts.distinct(), isPartial = hiddenOn && !ticketPending)
     }
 
     private fun confirm(restored: Pending) {
         if (confirming || pending != restored || job?.isActive == true) return
         confirming = true
-        failureCode = null
+        val operationId = OperationErrors.beginOperation()
         job = activity.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    if (restored.partial != null) return@withContext runCatching { finishPartial(restored) }.getOrElse {
+                    runCatching {
+                        executeUnifiedCleanup(restored) { isActive && ModeRuntime.activation === restored.activation }
+                    }.onFailure {
                         if (it is CancellationException) throw it
-                        ConfirmationResult(false, "RESTORE_PARTIAL_VERIFY_FAILED")
                     }
-                    val response = runCatching {
-                        val current = readRestoreOnceReady(load = { load() })
-                        if (current == null || current.nonce != restored.nonce) {
-                            ConfirmationResult(false, "RESTORE_SESSION_CHANGED", nextPending = current)
-                        } else {
-                            postConfirmation(current)
-                        }
-                    }.getOrElse {
-                        if (it is CancellationException) throw it
-                        ConfirmationResult(false, "RESTORE_REQUEST_FAILED")
-                    }
-                    // The confirmation may have committed just before its HTTP reply was lost.
-                    if (!response.ok && confirmed(restored)) ConfirmationResult(true) else response
                 }
-                if (restored.partial != null && !partialCurrent(restored.partial)) return@launch
-                if (result.ok) {
-                    if (restored.partial != null) LiteHiddenRuntimeProxy.setActiveHostPackage("")
-                    observeRestore()
-                    pending = null
-                    Toast.makeText(activity, R.string.manager_restore_confirm_success, Toast.LENGTH_LONG).show()
-                } else {
-                    // Keep the same themed dialog open; neither dismissal nor failure closes the web service.
-                    result.nextPending?.let { pending = it }
-                    failureCode = result.code
+                result.exceptionOrNull()?.let {
+                    OperationErrors.report("manager_restore_confirm", "${it.javaClass.simpleName}: ${it.message.orEmpty()}", operationId)
+                    return@launch
                 }
+                if (ModeRuntime.activation !== restored.activation) return@launch
+                LiteHiddenRuntimeProxy.setActiveHostPackage("")
+                observeRestore()
+                pending = null
+                Toast.makeText(activity, R.string.manager_restore_confirm_success, Toast.LENGTH_LONG).show()
             } finally {
                 confirming = false
             }
         }
     }
 
-    private fun postConfirmation(restored: Pending): ConfirmationResult {
-        val config = restored.config ?: return ConfirmationResult(false, "RESTORE_CONFIG_INVALID")
-        val url = "http://127.0.0.1:${config.port}/x7k9f/${config.token}/api/manager/confirm"
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        return try {
-            connection.requestMethod = "POST"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 3_000
-            connection.readTimeout = 60_000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use {
-                it.write(JSONObject().put("nonce", restored.nonce).toString().toByteArray(Charsets.UTF_8))
+    private fun executeUnifiedCleanup(restored: Pending, current: () -> Boolean) {
+        val runner = UltraEnvRootRunner(UltraSdkCredentials.client(activity, current))
+        val hostScan = checkedRoot(
+            "if [ -e '${ParasitePaths.HOST_BACKUP_ROOT}' ]; then ls '${ParasitePaths.HOST_BACKUP_ROOT}' >/dev/null || exit; fi\n" +
+                "for d in '${ParasitePaths.HOST_BACKUP_ROOT}'/*; do " +
+                "[ -d \"\$d\" ] || continue; basename \"\$d\" || exit; done\nexit 0",
+            runner,
+        )
+        val liveHosts = hostScan.output.lineSequence()
+            .map { it.trim() }
+            .filter { PACKAGE_REGEX.matches(it) }
+            .toList()
+        val activePrefHost = LiteHiddenRuntimeProxy.activeHostPackage().trim()
+            .takeIf { PACKAGE_REGEX.matches(it) }
+        val allHosts = (restored.hosts + liveHosts + listOfNotNull(activePrefHost)).distinct()
+
+        for (hostPkg in allHosts) {
+            val savedLibDir = runner.run(ParasiteScripts.readLibDir(hostPkg)).output.trim()
+            val manifestText = runner.run(ParasiteScripts.readManifest(hostPkg)).output
+            val manifestLibDir = manifestText.lineSequence()
+                .firstOrNull { it.trim().startsWith("libdir=") }
+                ?.substringAfter('=')
+                ?.trim()
+                .orEmpty()
+            val libDir = when {
+                ParasitePolicy.isAbsolutePath(savedLibDir) -> savedLibDir
+                ParasitePolicy.isAbsolutePath(manifestLibDir) -> manifestLibDir
+                else -> ""
             }
-            val status = connection.responseCode
-            val body = (if (status in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val json = JSONObject(body)
-            val ok = status == 200 && json.optBoolean("ok", false)
-            val code = json.optString("code").takeIf { it.matches(Regex("^[A-Z][A-Z0-9_]{0,79}$")) }
-            ConfirmationResult(ok, if (ok) "" else code ?: "RESTORE_CONFIRM_FAILED")
-        } finally {
-            connection.disconnect()
+            val label = runner.run(ParasiteScripts.readLabel(hostPkg)).output.trim()
+            val restoredHost = checkedRoot(ParasiteScripts.restore(hostPkg, libDir, label), runner)
+            check(restoredHost.output.contains(dev.maplesu.manager.litehidden.ParasiteMarkers.RESTORE_OK)) {
+                "RESTORE_HOST_SO_FAILED;${restoredHost.output}"
+            }
+            val removed = checkedRoot(ParasiteScripts.removeLoader(libDir, hostPkg), runner)
+            check(removed.output.contains(dev.maplesu.manager.litehidden.ParasiteMarkers.LOADER_GONE)) {
+                "LOADER_DELETE_FAILED;${removed.output}"
+            }
+            val revoked = UltraEnvSuAuth(activity, current).revoke(hostPkg)
+            check(revoked.ok) { "SU_AUTH_REVOKE_FAILED;${(revoked as? SuAuthOutcome.Failed)?.detail.orEmpty()}" }
         }
+
+        val stopped = checkedRoot(ParasiteScripts.daemonStop(), runner)
+        check(stopped.output.contains(dev.maplesu.manager.litehidden.ParasiteMarkers.STOPPED)) { "DAEMON_STOP_FAILED;${stopped.output}" }
+        checkedRoot(
+            "mkdir -p '${RecoveryPaths.HIDDEN_STATE.substringBeforeLast('/')}' && " +
+                "printf '0' > '${RecoveryPaths.HIDDEN_STATE}' && chmod 600 '${RecoveryPaths.HIDDEN_STATE}' && " +
+                "[ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}')\" = 0 ] && " +
+                "rm -rf '${ParasitePaths.HOST_BACKUP_ROOT}'/* && " +
+                "rm -f " +
+                "'${ParasitePaths.IDENTITY_FILE}' '${ParasitePaths.IDENTITY_TEMP}' " +
+                "'${ParasitePaths.CLEANUP_CHECKPOINT}' '${ParasitePaths.CLEANUP_CHECKPOINT}.tmp' " +
+                "'${ParasitePaths.START_SCRIPT}' '${ParasitePaths.PID_FILE}' && " +
+                "rm -f '${ManagerRestoreHandover.PATH}' '${ManagerRestoreHandover.PATH}.tmp'",
+            runner,
+        )
     }
 
-    private fun confirmed(restored: Pending): Boolean = runCatching {
-        val saved = root().run(
-            "[ \"\$(id -u)\" = 0 ] && [ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}')\" = 0 ] && " +
-                "cat '${ManagerRestoreHandover.PATH}'",
-        )
-        saved.code == 0 && saved.output.trim() == "confirmed:${restored.nonce}"
-    }.getOrDefault(false)
+    private companion object {
+        val PACKAGE_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+    }
 }
-

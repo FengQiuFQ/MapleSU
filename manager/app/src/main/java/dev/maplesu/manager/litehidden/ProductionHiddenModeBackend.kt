@@ -313,24 +313,6 @@ class ProductionHiddenModeBackend(
         if (!HiddenHostPolicy.isValidPackage(host)) {
             return HiddenDeactivateResult(false, HiddenFailure.HOST_REJECTED, ParasiteCodes.HOST_UNSUPPORTED, host)
         }
-        val checkpoint = runCatching { plan.root.run(ParasiteScripts.readCleanupCheckpoint()) }.getOrNull()
-        val checkpointText = checkpoint?.output?.trim()
-        if (checkpoint?.code != 0 || checkpointText != ParasiteMarkers.CLEANUP_NONE) {
-            val previouslyRestored = listOf(false, true).firstOrNull {
-                checkpoint?.code == 0 && checkpointText == ParasiteScripts.cleanupReceipt(host, plan.mode.name, it)
-            }
-            if (previouslyRestored == null) {
-                return cleanupFailure(host, steps, false, ParasiteCodes.CLEANUP_CHECKPOINT_FAILED,
-                    "checkpoint_untrusted_or_other_host_mode")
-            }
-            // This receipt is outside the recursively removed backup. Even a partial rm
-            // and a rebuilt backend resume cleanup without reusing damaged .orig files.
-            listOf(HiddenDeactivateStep.RESTORE_HOST_SO, HiddenDeactivateStep.REVOKE_SU_AUTH,
-                HiddenDeactivateStep.STOP_DAEMON).forEach {
-                steps += step(it.wire, true, detail = "previously_verified")
-            }
-            return cleanupRecovery(host, plan, steps, previouslyRestored, checkpointExists = true)
-        }
         val restored = restoreHost(host, plan)
         steps += restored.step
         val revoked = if (restored.step.ok) revokeSuAuth(host, plan).also { steps += it.step } else null
@@ -340,11 +322,9 @@ class ProductionHiddenModeBackend(
         val hostSoRestored = restored.verified
         val restoredOk = restored.step.ok
         val success = restoredOk && revoked?.step?.ok == true && stopped?.step?.ok == true
-        if (success) return cleanupRecovery(host, plan, steps, hostSoRestored, checkpointExists = false)
+        if (success) return cleanupRecovery(host, plan, steps, hostSoRestored)
         val code = steps.firstOrNull { !it.ok }?.code.orEmpty().ifEmpty { ParasiteCodes.HOST_SO_RESTORE_FAILED }
         val failedStep = steps.firstOrNull { !it.ok }
-        // 停 daemon 失败 = **总体失败**（不能因为宿主库已还原就报成功）；但已完成的还原/撤销
-        // 保留，不回滚 —— 用户只需要重试这一件事，见 retryableStep。
         val retryableStep = if (failedStep?.step == HiddenDeactivateStep.STOP_DAEMON.wire) {
             HiddenDeactivateStep.STOP_DAEMON.wire
         } else {
@@ -375,51 +355,45 @@ class ProductionHiddenModeBackend(
         plan: HiddenModeDeps,
         steps: List<HiddenStepResult>,
         restored: Boolean,
-        checkpointExists: Boolean,
     ): HiddenDeactivateResult {
-        if (!checkpointExists) {
-            val started = runCatching {
-                plan.root.run(ParasiteScripts.beginCleanup(host, plan.mode.name, restored))
-            }.getOrNull()
-            if (started?.code != 0 || !started.output.lineSequence().any { it == ParasiteMarkers.CLEANUP_READY }) {
-                return cleanupFailure(host, steps, restored, ParasiteCodes.CLEANUP_CHECKPOINT_FAILED, "checkpoint_write_unverified")
-            }
-        }
+        fun failed(code: String, result: RecoveryCommandResult?): HiddenDeactivateResult = HiddenDeactivateResult(
+            success = false,
+            failure = HiddenFailure.DEACTIVATE_FAILED,
+            code = code,
+            hostPackage = host,
+            steps = steps + step("cleanup_recovery", false, code,
+                result?.let { "exit=${it.code};${it.detail};${it.output}" } ?: "cleanup_exception"),
+            hostSoRestored = restored,
+            suAuthRevoked = true,
+            daemonStopped = true,
+            failedStep = "cleanup_recovery",
+            retryableStep = "cleanup_recovery",
+        )
         val removed = runCatching { plan.root.run(ParasiteScripts.removeBackup(host)) }.getOrNull()
         if (removed?.code != 0 || !removed.output.lineSequence().any { it == ParasiteMarkers.BACKUP_GONE }) {
-            return cleanupFailure(host, steps, restored, ParasiteCodes.HOST_BACKUP_CLEANUP_FAILED,
-                removed?.let(::failureDetail) ?: "backup_cleanup_exception")
+            return failed(ParasiteCodes.HOST_BACKUP_CLEANUP_FAILED, removed)
         }
         val identity = runCatching { plan.root.run(ParasiteScripts.removeCleanupIdentity()) }.getOrNull()
         if (identity?.code != 0 || !identity.output.lineSequence().any { it == ParasiteMarkers.IDENTITY_GONE }) {
-            return cleanupFailure(host, steps, restored, ParasiteCodes.IDENTITY_CLEANUP_FAILED,
-                identity?.let(::failureDetail) ?: "identity_cleanup_exception")
+            return failed(ParasiteCodes.IDENTITY_CLEANUP_FAILED, identity)
         }
         val finished = runCatching {
-            plan.root.run(ParasiteScripts.finishCleanup(host, plan.mode.name, restored))
+            plan.root.run(
+                "rm -f '${ParasitePaths.CLEANUP_CHECKPOINT}' '${ParasitePaths.CLEANUP_CHECKPOINT}.tmp' " +
+                    "'${dev.maplesu.manager.recovery.ManagerRestoreHandover.PATH}' " +
+                    "'${dev.maplesu.manager.recovery.ManagerRestoreHandover.PATH}.tmp'",
+            )
         }.getOrNull()
-        if (finished?.code != 0 || !finished.output.lineSequence().any { it == ParasiteMarkers.CLEANUP_GONE }) {
-            return cleanupFailure(host, steps, restored, ParasiteCodes.CLEANUP_CHECKPOINT_FAILED, "checkpoint_delete_unverified")
-        }
+        if (finished?.code != 0) return failed(ParasiteCodes.CLEANUP_CHECKPOINT_FAILED, finished)
         lastHostPackage = ""
-        return HiddenDeactivateResult(true, hostPackage = host, steps = steps,
-            hostSoRestored = restored, suAuthRevoked = true, daemonStopped = true)
-    }
-
-    private fun cleanupFailure(
-        host: String,
-        steps: List<HiddenStepResult>,
-        restored: Boolean,
-        code: String,
-        detail: String,
-    ): HiddenDeactivateResult {
-        val cleanup = HiddenDeactivateStep.CLEANUP_RECOVERY.wire
-        logger("hidden.deactivate failed host=$host code=$code step=$cleanup detail=$detail")
-        return HiddenDeactivateResult(false, failureOf(code), code, host,
-            steps = steps + step(cleanup, false, code, detail), hostSoRestored = restored,
-            suAuthRevoked = steps.any { it.step == HiddenDeactivateStep.REVOKE_SU_AUTH.wire && it.ok },
-            daemonStopped = steps.any { it.step == HiddenDeactivateStep.STOP_DAEMON.wire && it.ok },
-            failedStep = cleanup, retryableStep = cleanup)
+        return HiddenDeactivateResult(
+            true,
+            hostPackage = host,
+            steps = steps,
+            hostSoRestored = restored,
+            suAuthRevoked = true,
+            daemonStopped = true,
+        )
     }
 
     // ── 步骤实现 ───────────────────────────────────────────────────────────
@@ -493,13 +467,6 @@ class ProductionHiddenModeBackend(
         if (plan.mode == WorkMode.LITE) {
             if (!runCatching { plan.prepareBoot() }.getOrDefault(false)) {
                 return reject(ParasiteCodes.DAEMON_START_FAILED, "boot_recovery_unavailable")
-            }
-            val handover = runCatching { plan.root.run(
-                "if [ -f '${dev.maplesu.manager.recovery.ManagerRestoreHandover.PATH}' ]; then " +
-                    "cat '${dev.maplesu.manager.recovery.ManagerRestoreHandover.PATH}'; fi",
-            ) }.getOrNull()
-            if (handover == null || handover.code != 0 || handover.output.trim().startsWith("pending:")) {
-                return reject(HiddenFailure.VERIFY_FAILED.wire, "manager_restore_confirmation_required")
             }
         }
         return PrecheckOutcome(
@@ -939,22 +906,24 @@ class ProductionHiddenModeBackend(
                 verified = false,
             )
         }
-        val libDir = runCatching { plan.root.run(ParasiteScripts.readLibDir(host)) }
+        val savedLibDir = runCatching { plan.root.run(ParasiteScripts.readLibDir(host)) }
             .getOrNull()?.takeIf { it.code == 0 }?.output?.trim().orEmpty()
-        if (!ParasitePolicy.isAbsolutePath(libDir)) {
-            return RestoreOutcome(
-                step(HiddenDeactivateStep.RESTORE_HOST_SO.wire, false, ParasiteCodes.HOST_SO_RESTORE_FAILED, "libdir_unreadable"),
-                verified = false,
-            )
+        val manifestLibDir = if (ParasitePolicy.isAbsolutePath(savedLibDir)) "" else {
+            runCatching { plan.root.run(ParasiteScripts.readManifest(host)) }
+                .getOrNull()?.takeIf { it.code == 0 }?.output.orEmpty()
+                .lineSequence()
+                .firstOrNull { it.trim().startsWith("libdir=") }
+                ?.substringAfter('=')
+                ?.trim()
+                .orEmpty()
         }
-        val labelResult = runCatching { plan.root.run(ParasiteScripts.readLabel(host)) }.getOrNull()
-        if (labelResult == null || labelResult.code != 0) {
-            return RestoreOutcome(
-                step(HiddenDeactivateStep.RESTORE_HOST_SO.wire, false, ParasiteCodes.HOST_SO_RESTORE_FAILED, "label_unreadable"),
-                verified = false,
-            )
+        val libDir = when {
+            ParasitePolicy.isAbsolutePath(savedLibDir) -> savedLibDir
+            ParasitePolicy.isAbsolutePath(manifestLibDir) -> manifestLibDir
+            else -> ""
         }
-        val label = labelResult.output.trim()
+        val label = runCatching { plan.root.run(ParasiteScripts.readLabel(host)) }
+            .getOrNull()?.takeIf { it.code == 0 }?.output?.trim().orEmpty()
         val restore = runCatching { plan.root.run(ParasiteScripts.restore(host, libDir, label)) }.getOrNull()
             ?: return RestoreOutcome(
                 step(HiddenDeactivateStep.RESTORE_HOST_SO.wire, false, ParasiteCodes.HOST_SO_RESTORE_FAILED, "restore_exception"),
@@ -972,22 +941,17 @@ class ProductionHiddenModeBackend(
         val restoredCount = restore.output.lineSequence().count {
             it.startsWith(ParasiteMarkers.RESTORED) || it.startsWith(ParasiteMarkers.RESTORE_SKIP)
         }
-        if (restoredCount == 0) {
-            return RestoreOutcome(
-                step(HiddenDeactivateStep.RESTORE_HOST_SO.wire, false, ParasiteCodes.HOST_SO_RESTORE_FAILED, "no_file_restored"),
-                verified = false,
-            )
-        }
         return RestoreOutcome(
-            step(HiddenDeactivateStep.RESTORE_HOST_SO.wire, true, detail = "restored=$restoredCount"),
-            verified = true,
+            step(
+                HiddenDeactivateStep.RESTORE_HOST_SO.wire,
+                true,
+                detail = if (restoredCount > 0) "restored=$restoredCount" else "host_updated_or_absent",
+            ),
+            verified = restoredCount > 0,
         )
     }
 
     private fun revokeSuAuth(host: String, plan: HiddenModeDeps): SimpleOutcome {
-        if (plan.mode == WorkMode.LITE && runCatching { plan.suAuth.isGranted(host) }.getOrNull() == false) {
-            return SimpleOutcome(step(HiddenDeactivateStep.REVOKE_SU_AUTH.wire, true, detail = "su_auth=already_absent"))
-        }
         val outcome = runCatching { plan.suAuth.revoke(host) }
             .getOrElse { SuAuthOutcome.Failed(it.javaClass.simpleName) }
         if (!outcome.ok) {

@@ -46,17 +46,29 @@ class LiteWebDaemonCoreTest {
     }
 
     @Test
-    fun ultraLegacyUnhideKeepsTheSameManagerConfirmationTransactionWhenInstalled() {
+    fun ultraLegacyUnhideCompletesFullRestoreInOneTransactionWhenInstalled() {
         var restored = 0
-        val service = LiteWebDaemonCore(config.copy(workMode = "LITE"),
-            restoreResponse = { restored++; DaemonResponse(200, """{"ok":true,"awaitingConfirmation":true}""") },
+        var scheduledStop = false
+        val service = LiteWebDaemonCore(
+            config.copy(workMode = "LITE"),
+            restoreResponse = {
+                restored++
+                DaemonResponse(
+                    200,
+                    """{"ok":true,"awaitingConfirmation":false,"completed":true}""",
+                    afterResponse = { scheduledStop = true },
+                )
+            },
             managerInstalled = { true },
         )
         val response = service.handle("POST", "/x7k9f/${config.token}/api/hidden", emptyMap(), """{"enable":false}""")
         assertEquals(200, response.status)
         assertEquals(1, restored)
-        assertTrue(response.body.contains("\"awaitingConfirmation\":true"))
-        assertNull(response.afterResponse)
+        assertTrue(response.body.contains("\"awaitingConfirmation\":false"))
+        assertTrue(response.body.contains("\"completed\":true"))
+        assertNotNull(response.afterResponse)
+        response.afterResponse?.invoke()
+        assertTrue(scheduledStop)
     }
 
     @Test
@@ -267,13 +279,106 @@ class LiteWebDaemonCoreTest {
     }
 
     @Test
-    fun unreadableManagerPresenceDoesNotTearDownRecovery() {
+    fun unreadableManagerPresenceProceedsWithFullRestoreInsteadOfLockout() {
         var restored = 0
-        val service = LiteWebDaemonCore(config, restoreResponse = { restored++; DaemonResponse(200, "{}") }, managerInstalled = { null })
+        val service = LiteWebDaemonCore(
+            config,
+            restoreResponse = {
+                assertEquals("full", it)
+                restored++
+                DaemonResponse(200, """{"ok":true,"completed":true}""")
+            },
+            managerInstalled = { null },
+        )
         val response = service.handle("POST", "/x7k9f/${config.token}/api/hidden", emptyMap(), """{"enable":false}""")
-        assertEquals(409, response.status)
-        assertEquals(0, restored)
-        assertTrue(response.body.contains("MANAGER_PRESENCE_UNVERIFIED"))
+        assertEquals(200, response.status)
+        assertEquals(1, restored)
+        assertTrue(response.body.contains("\"completed\":true"))
+    }
+
+    @Test
+    fun missingTrailingSlashRedirectsToCanonicalTokenDirectory() {
+        val dir = Files.createTempDirectory("maplesu-trailing-slash-").toFile()
+        try {
+            val env = DaemonLiteWebTestEnv(dir)
+            env.createTextApk(mapOf("assets/liteweb/index.html" to "<!doctype html><title>MapleSU</title>"))
+            env.backend().use { backend ->
+                val handlerToken = DaemonBridgeToken.derive(config.token)
+                val handler = LiteWebRequestHandler(
+                    tokenProvider = { handlerToken },
+                    backend = backend,
+                    documentTokenProvider = { config.token },
+                )
+                val service = LiteWebDaemonCore(config, handler = handler)
+
+                val redirect = service.handle("GET", "/x7k9f/${config.token}", emptyMap(), "")
+                assertEquals(302, redirect.status)
+                assertEquals("/x7k9f/${config.token}/", redirect.headers["Location"])
+
+                val redirectWithQuery = service.handle("GET", "/x7k9f/${config.token}?tab=hidden", emptyMap(), "")
+                assertEquals(302, redirectWithQuery.status)
+                assertEquals("/x7k9f/${config.token}/?tab=hidden", redirectWithQuery.headers["Location"])
+
+                val directHandlerRedirect = handler.handle(
+                    dev.maplesu.manager.liteweb.LiteWebHttpRequest(
+                        method = "GET",
+                        target = "/x7k9f/$handlerToken",
+                        headers = mapOf("Host" to "127.0.0.1:18437"),
+                    ),
+                )
+                assertEquals(302, directHandlerRedirect.status)
+                assertEquals("/x7k9f/${config.token}/", directHandlerRedirect.headers["Location"])
+
+                val served = service.handle("GET", "/x7k9f/${config.token}/", emptyMap(), "")
+                assertEquals(200, served.status)
+                assertTrue(served.body.contains("MapleSU"))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun daemonAssetsFallbackToInstalledManagerApkAndInvalidateOnPrimaryUpdate() {
+        val dir = Files.createTempDirectory("maplesu-assets-fallback-").toFile()
+        try {
+            val dataApp = java.io.File(dir, "data-app")
+            val installedDir = java.io.File(dataApp, "~~hash123/dev.maplesu.manager-xyz").apply { mkdirs() }
+            val installedApk = java.io.File(installedDir, "base.apk")
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(installedApk)).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("assets/liteweb/index.html"))
+                zip.write("installed-v1".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+
+            val discovered = DaemonClasspathApk.installedManagerApks(dataAppRoot = dataApp)
+            assertEquals(listOf(installedApk.absolutePath), discovered)
+
+            val primaryApk = java.io.File(dir, "recovery/manager.apk")
+            DaemonLiteWebAssets(
+                apkPath = primaryApk.absolutePath,
+                dynamicFallbackApkPaths = { DaemonClasspathApk.installedManagerApks(dataAppRoot = dataApp) },
+            ).use { assets ->
+                assertEquals("installed-v1", assets.read("index.html")?.toString(Charsets.UTF_8))
+
+                primaryApk.parentFile?.mkdirs()
+                java.util.zip.ZipOutputStream(java.io.FileOutputStream(primaryApk)).use { zip ->
+                    zip.putNextEntry(java.util.zip.ZipEntry("assets/liteweb/index.html"))
+                    zip.write("recovery-v2-longer".toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+                assertEquals("recovery-v2-longer", assets.read("index.html")?.toString(Charsets.UTF_8))
+
+                java.util.zip.ZipOutputStream(java.io.FileOutputStream(primaryApk)).use { zip ->
+                    zip.putNextEntry(java.util.zip.ZipEntry("assets/liteweb/index.html"))
+                    zip.write("recovery-v3-even-longer-payload".toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+                assertEquals("recovery-v3-even-longer-payload", assets.read("index.html")?.toString(Charsets.UTF_8))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

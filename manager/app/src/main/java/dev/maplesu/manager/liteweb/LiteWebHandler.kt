@@ -38,6 +38,17 @@ class LiteWebRequestHandler(
         val authorization = LiteWebAuth.authorize(request, token, prefix)
         if (authorization is LiteWebAuthorization.Rejected) return authorization.response
         val route = (authorization as LiteWebAuthorization.Allowed).route
+        if (route.isEmpty() && request.method == "GET") {
+            val query = request.target.substringAfter('?', "").substringBefore('#')
+            val suffix = if (query.isEmpty()) "" else "?$query"
+            val publicToken = documentTokenProvider() ?: token
+            return LiteWebHttpResponse(
+                status = 302,
+                contentType = LiteWebHttpResponse.TEXT_PLAIN,
+                body = ByteArray(0),
+                headers = mapOf("Location" to "/$prefix/$publicToken/$suffix"),
+            )
+        }
         if (route.isEmpty() || route == "/") return serveStatic("index.html")
         if (route == "/modweb" || route.startsWith("/modweb/")) {
             return serveModWeb(request, route, token)

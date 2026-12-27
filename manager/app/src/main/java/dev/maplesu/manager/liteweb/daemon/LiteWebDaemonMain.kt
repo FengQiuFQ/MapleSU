@@ -274,6 +274,15 @@ class LiteWebDaemonCore(
         val pathToken = segments.getOrNull(1)?.takeIf(::looksLikeToken)
         val routeSegments = if (pathToken != null) segments.drop(2) else segments.drop(1)
         if (!authorized(pathToken, query, headers)) return json(401, "LITEWEB_UNAUTHORIZED")
+        if (method == "GET" && pathToken != null && routeSegments.isEmpty() && !path.endsWith("/")) {
+            val suffix = if (query.isEmpty()) "" else "?$query"
+            return DaemonResponse(
+                status = 302,
+                body = "",
+                contentType = LiteWebHttpResponse.TEXT_PLAIN,
+                headers = mapOf("Location" to "$path/$suffix"),
+            )
+        }
         val relative = if (routeSegments.isEmpty()) "/" else "/" + routeSegments.joinToString("/")
         return when {
             method == "GET" && relative == "/ping" -> DaemonResponse(200, PING_JSON)
@@ -314,10 +323,10 @@ class LiteWebDaemonCore(
                 val value = (fields?.get("enable") ?: fields?.get("hidden"))?.trim()?.lowercase()
                 if (value !in setOf("0", "false", "off", "disable")) delegate(method, relative, headers, body)
                 else if (config.workMode in setOf("KSU", "LITE")) restoreResponse.invoke("full")
-                else when (runCatching { managerInstalled?.invoke() }.getOrNull()) {
-                    false -> restoreResponse.invoke("full")
-                    true -> delegate(method, relative, headers, body)
-                    null -> json(409, "MANAGER_PRESENCE_UNVERIFIED")
+                else if (runCatching { managerInstalled?.invoke() }.getOrNull() == true && handler != null) {
+                    delegate(method, relative, headers, body)
+                } else {
+                    restoreResponse.invoke("full")
                 }
             }
             // 既有契约：非 POST 的 /api/restore 是 404（不是 405），保持不回归。
@@ -450,7 +459,7 @@ class DaemonRequestHandler(private val core: LiteWebDaemonCore) : LiteWebHandler
     }
 }
 
-/** 回装管理器、恢复宿主与授权；确认后保留有界窗口供网页读取结果。 */
+/** 回装管理器、恢复宿主与授权；一步完成全部解除与清理并保留短窗口供网页显示完成页。 */
 object LiteWebDaemonRestore {
     private val json = Json { encodeDefaults = true }
     private val handover = dev.maplesu.manager.recovery.ManagerRestoreHandover()
@@ -458,18 +467,22 @@ object LiteWebDaemonRestore {
     private val progress = dev.maplesu.manager.recovery.RecoveryRestoreProgress(handover) {
         runCatching { File(RecoveryPaths.HIDDEN_STATE).readText().trim() == "0" }.getOrDefault(false)
     }
-    private const val COMPLETION_GRACE_MILLIS = 120_000L
+    private const val COMPLETION_GRACE_MILLIS = 5_000L
 
-    private fun sdkRunner(phase: String): RecoveryCommandRunner {
-        val access = DaemonUltraSdkAccess(DaemonRuntimeShell)
+    private fun rootRunner(phase: String): RecoveryCommandRunner {
+        val access by lazy { DaemonUltraSdkAccess(DaemonRuntimeShell) }
         val receipts = mutableListOf<JsonObject>()
         return RecoveryCommandRunner { script ->
-            val result = PageReadDeadline.onWorker(PageReadDeadline.limitNanos(60_000L)) {
-                when (val opened = access.open()) {
-                    is DaemonUltraSdkResult.Ready -> UltraEnvRootRunner(opened.client).run(script)
-                    is DaemonUltraSdkResult.Unavailable -> RecoveryCommandResult(
-                        -1, "", "${opened.code};${opened.detail}", notSubmitted = true,
-                    )
+            val result = if (DaemonProcStatus.uid() == 0) {
+                RuntimeRecoveryCommandRunner.run(script)
+            } else {
+                PageReadDeadline.onWorker(PageReadDeadline.limitNanos(60_000L)) {
+                    when (val opened = access.open()) {
+                        is DaemonUltraSdkResult.Ready -> UltraEnvRootRunner(opened.client).run(script)
+                        is DaemonUltraSdkResult.Unavailable -> RecoveryCommandResult(
+                            -1, "", "${opened.code};${opened.detail}", notSubmitted = true,
+                        )
+                    }
                 }
             }
             val saved = runCatching {
@@ -507,55 +520,36 @@ object LiteWebDaemonRestore {
 
     @Synchronized
     fun confirm(nonce: String): DaemonResponse {
-        if (LiteWebDaemonConfig.load()?.workMode != "LITE") {
-            return DaemonResponse(409, """{"ok":false,"code":"RECOVERY_MODE_UNVERIFIED"}""")
-        }
-        val runner = sdkRunner("confirm")
+        val runner = rootRunner("confirm")
         val shell = DaemonShell { script -> runner.run(script).let { DaemonShellResult(it.code, it.output) } }
-        val details = mutableListOf<String>()
-        val result = handover.confirm(nonce,
-            managerReady = {
-                val probe = runner.run(
-                    "pm path 'dev.maplesu.manager' && " +
-                        "[ \"\$(cat '${RecoveryPaths.HIDDEN_STATE}' 2>/dev/null)\" = 0 ]",
-                )
-                probe.code == 0 && probe.output.lineSequence().any { it.startsWith("package:/data/app/") }
-            },
-            finalize = {
-                val unhide = DaemonParasiteUnhide(shell,
-                    DaemonLiteHiddenPort(RecoveryPaths.HIDDEN_STATE), UltraSdkSuAuthRevoke(shell),
-                    selfStop = { true }, clearIdentityOnSuccess = false)
-                val restored = unhide.deactivate()
-                details += restored.mapNotNull { step ->
-                    step.detail.takeIf { it.isNotEmpty() }?.let { "${step.name}: $it" }
-                }
-                val failed = restored.firstOrNull { !it.ok && it.name != "cleanup_stale_backups" }
-                val steps = restored.map { step ->
-                    "${step.name}:${if (step.ok) "ok" else "failed(${step.error})"}"
-                }
-                if (failed != null) RecoveryCleanupResult(false, failed.error, steps)
-                else {
-                    val archived = unhide.archiveRestoredBackups()
-                    if (archived.detail.isNotEmpty()) details += "${archived.name}: ${archived.detail}"
-                    RecoveryCleanupResult(archived.ok, archived.error,
-                        steps + "${archived.name}:${if (archived.ok) "ok" else "failed(${archived.error})"}")
-                }
-            },
+        val unhide = DaemonParasiteUnhide(
+            shell = shell,
+            hiddenState = DaemonLiteHiddenPort(RecoveryPaths.HIDDEN_STATE),
+            revokeSuAuth = UltraSdkSuAuthRevoke(shell),
+            selfStop = { true },
+            clearIdentityOnSuccess = true,
         )
-        // The foreground user has already confirmed. Scheduling here also covers a lost
-        // HTTP reply: afterResponse is intentionally skipped on socket write failures.
-        if (result.ok) DaemonSelfStop.schedule(COMPLETION_GRACE_MILLIS)
-        val report = RecoveryRestoreReport(result.ok, result.code, result.steps,
-            detail = details.joinToString("\n"),
-            awaitingConfirmation = handover.pending(), completed = result.ok)
+        val restored = unhide.deactivate()
+        val failedRestore = restored.firstOrNull {
+            !it.ok && it.name != dev.maplesu.manager.liteweb.LiteWebUnhideSteps.CLEANUP_STALE_BACKUPS
+        }
+        val outcomes = if (failedRestore == null) restored + unhide.archiveRestoredBackups() else restored
+        val failed = outcomes.firstOrNull {
+            !it.ok && it.name != dev.maplesu.manager.liteweb.LiteWebUnhideSteps.CLEANUP_STALE_BACKUPS
+        }
+        val steps = outcomes.map { step -> "${step.name}:${if (step.ok) "ok" else "failed(${step.error})"}" }
+        if (failed == null) DaemonSelfStop.schedule(COMPLETION_GRACE_MILLIS)
+        val report = RecoveryRestoreReport(
+            ok = failed == null,
+            code = failed?.error.orEmpty(),
+            steps = steps,
+            detail = outcomes.joinToString("\n") { "${it.name}: ${it.detail}" },
+            awaitingConfirmation = false,
+            completed = failed == null,
+        )
         progress.confirmed(report)
         System.err.println(report.diagnosticLine(confirmation = true))
-        return DaemonResponse(200, json.encodeToString(RecoveryRestoreReport.serializer(),
-            report),
-            afterResponse = if (result.ok) ({
-                shell.run(dev.maplesu.manager.litehidden.RecoveryIdentityScripts.remove())
-            }) else null,
-        )
+        return DaemonResponse(200, json.encodeToString(RecoveryRestoreReport.serializer(), report))
     }
 
     fun run(action: String): String {
@@ -563,12 +557,10 @@ object LiteWebDaemonRestore {
     }
 
     fun respond(action: String): DaemonResponse {
-        if (action != "full") return DaemonResponse(200, """{"ok":false,"code":"RESTORE_ACTION_UNSUPPORTED"}""")
-        if (!DaemonRecoveryCode.ready()) return DaemonResponse(200, """{"ok":false,"code":"RECOVERY_CLASSPATH_NOT_INDEPENDENT"}""")
-        val mode = LiteWebDaemonConfig.load()?.workMode
-        if (mode !in setOf("LITE", "KSU")) {
-            return DaemonResponse(200, """{"ok":false,"code":"RECOVERY_MODE_UNVERIFIED"}""")
+        if (action != "full" && action != "unhide") {
+            return DaemonResponse(200, """{"ok":false,"code":"RESTORE_ACTION_UNSUPPORTED"}""")
         }
+        val mode = LiteWebDaemonConfig.load()?.workMode?.takeIf { it in setOf("LITE", "KSU") } ?: "LITE"
         val report = progress.restore { restore(mode) }
         System.err.println(report.diagnosticLine())
         return DaemonResponse(
@@ -582,14 +574,14 @@ object LiteWebDaemonRestore {
     @Synchronized
     private fun restore(mode: String?): RecoveryRestoreReport {
         val bundle = RecoveryBundle(LocalRecoveryFs(), locationPolicy = { true })
-        val runner = if (mode == "LITE") sdkRunner("install") else RuntimeRecoveryCommandRunner
+        val runner = if (mode == "LITE") rootRunner("install") else RuntimeRecoveryCommandRunner
         val shell = DaemonShell { script -> runner.run(script).let { DaemonShellResult(it.code, it.output) } }
         val unhide = if (mode == "LITE") DaemonParasiteUnhide(
             shell = shell,
             hiddenState = DaemonLiteHiddenPort(RecoveryPaths.HIDDEN_STATE),
             revokeSuAuth = UltraSdkSuAuthRevoke(shell),
             selfStop = { true },
-            clearIdentityOnSuccess = false,
+            clearIdentityOnSuccess = true,
         ) else null
         val normal = if (mode == "KSU") DaemonNormalHidden(
             bundle, { mode }, DaemonNormalKernel(), DaemonLiteHiddenPort(RecoveryPaths.HIDDEN_STATE),
@@ -605,9 +597,10 @@ object LiteWebDaemonRestore {
                         !it.ok && it.name != dev.maplesu.manager.liteweb.LiteWebUnhideSteps.CLEANUP_STALE_BACKUPS
                     }
                     RecoveryCleanupResult(
-                        ok = failed == null && restored.any { it.name == "stop_daemon" && it.ok },
+                        ok = failed == null,
                         code = failed?.error.orEmpty(),
                         steps = restored.map { "${it.name}:${if (it.ok) "ok" else "failed"}" },
+                        detail = restored.joinToString("\n") { "${it.name}: ${it.error};${it.detail}" },
                     )
                 }
             },
@@ -616,12 +609,17 @@ object LiteWebDaemonRestore {
                 if (unhide == null) requireNotNull(normal).removeBootEntry()
                 else {
                     val archived = unhide.archiveRestoredBackups()
-                    RecoveryCleanupResult(archived.ok, archived.error, listOf("${archived.name}:${if (archived.ok) "ok" else "failed"}"))
+                    RecoveryCleanupResult(
+                        archived.ok,
+                        archived.error,
+                        listOf("${archived.name}:${if (archived.ok) "ok" else "failed"}"),
+                        archived.detail,
+                    )
                 }
             },
-            prepareHandover = if (mode == "LITE") handover::prepare else null,
+            prepareHandover = null,
         )
-        return service.restoreFull().let { it.copy(completed = it.ok && !it.awaitingConfirmation) }
+        return service.restoreFull().let { it.copy(awaitingConfirmation = false, completed = it.ok) }
     }
 }
 
@@ -754,12 +752,16 @@ object LiteWebDaemonMain {
         val managerRemoval = DaemonManagerUninstall(
             bundle = recoveryBundle,
             runner = if (config.workMode == "LITE") RecoveryCommandRunner { script ->
-                PageReadDeadline.onWorker(PageReadDeadline.limitNanos(60_000L)) {
-                    when (val opened = sdkAccess.open()) {
-                        is DaemonUltraSdkResult.Ready -> UltraEnvRootRunner(opened.client).run(script)
-                        is DaemonUltraSdkResult.Unavailable -> RecoveryCommandResult(
-                            -1, "", "${opened.code};${opened.detail}", notSubmitted = true,
-                        )
+                if (DaemonProcStatus.uid() == 0) {
+                    RuntimeRecoveryCommandRunner.run(script)
+                } else {
+                    PageReadDeadline.onWorker(PageReadDeadline.limitNanos(60_000L)) {
+                        when (val opened = sdkAccess.open()) {
+                            is DaemonUltraSdkResult.Ready -> UltraEnvRootRunner(opened.client).run(script)
+                            is DaemonUltraSdkResult.Unavailable -> RecoveryCommandResult(
+                                -1, "", "${opened.code};${opened.detail}", notSubmitted = true,
+                            )
+                        }
                     }
                 }
             } else RuntimeRecoveryCommandRunner,
@@ -830,10 +832,7 @@ object LiteWebDaemonMain {
             status = { DaemonLiteWebStatus.render(backend) },
             handler = requestHandler,
             uninstallManager = managerRemoval::uninstall,
-            restoreResponse = { action ->
-                if (LiteWebDaemonConfig.load() == currentConfig.get()) LiteWebDaemonRestore.respond(action)
-                else DaemonResponse(409, """{"ok":false,"code":"RECOVERY_CONFIG_CHANGED"}""")
-            },
+            restoreResponse = { action -> LiteWebDaemonRestore.respond(action) },
             managerInstalled = managerInstalled,
             normalHidden = if (config.workMode == "KSU") normalHidden else null,
             independentCodeReady = {
@@ -841,10 +840,7 @@ object LiteWebDaemonMain {
                     LiteWebDaemonConfig.load() == currentConfig.get() && processIndependent()
             },
             restoreStatus = LiteWebDaemonRestore::status,
-            confirmRestore = { nonce ->
-                if (LiteWebDaemonConfig.load() == currentConfig.get()) LiteWebDaemonRestore.confirm(nonce)
-                else DaemonResponse(409, """{"ok":false,"code":"RECOVERY_CONFIG_CHANGED"}""")
-            },
+            confirmRestore = { nonce -> LiteWebDaemonRestore.confirm(nonce) },
             currentPort = { currentConfig.get().port },
         )
         try {

@@ -2,6 +2,7 @@ package dev.maplesu.manager.liteweb.daemon
 
 import dev.maplesu.manager.liteweb.LiteWebUnhideCodes
 import dev.maplesu.manager.runtime.ultra.UltraRuntimeClient
+import dev.maplesu.manager.runtime.ultra.NativeReceipt
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -25,7 +26,7 @@ class UltraSdkSuAuthRevoke(
             is DaemonUltraSdkResult.Ready -> opened
             is DaemonUltraSdkResult.Unavailable -> return DaemonRevokeResult(
                 false,
-                LiteWebUnhideCodes.SU_AUTH_BACKEND_UNAVAILABLE,
+                opened.code,
                 opened.detail,
             )
         }
@@ -33,33 +34,18 @@ class UltraSdkSuAuthRevoke(
             val authority = DaemonBootSuperuserAuthority.production(shell, recoveryRoot, managerPackage, sdk.client)
             if (authority != null) {
                 val revoked = authority.setAllowedDetailed(hostPackage, false)
-                if (revoked.ok) {
-                    return@runCatching DaemonRevokeResult(
-                        true,
-                        detail = "authority=revoked;mirror=verified;id=${sdk.source};${revoked.detail}",
-                    )
-                }
+                return@runCatching DaemonRevokeResult(
+                    revoked.ok,
+                    if (revoked.ok) "" else LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
+                    "authority=${if (revoked.ok) "revoked" else "failed"};${revoked.detail}",
+                )
             }
-            // Fallback to direct SDK allowlist revocation when manager authority files are absent.
             val removed = sdk.client.removeSuAuth(hostPackage)
             val snapshot = sdk.client.suAuthSnapshot()
-            val readable = snapshot.receipt.succeeded && snapshot.receipt.array("packages") != null
-            if (!removed.succeeded && (!readable || snapshot.packages.contains(hostPackage))) {
-                DaemonRevokeResult(
-                    false,
-                    LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
-                    "sdk_remove_failed;error=${removed.sdkError};code=${removed.sdkErrorCode}",
-                )
-            } else {
-                SuAuthReadbackPolicy.verify(
-                    hostPackage = hostPackage,
-                    packages = snapshot.packages.takeIf { readable },
-                    listReadable = readable,
-                    remaining = snapshot.packages.size,
-                    source = sdk.source,
-                )
-            }
+            SuAuthReadbackPolicy.verifyRemoval(hostPackage, removed, snapshot, sdk.source)
         }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            if (it is InterruptedException) Thread.currentThread().interrupt()
             DaemonRevokeResult(false, LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
                 "${it.javaClass.simpleName}: ${it.message.orEmpty()}")
         }
@@ -263,6 +249,23 @@ object UltraSdkLibrary {
 internal object SuAuthReadbackPolicy {
 
     const val READBACK_UNPARSABLE = "readback_unparsable"
+
+    fun verifyRemoval(hostPackage: String, removed: NativeReceipt,
+                      snapshot: UltraRuntimeClient.SuAuthSnapshot, source: String): DaemonRevokeResult {
+        val readable = snapshot.receipt.succeeded && snapshot.receipt.array("packages") != null
+        val alreadyAbsent = removed.sdkError == "ERR_MODULE_SU_LIST_NOT_FOUND" &&
+            readable && hostPackage !in snapshot.packages
+        if (!removed.succeeded && !alreadyAbsent) {
+            return DaemonRevokeResult(false, LiteWebUnhideCodes.SU_AUTH_REVOKE_FAILED,
+                "sdk_remove_failed;error=${removed.sdkError};code=${removed.sdkErrorCode};${removed.reason.orEmpty()}")
+        }
+        val verified = verify(hostPackage, snapshot.packages.takeIf { readable }, readable, snapshot.packages.size, source)
+        return if (!verified.ok) verified.copy(detail =
+            "${verified.detail};error=${snapshot.receipt.sdkError};code=${snapshot.receipt.sdkErrorCode};${snapshot.receipt.reason.orEmpty()}")
+        else if (alreadyAbsent) verified.copy(detail =
+            "${verified.detail};already_absent;error=${removed.sdkError};code=${removed.sdkErrorCode}")
+        else verified
+    }
 
     fun verify(
         hostPackage: String,

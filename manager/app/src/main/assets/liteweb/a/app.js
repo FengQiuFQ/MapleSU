@@ -644,7 +644,7 @@ function extractSteps(data) {
 function recoverySucceeded(r) {
   var data = validData(r);
   return !!data && data.ok === true && !extractSteps(data).some(function (s) {
-    return s.failed && s.id !== "cleanup_stale_backups";
+    return s.failed && s.id !== "cleanup_stale_backups" && s.id !== "archive_host_backup";
   });
 }
 function renderRestoreSteps(container, r, title) {
@@ -819,8 +819,7 @@ function renderRestoreStatus(box) {
   }
 }
 function cancelHidden(box) {
-  var hidden = normalizeHidden(validData(state.tab === "hidden" ? restoreState.hidden : homeState.hidden));
-  if (state.busy || (restoreState.checking && !restoreState.connectionLost) || restoreState.completed || hidden.managerUninstalled !== false) return;
+  if (state.busy || (restoreState.checking && !restoreState.connectionLost) || restoreState.completed) return;
   restoreState.revision = (restoreState.revision || 0) + 1;
   clearTimeout(restoreState.pollTimer);
   state.busy = true; restoreState.pending = true;

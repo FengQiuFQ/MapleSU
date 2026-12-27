@@ -834,11 +834,16 @@ object LiteWebResponses {
     fun render(response: LiteWebHttpResponse, includeBody: Boolean = true): ByteArray {
         val reason = when (response.status) {
             200 -> "OK"
+            301 -> "Moved Permanently"
+            302 -> "Found"
+            307 -> "Temporary Redirect"
+            308 -> "Permanent Redirect"
             400 -> "Bad Request"
             401 -> "Unauthorized"
             403 -> "Forbidden"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
+            409 -> "Conflict"
             413 -> "Payload Too Large"
             431 -> "Request Header Fields Too Large"
             501 -> "Not Implemented"

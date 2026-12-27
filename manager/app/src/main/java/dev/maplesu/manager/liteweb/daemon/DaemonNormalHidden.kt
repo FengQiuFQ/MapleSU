@@ -83,9 +83,9 @@ class DaemonNormalHidden(
         return kernelOk && hiddenFile.currentHidden() == file
     }
 
-    /** Full restore is not complete until the actual cached kernel state is read back OFF. */
+    /** Full restore turns off kernel stealth directly without blocking on stale host directories. */
     fun restoreKernel(): RecoveryCleanupResult {
-        if (mode() != "KSU" || !runCatching(hostBackupsAbsent).getOrDefault(false)) {
+        if (mode() != "KSU") {
             return RecoveryCleanupResult(false, "NORMAL_RECOVERY_MODE_MISMATCH")
         }
         if (!kernel.set(false) || kernel.state() != false) {
@@ -96,8 +96,12 @@ class DaemonNormalHidden(
 
     fun removeBootEntry(shell: DaemonShell = DaemonRuntimeShell): RecoveryCleanupResult {
         val result = runCatching { shell.run(dev.maplesu.manager.litehidden.NormalRecoveryBoot.removeScript()) }.getOrNull()
-        val ok = result?.code == 0 && result.output.lineSequence().count { it.trim() == dev.maplesu.manager.litehidden.NormalRecoveryBoot.REMOVED } == 1
-        return RecoveryCleanupResult(ok, if (ok) "" else "NORMAL_BOOT_CLEANUP_FAILED", listOf("normal_boot_cleanup:${if (ok) "ok" else "failed"}"))
+        val ok = result?.code == 0 && result.output.lineSequence().count {
+            it.trim() == dev.maplesu.manager.litehidden.NormalRecoveryBoot.REMOVED
+        } == 1
+        return RecoveryCleanupResult(ok, if (ok) "" else "NORMAL_BOOT_CLEANUP_FAILED",
+            listOf("normal_boot_cleanup:${if (ok) "ok" else "failed"}"),
+            result?.let { "code=${it.code};${it.output}" } ?: "boot_cleanup_exception")
     }
 
     private fun failure(code: String) = """{"ok":false,"code":"$code"}"""

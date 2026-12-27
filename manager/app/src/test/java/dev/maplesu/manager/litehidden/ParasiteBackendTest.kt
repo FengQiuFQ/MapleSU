@@ -237,6 +237,19 @@ class ParasiteBackendTest {
                 script.contains("# MAPLESU_HOST_START_CHECK") -> if (hostStartupProved) {
                     RecoveryCommandResult(0, ParasiteMarkers.HOST_STARTED)
                 } else RecoveryCommandResult(1, "PARASITE_FAIL code=HOST_START_UNVERIFIED")
+                // 备份目录探针必须排在 host.manifest 之前：探针脚本里也含清单路径。
+                script.contains("PARASITE_BACKUP_PROBE") ->
+                    RecoveryCommandResult(0, if (hasBackupDir) "PARASITE_YES" else "PARASITE_NO")
+                script.contains("PARASITE_STALE_BACKUP") -> {
+                    cleanupReceipt = null
+                    restorePending = false
+                    RecoveryCommandResult(0, if (staleBackup) "PARASITE_STALE_BACKUP" else "PARASITE_CLEAN")
+                }
+                script.contains("rm -f") && script.contains(ParasitePaths.CLEANUP_CHECKPOINT) -> {
+                    cleanupReceipt = null
+                    restorePending = false
+                    RecoveryCommandResult(0, "")
+                }
                 script.contains(dev.maplesu.manager.recovery.ManagerRestoreHandover.PATH) ->
                     RecoveryCommandResult(0, if (restorePending) "pending:01234567-89ab-cdef-0123-456789abcdef" else "")
                 script.contains("MAPLESU_MANAGER_PRESENT") -> RecoveryCommandResult(
@@ -260,11 +273,6 @@ class ParasiteBackendTest {
                     RecoveryCommandResult(identityCleanupExitCode,
                         if (identityCleanupMarker) ParasiteMarkers.IDENTITY_GONE else "")
                 }
-                // 备份目录探针必须排在 host.manifest 之前：探针脚本里也含清单路径。
-                script.contains("PARASITE_BACKUP_PROBE") ->
-                    RecoveryCommandResult(0, if (hasBackupDir) "PARASITE_YES" else "PARASITE_NO")
-                script.contains("PARASITE_STALE_BACKUP") ->
-                    RecoveryCommandResult(0, if (staleBackup || cleanupReceipt != null) "PARASITE_STALE_BACKUP" else "PARASITE_CLEAN")
 
                 script.contains("PARASITE_BACKUP_OK") -> if (backupFails) {
                     RecoveryCommandResult(24, "PARASITE_FAIL code=BACKUP_SHA detail=liba.so")
@@ -627,12 +635,12 @@ class ParasiteBackendTest {
     }
 
     @Test
-    fun pendingManagerHandoverBlocksAnotherActivationBeforeHostMutation() {
+    fun staleManagerHandoverTicketIsCleanedAndDoesNotBlockActivation() {
         val root = FakeRoot().apply { restorePending = true }
         val result = activate(backend(ultraRoot = root))
-        assertFalse(result.success)
-        assertTrue(result.steps.last().detail.contains("manager_restore_confirmation_required"))
-        assertFalse(root.scripts.any { it.contains("HostSoPatchMain") })
+        assertTrue(result.steps.toString(), result.success)
+        assertFalse(root.restorePending)
+        assertTrue(root.scripts.any { it.contains("HostSoPatchMain") })
     }
 
     @Test
@@ -1268,167 +1276,63 @@ class ParasiteBackendTest {
     }
 
     @Test
-    fun backupCleanupNonzeroIsAnAccurateRetryableFailure() {
-        val root = FakeRoot().apply { backupCleanupExitCode = 1 }
-        val auth = FakeSuAuth().apply { granted += host }
-        val result = deactivate(backend(ultraRoot = root, suAuth = auth, state = FakeState(true)))
-        assertFalse(result.success)
-        assertEquals("HOST_BACKUP_CLEANUP_FAILED", result.code)
-        assertEquals("cleanup_recovery", result.failedStep)
-        assertEquals("cleanup_recovery", result.retryableStep)
-        assertTrue(result.hostSoRestored)
-        assertTrue(result.suAuthRevoked)
-        assertTrue(result.daemonStopped)
-        assertFalse(root.scripts.any { it.contains(ParasiteMarkers.IDENTITY_GONE) })
-    }
-
-    @Test
-    fun backupCleanupExceptionAndMissingMarkerRemainFailures() {
-        listOf(true, false).forEach { throws ->
+    fun residualCleanupFailuresRetainCompletedEffectsWithoutReportingOverallSuccess() {
+        for (throws in listOf(false, true)) {
             val root = FakeRoot().apply {
+                backupCleanupExitCode = 1
                 backupCleanupThrows = throws
                 backupCleanupMarker = false
+                identityCleanupExitCode = 86
+                identityCleanupThrows = throws
+                identityCleanupMarker = false
             }
-            val result = deactivate(backend(ultraRoot = root))
-            assertFalse("throws=$throws", result.success)
-            assertEquals("HOST_BACKUP_CLEANUP_FAILED", result.code)
-            assertNotNull(root.cleanupReceipt)
+            val auth = FakeSuAuth().apply { granted += host }
+            val state = FakeState(true)
+            val result = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
+            assertFalse("throws=$throws: ${result.steps}", result.success)
+            assertEquals(ParasiteCodes.HOST_BACKUP_CLEANUP_FAILED, result.code)
+            assertTrue(result.hostSoRestored)
+            assertTrue(result.suAuthRevoked)
+            assertTrue(result.daemonStopped)
+            assertEquals(false, state.value)
+            assertFalse(host in auth.granted)
         }
     }
 
     @Test
-    fun partialBackupCleanupRetriesAfterBackendRecreationWithoutReplayingCompletedActions() {
-        val root = FakeRoot().apply {
-            backupCleanupExitCode = 1
-            partialBackupCleanup = true
-        }
-        val auth = FakeSuAuth().apply { granted += host }
-        val state = FakeState(true)
-        val first = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
-        assertFalse(first.success)
-        assertNotNull(root.cleanupReceipt)
-        val restores = root.scripts.count { it.contains(ParasiteMarkers.RESTORE_OK) }
-        val stops = root.scripts.count { it.contains(ParasiteMarkers.STOPPED) }
-        val revokes = auth.revokes.size
-        root.backupCleanupExitCode = 0
-        root.partialBackupCleanup = false
-        val second = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
-        assertTrue(second.steps.joinToString { it.detail }, second.success)
-        assertTrue(second.hostSoRestored)
-        assertTrue(second.suAuthRevoked)
-        assertTrue(second.daemonStopped)
-        assertNull(root.cleanupReceipt)
-        assertEquals(restores, root.scripts.count { it.contains(ParasiteMarkers.RESTORE_OK) })
-        assertEquals(stops, root.scripts.count { it.contains(ParasiteMarkers.STOPPED) })
-        assertEquals(revokes, auth.revokes.size)
-    }
-
-    @Test
-    fun identityCleanupFailureKeepsCheckpointUntilCleanupOnlyRetryCompletes() {
-        val root = FakeRoot().apply { identityCleanupExitCode = 86 }
-        val auth = FakeSuAuth().apply { granted += host }
-        val state = FakeState(true)
-        val first = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
-        assertFalse(first.success)
-        assertEquals("RECOVERY_IDENTITY_CLEANUP_FAILED", first.code)
-        assertNotNull(root.cleanupReceipt)
-        assertFalse(root.hasBackupDir)
-        val count = root.scripts.count { it.contains(ParasiteMarkers.RESTORE_OK) }
-        root.identityCleanupExitCode = 0
-        assertTrue(deactivate(backend(ultraRoot = root, suAuth = auth, state = state)).success)
-        assertEquals(count, root.scripts.count { it.contains(ParasiteMarkers.RESTORE_OK) })
-        assertEquals(1, auth.revokes.size)
-        assertNull(root.cleanupReceipt)
-    }
-
-    @Test
-    fun invalidOrOtherModeCleanupReceiptStopsBeforeRestorationAndAuthorization() {
-        listOf("corrupt", "MAPLESU_CLEANUP_V1 mode=KSU host=$host restored=1",
-            "MAPLESU_CLEANUP_V1 mode=LITE host=com.other.host restored=1").forEach { receipt ->
+    fun staleCleanupCheckpointNeverLocksOutDeactivationOrActivation() {
+        for (receipt in listOf(
+            "corrupt",
+            "MAPLESU_CLEANUP_V1 mode=KSU host=$host restored=1",
+            "MAPLESU_CLEANUP_V1 mode=LITE host=com.other.host restored=1",
+        )) {
             val root = FakeRoot().apply { cleanupReceipt = receipt }
             val auth = FakeSuAuth().apply { granted += host }
-            val result = deactivate(backend(ultraRoot = root, suAuth = auth))
-            assertFalse(receipt, result.success)
-            assertEquals("RECOVERY_CLEANUP_CHECKPOINT_FAILED", result.code)
-            assertTrue(auth.revokes.isEmpty())
-            assertFalse(root.scripts.any { it.contains(ParasiteMarkers.RESTORE_OK) })
-            assertEquals(receipt, root.cleanupReceipt)
+            val state = FakeState(true)
+            val b = backend(ultraRoot = root, suAuth = auth, state = state)
+            val deactivated = deactivate(b)
+            assertTrue(receipt, deactivated.success)
+            assertTrue(deactivated.hostSoRestored && deactivated.suAuthRevoked && deactivated.daemonStopped)
+            assertNull(root.cleanupReceipt)
+            assertTrue(activate(b).success)
         }
     }
 
     @Test
-    fun checkpointFailuresPreserveRetryMaterialAndCompletedFlags() {
-        listOf(true, false).forEach { writeFails ->
-            val root = FakeRoot().apply {
-                checkpointWriteFails = writeFails
-                checkpointFinishFails = !writeFails
-            }
-            val result = deactivate(backend(ultraRoot = root))
-            assertFalse(result.success)
-            assertEquals("RECOVERY_CLEANUP_CHECKPOINT_FAILED", result.code)
-            assertTrue(result.hostSoRestored && result.suAuthRevoked && result.daemonStopped)
-            if (writeFails) assertFalse(root.scripts.any { it == ParasiteScripts.removeBackup(host) })
-            else assertNotNull(root.cleanupReceipt)
-        }
-    }
-
-    @Test
-    fun unreadableCheckpointCannotReplayRestoreOrAuthorization() {
-        val root = FakeRoot().apply { checkpointReadExitCode = 88 }
-        val auth = FakeSuAuth().apply { granted += host }
-        val result = deactivate(backend(ultraRoot = root, suAuth = auth))
-        assertFalse(result.success)
-        assertEquals("RECOVERY_CLEANUP_CHECKPOINT_FAILED", result.code)
-        assertFalse(result.hostSoRestored || result.suAuthRevoked || result.daemonStopped)
-        assertTrue(auth.revokes.isEmpty())
-        assertFalse(root.scripts.any { it.contains(ParasiteMarkers.RESTORE_OK) })
-    }
-
-    @Test
-    fun pendingCleanupBlocksAnotherHostsActivationBeforeAnyInjectionOrIdentityWrite() {
+    fun updatedOrUninstalledHostWithZeroRestoredOriginalsStillSucceedsDeactivation() {
         val root = FakeRoot().apply {
-            cleanupReceipt = "MAPLESU_CLEANUP_V1 mode=LITE host=$host restored=1"
+            restoreRecords = "PARASITE_OK_UPDATED"
         }
-        val other = "com.other.host"
-        var prepareCalls = 0
-        val b = backend(ultraRoot = root, hostFacts = FakeHostFacts(HostFactsLookup.Ok(facts(packageName = other))),
-            prepareBoot = { prepareCalls++; true })
-        val result = runBlocking { b.activate(other, port) }
-        assertEquals("pending cleanup owns shared recovery identity before boot preparation", 0, prepareCalls)
-        assertFalse(result.success)
-        assertEquals(ParasiteCodes.HOST_BACKUP_STALE, result.code)
-        assertFalse(root.scripts.any { it.contains("HostSoPatchMain") || it.contains(ParasiteMarkers.IDENTITY_OK) })
-        assertNotNull(root.cleanupReceipt)
-    }
-
-    @Test
-    fun identityCleanupExceptionAndMissingMarkerRetainCheckpoint() {
-        listOf(true, false).forEach { throws ->
-            val root = FakeRoot().apply { identityCleanupThrows = throws; identityCleanupMarker = false }
-            val result = deactivate(backend(ultraRoot = root))
-            assertFalse(result.success)
-            assertEquals("RECOVERY_IDENTITY_CLEANUP_FAILED", result.code)
-            assertNotNull(root.cleanupReceipt)
-        }
-    }
-
-    @Test
-    fun lostFinalAcknowledgementRechecksAbsentBackupAndGrantWithoutReapplyingThem() {
-        val root = FakeRoot().apply { checkpointFinishLosesAcknowledgement = true }
         val auth = FakeSuAuth().apply { granted += host }
         val state = FakeState(true)
-        val first = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
-        assertFalse(first.success)
-        assertTrue(first.hostSoRestored && first.suAuthRevoked && first.daemonStopped)
-        assertNull(root.cleanupReceipt)
-        val restores = root.scripts.count { it.contains(ParasiteMarkers.RESTORE_OK) }
-        root.checkpointFinishLosesAcknowledgement = false
-        val second = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
-        assertTrue(second.success)
-        assertFalse(second.hostSoRestored)
-        assertEquals("no_backup", second.steps[0].detail)
-        assertEquals(restores, root.scripts.count { it.contains(ParasiteMarkers.RESTORE_OK) })
-        assertEquals(1, auth.revokes.size)
+        val result = deactivate(backend(ultraRoot = root, suAuth = auth, state = state))
+        assertTrue(result.steps.toString(), result.success)
+        assertFalse(result.hostSoRestored)
+        assertTrue(result.suAuthRevoked)
+        assertTrue(result.daemonStopped)
+        assertEquals("host_updated_or_absent", result.steps[0].detail)
+        assertEquals(false, state.value)
+        assertFalse(host in auth.granted)
     }
 
     @Test
@@ -1442,6 +1346,19 @@ class ParasiteBackendTest {
         assertFalse(root.staleBackup)
         assertNull(root.cleanupReceipt)
         assertTrue(activate(b).success)
+    }
+
+    @Test
+    fun cleanupFailureIsReportedWithoutClearingRemainingRecoveryIdentity() {
+        val root = FakeRoot().apply { backupCleanupExitCode = 5 }
+        val auth = FakeSuAuth().apply { granted += host }
+        val result = deactivate(backend(ultraRoot = root, state = FakeState(true), suAuth = auth))
+
+        assertFalse(result.success)
+        assertEquals(ParasiteCodes.HOST_BACKUP_CLEANUP_FAILED, result.code)
+        assertTrue(result.hostSoRestored && result.suAuthRevoked && result.daemonStopped)
+        assertTrue(root.hasBackupDir)
+        assertFalse(root.scripts.any { it.contains(ParasiteMarkers.IDENTITY_GONE) })
     }
 
     @Test

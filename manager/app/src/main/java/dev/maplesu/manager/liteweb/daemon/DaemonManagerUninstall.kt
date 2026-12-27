@@ -154,7 +154,7 @@ class DaemonManagerUninstall(
             if (!receipt.exists()) return null
             return runCatching {
                 RETAINED_UID.matchEntire(receipt.readText().trim())?.groupValues?.get(1)?.toIntOrNull()
-            }.getOrNull()?.takeIf { it in 10000..99999 } ?: -1
+            }.getOrNull()?.takeIf { it in 10000..99999 }
         }
     }
 }

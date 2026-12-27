@@ -295,7 +295,14 @@ class UltraEnvSuAuth internal constructor(
             check(isCurrent()) { "SDK_IDENTITY_SCOPE_CHANGED" }
             if (ManagerAuthorizations.usesManagerAuthority(context)) {
                 val uid = runCatching { context.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
-                if (uid == null) null else {
+                if (uid == null) {
+                    val snapshot = runCatching { UltraSdkCredentials.client(context, isCurrent).suAuthSnapshot() }.getOrNull()
+                    if (snapshot != null && snapshot.receipt.succeeded && snapshot.receipt.array("packages") != null) {
+                        snapshot.packages.contains(pkg)
+                    } else {
+                        null
+                    }
+                } else {
                     val identity = checkNotNull(AndroidApplicationIdentities(context).read(uid)) {
                         "PROFILE_IDENTITY_UNAVAILABLE uid=$uid"
                     }
@@ -322,17 +329,28 @@ class UltraEnvSuAuth internal constructor(
             check(isCurrent()) { "SDK_IDENTITY_SCOPE_CHANGED" }
             if (ManagerAuthorizations.usesManagerAuthority(context)) {
                 val uid = runCatching { context.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
-                if (uid == null) false
-                else {
-                    val result = if (allow) SuperuserControl.grant(context, uid)
-                    else SuperuserControl.revoke(context, uid)
-                    check(result.succeeded) {
-                        "${result.code} rev=${result.rev} pendingApply=${result.pendingApply} " +
-                            "sessionDrainPending=${result.sessionDrainPending} ${result.detail}"
+                if (allow) {
+                    if (uid == null) false else {
+                        SuperuserControl.grant(context, uid).requireApplied()
+                        true
+                    }
+                } else {
+                    val snapshot = checkNotNull(SuperuserControl.snapshot(context)) { "AUTHORITY_UNREADABLE" }
+                    val targets = (listOfNotNull(uid) +
+                        snapshot.grants.values.filter { pkg in it.members }.map { it.uid } +
+                        snapshot.tombs.filter { it.packageName == pkg }.map { it.uid }).distinct()
+                    targets.forEach { SuperuserControl.revoke(context, it).requireApplied() }
+                    if (targets.isEmpty()) {
+                        val attempt = UltraAuthorization.setGrantedExplicit(context, pkg, false)
+                        check(attempt.succeeded) { attempt.diagnosticSummary }
                     }
                     true
                 }
-            } else if (allow) UltraAuthorization.grant(context, pkg) else UltraAuthorization.revoke(context, pkg)
+            } else {
+                val attempt = UltraAuthorization.setGrantedExplicit(context, pkg, allow)
+                check(attempt.succeeded) { attempt.diagnosticSummary }
+                true
+            }
         },
     )
 
@@ -352,13 +370,18 @@ class UltraEnvSuAuth internal constructor(
 
     override fun revoke(packageName: String): SuAuthOutcome =
         superuserTransactionLock.withPageDeadline({ SuAuthOutcome.Failed(it) }) {
-        val before = runCatching { read(packageName) }.getOrNull()
-        val written = runCatching { write(packageName, false) }
-        val after = runCatching { read(packageName) }
+        val written = runCatching { write(packageName, false) }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            if (it is InterruptedException) { Thread.currentThread().interrupt(); throw it }
+        }
+        val after = runCatching { read(packageName) }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            if (it is InterruptedException) { Thread.currentThread().interrupt(); throw it }
+        }
         if (!written.getOrDefault(false) || after.getOrNull() != false) SuAuthOutcome.Failed(
             listOfNotNull("allowlist_revoke_unverified", written.exceptionOrNull()?.toString(),
                 after.exceptionOrNull()?.toString()).joinToString("; "))
-        else if (before != false) SuAuthOutcome.Revoked else SuAuthOutcome.AlreadyGranted
+        else SuAuthOutcome.Revoked
     }
 
     override fun isGranted(packageName: String): Boolean =

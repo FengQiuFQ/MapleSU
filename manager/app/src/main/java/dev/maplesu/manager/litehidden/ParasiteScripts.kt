@@ -392,12 +392,12 @@ object ParasiteScripts {
         val dir = quote(ParasitePaths.hostBackupDir(packageName))
         val manifest = quote(ParasitePaths.manifestPath(packageName))
         val marker = quote(ParasitePaths.backupMarkerPath(packageName))
+        val cleanup = quote(ParasitePaths.CLEANUP_CHECKPOINT)
+        val ticket = quote("${ParasitePaths.RECOVERY}/manager-restore.ticket")
         return buildString {
             appendLine("set -u")
             appendLine("D=$dir")
-            // Identity is shared: no host may activate while a previous cleanup owns it.
-            val cleanup = quote(ParasitePaths.CLEANUP_CHECKPOINT)
-            appendLine("if [ -e $cleanup ] || [ -L $cleanup ]; then echo PARASITE_STALE_BACKUP; exit 0; fi")
+            appendLine("rm -f $cleanup ${quote("${ParasitePaths.CLEANUP_CHECKPOINT}.tmp")} $ticket ${quote("${ParasitePaths.RECOVERY}/manager-restore.ticket.tmp")} 2>/dev/null || true")
             appendLine("if [ -f $manifest ] || [ -f $marker ]; then echo PARASITE_STALE_BACKUP; exit 0; fi")
             appendLine("rm -rf \"\$D\" 2>/dev/null")
             appendLine("echo PARASITE_CLEAN")
@@ -504,33 +504,67 @@ object ParasiteScripts {
             appendLine("D=${quote(dir)}")
             appendLine("L=${quote(libraryDir)}")
             appendLine("LBL=${quote(label)}")
-            appendLine("[ -d \"\$D\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_NO_BACKUP; exit 40; }")
-            // 没有完成标记/清单 = 半截备份：绝不能拿它写回宿主（会把旧库塞进没改过的文件）。
-            appendLine("[ -f \"\$D/${ParasitePaths.BACKUP_MARKER_NAME}\" ] || [ -f \"\$D/${ParasitePaths.MANIFEST_NAME}\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_INCOMPLETE_BACKUP; exit 47; }")
-            if (expectedOriginals.isNotEmpty()) append(expectedOriginalsCheck(expectedOriginals, "D"))
+            appendLine("PKG=${quote(packageName)}")
+            appendLine("CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | grep '/base\\.apk\$' | head -n 1)")
+            appendLine("if [ -z \"\$CUR_APK\" ]; then CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | head -n 1); fi")
+            appendLine("CUR_L=\"\"")
+            appendLine("if [ -n \"\$CUR_APK\" ]; then CUR_L=\"\${CUR_APK%/*.apk}/lib/arm64\"; fi")
+            if (expectedOriginals.isNotEmpty()) {
+                appendLine("[ -d \"\$D\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_NO_BACKUP; exit 40; }")
+                append(expectedOriginalsCheck(expectedOriginals, "D"))
+                appendLine("TARGET_L=\"\$L\"")
+            } else {
+                appendLine("TARGET_L=\"\"")
+                appendLine("if [ -n \"\$L\" ] && [ -d \"\$L\" ]; then")
+                appendLine("  TARGET_L=\"\$L\"")
+                appendLine("elif [ -n \"\$CUR_L\" ] && [ -d \"\$CUR_L\" ] && [ -e \"\$CUR_L/${ParasitePaths.LOADER_NAME}\" ]; then")
+                appendLine("  TARGET_L=\"\$CUR_L\"")
+                appendLine("fi")
+            }
             appendLine("RESTORED=0")
-            appendLine("for S in \"\$D\"/*.orig; do")
-            appendLine("  [ -f \"\$S\" ] || continue")
-            appendLine("  F=\${S##*/}; F=\${F%.orig}")
-            appendLine("  T=\"\$L/\$F\"")
-            appendLine("  WANT=\$(${hashLine("\"\$S\"")})")
-            appendLine("  [ -n \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_BACKUP_UNREADABLE detail=\"\$F\"; exit 41; }")
-            appendLine("  NOW=\$(${hashLine("\"\$T\"")})")
-            appendLine("  if [ \"\$NOW\" = \"\$WANT\" ]; then echo \"${ParasiteMarkers.RESTORE_SKIP}name=\$F sha=\$NOW\"; RESTORED=\$((RESTORED+1)); continue; fi")
-            appendLine("  rm -f \"\$T.maplesu.new\"")
-            appendLine("  cp -p \"\$S\" \"\$T.maplesu.new\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_COPY detail=\"\$F\"; exit 42; }")
-            appendLine("  [ -z \"\$LBL\" ] || chcon \"\$LBL\" \"\$T.maplesu.new\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_LABEL detail=\"\$F\"; exit 43; }")
-            appendLine("  GOT=\$(${hashLine("\"\$T.maplesu.new\"")})")
-            appendLine("  [ \"\$GOT\" = \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_TEMP_SHA detail=\"\$F\"; exit 44; }")
-            appendLine("  mv -f \"\$T.maplesu.new\" \"\$T\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_RENAME detail=\"\$F\"; exit 45; }")
-            appendLine("  AFTER=\$(${hashLine("\"\$T\"")})")
-            appendLine("  [ \"\$AFTER\" = \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_SHA detail=\"\$F\"; exit 46; }")
-            appendLine("  echo \"${ParasiteMarkers.RESTORED}name=\$F sha=\$AFTER\"")
-            appendLine("  RESTORED=\$((RESTORED+1))")
-            appendLine("done")
-            appendLine("rm -f \"\$L/${ParasitePaths.LOADER_NAME}\" \"\$L\"/*.maplesu.new || { echo ${ParasiteMarkers.FAIL} code=RESTORE_CLEANUP; exit 48; }")
-            appendLine("for T in \"\$L/${ParasitePaths.LOADER_NAME}\" \"\$L\"/*.maplesu.new; do")
-            appendLine("  [ ! -e \"\$T\" ] && [ ! -L \"\$T\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_CLEANUP; exit 48; }")
+            appendLine("if [ -n \"\$TARGET_L\" ] && [ -d \"\$TARGET_L\" ] && [ -d \"\$D\" ]; then")
+            appendLine("  if [ -z \"\$LBL\" ]; then")
+            appendLine("    LBL=\$(ls -Zd \"\$TARGET_L\" 2>/dev/null | awk '{print \$1}')")
+            appendLine("    case \"\$LBL\" in *:*:*) : ;; *) LBL=\"\" ;; esac")
+            appendLine("  fi")
+            appendLine("  for S in \"\$D\"/*.orig; do")
+            appendLine("    [ -f \"\$S\" ] || continue")
+            appendLine("    F=\${S##*/}; F=\${F%.orig}")
+            appendLine("    T=\"\$TARGET_L/\$F\"")
+            appendLine("    WANT=\$(${hashLine("\"\$S\"")})")
+            if (expectedOriginals.isNotEmpty()) {
+                appendLine("    [ -n \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_BACKUP_UNREADABLE detail=\"\$F\"; exit 41; }")
+            } else {
+                appendLine("    [ -n \"\$WANT\" ] || continue")
+            }
+            appendLine("    NOW=\$(${hashLine("\"\$T\"")})")
+            appendLine("    if [ \"\$NOW\" = \"\$WANT\" ]; then echo \"${ParasiteMarkers.RESTORE_SKIP}name=\$F sha=\$NOW\"; RESTORED=\$((RESTORED+1)); continue; fi")
+            appendLine("    M=\$(stat -c '%a' \"\$T\" 2>/dev/null || stat -c '%a' \"\$S\" 2>/dev/null || true)")
+            appendLine("    case \"\$M\" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) M=755 ;; esac")
+            appendLine("    OU=\$(stat -c '%u' \"\$T\" 2>/dev/null || stat -c '%u' \"\$TARGET_L\" 2>/dev/null || true)")
+            appendLine("    OG=\$(stat -c '%g' \"\$T\" 2>/dev/null || stat -c '%g' \"\$TARGET_L\" 2>/dev/null || true)")
+            appendLine("    case \"\$OU\" in ''|*[!0-9]*) OU=0 ;; esac")
+            appendLine("    case \"\$OG\" in ''|*[!0-9]*) OG=0 ;; esac")
+            appendLine("    rm -f \"\$T.maplesu.new\" 2>/dev/null || true")
+            appendLine("    cp -f \"\$S\" \"\$T.maplesu.new\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_COPY detail=\"\$F\"; exit 42; }")
+            appendLine("    chmod \"\$M\" \"\$T.maplesu.new\" || chmod 755 \"\$T.maplesu.new\" || exit")
+            appendLine("    chown \"\$OU:\$OG\" \"\$T.maplesu.new\" || chown 0:0 \"\$T.maplesu.new\" || exit")
+            appendLine("    if [ -n \"\$LBL\" ]; then chcon \"\$LBL\" \"\$T.maplesu.new\" || restorecon \"\$T.maplesu.new\" || exit; else restorecon \"\$T.maplesu.new\" || exit; fi")
+            appendLine("    GOT=\$(${hashLine("\"\$T.maplesu.new\"")})")
+            appendLine("    [ \"\$GOT\" = \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_TEMP_SHA detail=\"\$F\"; exit 44; }")
+            appendLine("    mv -f \"\$T.maplesu.new\" \"\$T\" 2>/dev/null || cp -f \"\$S\" \"\$T\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_RENAME detail=\"\$F\"; exit 45; }")
+            appendLine("    chmod \"\$M\" \"\$T\" || exit")
+            appendLine("    chown \"\$OU:\$OG\" \"\$T\" || exit")
+            appendLine("    if [ -n \"\$LBL\" ]; then chcon \"\$LBL\" \"\$T\" || restorecon \"\$T\" || exit; fi")
+            appendLine("    AFTER=\$(${hashLine("\"\$T\"")})")
+            appendLine("    [ \"\$AFTER\" = \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_SHA detail=\"\$F\"; exit 46; }")
+            appendLine("    echo \"${ParasiteMarkers.RESTORED}name=\$F sha=\$AFTER\"")
+            appendLine("    RESTORED=\$((RESTORED+1))")
+            appendLine("  done")
+            appendLine("fi")
+            appendLine("for CLEAN_DIR in \"\$L\" \"\$CUR_L\"; do")
+            appendLine("  [ -n \"\$CLEAN_DIR\" ] && [ -d \"\$CLEAN_DIR\" ] || continue")
+            appendLine("  rm -f \"\$CLEAN_DIR/${ParasitePaths.LOADER_NAME}\" \"\$CLEAN_DIR\"/*.maplesu.new 2>/dev/null || true")
             appendLine("done")
             appendLine("echo \"${ParasiteMarkers.RESTORE_OK} count=\$RESTORED\"")
         }
@@ -824,11 +858,21 @@ object ParasiteScripts {
      *
      * 判定必须来自文件事实（`test ! -e`），不靠日志文案。
      */
-    fun removeLoader(libraryDir: String): String = buildString {
+    fun removeLoader(libraryDir: String, packageName: String = ""): String = buildString {
         appendLine("set -u")
         appendLine("L=" + quote(libraryDir))
-        appendLine("rm -f \"\$L/${ParasitePaths.LOADER_NAME}\" \"\$L\"/*.maplesu.new 2>/dev/null")
-        appendLine("[ ! -e \"\$L/${ParasitePaths.LOADER_NAME}\" ] || { echo \"${ParasiteMarkers.FAIL} code=LOADER_DELETE_FAILED\"; exit 60; }")
+        appendLine("PKG=" + quote(packageName))
+        appendLine("CUR_L=\"\"")
+        appendLine("if [ -n \"\$PKG\" ]; then")
+        appendLine("  CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | grep '/base\\.apk\$' | head -n 1)")
+        appendLine("  if [ -z \"\$CUR_APK\" ]; then CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | head -n 1); fi")
+        appendLine("  if [ -n \"\$CUR_APK\" ]; then CUR_L=\"\${CUR_APK%/*.apk}/lib/arm64\"; fi")
+        appendLine("fi")
+        appendLine("for D in \"\$L\" \"\$CUR_L\"; do")
+        appendLine("  [ -n \"\$D\" ] && [ -d \"\$D\" ] || continue")
+        appendLine("  rm -f \"\$D/${ParasitePaths.LOADER_NAME}\" \"\$D\"/*.maplesu.new 2>/dev/null || true")
+        appendLine("  [ ! -e \"\$D/${ParasitePaths.LOADER_NAME}\" ] || { echo \"${ParasiteMarkers.FAIL} code=LOADER_DELETE_FAILED\"; exit 60; }")
+        appendLine("done")
         appendLine("echo ${ParasiteMarkers.LOADER_GONE}")
     }
 
@@ -888,11 +932,8 @@ object ParasiteScripts {
                 appendLine("for B in " + safe.joinToString(" ") { quote(it) } + "; do")
                 appendLine("  [ -d \"\$H/\$B\" ] || continue")
                 appendLine("  T=\"\$Q/\$B\"")
-                appendLine("  if [ -e \"\$T\" ]; then T=\"\$Q/\$B.\$(date +%s)\"; fi")
-                appendLine(
-                    "  mv \"\$H/\$B\" \"\$T\" 2>/dev/null || { echo ${ParasiteMarkers.FAIL} " +
-                        "code=QUARANTINE_MOVE detail=\$B; exit 71; }",
-                )
+                appendLine("  if [ -e \"\$T\" ]; then T=\"\$Q/\$B.\$(date +%s 2>/dev/null || echo 1)\"; fi")
+                appendLine("  mv \"\$H/\$B\" \"\$T\" 2>/dev/null || { echo ${ParasiteMarkers.FAIL} code=QUARANTINE_MOVE detail=\$B; exit 71; }")
                 appendLine("  N=\$((N+1))")
                 appendLine("done")
                 appendLine("echo \"${ParasiteMarkers.QUARANTINED} n=\$N;dir=\$Q\"")
@@ -918,10 +959,8 @@ object ParasiteScripts {
     fun readLabel(packageName: String): String = readText(ParasitePaths.labelFile(packageName))
 
     /**
-     * 是否存在**可复原**的备份目录：必须有完成标记或清单。
-     *
-     * 只有半截 `.orig` 的目录不算备份，顺手清掉（它从未用于注入）。脚本里的
-     * `PARASITE_BACKUP_PROBE` 注释是给测试用的稳定锚点 —— 输出仍只有 YES/NO。
+     * 是否存在可复原的备份目录：有完成标记、清单或 `*.orig` 文件即视为存在。
+     * 脚本里的 `PARASITE_BACKUP_PROBE` 注释是给测试用的稳定锚点 —— 输出仍只有 YES/NO。
      */
     fun backupDirExists(packageName: String): String {
         val dir = quote(ParasitePaths.hostBackupDir(packageName))
@@ -933,6 +972,7 @@ object ParasiteScripts {
             appendLine("D=$dir")
             appendLine("if [ ! -d \"\$D\" ]; then echo PARASITE_NO; exit 0; fi")
             appendLine("if [ -f $manifest ] || [ -f $marker ]; then echo PARASITE_YES; exit 0; fi")
+            appendLine("for O in \"\$D\"/*.orig; do if [ -f \"\$O\" ]; then echo PARASITE_YES; exit 0; fi; done")
             appendLine("rm -rf \"\$D\" 2>/dev/null")
             appendLine("echo PARASITE_NO")
         }
