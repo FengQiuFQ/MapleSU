@@ -142,7 +142,7 @@ class RecoveryRestoreService(
         }
         steps += "pm_path:${if (pathOk) "ok" else "failed"}"
         if (!pathOk) {
-            return RecoveryRestoreReport(false, RestoreCodes.APK_INSTALL_FAILED, steps, pathProbe.output.trim())
+            return RecoveryRestoreReport(false, RestoreCodes.APK_INSTALL_FAILED, steps, commandDetail(pathProbe))
         }
 
         val launcher = runner.run(
@@ -181,28 +181,29 @@ class RecoveryRestoreService(
         }
 
         val hiddenOff = runner.run(
-            "rm -f '${ManagerRestoreHandover.PATH}' '${ManagerRestoreHandover.PATH}.tmp' " +
+            "mkdir -p '${hiddenStatePath.substringBeforeLast('/')}' && " +
+                "printf '0' > '$hiddenStatePath' && chmod 600 '$hiddenStatePath' && " +
+                "[ \"\$(cat '$hiddenStatePath' 2>/dev/null)\" = '0' ] && " +
+                "rm -f '${ManagerRestoreHandover.PATH}' '${ManagerRestoreHandover.PATH}.tmp' " +
                 "'${dev.maplesu.manager.litehidden.ParasitePaths.CLEANUP_CHECKPOINT}' " +
                 "'${dev.maplesu.manager.litehidden.ParasitePaths.CLEANUP_CHECKPOINT}.tmp' " +
-                "'${dev.maplesu.manager.litehidden.ParasitePaths.START_SCRIPT}' 2>/dev/null || true; " +
-                "mkdir -p '${hiddenStatePath.substringBeforeLast('/')}' && " +
-                "printf '0' > '$hiddenStatePath' && chmod 600 '$hiddenStatePath' && " +
-                "[ \"\$(cat '$hiddenStatePath' 2>/dev/null)\" = '0' ] && echo MAPLESU_RESTORE_HIDDEN_OFF_OK",
+                "'${dev.maplesu.manager.litehidden.ParasitePaths.START_SCRIPT}' && echo MAPLESU_RESTORE_HIDDEN_OFF_OK",
         )
         val hiddenOk = hiddenOff.code == 0 && marker(hiddenOff.output, "MAPLESU_RESTORE_HIDDEN_OFF_OK")
         steps += "hidden_off:${if (hiddenOk) "ok" else "failed"}"
         if (!hiddenOk) {
-            return RecoveryRestoreReport(false, RestoreCodes.HIDDEN_OFF_FAILED, steps, hiddenOff.output.trim())
+            return RecoveryRestoreReport(false, RestoreCodes.HIDDEN_OFF_FAILED, steps, commandDetail(hiddenOff))
         }
 
         val launch = runner.run(
-            "am start --user 0 -n '$packageName/com.maplesu.core.ui.MainActivity' >/dev/null 2>&1 || true",
+            "am start --user 0 -n '$packageName/com.maplesu.core.ui.MainActivity' 2>&1",
         )
-        steps += "launch_manager:${if (launch.code == 0) "ok" else "pending"}"
+        steps += "launch_manager:${if (launch.code == 0) "ok" else "failed"}"
         return RecoveryRestoreReport(
             ok = true,
             code = "",
             steps = steps,
+            detail = if (launch.code == 0) "" else "launch_manager:${commandDetail(launch)}",
             awaitingConfirmation = false,
             completed = true,
         )

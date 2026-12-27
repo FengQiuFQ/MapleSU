@@ -160,9 +160,6 @@ class ManagerRestoreConfirmation(private val activity: ComponentActivity) {
         val hiddenOn = hiddenValue == "1"
         val ticketPending = ticketValue.startsWith("pending:")
         if (!hiddenOn && !ticketPending) {
-            if (ticketValue.isNotEmpty()) {
-                runRoot("rm -f '${ManagerRestoreHandover.PATH}' '${ManagerRestoreHandover.PATH}.tmp' 2>/dev/null || true")
-            }
             return@runCatching null
         }
         if (hiddenOn && !ticketPending && hosts.isEmpty()) {

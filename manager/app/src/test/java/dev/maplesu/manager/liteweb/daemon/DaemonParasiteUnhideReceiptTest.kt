@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CancellationException
 
 class DaemonParasiteUnhideReceiptTest {
     private class Hidden : LiteHiddenPort {
@@ -20,6 +21,34 @@ class DaemonParasiteUnhideReceiptTest {
             value = hidden
             return LiteHiddenResult.Ok(hidden)
         }
+    }
+
+    @Test
+    fun identityCleanupFailureRetainsOriginalExitCodeAndDoesNotScheduleExit() {
+        var stopped = false
+        val steps = DaemonParasiteUnhide(
+            shell = DaemonShell { script ->
+                if (script.contains(ParasiteMarkers.IDENTITY_GONE)) DaemonShellResult(86, "errno=13")
+                else DaemonShellResult(0, "")
+            },
+            hiddenState = Hidden(),
+            revokeSuAuth = DaemonSuAuthRevoke { DaemonRevokeResult(true) },
+            selfStop = { stopped = true; true },
+        ).deactivate()
+        assertFalse(steps.last().ok)
+        assertTrue(steps.last().detail.contains("86"))
+        assertTrue(steps.last().detail.contains("errno=13"))
+        assertFalse(stopped)
+    }
+
+    @Test(expected = CancellationException::class)
+    fun cancelledBackupReadStopsTheSameOperation() {
+        DaemonParasiteUnhide(
+            shell = DaemonShell { throw CancellationException("operation cancelled") },
+            hiddenState = Hidden(),
+            revokeSuAuth = DaemonSuAuthRevoke { error("cancelled") },
+            selfStop = { error("cancelled") },
+        ).deactivate()
     }
 
     @Test

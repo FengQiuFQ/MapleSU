@@ -183,6 +183,7 @@ jobs:
           echo "$CERT_OUT" | grep -qi "30bafb57e3604afe93da13a1285516e043feb82b56a861a157b53ccaa27c3506"
 
       - name: Prepare Release Assets
+        id: prepare_assets
         env:
           CUSTOM_RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
@@ -199,21 +200,36 @@ jobs:
             --apk "dist/${{ steps.meta.outputs.apk_name }}" \
             --out-dir dist
 
+      - name: Record Actual Release Native Packaging Contract
+        working-directory: manager
+        run: |
+          ./gradlew :app:writeReleaseNativeContract -I ../scripts/release-native-contract.init.gradle \
+            -PmaplesuManagerVersionName="${{ steps.meta.outputs.version_name }}" \
+            -PmaplesuManagerVersionCode="${{ steps.meta.outputs.version_code }}" --console=plain
+          cp app/build/reports/release-native-contract.json ../dist/native-contract.json
+
       - name: Verify Packaged Native Libraries Against Same Build
         env:
           APK_NAME: ${{ steps.meta.outputs.apk_name }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, pathlib, zipfile
-          root = pathlib.Path("manager/app/build/intermediates/stripped_native_libs/release")
-          files = list(root.rglob("*.so"))
+          contract = json.loads(pathlib.Path("dist/native-contract.json").read_text())
+          abis = set(contract["abiFilters"])
+          files = []
+          for folder in contract["jniFolders"]:
+              root = pathlib.Path(folder)
+              if not root.is_dir():
+                  raise SystemExit(f"Missing packageRelease native input: {folder}")
+              files.extend(file for file in root.rglob("*.so") if not abis or file.parent.name in abis)
           libraries = {f"lib/{file.parent.name}/{file.name}": file for file in files}
           if not libraries or len(libraries) != len(files):
               raise SystemExit("Missing or duplicate same-build native libraries")
           with zipfile.ZipFile(pathlib.Path("dist") / os.environ["APK_NAME"]) as apk:
               packaged = {name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")}
               if packaged != set(libraries):
-                  raise SystemExit("Packaged native library inventory differs from the same build")
+                  raise SystemExit(f"Native inventory mismatch: missing={sorted(set(libraries) - packaged)}; "
+                      f"extra={sorted(packaged - set(libraries))}; abiFilters={sorted(abis)}")
               identities = {}
               for name, file in sorted(libraries.items()):
                   data = file.read_bytes()
@@ -221,12 +237,14 @@ jobs:
                       raise SystemExit(f"Packaged native library differs: {name}")
                   identities[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
           pathlib.Path("dist/native-identity.json").write_text(json.dumps({
-              "commit": os.environ["GITHUB_SHA"], "libraries": identities,
+              "commit": os.environ["GITHUB_SHA"], "abiFilters": contract["abiFilters"],
+              "jniFolders": contract["jniFolders"], "libraries": identities,
           }, indent=2) + "\n", encoding="utf-8")
           print(f"Verified {len(libraries)} same-build native libraries")
           PY
 
       - name: Archive Signed Release Assets And Native Libraries
+        if: always() && steps.prepare_assets.conclusion == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: signed-release-assets

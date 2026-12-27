@@ -1,0 +1,21 @@
+import groovy.json.JsonOutput
+
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    app.tasks.register('writeReleaseNativeContract') {
+        doLast {
+            def packaging = app.tasks.named('packageRelease').get()
+            def repository = app.rootProject.projectDir.parentFile.toPath()
+            def contract = [
+                abiFilters: packaging.abiFilters.get().toList().sort(),
+                jniFolders: packaging.jniFolders.files.collect {
+                    repository.relativize(it.toPath()).toString().replace('\\', '/')
+                }.sort(),
+            ]
+            def output = new File(app.layout.buildDirectory.get().asFile, 'reports/release-native-contract.json')
+            output.parentFile.mkdirs()
+            output.text = JsonOutput.prettyPrint(JsonOutput.toJson(contract)) + '\n'
+            println(output.text)
+        }
+    }
+}

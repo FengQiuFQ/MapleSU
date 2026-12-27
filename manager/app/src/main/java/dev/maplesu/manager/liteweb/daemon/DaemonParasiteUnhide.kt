@@ -262,8 +262,11 @@ class DaemonParasiteUnhide(
             return fail(LiteWebUnhideSteps.STOP_DAEMON,
                 (written as? LiteHiddenResult.Failed)?.code ?: LiteWebUnhideCodes.HIDDEN_STATE_OFF_FAILED, detail)
         }
-        if (clearIdentityOnSuccess && !removeIdentity()) {
-            return fail(LiteWebUnhideSteps.STOP_DAEMON, "RECOVERY_IDENTITY_CLEANUP_FAILED", "identity_cleanup_failed")
+        if (clearIdentityOnSuccess) {
+            val identity = runScript(RecoveryIdentityScripts.remove())
+            if (identity.code != 0 || !identity.output.contains(ParasiteMarkers.IDENTITY_GONE)) {
+                return fail(LiteWebUnhideSteps.STOP_DAEMON, "RECOVERY_IDENTITY_CLEANUP_FAILED", failureDetail(identity))
+            }
         }
         val cleaned = cleanupResidualStateFiles()
         if (cleaned.code != 0) {
@@ -278,13 +281,12 @@ class DaemonParasiteUnhide(
 
     // ------------------------------------------------------------------ helpers
 
-    private fun removeIdentity(): Boolean = runCatching {
-        val result = shell.run(RecoveryIdentityScripts.remove())
-        result.code == 0 && result.output.contains(ParasiteMarkers.IDENTITY_GONE)
-    }.getOrDefault(false)
-
     private fun runScript(script: String): DaemonShellResult =
-        runCatching { shell.run(script) }.getOrElse { DaemonShellResult(-1, it.javaClass.simpleName) }
+        runCatching { shell.run(script) }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            if (it is InterruptedException) { Thread.currentThread().interrupt(); throw it }
+            DaemonShellResult(-1, it.toString())
+        }
 
     private fun fail(name: String, code: String, detail: String = ""): LiteWebRestoreStep =
         LiteWebRestoreStep(name, false, code, detail)

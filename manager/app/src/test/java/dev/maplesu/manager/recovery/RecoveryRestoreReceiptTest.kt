@@ -4,9 +4,71 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
+import java.io.File
 import java.nio.file.Files
 
 class RecoveryRestoreReceiptTest {
+    private fun restoreWithShellFailure(command: String): RecoveryRestoreReport {
+        val dir = Files.createTempDirectory("maplesu-restore-shell-").toFile()
+        try {
+            val shell = if (System.getProperty("os.name").orEmpty().startsWith("Windows")) {
+                File(System.getenv("ProgramFiles"), "Git/bin/sh.exe")
+            } else File("/bin/sh")
+            assumeTrue("POSIX shell fixture is required", shell.isFile)
+            val recovery = File(dir, "recovery").apply { mkdirs() }
+            val ticket = File(recovery, "manager-restore.ticket").apply { writeText("pending:fixture") }
+            val runner = RecoveryCommandRunner { script ->
+                when {
+                    script.contains("MAPLESU_APK_PRESENT") -> RecoveryCommandResult(0, "MAPLESU_APK_MISSING")
+                    script.startsWith("pm path ") -> RecoveryCommandResult(0, "package:/data/app/manager/base.apk")
+                    script.contains("MAPLESU_RESTORE_LAUNCHER_OK") -> RecoveryCommandResult(0, "MAPLESU_RESTORE_LAUNCHER_OK")
+                    script.contains("MAPLESU_RESTORE_DATA_OK") -> RecoveryCommandResult(0, "MAPLESU_RESTORE_DATA_OK")
+                    script.contains("MAPLESU_RESTORE_HIDDEN_OFF_OK") || script.startsWith("am start ") -> {
+                        val mapped = script.replace("/data/adb/maplesu/recovery", recovery.invariantSeparatorsPath)
+                        val scriptFile = File(dir, "command.sh").apply {
+                            writeText("$command() { printf 'errno=13\\n' >&2; return 13; }\n$mapped")
+                        }
+                        val process = ProcessBuilder(shell.absolutePath, scriptFile.invariantSeparatorsPath)
+                            .redirectErrorStream(true).start()
+                        val output = process.inputStream.bufferedReader().use { it.readText() }
+                        RecoveryCommandResult(process.waitFor(), output)
+                    }
+                    else -> RecoveryCommandResult(0, "")
+                }
+            }
+            val report = RecoveryRestoreService(
+                bundle = RecoveryBundle(LocalRecoveryFs(), dir.absolutePath, locationPolicy = { true }),
+                runner = runner,
+                hiddenStatePath = File(dir, "lite_hidden").invariantSeparatorsPath,
+            ).restoreFull()
+            if (command == "rm") assertEquals("pending:fixture", ticket.readText())
+            return report
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun optionalManagerLaunchFailureIsRecordedWithoutUndoingCompletedRestoration() {
+        val report = restoreWithShellFailure("am")
+        assertTrue(report.toString(), report.ok)
+        assertTrue(report.completed)
+        assertTrue(report.steps.contains("launch_manager:failed"))
+        assertTrue(report.detail.contains("code=13"))
+        assertTrue(report.detail.contains("errno=13"))
+    }
+
+    @Test
+    fun recoveryMetadataRemovalFailureDoesNotReportHiddenFinalizationSuccess() {
+        val report = restoreWithShellFailure("rm")
+        assertFalse(report.toString(), report.ok)
+        assertFalse(report.completed)
+        assertEquals(RestoreCodes.HIDDEN_OFF_FAILED, report.code)
+        assertTrue(report.detail.contains("code=13"))
+        assertTrue(report.detail.contains("errno=13"))
+    }
+
     private fun verifyStageFailure(stage: String, expectedCode: String) {
         val dir = Files.createTempDirectory("maplesu-restore-stage-").toFile()
         try {
