@@ -441,6 +441,8 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             "legacy_module_credential.h",
         ):
             shutil.copyfile(auth_dir / name, stage / name)
+        (stage / "linux/maplesu").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(auth_dir / "legacy_hook_private.h", stage / "linux/maplesu/legacy_hook_private.h")
 
         su_dir = REPO_ROOT / "userspace/sdk/sdk/src/module/su_redirect_tu/kernel"
         for unit in (*SU_UNITS, "su_exec_session"):
@@ -476,6 +478,7 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             "extern typeof(*((struct fsnotify_ops *)0)->freeing_mark) msu_owner_freeing_mark;\n"
             "extern typeof(*((struct fsnotify_ops *)0)->free_mark) msu_owner_free_mark;\n"
             "extern void msu_management_process_exit(void *, struct task_struct *);\n"
+            "extern void msu_management_process_exit_group_dead(void *, struct task_struct *, bool);\n"
             "extern void msu_management_process_exec(void *, struct task_struct *, pid_t, struct linux_binprm *);\n"
             "extern void msu_management_cleanup(struct work_struct *);\n"
             "extern void msu_publication_cleanup(struct work_struct *);\n"
@@ -486,6 +489,7 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             "__ADDRESSABLE(msu_owner_freeing_mark);\n"
             "__ADDRESSABLE(msu_owner_free_mark);\n"
             "__ADDRESSABLE(msu_management_process_exit);\n"
+            "__ADDRESSABLE(msu_management_process_exit_group_dead);\n"
             "__ADDRESSABLE(msu_management_process_exec);\n"
             "__ADDRESSABLE(msu_management_cleanup);\n"
             "__ADDRESSABLE(msu_publication_cleanup);\n"
@@ -503,6 +507,7 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             "msu_manager_claim-y := " + " ".join(f"{u}.o" for u in all_units),
             f"ccflags-y += {CLAIM_FLAGS}",
             "ccflags-y += -I$(src) -include $(src)/msu_resolver_build_config.h",
+            "ccflags-y += -DMSU_CLAIM_RAW_RESIDENT=1",
             "ccflags-y += -DMSU_MANAGEMENT_PUBLICATION_GATE_VERIFIED=1",
             "ccflags-y += -DMSU_MANAGEMENT_TASK_STATE_VERIFIED=1",
             "ccflags-y += -DMSU_MANAGEMENT_PROFILE_DOMAIN_VERIFIED=0",
@@ -893,20 +898,24 @@ def assemble_catalog(components_dir: Path, bridge_catalog_dir: Path | None, out_
     if found != set(RAW_KMIS):
         raise RuntimeError(f"ULTRA_CLAIM_INCOMPLETE_KMIS:{sorted(found)}")
 
-    if bridge_catalog_dir is not None and (bridge_catalog_dir / "catalog.json").is_file():
-        cat_bytes = (bridge_catalog_dir / "catalog.json").read_bytes()
-        cat_json = json.loads(cat_bytes.decode("utf-8"))
-        routes = manifest.get("moduleRoutes")
-        if isinstance(routes, dict):
-            routes["catalog"] = {"bytes": len(cat_bytes), "sha256": sha256_bytes(cat_bytes)}
-            if "sourceGenerationSha256" in cat_json:
-                routes["sourceGenerationSha256"] = cat_json["sourceGenerationSha256"]
-            for row in cat_json.get("components", []):
-                rkmi = row.get("kmi")
-                if rkmi in routes.get("families", {}):
-                    fam = routes["families"][rkmi]
-                    fam["manifestSha256"] = row["manifestSha256"]
-                    fam["prefix"] = row["prefix"]
+    if bridge_catalog_dir is not None:
+        cat_file = bridge_catalog_dir / "catalog-kmi.json"
+        if not cat_file.is_file():
+            cat_file = bridge_catalog_dir / "catalog.json"
+        if cat_file.is_file():
+            cat_bytes = cat_file.read_bytes()
+            cat_json = json.loads(cat_bytes.decode("utf-8"))
+            routes = manifest.get("moduleRoutes")
+            if isinstance(routes, dict):
+                routes["catalog"] = {"bytes": len(cat_bytes), "sha256": sha256_bytes(cat_bytes)}
+                if "sourceGenerationSha256" in cat_json:
+                    routes["sourceGenerationSha256"] = cat_json["sourceGenerationSha256"]
+                for row in cat_json.get("components", []):
+                    rkmi = row.get("kmi")
+                    if rkmi in routes.get("families", {}):
+                        fam = routes["families"][rkmi]
+                        fam["manifestSha256"] = row["manifestSha256"]
+                        fam["prefix"] = row["prefix"]
 
     (out_dir / "manifest.json").write_text(
         json.dumps(manifest, separators=(",", ":"), ensure_ascii=False),

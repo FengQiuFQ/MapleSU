@@ -97,6 +97,35 @@ static struct mutex *msu_resident_kprobe_mutex(void)
     return ptr;
 }
 #endif
+#ifdef MSU_CLAIM_RAW_RESIDENT
+static noinline struct kprobe *msu_resident_get_kprobe_proto(void *address)
+{
+    (void)address;
+    return NULL;
+}
+_Static_assert(__builtin_types_compatible_p(typeof(&msu_resident_get_kprobe_proto),
+    typeof(&get_kprobe)), "target get_kprobe prototype");
+
+static int msu_resident_check_no_kprobe(void *address)
+{
+    static typeof(&get_kprobe) cached;
+    typeof(&get_kprobe) fn = READ_ONCE(cached);
+    unsigned long resolved = 0;
+    if (!fn) {
+        int err = msu_init_bridge_resolve_cfi("get_kprobe",
+            (void *)msu_resident_get_kprobe_proto, &resolved);
+        if (err || !resolved) return err ? err : -EOPNOTSUPP;
+        fn = (typeof(&get_kprobe))resolved;
+        WRITE_ONCE(cached, fn);
+    }
+    return fn(address) ? -EBUSY : 0;
+}
+#else
+static int msu_resident_check_no_kprobe(void *address)
+{
+    return get_kprobe(address) ? -EBUSY : 0;
+}
+#endif
 #endif
 
 #include "manager_dynamic_layout.h"
@@ -2777,7 +2806,7 @@ static int msu_publication_resident_claim(struct msu_management_session *session
     cpus_read_lock();
     mutex_lock(&text_mutex);
     error = msu_management_construction_check(session, service);
-    if (!error && get_kprobe(entry)) error = -EBUSY;
+    if (!error) error = msu_resident_check_no_kprobe(entry);
     if (!error && copy_from_kernel_nofault(&observed, entry, sizeof(observed))) error = -EFAULT;
     if (!error && observed != publication->original) error = -EBUSY;
     if (!error) {
@@ -2972,7 +3001,7 @@ static int msu_publication_disable(struct msu_publication *publication,
     if (session) error = msu_management_check(session);
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
     if (!error && !publication->text_owned) error = -ESTALE;
-    if (!error && get_kprobe(entry)) error = -EBUSY;
+    if (!error) error = msu_resident_check_no_kprobe(entry);
 #endif
     if (!error && copy_from_kernel_nofault(&observed, entry, sizeof(observed))) error = -EFAULT;
     if (!error && observed == publication->original) {

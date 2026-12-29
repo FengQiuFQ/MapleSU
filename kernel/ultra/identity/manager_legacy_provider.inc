@@ -37,6 +37,7 @@ int maplesu_legacy_hook_provider_register(const struct maplesu_legacy_hook_provi
 		error = -EBUSY;
 		goto unlock;
 	}
+#ifndef MSU_CLAIM_RAW_RESIDENT
 	preempt_disable();
 	module = __module_address((unsigned long)table);
 	if (module && !try_module_get(module)) {
@@ -45,6 +46,7 @@ int maplesu_legacy_hook_provider_register(const struct maplesu_legacy_hook_provi
 		goto unlock;
 	}
 	preempt_enable();
+#endif
 	maplesu_legacy_provider.table = table;
 	maplesu_legacy_provider.owner = owner;
 	maplesu_legacy_provider.module = module;
