@@ -2869,8 +2869,13 @@ static int msu_publication_publish(struct msu_management_session *session,
         if (msu_publication_code(publication->members[i].role)) {
             error = set_memory_ro((unsigned long)resource->address, resource->pages);
             if (!error) error = set_memory_x((unsigned long)resource->address, resource->pages);
-            if (!error) flush_icache_range((unsigned long)resource->address,
-                (unsigned long)resource->address + resource->bytes);
+            if (!error) {
+                sync_icache_aliases(
+                    __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
+                        resource->address, (unsigned long)resource->address),
+                    __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
+                        (unsigned long)resource->bytes, (unsigned long)resource->address + resource->bytes));
+            }
         } else {
             error = set_memory_nx((unsigned long)resource->address, resource->pages);
             if (!error) error = set_memory_rw((unsigned long)resource->address, resource->pages);
