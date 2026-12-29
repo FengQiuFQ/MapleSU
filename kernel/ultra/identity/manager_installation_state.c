@@ -155,7 +155,7 @@ static int msu_installation_guard(struct file *directory,
 static void msu_installation_drop_files(void)
 {
     if (installation.helper) {
-        allow_write_access(installation.helper);
+        msu_dynamic_allow_write_access(installation.helper);
         fput(installation.helper);
         installation.helper = NULL;
     }
@@ -297,7 +297,7 @@ static int msu_installation_commit(const maplesu_installation_state_v3 *value, s
         error = -EPERM;
         goto drop_helper;
     }
-    error = deny_write_access(helper);
+    error = msu_dynamic_deny_write_access(helper);
     if (error) {
         pr_err("[SDK-INSTALL-FIRST] stage=commit-deny-write rc=%d\n", error);
         goto drop_helper;
@@ -305,7 +305,7 @@ static int msu_installation_commit(const maplesu_installation_state_v3 *value, s
     error = msu_installation_guard(directory, value->record.generation, 1);
     if (error) {
         pr_err("[SDK-INSTALL-FIRST] stage=commit-guard rc=%d\n", error);
-        allow_write_access(helper);
+        msu_dynamic_allow_write_access(helper);
         goto drop_helper;
     }
     msu_installation_drop_files();
@@ -441,7 +441,7 @@ int msu_installation_helper_acquire(const maplesu_host_instance *host,
     if (error) { msu_installation_observed_stale(effects); goto out; }
     if (installation.helper_leases == ~0U) { error = -EOVERFLOW; goto out; }
     if (installation.helper_service && !installation.helper_admission) { error = -ESTALE; goto out; }
-    error = deny_write_access(installation.helper);
+    error = msu_dynamic_deny_write_access(installation.helper);
     if (error) goto out;
     if (!installation.helper_service) {
         if (msu_installation_helper_next_epoch == ~0U) {
@@ -475,7 +475,7 @@ int msu_installation_helper_acquire(const maplesu_host_instance *host,
     mutex_unlock(&msu_installation_lock);
     return 0;
 allow_write:
-    allow_write_access(installation.helper);
+    msu_dynamic_allow_write_access(installation.helper);
 out:
     mutex_unlock(&msu_installation_lock);
     fput(executable);
@@ -501,7 +501,7 @@ int msu_installation_helper_validate(struct msu_installation_helper_lease *lease
 void msu_installation_helper_put(struct msu_installation_helper_lease *lease)
 {
     if (!lease) return;
-    allow_write_access(lease->helper);
+    msu_dynamic_allow_write_access(lease->helper);
     fput(lease->helper);
     fput(lease->executable);
     fput(lease->directory);
@@ -582,7 +582,7 @@ static int msu_installation_bootstrap_acquire(struct file *executable,
     error = msu_installation_revalidate();
     if (error) { msu_installation_observed_stale(effects); goto out; }
     if (installation.helper_leases == ~0U) { error = -EOVERFLOW; goto out; }
-    error = deny_write_access(installation.helper);
+    error = msu_dynamic_deny_write_access(installation.helper);
     if (error) goto out;
     lease->host = installation.value.host;
     memcpy(lease->generation, installation.value.record.generation, 16);

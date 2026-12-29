@@ -59,9 +59,10 @@ int maplesu_legacy_uid_index_prepare(unsigned long table, u32 count)
 	u32 i, uid, previous = 0, bucket;
 	int error = maplesu_legacy_uid_mutation_context();
 	if (error) return error;
-	if ((u64)table < 0xffff000000000000ULL || (table & 3U) ||
+	u64 utable = ((u64)table & (1ULL << 55)) ? ((u64)table | (0xffULL << 56)) : (u64)table;
+	if (!((u64)table & (1ULL << 55)) || utable < 0xffff000000000000ULL || (table & 3U) ||
 	    !count || count > MAPLESU_UID_MAX ||
-	    table > ~0UL - (count + 1UL) * sizeof(u32)) return -EINVAL;
+	    utable > ~0ULL - (count + 1ULL) * sizeof(u32)) return -EINVAL;
 	index = kzalloc(struct_size(index, entries, count), GFP_KERNEL);
 	if (!index) return -ENOMEM;
 	index->table = table;

@@ -104,6 +104,21 @@ public final class LenovoAvbSignerTest {
                 check(AvbFooter.parse(init.get("init_boot")).originalImageSize == fixture("patched-init_boot-grow.img").length(), "Init boot grows from final ramdisk header, including source without footer");
                 check(LenovoAvbSigner.read(init.get("init_boot")).algorithm == 0, "Init boot uses unsigned hash footer");
                 LenovoAvbSigner.verifySigned(LenovoAvbSigner.Mode.NON_CHAINED, "init_boot", init);
+
+                var sysBefore = LenovoAvbSigner.read(fixture("vbmeta_system.img"));
+                var initSys = LenovoAvbSigner.sign(LenovoAvbSigner.Mode.NON_CHAINED, "init_boot",
+                        fixture("patched-init_boot-full.img"), fixture(initSource),
+                        Map.of("vbmeta_system", fixture("vbmeta_system.img")),
+                        output.resolve("init-vbmeta-system-" + initSource).toFile(), KEYS::get, message -> {});
+                check(initSys.keySet().equals(java.util.Set.of("init_boot", "vbmeta_system")),
+                        "Non-chained vbmeta_system signing outputs only init_boot + vbmeta_system");
+                var sysSigned = LenovoAvbSigner.read(initSys.get("vbmeta_system"));
+                check(sysSigned.rollback == sysBefore.rollback && sysSigned.location == sysBefore.location,
+                        "Non-chained vbmeta_system preserves rollback index and rollback_index_location");
+                check(initSys.get("vbmeta_system").length() == fixture("vbmeta_system.img").length(),
+                        "Non-chained vbmeta_system preserves standalone partition size");
+                LenovoAvbSigner.verifySigned(LenovoAvbSigner.Mode.NON_CHAINED, "init_boot", initSys);
+                LenovoAvbSigner.verifyOriginals(initSys);
             }
             File restoredInit = fixture("restored-init_boot.img");
             byte[] restoredBytes = Files.readAllBytes(fixture("raw-init_boot.img").toPath());

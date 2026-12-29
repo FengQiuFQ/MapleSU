@@ -315,6 +315,7 @@ internal fun HomeUiState.afterUltraEnvironmentHealth(
     val explicitFailure = detail != null && !sdkNotInstalled && !uninitializedSdkError &&
         (observation.rootProbeDetail != null || managerSuDetail != null ||
             !detail.contains("sdkError=") || sdkError !in setOf("", "NONE", "OK"))
+    val safeMode = observation.state == UltraEnvironmentProbe.State.Fault
     val failure = when {
         detail?.contains("TIMEOUT", ignoreCase = true) == true -> HomeEnvironmentFailure.TIMED_OUT
         detail?.contains("BUSY", ignoreCase = true) == true -> HomeEnvironmentFailure.BUSY
@@ -324,13 +325,13 @@ internal fun HomeUiState.afterUltraEnvironmentHealth(
                 "ULTRA_PROBE_BOOT_UNAVAILABLE") -> HomeEnvironmentFailure.UNCONFIRMED
         managerSuDetail != null -> HomeEnvironmentFailure.SU_FAILED
         explicitFailure && detail?.startsWith("operation=") == true -> HomeEnvironmentFailure.SDK_FAILED
-        explicitFailure || observation.state == UltraEnvironmentProbe.State.Fault -> HomeEnvironmentFailure.FAILED
-        !scopeCurrent || !sameIdentity || observation.state != UltraEnvironmentProbe.State.Running ||
+        explicitFailure -> HomeEnvironmentFailure.FAILED
+        !scopeCurrent || !sameIdentity ||
+            (observation.state != UltraEnvironmentProbe.State.Running && !safeMode) ||
             !observation.rootAvailable -> HomeEnvironmentFailure.UNCONFIRMED
         else -> null
     }
-    val safeMode = observation.state == UltraEnvironmentProbe.State.Fault
-    val healthy = failure == null && !hiddenConfirming && !safeMode
+    val healthy = failure == null && !hiddenConfirming
     val firstDetail = ultraObservationDetail?.takeIf {
         ultraObservationFailure != null && it.isNotBlank() && it != "home_health_pending" && !scopeChanged
     }
@@ -343,7 +344,7 @@ internal fun HomeUiState.afterUltraEnvironmentHealth(
         observation.rootProbeDetail?.takeIf { it.isNotBlank() },
         managerSuDetail,
         environmentDetail,
-    ).ifEmpty { listOfNotNull(detail) }
+    )
     val completeDetail = (listOfNotNull(firstDetail) + currentDetails).distinct().joinToString("\n")
     return copy(
         environmentMode = WorkMode.LITE, liteInstalled = true, environmentConfirmedAbsent = false,

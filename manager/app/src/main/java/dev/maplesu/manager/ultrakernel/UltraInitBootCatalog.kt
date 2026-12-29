@@ -51,7 +51,18 @@ internal object UltraInitBootCatalog {
             entries.filter { it.kmi.substringAfter('-') == series }
         }
         check(matches.size <= 1) { "ULTRA_INIT_KMI_COMPONENT_AMBIGUOUS:$kmi" }
+        pruneStaleComponents(filesDir, entries)
         return matches.singleOrNull()?.let { loadComponent(filesDir, open, it) }
+    }
+
+    private fun pruneStaleComponents(filesDir: File, active: List<ComponentEntry>) {
+        if (!filesDir.isDirectory) return
+        val keep = active.map { "ultra-init-component-${it.manifest.ifEmpty { it.kmi }}" }.toSet()
+        filesDir.listFiles()?.forEach { child ->
+            if (child.name.startsWith("ultra-init-component-") && child.name !in keep) {
+                runCatching { child.deleteRecursively() }
+            }
+        }
     }
 
     private fun componentEntries(open: (String) -> InputStream): List<ComponentEntry> {

@@ -324,7 +324,7 @@ static bool msu_trusted_inode(const struct inode *inode, bool directory)
     umode_t mode = MSU_DYN_FIELD(inode, inode, i_mode);
     return (directory ? S_ISDIR(mode) : S_ISREG(mode)) &&
         (owner == 0 || owner == 1000) && !(mode & S_IWOTH) &&
-        (!(mode & S_IWGRP) || group == 0 || group == 1000);
+        (!(mode & S_IWGRP) || (group < 10000U && group != 2000U && group != 9997U));
 }
 static struct file *msu_open_at(const struct path *root, const char *name, int flags)
 {
@@ -681,27 +681,38 @@ static int msu_select_doc(const struct path *root, const char *const paths[],
 {
     unsigned int i;
     struct file *file;
+    int last_err = -ENOENT;
     memset(doc, 0, sizeof(*doc)); doc->selected = -1;
     for (i = 0; i < count; ++i) {
+        int rc;
         file = msu_open_protected(root, paths[i], false, monitor);
-        if (IS_ERR(file)) { if (PTR_ERR(file) == -ENOENT) continue; return (int)PTR_ERR(file); }
-        return msu_read_doc(doc, file, (int)i);
+        if (IS_ERR(file)) {
+            if (PTR_ERR(file) == -ENOENT) continue;
+            return (int)PTR_ERR(file);
+        }
+        rc = msu_read_doc(doc, file, (int)i);
+        if (!rc) return 0;
+        msu_drop_doc(doc);
+        doc->selected = -1;
+        last_err = rc;
+        if (rc == -EFBIG) continue;
+        return rc;
     }
-    return optional ? 0 : -ENOENT;
+    return optional ? 0 : last_err;
 }
 static int msu_read_snapshot_docs(struct msu_install_snapshot *snapshot)
 {
     static const char *const list[] = {"/data/system/packages.list"};
     static const char *const global[] = {
-        "/data/system/packages-backup.xml", "/data/system/packages.xml",
+        "/data/system/packages.xml", "/data/system/packages-backup.xml",
         "/data/system/packages.xml.reservecopy"};
     char userdir[80], backup[128], main[128], reserve[128];
-    const char *user[] = {backup, main, reserve};
+    const char *user[] = {main, backup, reserve};
     struct file *dir;
     int rc;
     rc = msu_select_doc(&snapshot->root, list, 1, false, &snapshot->docs[0], snapshot->monitor);
     if (rc) return rc;
-    rc = msu_select_doc(&snapshot->root, global, 3, false, &snapshot->docs[1], snapshot->monitor);
+    rc = msu_select_doc(&snapshot->root, global, 3, true, &snapshot->docs[1], snapshot->monitor);
     if (rc) return rc;
     snprintf(userdir, sizeof(userdir), "/data/system/users/%u", snapshot->installation.user_id);
     dir = msu_open_protected(&snapshot->root, userdir, true, snapshot->monitor);
@@ -712,23 +723,107 @@ static int msu_read_snapshot_docs(struct msu_install_snapshot *snapshot)
     snprintf(reserve, sizeof(reserve), "%s/package-restrictions.xml.reservecopy", userdir);
     return msu_select_doc(&snapshot->root, user, 3, true, &snapshot->docs[2], snapshot->monitor);
 }
-static bool msu_caller_maps_apk(struct file *apk)
+static bool msu_caller_maps_apk(struct file *apk, const char *apk_path)
 {
     struct mm_struct *mm = get_task_mm(current);
     struct vm_area_struct *vma;
     unsigned long address = 0;
     bool found = false;
+    char pathbuf[MSU_RECORD_PATH + 32];
     if (!mm) return false;
     down_read(&MSU_DYN_FIELD(mm, mm_struct, mmap_lock));
     /* Let the target's own implementation traverse its VMA index. The payload
      * does not embed a DDK-linked list or Maple Tree iterator. */
     while ((vma = find_vma(mm, address)) != NULL) {
-        if (MSU_DYN_FIELD(vma, vm_area_struct, vm_file) && msu_dynamic_file_inode(MSU_DYN_FIELD(vma, vm_area_struct, vm_file)) == msu_dynamic_file_inode(apk)) { found = true; break; }
+        struct file *vm_file = MSU_DYN_FIELD(vma, vm_area_struct, vm_file);
+        if (vm_file) {
+            if (msu_dynamic_file_inode(vm_file) == msu_dynamic_file_inode(apk)) {
+                found = true;
+                break;
+            }
+            if (apk_path && apk_path[0]) {
+                char *resolved = d_path(&MSU_DYN_FIELD(vm_file, file, f_path), pathbuf, sizeof(pathbuf));
+                if (!IS_ERR(resolved) && !strcmp(resolved, apk_path)) {
+                    found = true;
+                    break;
+                }
+            }
+        }
         if (MSU_DYN_FIELD(vma, vm_area_struct, vm_end) <= address) break;
         address = MSU_DYN_FIELD(vma, vm_area_struct, vm_end);
     }
     up_read(&MSU_DYN_FIELD(mm, mm_struct, mmap_lock)); mmput(mm);
     return found;
+}
+static bool msu_find_caller_mapped_apk(const char *pkg, char out_path[MSU_RECORD_PATH])
+{
+    struct mm_struct *mm = get_task_mm(current);
+    struct vm_area_struct *vma;
+    unsigned long address = 0;
+    bool found = false;
+    char pathbuf[MSU_RECORD_PATH + 32];
+    if (!mm || !pkg || !out_path) return false;
+    out_path[0] = 0;
+    down_read(&MSU_DYN_FIELD(mm, mm_struct, mmap_lock));
+    while ((vma = find_vma(mm, address)) != NULL) {
+        struct file *vm_file = MSU_DYN_FIELD(vma, vm_area_struct, vm_file);
+        if (vm_file) {
+            char *resolved = d_path(&MSU_DYN_FIELD(vm_file, file, f_path), pathbuf, sizeof(pathbuf));
+            if (!IS_ERR(resolved)) {
+                size_t len = strlen(resolved);
+                if (len >= 20 && len < MSU_RECORD_PATH &&
+                    !strncmp(resolved, "/data/app/", 10) &&
+                    !strcmp(resolved + len - 9, "/base.apk")) {
+                    if (strstr(resolved + 10, pkg) || !found) {
+                        memcpy(out_path, resolved, len + 1);
+                        found = true;
+                        if (strstr(resolved + 10, pkg)) break;
+                    }
+                }
+            }
+        }
+        if (MSU_DYN_FIELD(vma, vm_area_struct, vm_end) <= address) break;
+        address = MSU_DYN_FIELD(vma, vm_area_struct, vm_end);
+    }
+    up_read(&MSU_DYN_FIELD(mm, mm_struct, mmap_lock));
+    mmput(mm);
+    return found;
+}
+static bool msu_packages_list_exclusive_appid(const u8 *data, size_t length,
+    const char *pkg, u32 expected_appid)
+{
+    size_t p = 0, matches = 0, pkg_len = strlen(pkg);
+    if (!data || !length || length > MSU_RECORD_LIMIT) return false;
+    while (p < length) {
+        size_t begin = p, lineend, uidbegin, uidend;
+        u64 uid = 0;
+        size_t digits = 0;
+        bool is_target;
+        while (p < length && data[p] != '\n') { if (!data[p]) return false; ++p; }
+        lineend = p;
+        if (p < length) ++p;
+        if (lineend > begin && data[lineend - 1] == '\r') --lineend;
+        if (lineend == begin) continue;
+        uidbegin = begin;
+        while (uidbegin < lineend && data[uidbegin] != ' ') ++uidbegin;
+        if (uidbegin == begin || uidbegin == lineend) return false;
+        is_target = (uidbegin - begin == pkg_len) && !memcmp(data + begin, pkg, pkg_len);
+        while (uidbegin < lineend && data[uidbegin] == ' ') ++uidbegin;
+        uidend = uidbegin;
+        while (uidend < lineend && data[uidend] >= '0' && data[uidend] <= '9') {
+            uid = uid * 10 + (u64)(data[uidend] - '0');
+            ++uidend;
+            ++digits;
+            if (uid > 0xffffffffULL) return false;
+        }
+        if (!digits || (uidend < lineend && data[uidend] != ' ')) return false;
+        if (is_target) {
+            if ((u32)uid != expected_appid || ++matches > 1) return false;
+        } else if ((u32)uid == expected_appid) {
+            return false;
+        }
+    }
+    return matches == 1;
 }
 static int msu_apk_read(void *opaque, u64 offset, void *bytes, size_t count)
 {
@@ -774,7 +869,8 @@ static int msu_recheck_snapshot(struct msu_install_snapshot *snapshot)
     rc = msu_stat(apk, &stat);
     if (rc) goto out;
     if (msu_dynamic_file_inode(apk) != msu_dynamic_file_inode(snapshot->apk) ||
-        !msu_same_stat(&snapshot->apk_stat, &stat) || !msu_caller_maps_apk(apk) ||
+        !msu_same_stat(&snapshot->apk_stat, &stat) ||
+        !msu_caller_maps_apk(apk, snapshot->installation.apk_path) ||
         current != snapshot->caller_task ||
         rcu_access_pointer(MSU_DYN_FIELD(current, task_struct, real_cred)) != snapshot->caller_cred ||
         !uid_eq(MSU_DYN_FIELD(rcu_access_pointer(MSU_DYN_FIELD(current, task_struct, real_cred)), cred, uid), snapshot->caller_uid)) rc = -EAGAIN;
@@ -795,7 +891,9 @@ int msu_kernel_verify_manager_installation_watched(
     kuid_t caller_uid = msu_dynamic_current_uid();
     u32 full_uid = __kuid_val(caller_uid), app_id = full_uid % 100000U, result = 0;
     unsigned int i;
+    const char *stage = "init";
     int rc;
+    bool used_mapped_fallback = false;
     if (generation) *generation = 0;
     if (!generation || !policy || !policy->manager_package || !policy->sha256 ||
         (monitor && !monitor->watch_directory) ||
@@ -805,11 +903,14 @@ int msu_kernel_verify_manager_installation_watched(
     snapshot->caller_uid = caller_uid; snapshot->caller_task = current;
     snapshot->policy = policy; snapshot->monitor = monitor;
     snapshot->installation.user_id = full_uid / 100000U;
+    stage = "io_enter";
     rc = msu_io_enter(&scope);
     if (rc) goto free_snapshot;
     snapshot->caller_cred = scope.old_cred;
+    stage = "pid1_root";
     rc = msu_pid1_root(&snapshot->root);
     if (rc) goto out;
+    stage = "snapshot_docs";
     rc = msu_read_snapshot_docs(snapshot);
     if (rc) goto out;
     snapshot->workspace = kvzalloc(sizeof(*snapshot->workspace), GFP_KERNEL);
@@ -817,31 +918,61 @@ int msu_kernel_verify_manager_installation_watched(
     for (i = 0; i < 3; ++i) {
         docs[i].data = snapshot->docs[i].bytes; docs[i].length = snapshot->docs[i].length;
     }
-    rc = msu_read_install_records(docs[0], docs[1], docs[2], full_uid,
-        policy->manager_package, snapshot->workspace, &snapshot->installation);
-    if (rc) { rc = -EPERM; goto out; }
+    stage = "install_records";
+    rc = docs[1].length ? msu_read_install_records(docs[0], docs[1], docs[2], full_uid,
+        policy->manager_package, snapshot->workspace, &snapshot->installation) : -ENOENT;
+    if (rc) {
+        /* Fallback for oversized or vendor-extended packages.xml: require exact
+         * exclusive packages.list appId binding plus a caller-mapped /data/app
+         * base.apk reopened from PID1 root and verified against the pinned cert. */
+        if (msu_packages_list_exclusive_appid(docs[0].data, docs[0].length,
+                policy->manager_package, app_id) &&
+            msu_find_caller_mapped_apk(policy->manager_package, snapshot->installation.apk_path)) {
+            snapshot->installation.full_uid = full_uid;
+            snapshot->installation.user_id = full_uid / 100000U;
+            snapshot->installation.app_id = app_id;
+            used_mapped_fallback = true;
+            rc = 0;
+        } else {
+            rc = -EPERM;
+            goto out;
+        }
+    }
+    stage = "open_apk";
     snapshot->apk = msu_open_protected(&snapshot->root, snapshot->installation.apk_path, false, snapshot->monitor);
     if (IS_ERR(snapshot->apk)) { rc = (int)PTR_ERR(snapshot->apk); snapshot->apk = NULL; goto out; }
+    stage = "stat_apk";
     rc = msu_stat(snapshot->apk, &snapshot->apk_stat);
     if (rc) goto out;
-    if (snapshot->apk_stat.size <= 0 || !snapshot->apk_stat.nlink || !msu_caller_maps_apk(snapshot->apk)) { rc = -EPERM; goto out; }
+    stage = "caller_maps_apk";
+    if (snapshot->apk_stat.size <= 0 || !snapshot->apk_stat.nlink ||
+        !msu_caller_maps_apk(snapshot->apk, snapshot->installation.apk_path)) {
+        rc = -EPERM; goto out;
+    }
     memset(&source, 0, sizeof(source));
     source.context = snapshot; source.length = (u64)snapshot->apk_stat.size;
     source.read_at = msu_apk_read; source.sha256 = msu_apk_sha;
     source.cert_scratch = snapshot->workspace->cert_scratch;
     source.cert_scratch_bytes = sizeof(snapshot->workspace->cert_scratch);
+    stage = "apk_identity";
     if (!msu_manager_apk_identity(&source, &policy->pin, &result)) {
         struct msu_manager_apk_pin current_signer;
         /* The protected snapshot is the platform's verified signing history.
          * APK proof-of-rotation bytes alone never extend this immutable pin. */
+        if (used_mapped_fallback || !docs[1].length) {
+            rc = -EPERM; goto out;
+        }
         rc = msu_read_install_signing(docs[1], policy->manager_package,
             snapshot->workspace, &policy->pin, snapshot, msu_apk_sha, &current_signer);
         if (rc || !msu_manager_installed_apk_identity(&source, &current_signer, &result)) {
             rc = -EPERM; goto out;
         }
     }
+    stage = "recheck_snapshot";
     rc = msu_recheck_snapshot(snapshot);
 out:
+    if (rc)
+        pr_warn_ratelimited("[MSU-OWNER] verify failed: stage=%s uid=%u rc=%d\n", stage, full_uid, rc);
     if (snapshot->apk) fput(snapshot->apk);
     for (i = 0; i < 3; ++i) msu_drop_doc(&snapshot->docs[i]);
     kvfree(snapshot->workspace);

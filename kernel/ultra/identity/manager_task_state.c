@@ -469,8 +469,11 @@ static void msu_task_profile_marker_update(void)
     process_head = (void *)((unsigned char *)msu_task_profile_marker.init_task + m->tasks_offset);
     for (process = rcu_dereference_raw(process_head->next); process != process_head;
             process = rcu_dereference_raw(process->next)) {
+        struct signal_struct *sig;
         leader = (void *)((unsigned char *)process - m->tasks_offset);
-        thread_head = &MSU_DYN_FIELD(READ_ONCE(MSU_DYN_FIELD(leader, task_struct, signal)), signal_struct, thread_head);
+        sig = READ_ONCE(MSU_DYN_FIELD(leader, task_struct, signal));
+        if (!sig) continue;
+        thread_head = &MSU_DYN_FIELD(sig, signal_struct, thread_head);
         for (thread_node = rcu_dereference_raw(thread_head->next); thread_node != thread_head;
                 thread_node = rcu_dereference_raw(thread_node->next)) {
             thread = MSU_DYN_CONTAINER(thread_node, task_struct, thread_node);
@@ -488,8 +491,11 @@ static void msu_task_profile_marker_update(void)
          * of a global zero-window snapshot during clone/registration. */
         for (process = rcu_dereference_raw(process_head->next); process != process_head;
                 process = rcu_dereference_raw(process->next)) {
+            struct signal_struct *sig;
             leader = (void *)((unsigned char *)process - m->tasks_offset);
-            thread_head = &MSU_DYN_FIELD(READ_ONCE(MSU_DYN_FIELD(leader, task_struct, signal)), signal_struct, thread_head);
+            sig = READ_ONCE(MSU_DYN_FIELD(leader, task_struct, signal));
+            if (!sig) continue;
+            thread_head = &MSU_DYN_FIELD(sig, signal_struct, thread_head);
             for (thread_node = rcu_dereference_raw(thread_head->next); thread_node != thread_head;
                     thread_node = rcu_dereference_raw(thread_node->next)) {
                 thread = MSU_DYN_CONTAINER(thread_node, task_struct, thread_node);
@@ -558,7 +564,7 @@ static int msu_task_profile_marker_open(void)
     int error;
     if (!IS_ENABLED(CONFIG_KRETPROBES) || !msu_task_profile_marker_ready()) return -EOPNOTSUPP;
     for (i = 0; i < ARRAY_SIZE(msu_task_profile_marker.probes); ++i) {
-        struct kretprobe *probe = kzalloc(m->kretprobe_bytes, GFP_KERNEL);
+        struct kretprobe *probe = kzalloc(m->kretprobe_bytes + 128, GFP_KERNEL);
         if (!probe) { error = -ENOMEM; goto fail; }
         *(kretprobe_handler_t *)((unsigned char *)probe + m->handler_offset) = msu_task_profile_marker_return;
         if (i >= 2)

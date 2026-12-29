@@ -75,8 +75,13 @@ static int add_attr(struct event *e, struct attr a)
 {
     unsigned int i;
     if (!relevant_attr(a.name)) return 0;
+    for (i = 0; i < e->count; ++i) {
+        if (same(e->attrs[i].name, a.name)) {
+            e->attrs[i] = a;
+            return 0;
+        }
+    }
     if (e->count == MAX_ATTRS) return -1;
-    for (i = 0; i < e->count; ++i) if (same(e->attrs[i].name, a.name)) return -1;
     e->attrs[e->count++] = a; return 0;
 }
 static int abx_value(struct parser *p, int type, struct value *v)
@@ -97,6 +102,9 @@ static int abx_value(struct parser *p, int type, struct value *v)
     case 0x80: case 0x90:
         if (take(p,8,&s)) return -1;
         v->s = s;
+        if (!s.p[0] && !s.p[1] && !s.p[2] && !s.p[3]) {
+            for (i = 4; i < 8; ++i) v->number = (v->number << 8) | s.p[i];
+        }
         return 0;
     case 0xb0: return take(p,8,NULL);
     case 0xa0: return take(p, 4, NULL);
@@ -117,7 +125,9 @@ static int next_abx(struct parser *p, struct event *e)
         if (t != 0x11 || p->pos != p->src.length) return -1;
         p->ended = 1; e->type = 0; return 0;
     case 2:
-        if (t != 0x32 || intern(p, &e->name)) return -1;
+        if (t == 0x32) { if (intern(p, &e->name)) return -1; }
+        else if (t == 0x22) { if (utf(p, &e->name)) return -1; }
+        else return -1;
         e->type = 1;
         while (p->pos < p->src.length && (p->src.data[p->pos] & 15) == 15) {
             k = byte(p);
@@ -125,7 +135,9 @@ static int next_abx(struct parser *p, struct event *e)
         }
         return 0;
     case 3:
-        if (t != 0x33 || intern(p, &e->name)) return -1;
+        if (t == 0x33) { if (intern(p, &e->name)) return -1; }
+        else if (t == 0x23) { if (utf(p, &e->name)) return -1; }
+        else return -1;
         e->type = 2; return 0;
     case 4: case 5: case 6: case 7: case 8: case 9: case 10:
         if (abx_value(p, t & 0xf0, &v)) return -1;
@@ -265,6 +277,11 @@ static int number(const struct value *v, msu_rec_u32 *out)
     char buf[16];
     if (!v) return -1;
     if (v->kind == 0x60 || v->kind == 0x70) { *out = v->number; return 0; }
+    if ((v->kind == 0x80 || v->kind == 0x90) && v->s.n == 8) {
+        if (v->s.p[0] || v->s.p[1] || v->s.p[2] || v->s.p[3]) return -1;
+        *out = v->number;
+        return 0;
+    }
     if (ascii(*v, buf, sizeof(buf))) return -1;
     return decimal(buf, out);
 }
@@ -365,15 +382,17 @@ static int document(struct msu_record_bytes b, int user, msu_rec_u32 appid,
                 if (target && installed(get(ep, "inst")) != 1) return shared_allowed ? -3 : -2;
             } else {
                 uid = get(ep, "userId"); shared = get(ep, "sharedUserId");
-                if (uid && number(uid, &id)) return -1;
-                if (uid && id == appid && !target && !shared_allowed) return -2;
-                if (shared && number(shared, &id)) return -1;
-                if (shared && (target || id == appid) && !shared_allowed) return -2;
                 if (target) {
+                    if (uid && number(uid, &id)) return -1;
+                    if (shared && number(shared, &id)) return -1;
+                    if (shared && !shared_allowed) return -2;
                     if ((!uid && !(shared_allowed && shared)) ||
                         number(uid ? uid : shared, &id) || id != appid) return -2;
                     v = get(ep, "codePath");
                     if (!v || ascii(*v, apk, MSU_RECORD_PATH) || valid_path(apk, !shared_allowed)) return -1;
+                } else {
+                    if (uid && !number(uid, &id) && id == appid && !shared_allowed) return -2;
+                    if (shared && !number(shared, &id) && id == appid && !shared_allowed) return -2;
                 }
             }
         }

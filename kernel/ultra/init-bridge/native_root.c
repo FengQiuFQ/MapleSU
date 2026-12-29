@@ -108,14 +108,23 @@ static int msu_root_subject_start(void)
     msu_root_avc_probe.pre_handler = msu_root_avc_pre;
     error = register_kprobe(&msu_root_avc_probe);
     if (error) goto unlock;
-    /* Return before the entry instruction executes. ARM64 may skip a BTI
-     * landing pad, but no PAC or stack-changing instruction may precede us. */
-    if ((unsigned long)msu_root_avc_probe.addr != entry &&
-        ((unsigned long)msu_root_avc_probe.addr != entry + sizeof(first) ||
-         copy_from_kernel_nofault(&first, (const void *)entry, sizeof(first)) ||
-         (first != 0xd503245fU && first != 0xd50324dfU))) {
-        error = -EOPNOTSUPP;
-        goto unregister;
+    /* Return before the entry instruction executes. ARM64 may skip BTI landing
+     * pads and ftrace NOP slots, as long as no PAC or stack-changing opcode
+     * precedes the probe address. */
+    if ((unsigned long)msu_root_avc_probe.addr != entry) {
+        unsigned long probe_addr = (unsigned long)msu_root_avc_probe.addr;
+        unsigned long cur = entry;
+        if (probe_addr < entry || ((probe_addr - entry) & 3UL) || (probe_addr - entry) > 16UL) {
+            error = -EOPNOTSUPP;
+            goto unregister;
+        }
+        for (; cur < probe_addr; cur += sizeof(first)) {
+            if (copy_from_kernel_nofault(&first, (const void *)cur, sizeof(first)) ||
+                (first != 0xd503201fU && (first & 0xffffff3fU) != 0xd503241fU)) {
+                error = -EOPNOTSUPP;
+                goto unregister;
+            }
+        }
     }
     groups = groups_alloc(0);
     if (!groups) { error = -ENOMEM; goto unregister; }

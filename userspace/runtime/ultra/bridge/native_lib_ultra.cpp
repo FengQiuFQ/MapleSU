@@ -2953,10 +2953,17 @@ Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_captureModuleEnvironm
                 catch (...) { /* Optional diagnostic allocation preserves the original error. */ }
             }
         }
-        env->ThrowNew(env->FindClass("java/io/IOException"), reason.c_str());
+        jclass ioExceptionClass = env->FindClass("java/io/IOException");
+        if (ioExceptionClass) {
+            env->ThrowNew(ioExceptionClass, reason.c_str());
+            env->DeleteLocalRef(ioExceptionClass);
+        }
         return nullptr;
     }
-    jobjectArray result = env->NewObjectArray(facts.size(), env->FindClass("java/lang/String"), nullptr);
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) return nullptr;
+    jobjectArray result = env->NewObjectArray(facts.size(), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
     if (!result) return nullptr;
     for (size_t i = 0; i < facts.size(); ++i) {
         jstring fact = env->NewStringUTF(facts[i].c_str());

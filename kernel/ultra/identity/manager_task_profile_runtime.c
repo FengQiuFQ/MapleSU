@@ -100,18 +100,34 @@ static int msu_profile_marker(struct msu_task_profile_marker_binding *marker)
     MSU_PROFILE_MARKER("tracepoint_func", "func", func_bytes, callback_offset, callback_bytes, sizeof(void *));
     MSU_PROFILE_MARKER("tracepoint_func", "data", func_bytes, data_offset, data_bytes, sizeof(void *));
 #undef MSU_PROFILE_MARKER
-    /* Native API objects and callback types use the selected DDK, as in fixed
-     * KernelSU. Optional BTF is not another qualification for those objects. */
+    /* Prefer live BTF layout for struct kretprobe when available so vendor
+     * kretprobe/kprobe additions never corrupt adjacent fields; fall back to
+     * selected DDK offsets when BTF is absent. */
     marker->kretprobe_bytes = sizeof(struct kretprobe);
-#define MSU_PROFILE_PROBE_FIELD(member, offset_member, bytes_member) do { \
-    marker->offset_member = offsetof(struct kretprobe, member); \
-    marker->bytes_member = sizeof(((struct kretprobe *)0)->member); \
+#define MSU_PROFILE_PROBE_FIELD(member, btf_owner, btf_member, base_offset, offset_member, bytes_member) do { \
+    if (!msu_runtime_facts_field(btf_owner, btf_member, &field) && field.bytes == sizeof(((struct kretprobe *)0)->member)) { \
+        marker->offset_member = (base_offset) + field.offset; \
+        marker->bytes_member = field.bytes; \
+        if (!strcmp(btf_owner, "kretprobe") && field.owner_bytes > marker->kretprobe_bytes) \
+            marker->kretprobe_bytes = field.owner_bytes; \
+    } else { \
+        marker->offset_member = offsetof(struct kretprobe, member); \
+        marker->bytes_member = sizeof(((struct kretprobe *)0)->member); \
+    } \
 } while (0)
-    MSU_PROFILE_PROBE_FIELD(handler, handler_offset, handler_bytes);
-    MSU_PROFILE_PROBE_FIELD(entry_handler, entry_handler_offset, entry_handler_bytes);
-    MSU_PROFILE_PROBE_FIELD(kp.addr, kp_addr_offset, kp_addr_bytes);
-    MSU_PROFILE_PROBE_FIELD(maxactive, maxactive_offset, maxactive_bytes);
-    MSU_PROFILE_PROBE_FIELD(nmissed, nmissed_offset, nmissed_bytes);
+    {
+        u32 kp_base = offsetof(struct kretprobe, kp);
+        if (!msu_runtime_facts_field("kretprobe", "kp", &field)) {
+            kp_base = field.offset;
+            if (field.owner_bytes > marker->kretprobe_bytes)
+                marker->kretprobe_bytes = field.owner_bytes;
+        }
+        MSU_PROFILE_PROBE_FIELD(handler, "kretprobe", "handler", 0, handler_offset, handler_bytes);
+        MSU_PROFILE_PROBE_FIELD(entry_handler, "kretprobe", "entry_handler", 0, entry_handler_offset, entry_handler_bytes);
+        MSU_PROFILE_PROBE_FIELD(kp.addr, "kprobe", "addr", kp_base, kp_addr_offset, kp_addr_bytes);
+        MSU_PROFILE_PROBE_FIELD(maxactive, "kretprobe", "maxactive", 0, maxactive_offset, maxactive_bytes);
+        MSU_PROFILE_PROBE_FIELD(nmissed, "kretprobe", "nmissed", 0, nmissed_offset, nmissed_bytes);
+    }
 #undef MSU_PROFILE_PROBE_FIELD
     /* Retained for the existing receipt schema; the RCU marker does not use
      * tasklist_lock or qualify a target lock through these DDK descriptors. */

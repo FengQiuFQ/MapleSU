@@ -126,10 +126,13 @@ static int __init msu_init_bridge_start(void)
      * their selected DDK ABI on kernels that do not supply BTF. */
     error = msu_runtime_btf_init(msu_init_bridge_lookup);
     if (error == -ENOENT) {
-#ifdef MODULE
-        error = 0;
-#else
         error = msu_runtime_accessor_init(msu_init_bridge_lookup, msu_init_bridge_resolve_cfi);
+#ifdef MODULE
+        if (error) {
+            pr_warn("MapleSU runtime native accessor fallback to DDK layout: %d\n", error);
+            error = 0;
+        }
+#else
         if (error) pr_err("MapleSU runtime native accessor initialization: %d\n", error);
 #endif
     } else if (error) pr_err("MapleSU runtime BTF initialization: %d\n", error);

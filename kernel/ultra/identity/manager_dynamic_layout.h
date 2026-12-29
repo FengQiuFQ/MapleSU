@@ -17,6 +17,19 @@
 #include <linux/nsproxy.h>
 #include "msu_resolver_build_config.h"
 
+/* ARM64 CONFIG_KASAN_HW_TAGS=y (MTE, e.g. ColorOS 16/17) places 0xf0..0xfe in
+ * bits [59:56] of slab/vmalloc/execmem pointers while bit 55 remains 1.
+ * Canonicalize kernel addresses before arithmetic or range comparisons. */
+static inline u64 msu_untag_kernel_va(u64 addr)
+{
+    return (addr & (1ULL << 55)) ? (addr | (0xffULL << 56)) : addr;
+}
+static inline bool msu_is_kernel_va(u64 addr)
+{
+    return (addr & (1ULL << 55)) != 0 &&
+        msu_untag_kernel_va(addr) >= 0xffff000000000000ULL;
+}
+
 /* The exact-Image carrier or boot runtime producer binds these slots before
  * publishing ready. The table stays writable and non-const here:
  * folding compiled offsets back into native code defeats target relocation.
@@ -218,6 +231,23 @@ static inline void msu_dynamic_put_cred(const struct cred *original)
 }
 static inline const struct cred *msu_dynamic_get_current_cred(void)
 { return msu_dynamic_get_cred(msu_dynamic_current_cred()); }
+static inline const struct cred *msu_dynamic_get_task_cred(struct task_struct *task)
+{
+    const struct cred *cred;
+    bool acquired;
+    rcu_read_lock();
+    do {
+        cred = rcu_dereference(MSU_DYN_FIELD(task, task_struct, real_cred));
+        if (!cred) { rcu_read_unlock(); return NULL; }
+        if (sizeof(MSU_DYN_FIELD((struct cred *)cred, cred, usage)) == sizeof(atomic_long_t))
+            acquired = atomic_long_inc_not_zero((atomic_long_t *)&MSU_DYN_FIELD((struct cred *)cred, cred, usage));
+        else
+            acquired = atomic_inc_not_zero((atomic_t *)&MSU_DYN_FIELD((struct cred *)cred, cred, usage));
+    } while (!acquired);
+    MSU_DYN_FIELD((struct cred *)cred, cred, non_rcu) = 0;
+    rcu_read_unlock();
+    return cred;
+}
 static inline struct task_struct *msu_dynamic_get_task_struct(struct task_struct *task)
 { refcount_inc(&MSU_DYN_FIELD(task, task_struct, usage)); return task; }
 static inline void msu_dynamic_put_task_struct(struct task_struct *task)

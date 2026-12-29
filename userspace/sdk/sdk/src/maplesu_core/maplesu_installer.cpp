@@ -555,6 +555,7 @@ KModErr install_maplesu_environment(const char* root_key, InstallMode mode,
         }
         if (detached_pid == 0) {
             maplesu_installer_result_worker(result_pipe);
+            pipe.close();
             if (mode == InstallMode::Boot) {
                 // Boot 模式：等待写入落盘后重启，让新内核/环境生效。
                 (void)::sleep(3);
@@ -581,7 +582,7 @@ KModErr install_maplesu_environment(const char* root_key, InstallMode mode,
                 if (config.exploit == ExploitMethod::None ||
                     config.exploit == ExploitMethod::Magica) {
                     const KModErr restart_err = unsafe_restart_zygote64();
-                    if (is_failed(restart_err)) child_exit(restart_err);
+                    if (is_failed(restart_err)) ::_exit(1);
                 }
             }
             ::_exit(0);

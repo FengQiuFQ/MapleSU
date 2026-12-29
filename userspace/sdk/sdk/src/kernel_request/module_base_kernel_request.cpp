@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <new>
 #include <vector>
@@ -478,14 +479,34 @@ KModErr owner_raw_exchange(uint32_t command, uint64_t arg0, uint64_t arg1,
         transport_error = exchange_v2(command, arg0, arg1, false, candidate, ignored, true);
         if (is_failed(transport_error) && !candidate.completion_magic) return transport_error;
     } else {
-        const auto pointer = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&request));
-        std::atomic_thread_fence(std::memory_order_release);
-        dispatch_attempted = true;
-        const auto error = dispatch_kernel_request(KernelCmdFlag::SET_SUID_SGID,
-            MAPLESU_REQUEST_SELECTOR_SUB, 0, static_cast<uint32_t>(pointer),
-            static_cast<uint32_t>(pointer >> 32), MAPLESU_OWNER_ENVELOPE_PREFIX, &syscall_error);
-        std::atomic_thread_fence(std::memory_order_acquire);
-        if (error) return fail(static_cast<KModErr>(error), RequestOwnerFailurePhase::Dispatch);
+        for (int attempt = 0;; ++attempt) {
+            candidate = {};
+            if (attempt > 0) {
+                request.request_id = request_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+            }
+            const auto pointer = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&request));
+            std::atomic_thread_fence(std::memory_order_release);
+            dispatch_attempted = true;
+            const auto error = dispatch_kernel_request(KernelCmdFlag::SET_SUID_SGID,
+                MAPLESU_REQUEST_SELECTOR_SUB, 0, static_cast<uint32_t>(pointer),
+                static_cast<uint32_t>(pointer >> 32), MAPLESU_OWNER_ENVELOPE_PREFIX, &syscall_error);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (error) return fail(static_cast<KModErr>(error), RequestOwnerFailurePhase::Dispatch);
+            if (!management && command == MAPLESU_REQUEST_QUERY && attempt < 5 &&
+                candidate.completion_magic == MAPLESU_RESPONSE_MAGIC &&
+                candidate.version == MAPLESU_OWNER_PROTOCOL_VERSION &&
+                candidate.length == sizeof(candidate) &&
+                candidate.command == command &&
+                candidate.request_id == request.request_id &&
+                candidate.status == -EAGAIN &&
+                maplesu::deadline::available() &&
+                owner_identity_matches(binding)) {
+                timespec pause{0, 30 * 1000 * 1000};
+                nanosleep(&pause, nullptr);
+                continue;
+            }
+            break;
+        }
     }
     // A cold discovery may reach ordinary execve without any channel response.
     // Partial replies and every bound/mutating operation remain uncertain errors.

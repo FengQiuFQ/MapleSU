@@ -15,10 +15,11 @@
 
 // Boot-session actions produced by helper_session_begin().
 enum helper_session_action {
-    HELPER_SESSION_NORMAL = 0,     // fresh session, safe flag is '1'
-    HELPER_SESSION_PROTECTED = 1,  // previous session failed and protection stays
-    HELPER_SESSION_RETRY = 2,      // previous session failed, protection disabled
-    HELPER_SESSION_COMPLETED = 3,  // this boot already initialized the SDK
+    HELPER_SESSION_NORMAL = 0,          // fresh session, core + modules
+    HELPER_SESSION_PROTECTED = 1,       // safemode: initialize core only, skip modules
+    HELPER_SESSION_RETRY = 2,           // previous session failed, protection disabled
+    HELPER_SESSION_COMPLETED = 3,       // this boot already initialized the SDK
+    HELPER_SESSION_PROTECTED_READY = 4, // this boot already initialized core in safemode
 };
 
 // Exit codes of one boot run.
@@ -105,7 +106,11 @@ int helper_run_boot(const struct helper_ops* ops, int argc, char* const argv[],
 
 // Boot session state machine (helper_session.cpp).
 int helper_session_begin(struct helper_context* context, int* action);
+int helper_session_begin_ex(struct helper_context* context, int has_modules,
+                            int os_safemode, int* action);
+int helper_session_arm_modules(struct helper_context* context);
 int helper_session_finish(struct helper_context* context);
+int helper_session_finish_protected(struct helper_context* context);
 int helper_session_fail(struct helper_context* context, helper_i64 error);
 // Atomically replace a private receipt only after its bytes are synced.
 int helper_session_publish(struct helper_context* context, const char* suffix,

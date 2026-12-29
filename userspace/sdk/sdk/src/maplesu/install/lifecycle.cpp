@@ -661,6 +661,7 @@ core::err_t install_environment(DeploymentMode mode,
                 maplesu_installer_result_parent(detached_pid, mode_value, result_pipe));
             if (failed(launch_err)) return launch_err;
             if (mode == DeploymentMode::HotLoad &&
+                !kernel_module::maplesu_request_owner_mode() &&
                 (config.exploit == ExploitPolicy::None || config.exploit == ExploitPolicy::Magica)) {
                 return compat::installer_restart_zygote();
             }

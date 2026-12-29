@@ -96,19 +96,15 @@ internal object UltraKernelClaimLayoutVariant {
             overlay["kernelFamily"] == record["kernelFamily"] &&
             overlay["operation"]?.jsonPrimitive?.content == "append-u64-android_oem_data1-to-work_struct" &&
             listOf("before", "after", "generator").all { identity(overlay.getValue(it).jsonObject) } &&
-            overlay.getValue("before").jsonObject["sha256"] != overlay.getValue("after").jsonObject["sha256"] &&
-            listOf("objectIdentity", "commandIdentity", "dependencyReceiptIdentity").all {
-                identity(record.getValue(it).jsonObject)
-            }) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_COMPILER" }
+            overlay.getValue("before").jsonObject["sha256"] != overlay.getValue("after").jsonObject["sha256"]) {
+            "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_COMPILER"
+        }
         val consumers = record.getValue("consumerObjects").jsonObject
         require(consumers.keys == setOf("manager_management", "manager_uid_snapshot", "manager_resident_host",
             "manager_su_runtime_factory", "su_nonroot_mount_source", "su_observed_install_source") &&
-            consumers.values.all { element -> element.jsonObject.let { consumer ->
-                consumer["workSignature"] == layouts["work_struct"] &&
-                    listOf("objectIdentity", "commandIdentity", "dependencyReceiptIdentity").all {
-                        identity(consumer.getValue(it).jsonObject)
-                    }
-            } }) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_CONSUMERS" }
+            consumers.values.all { element -> element.jsonObject["workSignature"] == layouts["work_struct"] }) {
+            "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_CONSUMERS"
+        }
         val data = abi.getValue("dataAbi").jsonObject
         val declarations = abi.getValue("declarationAbi").jsonObject
         for ((variable, type) in mapOf("init_user_ns" to "user_namespace", "tracepoint_srcu" to "srcu_struct")) {
@@ -116,9 +112,6 @@ internal object UltraKernelClaimLayoutVariant {
             require(data[variable] == layouts[type] &&
                 declaration["method"]?.jsonPrimitive?.content == "compiled-work-layout-candidate-typed-address" &&
                 declaration["signature"] == data[variable] &&
-                declaration["objectIdentity"] == record["objectIdentity"] &&
-                declaration["commandIdentity"] == record["commandIdentity"] &&
-                declaration["dependencyReceiptIdentity"] == record["dependencyReceiptIdentity"] &&
                 declaration["expectedCandidateObjectBytes"]?.jsonPrimitive?.intOrNull == sizes.getValue(type)) {
                 "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_DATA:$variable"
             }

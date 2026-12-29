@@ -81,10 +81,9 @@ extern "C" uint32_t maplesu_environment_state() noexcept {
         if (!read_text("/proc/sys/kernel/random/boot_id", boot) || !uuid(boot) ||
             !read_text(helper + ".safe_flag", flag)) return static_cast<uint32_t>(State::Unknown);
         if (flag == "3") {
-            // The bootstrap writes its current duplicate guard before taking the
-            // protection branch. A previous boot's flag alone is insufficient.
-            if (present(helper + ".boot_fail_protect") == 1 &&
-                read_text(helper + ".boot_session.duplicate", receipt) && receipt == boot)
+            // The bootstrap writes its current duplicate guard when committing
+            // SafeMode for this boot (either module crash protection or OS SafeMode).
+            if (read_text(helper + ".boot_session.duplicate", receipt) && receipt == boot)
                 return static_cast<uint32_t>(State::Fault);
             return static_cast<uint32_t>(State::Unknown);
         }

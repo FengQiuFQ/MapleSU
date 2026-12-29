@@ -283,9 +283,9 @@ KModErr initialize_core(helper_context& context, std::optional<storage::WorkerSc
         observation("vendor-state-complete error=", vendor.complete(index, static_cast<int64_t>(result)));
         return result;
     };
-    KModErr oem = vendor_stage(0, "oem-mtk rc=", [] { return module_bypass_mtk_mkp::init(); });
-    if (is_ok(oem)) oem = vendor_stage(1, "oem-oplus-guard rc=", [] { return module_bypass_oplus_secure_guard::init(); });
-    if (is_ok(oem)) (void)vendor_stage(2, "oem-oplus-inte rc=", [] { return module_bypass_oplus_inte::init(); });
+    (void)vendor_stage(0, "oem-mtk rc=", [] { return module_bypass_mtk_mkp::init(); });
+    (void)vendor_stage(1, "oem-oplus-guard rc=", [] { return module_bypass_oplus_secure_guard::init(); });
+    (void)vendor_stage(2, "oem-oplus-inte rc=", [] { return module_bypass_oplus_inte::init(); });
     RETURN_IF_ERROR(stage(context, "root rc=", [&] { return module_root::set_current_root(false); }));
     storage::StorageContext storage_context;
     RETURN_IF_ERROR(stage(context, "root-storage rc=", [&] { return storage::current_context(storage_context); }));

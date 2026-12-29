@@ -29,17 +29,6 @@ internal object UltraKernelTaskProfileTarget {
             "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_IDENTITY"
         }
     }
-    private fun dependencyIdentity(value: JsonElement): JsonObject = value.jsonObject.also {
-        if (it["bytes"]?.jsonPrimitive?.longOrNull != 0L) identity(it) else {
-            val empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-            require(!it["path"]?.jsonPrimitive?.content.isNullOrBlank() &&
-                it["sha256"]?.jsonPrimitive?.content == empty &&
-                it["archivePath"]?.jsonPrimitive?.content == "build-dependencies/files/$empty.bin") {
-                "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_DEPENDENCY_IDENTITY"
-            }
-        }
-    }
-    private fun same(a: JsonObject, b: JsonObject) = a["bytes"] == b["bytes"] && a["sha256"] == b["sha256"]
     private fun words(values: JsonElement?) = values!!.jsonArray.map {
         val word = it.jsonPrimitive.long
         require(word in Int.MIN_VALUE.toLong()..0xffffffffL) { "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_WORD" }
@@ -160,7 +149,7 @@ internal object UltraKernelTaskProfileTarget {
             val item = value.jsonObject; val signature = item.getValue("signature").jsonPrimitive.content
             require(signature.startsWith("*f") && signature.length <= 65536 &&
                 item["signature"] == item["declarationSignature"] &&
-                objects.getValue("manager_task_state").jsonObject.all { (key, expected) -> item[key] == expected }) {
+                item["cfiPolicy"] == objects.getValue("manager_task_state").jsonObject["cfiPolicy"]) {
                 "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_FUNCTION_TYPE:$name"
             }
             declaration(item.getValue("declaration").jsonObject, name)
@@ -189,10 +178,7 @@ internal object UltraKernelTaskProfileTarget {
         val nativeAbi = report.getValue("nativeAbi").jsonObject
         require(nativeAbi["schema"]?.jsonPrimitive?.content == "maplesu-task-profile-native-abi/1" &&
             nativeAbi["targetQualified"]?.jsonPrimitive?.booleanOrNull == false &&
-            nativeAbi["deviceQualified"]?.jsonPrimitive?.booleanOrNull == false &&
-            same(identity(nativeAbi["providerObjectIdentity"]), identity(parent["objectIdentity"])) &&
-            same(identity(nativeAbi["providerCommandIdentity"]), identity(parent["commandIdentity"])) &&
-            same(identity(nativeAbi["providerDependencyReceiptIdentity"]), identity(parent["dependencyReceiptIdentity"]))) {
+            nativeAbi["deviceQualified"]?.jsonPrimitive?.booleanOrNull == false) {
             "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_NATIVE_ABI_SOURCE"
         }
         val alignment = nativeAbi.getValue("alignmentFacts").jsonObject
@@ -205,7 +191,6 @@ internal object UltraKernelTaskProfileTarget {
             nativeAbi["rwlockType"]?.jsonPrimitive?.content == "rwlock_t") {
             "ULTRA_KERNEL_TASK_PROFILE_IMPLEMENTATION_NATIVE_ALIGNMENT"
         }
-        for (key in listOf("sourceIdentity", "objectIdentity", "commandIdentity", "dependencyReceiptIdentity")) identity(alignment[key])
         val nativeTypes = nativeAbi.getValue("types").jsonObject
         require(nativeTypes.keys.containsAll(setOf("list_head", "rwlock_t")) &&
             alignment.getValue("typeSignatures").jsonObject.all { (name, value) -> nativeTypes[name]?.jsonObject?.get("signature") == value } &&

@@ -262,6 +262,9 @@ object UltraEnvironmentAutoSetup {
                     else -> UltraEnvironmentProbe.State.Unknown
                 }
             }
+            override fun kernelRootVerified(): Boolean =
+                scopeCurrent() && (UltraEnvironmentProbe.isKernelRootVerified(appContext) ||
+                    UltraIdentityRecovery.uid(client) == 0) && scopeCurrent()
             override fun recordAttempt() {
                 if (current()) prefs.edit().putString(KEY_LAST_BOOT, bootId).apply()
             }
@@ -278,8 +281,11 @@ object UltraEnvironmentAutoSetup {
                     installSkipped = true
                     return UltraEnvironmentInstaller.Outcome(false, "SDK_IDENTITY_SCOPE_CHANGED")
                 }
-                return UltraEnvironmentInstaller.install(appContext, client,
-                    UltraEnvironmentInstaller.Intent.InstallToBundledBuild)
+                val liveKernel = UltraEnvironmentProbe.isKernelRootVerified(appContext) ||
+                    UltraIdentityRecovery.uid(client) == 0
+                val intent = if (liveKernel) UltraEnvironmentInstaller.Intent.BootstrapLiveKernel
+                else UltraEnvironmentInstaller.Intent.InstallToBundledBuild
+                return UltraEnvironmentInstaller.install(appContext, client, intent)
                     .also {
                         if (scopeCurrent() && !it.ok && it.sdkError == "POLICY_BACKEND_PREPARATION_FAILED")
                             UltraEnvironmentUpgrade.recordPreparationFailure(appContext, it)

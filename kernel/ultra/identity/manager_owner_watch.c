@@ -6,6 +6,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/version.h>
+#include <linux/workqueue.h>
 #include "manager_owner.h"
 #include "manager_owner_watch.h"
 #include "protected_install_kernel.h"
@@ -83,6 +84,8 @@ struct msu_manager_owner_watch {
     struct fsnotify_group *group;
     struct msu_owner_watch_mark *marks;
     struct mutex registration;
+    struct work_struct retire_work;
+    unsigned long retire_work_oem_pad[8];
 };
 
 /* External linkage emits the compiler's KCFI type symbols. The payload link
@@ -101,6 +104,30 @@ static void msu_owner_watch_invalidate(struct msu_owner_watch_mark *entry)
         msu_manager_owner_invalidate(entry->watch->owner);
 }
 
+static void msu_owner_watch_retire_work(struct work_struct *work)
+{
+    struct msu_manager_owner_watch *watch = container_of(work,
+        struct msu_manager_owner_watch, retire_work);
+    for (;;) {
+        struct msu_owner_watch_mark *target = NULL;
+        struct msu_owner_watch_mark **link;
+        mutex_lock(&watch->registration);
+        for (link = &watch->marks; *link; link = &(*link)->next) {
+            if (__atomic_load_n(&(*link)->active, __ATOMIC_ACQUIRE))
+                continue;
+            target = *link;
+            *link = target->next;
+            target->next = NULL;
+            break;
+        }
+        mutex_unlock(&watch->registration);
+        if (!target)
+            break;
+        fsnotify_destroy_mark(&target->mark, watch->group);
+        fsnotify_put_mark(&target->mark);
+    }
+}
+
 int msu_owner_inode_event(struct fsnotify_mark *mark, u32 mask,
     struct inode *inode, struct inode *dir, const struct qstr *name, u32 cookie)
 {
@@ -111,7 +138,10 @@ int msu_owner_inode_event(struct fsnotify_mark *mark, u32 mask,
     if ((mask & (FS_DELETE_SELF | FS_MOVE_SELF | FS_UNMOUNT)) ||
         ((mask & FS_ATTRIB) && !name)) {
         msu_owner_watch_invalidate(entry);
-        fsnotify_destroy_mark(mark, entry->watch->group);
+        /* Never call fsnotify_destroy_mark inside handle_inode_event:
+         * VFS holds fsnotify_mark_srcu / inode locks while registration
+         * acquires watch->registration -> group->mark_mutex (AB-BA). */
+        schedule_work(&entry->watch->retire_work);
         return 0;
     }
     if (!name) return 0;
@@ -120,10 +150,9 @@ int msu_owner_inode_event(struct fsnotify_mark *mark, u32 mask,
         if (MSU_DYN_FIELD(name, qstr, len) == target->length &&
             !memcmp(MSU_DYN_FIELD(name, qstr, name), target->name, target->length)) {
             /* Once invalidated, no cached owner may rely on this mark. Retire
-             * its old path names; the next protected verification re-arms the
-             * current paths. fsnotify drains event readers before free_mark. */
+             * its old path names asynchronously outside fsnotify SRCU. */
             msu_owner_watch_invalidate(entry);
-            fsnotify_destroy_mark(mark, entry->watch->group);
+            schedule_work(&entry->watch->retire_work);
             break;
         }
     }
@@ -137,19 +166,22 @@ void msu_owner_freeing_mark(struct fsnotify_mark *mark,
         struct msu_owner_watch_mark, mark);
     struct msu_manager_owner_watch *watch = entry->watch;
     struct msu_owner_watch_mark **link;
+    bool unlinked = false;
     (void)group;
     msu_owner_watch_invalidate(entry);
     /* fsnotify invokes freeing_mark after detach, outside the group lock.
-     * Registration owns the initial mark reference and every list traversal
-     * holds this mutex. Unlink before dropping that reference. */
+     * Whoever unlinks entry from watch->marks owns the initial mark reference. */
     mutex_lock(&watch->registration);
     for (link = &watch->marks; *link; link = &(*link)->next) {
         if (*link != entry) continue;
         *link = entry->next;
+        entry->next = NULL;
+        unlinked = true;
         break;
     }
     mutex_unlock(&watch->registration);
-    fsnotify_put_mark(mark);
+    if (unlinked)
+        fsnotify_put_mark(mark);
 }
 
 void msu_owner_free_mark(struct fsnotify_mark *mark)
@@ -188,6 +220,7 @@ int msu_manager_owner_watch_init(struct msu_manager_owner *owner)
     }
     watch->owner = owner;
     mutex_init(&watch->registration);
+    INIT_WORK(&watch->retire_work, msu_owner_watch_retire_work);
     owner->watch = watch;
     return 0;
 }
@@ -197,7 +230,9 @@ int msu_manager_owner_discard_unpublished(struct msu_manager_owner *owner)
     struct msu_manager_owner_watch *watch;
     if (!owner) return -EINVAL;
     watch = owner->watch;
-    if (owner->bindings || (watch && watch->marks)) return -EBUSY;
+    if (watch) cancel_work(&watch->retire_work);
+    if (owner->bindings || (watch && (watch->marks || work_busy(&watch->retire_work))))
+        return -EBUSY;
     __atomic_store_n(&owner->initialized, 3, __ATOMIC_RELEASE);
     __atomic_store_n(&owner->epoch, 0, __ATOMIC_RELEASE);
     owner->watch = NULL;

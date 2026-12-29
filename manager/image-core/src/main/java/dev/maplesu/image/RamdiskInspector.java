@@ -778,9 +778,9 @@ public final class RamdiskInspector {
     }
 
     /**
-     * Decodes one RFC 1952 member in a single pass and requires that nothing but zero padding
-     * follows its trailer. A second member or arbitrary appended bytes are TRAILING_DATA. This is
-     * needed because Java's GZIPInputStream silently ignores bytes after the trailer.
+     * Decodes one or more concatenated RFC 1952 gzip members in a single pass and requires that
+     * only zero padding or another valid RFC 1952 gzip member follows each trailer. Arbitrary
+     * non-gzip bytes are reported as TRAILING_DATA.
      */
     private static GzipCheck decodeGzipWithEnvelope(byte[] input, int limit) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new IOException("CANCELLED");
@@ -788,84 +788,105 @@ public final class RamdiskInspector {
         if (input.length < GZIP_HEADER_BYTES + GZIP_TRAILER_BYTES) {
             throw new IOException("INVALID_GZIP_STREAM");
         }
-        if ((input[0] & 255) != 0x1f || (input[1] & 255) != 0x8b) {
-            throw new IOException("INVALID_GZIP_STREAM");
-        }
-        if ((input[2] & 255) != 8) {
-            throw new IOException("INVALID_GZIP_STREAM");
-        }
-        int flags = input[3] & 255;
-        if ((flags & 0xe0) != 0) {
-            result.problem = new Problem("INVALID_GZIP_HEADER", "reservedFlagBits", 0);
-        }
-        int position = GZIP_HEADER_BYTES;
-        if ((flags & 4) != 0) { // FEXTRA
-            if (input.length - position < 2) throw new IOException("INVALID_GZIP_STREAM");
-            int extra = (input[position] & 255) | ((input[position + 1] & 255) << 8);
-            position += 2;
-            if (extra > input.length - position) throw new IOException("INVALID_GZIP_STREAM");
-            position += extra;
-        }
-        if ((flags & 8) != 0) { // FNAME
-            int terminator = indexOfZero(input, position);
-            if (terminator < 0) throw new IOException("INVALID_GZIP_STREAM");
-            position = terminator + 1;
-        }
-        if ((flags & 16) != 0) { // FCOMMENT
-            int terminator = indexOfZero(input, position);
-            if (terminator < 0) throw new IOException("INVALID_GZIP_STREAM");
-            position = terminator + 1;
-        }
-        if ((flags & 2) != 0) { // FHCRC
-            if (input.length - position < 2) throw new IOException("INVALID_GZIP_STREAM");
-            int stored = (input[position] & 255) | ((input[position + 1] & 255) << 8);
-            CRC32 headerCrc = new CRC32();
-            headerCrc.update(input, 0, position);
-            if ((int) (headerCrc.getValue() & 0xffff) != stored) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, 64 * 1024));
+        byte[] sink = new byte[64 * 1024];
+        long globalTotal = 0;
+        int memberStart = 0;
+        while (true) {
+            if (input.length - memberStart < GZIP_HEADER_BYTES + GZIP_TRAILER_BYTES) {
                 throw new IOException("INVALID_GZIP_STREAM");
             }
-            position += 2;
-        }
-        Inflater inflater = new Inflater(true);
-        try {
-            inflater.setInput(input, position, input.length - position);
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, 64 * 1024));
-            byte[] sink = new byte[64 * 1024];
-            long total = 0;
-            CRC32 crc = new CRC32();
-            while (!inflater.finished()) {
-                if (Thread.currentThread().isInterrupted()) throw new IOException("CANCELLED");
-                int count;
-                try {
-                    count = inflater.inflate(sink);
-                } catch (DataFormatException exception) {
-                    throw new IOException("INVALID_GZIP_STREAM", exception);
-                }
-                if (count == 0) {
-                    if (inflater.finished()) break;
+            if ((input[memberStart] & 255) != 0x1f || (input[memberStart + 1] & 255) != 0x8b) {
+                throw new IOException("INVALID_GZIP_STREAM");
+            }
+            if ((input[memberStart + 2] & 255) != 8) {
+                throw new IOException("INVALID_GZIP_STREAM");
+            }
+            int flags = input[memberStart + 3] & 255;
+            if ((flags & 0xe0) != 0 && result.problem == null) {
+                result.problem = new Problem("INVALID_GZIP_HEADER", "reservedFlagBits", memberStart);
+            }
+            int position = memberStart + GZIP_HEADER_BYTES;
+            if ((flags & 4) != 0) { // FEXTRA
+                if (input.length - position < 2) throw new IOException("INVALID_GZIP_STREAM");
+                int extra = (input[position] & 255) | ((input[position + 1] & 255) << 8);
+                position += 2;
+                if (extra > input.length - position) throw new IOException("INVALID_GZIP_STREAM");
+                position += extra;
+            }
+            if ((flags & 8) != 0) { // FNAME
+                int terminator = indexOfZero(input, position);
+                if (terminator < 0) throw new IOException("INVALID_GZIP_STREAM");
+                position = terminator + 1;
+            }
+            if ((flags & 16) != 0) { // FCOMMENT
+                int terminator = indexOfZero(input, position);
+                if (terminator < 0) throw new IOException("INVALID_GZIP_STREAM");
+                position = terminator + 1;
+            }
+            if ((flags & 2) != 0) { // FHCRC
+                if (input.length - position < 2) throw new IOException("INVALID_GZIP_STREAM");
+                int stored = (input[position] & 255) | ((input[position + 1] & 255) << 8);
+                CRC32 headerCrc = new CRC32();
+                headerCrc.update(input, memberStart, position - memberStart);
+                if ((int) (headerCrc.getValue() & 0xffff) != stored) {
                     throw new IOException("INVALID_GZIP_STREAM");
                 }
-                if (count > limit - total) {
-                    throw new IOException("DECOMPRESSION_LIMIT");
+                position += 2;
+            }
+            int end;
+            Inflater inflater = new Inflater(true);
+            try {
+                inflater.setInput(input, position, input.length - position);
+                long memberTotal = 0;
+                CRC32 crc = new CRC32();
+                while (!inflater.finished()) {
+                    if (Thread.currentThread().isInterrupted()) throw new IOException("CANCELLED");
+                    int count;
+                    try {
+                        count = inflater.inflate(sink);
+                    } catch (DataFormatException exception) {
+                        throw new IOException("INVALID_GZIP_STREAM", exception);
+                    }
+                    if (count == 0) {
+                        if (inflater.finished()) break;
+                        throw new IOException("INVALID_GZIP_STREAM");
+                    }
+                    if (count > limit - globalTotal) {
+                        throw new IOException("DECOMPRESSION_LIMIT");
+                    }
+                    out.write(sink, 0, count);
+                    crc.update(sink, 0, count);
+                    memberTotal += count;
+                    globalTotal += count;
                 }
-                out.write(sink, 0, count);
-                crc.update(sink, 0, count);
-                total += count;
+                long trailerStart = (long) input.length - inflater.getRemaining();
+                if (trailerStart + GZIP_TRAILER_BYTES > input.length) {
+                    throw new IOException("INVALID_GZIP_STREAM");
+                }
+                int trailer = (int) trailerStart;
+                long expectedCrc = u32(input, trailer);
+                long expectedSize = u32(input, trailer + 4);
+                if (crc.getValue() != expectedCrc || (memberTotal & 0xffffffffL) != expectedSize) {
+                    throw new IOException("INVALID_GZIP_STREAM");
+                }
+                end = trailer + GZIP_TRAILER_BYTES;
+            } finally {
+                inflater.end();
             }
-            long trailerStart = (long) input.length - inflater.getRemaining();
-            if (trailerStart + GZIP_TRAILER_BYTES > input.length) {
-                throw new IOException("INVALID_GZIP_STREAM");
+            int nextNonZero = end;
+            while (nextNonZero < input.length && input[nextNonZero] == 0) {
+                if ((nextNonZero & 65535) == 0 && Thread.currentThread().isInterrupted()) {
+                    throw new IOException("CANCELLED");
+                }
+                nextNonZero++;
             }
-            int trailer = (int) trailerStart;
-            long expectedCrc = u32(input, trailer);
-            long expectedSize = u32(input, trailer + 4);
-            if (crc.getValue() != expectedCrc || (total & 0xffffffffL) != expectedSize) {
-                throw new IOException("INVALID_GZIP_STREAM");
+            if (nextNonZero >= input.length) break;
+            if (input.length - nextNonZero >= 2 && (input[nextNonZero] & 255) == 0x1f
+                    && (input[nextNonZero + 1] & 255) == 0x8b) {
+                memberStart = nextNonZero;
+                continue;
             }
-            if (total == 0) {
-                throw new IOException("EMPTY_KERNEL");
-            }
-            int end = trailer + GZIP_TRAILER_BYTES;
             long nonZero = 0;
             for (int index = end; index < input.length; index++) {
                 if ((index & 65535) == 0 && Thread.currentThread().isInterrupted()) {
@@ -877,11 +898,13 @@ public final class RamdiskInspector {
                 result.problem = new Problem("TRAILING_DATA", "nonZeroBytes=" + nonZero, end);
                 result.trailing = nonZero;
             }
-            result.decoded = out.toByteArray();
-            return result;
-        } finally {
-            inflater.end();
+            break;
         }
+        if (globalTotal == 0) {
+            throw new IOException("EMPTY_KERNEL");
+        }
+        result.decoded = out.toByteArray();
+        return result;
     }
 
     private static int indexOfZero(byte[] bytes, int from) {
@@ -979,6 +1002,16 @@ public final class RamdiskInspector {
                 builder.trailerCrc = magic == 1;
                 long next = align4((long) dataOffset + size);
                 if (next > data.length) next = data.length;
+                int scan = (int) next;
+                while (scan < data.length && data[scan] == 0) scan++;
+                if (scan >= data.length) return;
+                // Linux initramfs supports concatenated CPIO newc archives separated by 4-byte
+                // aligned zero padding (for example 512-byte CPIO block padding).
+                if ((scan & 3) == 0 && cpioMagic(data, scan) >= 0) {
+                    builder.trailerSeen = false;
+                    position = scan;
+                    continue;
+                }
                 long trailing = 0;
                 for (int index = (int) next; index < data.length; index++) {
                     if (data[index] != 0) trailing++;

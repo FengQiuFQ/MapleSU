@@ -25,5 +25,33 @@ class LenovoSigningOptionsTest {
         assertFalse(aosp.fileInputsReady("boot"))
         assertEquals(listOf("vbmeta"), aosp.requiredImages("init_boot"))
         assertTrue(LenovoSigningOptions().fileInputsReady("init_boot"))
+
+        val vbmetaSys = LenovoSigningOptions(enabled = true, useVbmetaSystem = true)
+        assertEquals(listOf("vbmeta_system"), vbmetaSys.requiredImages("init_boot"))
+        assertEquals("vbmeta_system", vbmetaSys.nonChainedContainer())
+        assertFalse(vbmetaSys.fileInputsReady("init_boot"))
+    }
+
+    @Test fun portRomOnLenovoHardwareDetectedViaVendorPropsAndExcludedFromVivoVrFilter() {
+        val lenovoPortProps = mapOf(
+            "ro.product.vendor.manufacturer" to "LENOVO",
+            "ro.vendor.config.lgsi.hw.version" to "TB322FC",
+        )
+        assertTrue(isLenovoHardware(
+            fingerprint = "vivo/PD2405/PD2405:16/BP2A.250605.031.A3/compiler:user/release-keys",
+            manufacturer = "vivo",
+            brand = "vivo",
+            propReader = { lenovoPortProps[it].orEmpty() },
+        ))
+        assertFalse(VivoCompatibility.deviceSupported(
+            manufacturer = "vivo",
+            brand = "vivo",
+            propReader = { lenovoPortProps[it].orEmpty() },
+        ))
+        assertTrue(VivoCompatibility.deviceSupported(
+            manufacturer = "vivo",
+            brand = "vivo",
+            propReader = { "" },
+        ))
     }
 }

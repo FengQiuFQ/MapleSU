@@ -437,17 +437,20 @@ unsigned long long l3p_bind(unsigned long long base, unsigned long long bytes)
             return 0;
         }
         /* bind must be called from inside the scope body it was handed. */
-        if (caller < (unsigned long)base ||
-            caller - (unsigned long)base >= (unsigned long)bytes) {
-            L3P_DIAG("B4", "caller caller=%lx base=%llx bytes=%llx",
-                     caller, base, bytes);
-            return 0;
+        {
+            u64 ucaller = (caller & (1ULL << 55)) ? ((u64)caller | (0xffULL << 56)) : (u64)caller;
+            u64 ubase = (base & (1ULL << 55)) ? (base | (0xffULL << 56)) : base;
+            if (ucaller < ubase || ucaller - ubase >= bytes) {
+                L3P_DIAG("B4", "caller caller=%lx base=%llx bytes=%llx",
+                         caller, base, bytes);
+                return 0;
+            }
         }
     }
 #endif
     if (!base || (base & 3ULL) || bytes < 16ULL || bytes > 4096ULL
 #ifndef MSU_L3_PROVIDER_HOST_TEST
-        || base < L3P_KERNEL_VA_MIN
+        || !(base & (1ULL << 55)) || (base | (0xffULL << 56)) < L3P_KERNEL_VA_MIN
 #endif
         ) {
         L3P_DIAG("B5", "bounds base=%llx bytes=%llx", base, bytes);

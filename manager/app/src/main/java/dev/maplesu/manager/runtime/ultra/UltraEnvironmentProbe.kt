@@ -39,7 +39,7 @@ object UltraEnvironmentProbe {
         val environmentProbeDetail: String? = null,
     ) {
         val rootAvailable: Boolean get() = kernelRootVerified &&
-            state in setOf(State.Running, State.Unknown, State.NotInstalled)
+            state in setOf(State.Running, State.Fault, State.Unknown, State.NotInstalled)
     }
 
     private const val TAG = "MapleSUUltraProbe"

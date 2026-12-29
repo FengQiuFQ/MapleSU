@@ -8,19 +8,22 @@
 static bool msu_legacy_hook_gateway_caller(const struct msu_legacy_gateway *gateway,
     unsigned long caller)
 {
-    return gateway && gateway->id && caller >= gateway->base &&
-        caller - gateway->base < gateway->bytes;
+    u64 ucaller = msu_untag_kernel_va((u64)caller);
+    u64 ubase = gateway ? msu_untag_kernel_va(gateway->base) : 0;
+    return gateway && gateway->id && ucaller >= ubase &&
+        ucaller - ubase < gateway->bytes;
 }
 
 static noinline u64 __nocfi msu_legacy_hook_bind(u64 base, u64 bytes)
 {
     unsigned long caller = (unsigned long)__builtin_return_address(0), flags;
+    u64 ucaller = msu_untag_kernel_va((u64)caller), ubase = msu_untag_kernel_va(base);
     struct msu_legacy_gateway *gateway = NULL;
     u32 word;
     unsigned int i;
     if (!msu_management_sleepable() || !READ_ONCE(management.ready) ||
-        base < 0xffff000000000000ULL || (base & 3) || bytes < 4 || (bytes & 3) || bytes > PAGE_SIZE ||
-        bytes > ~0ULL - base || caller < base || caller - base >= bytes ||
+        !msu_is_kernel_va(base) || (base & 3) || bytes < 4 || (bytes & 3) || bytes > PAGE_SIZE ||
+        bytes > ~0ULL - ubase || ucaller < ubase || ucaller - ubase >= bytes ||
         copy_from_kernel_nofault(&word, (const void *)(unsigned long)base, sizeof(word)) ||
         copy_from_kernel_nofault(&word, (const void *)(unsigned long)(base + bytes - 4), sizeof(word)))
         return 0;

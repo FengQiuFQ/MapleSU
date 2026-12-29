@@ -337,8 +337,17 @@ def stage_sources(
         pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;)"
         updated, count = re.subn(pattern, r"\1\n\tANDROID_OEM_DATA(1);", wq_src, count=1, flags=re.S)
         if count != 1:
+            pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bwork_func_t\s+func\s*;[^}]*?)(\n\};)"
+            updated, count = re.subn(
+                pattern,
+                r"\1\n\tunsigned long msu_oem_work56_pad[3];\2",
+                wq_src,
+                count=1,
+                flags=re.S,
+            )
+        if count != 1:
             raise RuntimeError("ULTRA_BRIDGE_WORK56_OVERLAY_ANCHOR_MISSING")
-        if "#include <linux/android_vendor.h>" not in updated:
+        if "#include <linux/android_vendor.h>" not in updated and "ANDROID_OEM_DATA" in updated:
             updated = "#include <linux/android_vendor.h>\n" + updated
         overlay_hdr = stage_dir / "overlay/include/linux/workqueue.h"
         overlay_hdr.parent.mkdir(parents=True, exist_ok=True)
@@ -437,8 +446,9 @@ def has_work56_anchor(ksrc: Path) -> bool:
     if not wq_path.is_file():
         return False
     wq_src = wq_path.read_text(encoding="utf-8")
-    pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;)"
-    return re.search(pattern, wq_src, flags=re.S) is not None
+    if re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;", wq_src, flags=re.S):
+        return True
+    return re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bwork_func_t\s+func\s*;[^}]*?\n\};", wq_src, flags=re.S) is not None
 
 
 def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path, handoff_path: Path | None) -> None:

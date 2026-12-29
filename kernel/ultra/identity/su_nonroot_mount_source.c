@@ -118,7 +118,7 @@ static bool protected_inode(const struct inode *inode, bool directory, bool stat
     if (state) return uid == 0 && !(mode & (S_IWGRP | S_IWOTH));
     /* Same protected Android ancestor ownership as the existing native reader. */
     return (uid == 0 || uid == 1000) && !(mode & S_IWOTH) &&
-        (!(mode & S_IWGRP) || gid == 0 || gid == 1000);
+        (!(mode & S_IWGRP) || (gid < 10000U && gid != 2000U && gid != 9997U));
 }
 /* Each component has a retained path and O_NOFOLLOW, including the final one.
  * O_NONBLOCK prevents opening a substituted FIFO from waiting before type check.
@@ -525,7 +525,8 @@ static const struct cred *source_live_cred(void)
     if (init) msu_dynamic_get_task_struct(init);
     rcu_read_unlock();
     if (!init) return ERR_PTR(-ENOENT);
-    cred = get_task_cred(init); msu_dynamic_put_task_struct(init);
+    cred = msu_dynamic_get_task_cred(init); msu_dynamic_put_task_struct(init);
+    if (!cred) return ERR_PTR(-ENOENT);
     if (MSU_DYN_FIELD(cred, cred, user_ns) != &init_user_ns ||
         __kuid_val(MSU_DYN_FIELD(cred, cred, uid)) ||
         __kuid_val(MSU_DYN_FIELD(cred, cred, euid)) ||

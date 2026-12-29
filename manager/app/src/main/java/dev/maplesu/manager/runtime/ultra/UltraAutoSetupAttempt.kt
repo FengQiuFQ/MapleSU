@@ -32,7 +32,11 @@ internal object UltraAutoSetupAttempt {
         }
         if (submitted) return skipped("INSTALL_RECONCILIATION_REQUIRED")
         when (state) {
-            UltraEnvironmentProbe.State.NotInstalled -> return skipped("SDK_NOT_INSTALLED")
+            UltraEnvironmentProbe.State.NotInstalled -> {
+                if (!runCatchingCancellable { port.kernelRootVerified() }.getOrDefault(false)) {
+                    return skipped("SDK_NOT_INSTALLED")
+                }
+            }
             UltraEnvironmentProbe.State.Unknown -> {
                 val recovered = recoverIdle()
                 if (recovered != null && recovered.reason != "IDLE_HELPER_UNVERIFIED") return recovered

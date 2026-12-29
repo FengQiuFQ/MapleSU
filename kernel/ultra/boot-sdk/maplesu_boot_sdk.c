@@ -1005,8 +1005,9 @@ static MSU_PH_NOCFI long request_v2(uptr user)
         dest_user = sdk_untag_user((uptr)read.destination_user);
         response.status = MAPLESU_REQUEST_STATUS_INVALID;
         if (read.reserved || !read.length || read.length > sizeof data ||
-            request.arg0 < UINT64_C(0xffff000000000000) ||
-            (u64)(read.length - 1) > MSU_SDK_U64_MAX - request.arg0 ||
+            !(request.arg0 & (UINT64_C(1) << 55)) ||
+            (request.arg0 | (UINT64_C(0xff) << 56)) < UINT64_C(0xffff000000000000) ||
+            (u64)(read.length - 1) > MSU_SDK_U64_MAX - (request.arg0 | (UINT64_C(0xff) << 56)) ||
             !dest_user || (dest_user & (1ULL << 55)) ||
             (u64)(read.length - 1) > MSU_SDK_U64_MAX - dest_user) goto respond;
         response.status = MAPLESU_REQUEST_STATUS_FAULT;
@@ -1146,6 +1147,10 @@ static long preinit_original_execve(const void *args)
  * allocation, no garbage collection and no unbounded loop exists here.
  */
 #define MSU_SU_KERNEL_VA_MIN 0xffff000000000000ull
+static inline int msu_sdk_is_kernel_va(u64 v)
+{
+    return (v & (1ull << 55)) != 0 && (v | (0xffull << 56)) >= MSU_SU_KERNEL_VA_MIN;
+}
 #define MSU_SU_USER_VA_MAX 0x0000800000000000ull /* 1 << 55: user VAs stay below it */
 #define MSU_SU_PATH_MAX MSU_BOOT_SDK_SU_PATH_BYTES
 #define MSU_SU_MAX_ENTRIES MSU_BOOT_SDK_SU_MAX_ENTRIES
@@ -1277,9 +1282,9 @@ static MSU_PH_NOCFI u32 msu_su_current_uid(void)
     uptr task = sdk_current_task();
     uptr cred = 0;
     u32 uid = 0;
-    if (!task || task < MSU_SU_KERNEL_VA_MIN) return 0;
+    if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (read_kernel(&cred, (const void *)(task + MSU_BS_TASK_CRED), sizeof cred)) return 0;
-    if (!cred || cred < MSU_SU_KERNEL_VA_MIN) return 0;
+    if (!cred || !msu_sdk_is_kernel_va(cred)) return 0;
     if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
     return uid >= 10000u && uid < 100000u ? uid : 0;
 }
@@ -1721,9 +1726,9 @@ static MSU_PH_NOCFI u32 msu_umount_current_uid(void)
     uptr task = sdk_current_task();
     uptr cred = 0;
     u32 uid = 0;
-    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (read_kernel(&cred, (const void *)(task + MSU_BS_TASK_CRED), sizeof cred)) return 0;
-    if (!cred || cred < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (!cred || !msu_sdk_is_kernel_va(cred)) return 0;
     if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
     return uid;
 }
@@ -1755,18 +1760,18 @@ static MSU_PH_NOCFI int msu_umount_private_namespace(void)
     uptr task = sdk_current_task();
     uptr nsproxy = 0, mnt_ns = 0;
     u32 refs = 0;
-    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (!msu_umount_ops.init_mnt_ns) return 0;
     if (read_kernel(&nsproxy, (const void *)(task + MSU_BS_TASK_NSPROXY),
         sizeof nsproxy)) return 0;
-    if (!nsproxy || nsproxy < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (!nsproxy || !msu_sdk_is_kernel_va(nsproxy)) return 0;
     if (read_kernel(&refs, (const void *)(nsproxy + MSU_BS_NSPROXY_COUNT),
         sizeof refs)) return 0;
     if (refs != 1u) return 0;
     if (read_kernel(&mnt_ns, (const void *)(nsproxy + MSU_BS_NSPROXY_MNT_NS),
         sizeof mnt_ns)) return 0;
-    if (!mnt_ns || mnt_ns < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
-    return mnt_ns != msu_umount_ops.init_mnt_ns;
+    if (!mnt_ns || !msu_sdk_is_kernel_va(mnt_ns)) return 0;
+    return (mnt_ns | (0xffull << 56)) != ((u64)msu_umount_ops.init_mnt_ns | (0xffull << 56));
 }
 
 /* The credential the task had before the syscall. The mount work is only
@@ -2070,7 +2075,7 @@ static MSU_PH_NOCFI uptr msu_umount_take_creds_direct(uptr root_cred)
 {
     uptr task = sdk_current_task();
     uptr old = 0;
-    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN) return 0;
+    if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (read_kernel(&old, (const void *)(task + MSU_BS_TASK_CRED), sizeof old)) return 0;
     if (!old) return 0;
     if (write_kernel((void *)(task + MSU_BS_TASK_CRED), &root_cred, sizeof root_cred))
@@ -2080,7 +2085,7 @@ static MSU_PH_NOCFI uptr msu_umount_take_creds_direct(uptr root_cred)
 static MSU_PH_NOCFI void msu_umount_restore_creds_direct(uptr saved)
 {
     uptr task = sdk_current_task();
-    if (!task || task < MSU_UMOUNT_KERNEL_VA_MIN || !saved) return;
+    if (!task || !msu_sdk_is_kernel_va(task) || !saved) return;
     (void)write_kernel((void *)(task + MSU_BS_TASK_CRED), &saved, sizeof saved);
 }
 #endif
@@ -2093,10 +2098,12 @@ __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_r
     /* Third probe sharing this callback: the credential transition of every
      * zygote child. The probe object tells the entries apart. */
     if ((void *)p == (void *)setresuid_probe) {
+        frame[(MSU_BS_REGS_PC / sizeof(uptr)) + 1] &= ~(uptr)0x00000c00ULL;
         frame[MSU_BS_REGS_PC / sizeof(uptr)] = (uptr)sdk_setresuid;
         return 1;
     }
 #endif
+    frame[(MSU_BS_REGS_PC / sizeof(uptr)) + 1] &= ~(uptr)0x00000c00ULL;
 #if MSU_SU_COMPAT
     /* Two probes share this one callback (one measured KCFI type); the probe
      * object tells the two syscall entries apart. */
@@ -2849,7 +2856,7 @@ static MAPLESU_NOCFI int l3_provider_procattr_write(unsigned int which,
                            0);
     if ((long)opened <= -1 && (long)opened >= -4095)
         return (int)(long)opened;
-    if (opened < 0xffff000000000000UL)
+    if (!msu_sdk_is_kernel_va((u64)opened))
         return -5;
     file = (void *)opened;
     /* vfs_write is the Native host's primitive: proc_pid_attr_operations is a

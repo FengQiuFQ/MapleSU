@@ -41,7 +41,8 @@ internal object InstallerPending {
         val partitions = before.optJSONObject("partitions") ?: return null
         val signing = when (record.optString("signingMode")) {
             "AOSP" -> setOf("recovery", "vbmeta_system", "vbmeta")
-            "NON_CHAINED", "CHAINED" -> setOf("vbmeta")
+            "NON_CHAINED" -> setOf("vbmeta_system", "vbmeta")
+            "CHAINED" -> setOf("vbmeta")
             else -> emptySet()
         }
         val tracked = setOf("boot", "init_boot") + signing +

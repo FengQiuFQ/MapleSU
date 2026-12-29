@@ -271,3 +271,70 @@ jobs:
         with:
           name: ultra-init-bridge
           path: /tmp/ultra-init-bridge/**
+
+  build-ultra-claim:
+    name: Build Ultra Claim (${{ matrix.kmi }})
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
+    strategy:
+      fail-fast: false
+      matrix:
+        kmi:
+          - android14-6.1
+          - android15-6.6
+          - android16-6.12
+          - android17-6.18
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build claim.so & metadata
+        run: |
+          python3 kernel/ultra/init-bridge/build_claim.py \
+            --kmi "${{ matrix.kmi }}" \
+            --out "/tmp/ultra-claim/${{ matrix.kmi }}"
+
+      - name: Upload Ultra Claim Component
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultra-claim-${{ matrix.kmi }}
+          path: /tmp/ultra-claim/${{ matrix.kmi }}/**
+
+  package-ultra-claim:
+    name: Package Ultra Manager Claim Assets
+    needs: [package-ultra-bridge, build-ultra-claim]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download ultra-init-bridge catalog
+        uses: actions/download-artifact@v4
+        with:
+          name: ultra-init-bridge
+          path: /tmp/ultra-init-bridge
+
+      - name: Download all Ultra Claim components
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ultra-claim-*
+          path: /tmp/ultra-claim-components
+
+      - name: Assemble ultra-manager-claim bundle
+        run: |
+          python3 kernel/ultra/init-bridge/build_claim.py \
+            --assemble-catalog \
+            --components-dir /tmp/ultra-claim-components \
+            --bridge-catalog /tmp/ultra-init-bridge \
+            --out /tmp/ultra-manager-claim
+
+      - name: Upload ultra-manager-claim asset bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultra-manager-claim
+          path: /tmp/ultra-manager-claim/**

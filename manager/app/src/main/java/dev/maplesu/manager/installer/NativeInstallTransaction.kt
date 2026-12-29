@@ -412,12 +412,19 @@ internal object NativeInstallTransaction {
                 dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
                     dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(file)))
             val signedNames = signingNames(record.optString("signingMode"))
+            val activeSignedNames = if (record.optString("signingMode") == "NON_CHAINED") {
+                val present = signedNames.filter { it in snapshot.partitions && it in companionImages.keySet() }.toSet()
+                require(present.size == 1 && present.single() in setOf("vbmeta", "vbmeta_system")) {
+                    "INSTALLER_SIGNED_IMAGES_REQUIRED"
+                }
+                present
+            } else signedNames
             val compatibilityNames = companionImages.keySet().filter { it in setOf("vendor_boot", "init_boot") }.toSet()
             require(compatibilityNames.all { it in snapshot.partitions && it != target &&
                 (it != "init_boot" || record.getString("targetMode") == "LITE" && target == "boot") }) {
                 "INSTALLER_COMPANION_INVALID"
             }
-            val keys = signedNames.flatMap { listOf(it, "$it.sha256") } +
+            val keys = activeSignedNames.flatMap { listOf(it, "$it.sha256") } +
                 compatibilityNames.flatMap { listOf(it, "$it.sha256", "$it.sourceSha256") }
             require(companionImages.keySet() == keys.toSet()) { "INSTALLER_SIGNED_IMAGES_REQUIRED" }
             val compatibility = compatibilityNames.map { name ->
@@ -435,7 +442,7 @@ internal object NativeInstallTransaction {
                 check(companion.length() == snapshot.partitions.getValue(name).size) { "INSTALLER_IMAGE_SIZE_INVALID" }
                 NativeInstallSequence.Image(name, companion, expected)
             }.filter { digest(it.file) != snapshot.partitions.getValue(it.partition).sha256 }
-            val signed = signedNames.map { name ->
+            val signed = activeSignedNames.map { name ->
                 @Suppress("DEPRECATION")
                 val descriptor = requireNotNull(companionImages.getParcelable<ParcelFileDescriptor>(name))
                 val companion = File(directory, "signed-$name.img")
@@ -802,11 +809,13 @@ internal object NativeInstallTransaction {
     private fun tracked(snapshot: InstallerSnapshot) = names + snapshot.signingPartitions + snapshot.partitions.keys.filter { it == "vendor_boot" }
     private fun signingNames(mode: String): Set<String> = when (mode) {
         "AOSP" -> linkedSetOf("recovery", "vbmeta_system", "vbmeta")
-        "NON_CHAINED", "CHAINED" -> setOf("vbmeta")
+        "NON_CHAINED" -> linkedSetOf("vbmeta_system", "vbmeta")
+        "CHAINED" -> setOf("vbmeta")
         else -> emptySet()
     }
     private fun withSigning(snapshot: InstallerSnapshot, signing: Set<String>) = InstallerSnapshot(
-        snapshot.kernelRelease, snapshot.firmware, snapshot.slotSuffix, snapshot.selinux, snapshot.partitions, signing)
+        snapshot.kernelRelease, snapshot.firmware, snapshot.slotSuffix, snapshot.selinux,
+        snapshot.partitions, signing.filter { it in snapshot.partitions }.toSet())
     private fun digest(file: File) = BlockDeviceTransaction.paddedDigest(file.toPath(), file.length())
     private fun bootId() = File("/proc/sys/kernel/random/boot_id").readText().trim().also {
         check(it.matches(Regex("[0-9a-fA-F-]{36}"))) { "INSTALLER_BOOT_ID_INVALID" }

@@ -680,6 +680,32 @@ public final class RamdiskInspectorTest {
         return file;
     }
 
+    private static void multiCpioAndMultiGzip() throws Exception {
+        byte[] first = cpio(Arrays.asList(
+                file("init", S_IFREG | 0755, "stock-android-init"),
+                dir("system", S_IFDIR | 0755)));
+        byte[] second = cpio(Arrays.asList(
+                dir("vendor", S_IFDIR | 0755),
+                file("vendor/etc/fstab.qcom", S_IFREG | 0644, "vendor-fstab")));
+        byte[] multiRaw = concat(concat(first, new byte[512]), second);
+        RamdiskInspector.Report rawReport = RamdiskInspector.inspect(multiRaw);
+        check(!rawReport.malformed && rawReport.trailerSeen,
+                "concatenated multi-CPIO ramdisk accepted: " + rawReport.errorCode);
+        check(rawReport.entries.size() == 4 && rawReport.has("init") && rawReport.has("vendor/etc/fstab.qcom"),
+                "concatenated multi-CPIO parses all archives");
+        check(rawReport.trailerOffset > first.length + 512,
+                "multi-CPIO trailerOffset points to final archive trailer");
+
+        byte[] gzFirst = KernelCompression.encode(first, "GZIP");
+        byte[] gzSecond = KernelCompression.encode(second, "GZIP");
+        byte[] multiGzip = concat(concat(gzFirst, gzSecond), new byte[128]);
+        RamdiskInspector.Report gzReport = RamdiskInspector.inspect(multiGzip);
+        check(!gzReport.malformed && gzReport.trailerSeen,
+                "multi-member RFC 1952 gzip ramdisk accepted: " + gzReport.errorCode);
+        check(gzReport.entries.size() == 4 && gzReport.has("init") && gzReport.has("vendor/etc/fstab.qcom"),
+                "multi-member gzip decodes all concatenated CPIO members");
+    }
+
     private static void cancellation() {
         Thread.currentThread().interrupt();
         try {
@@ -752,6 +778,7 @@ public final class RamdiskInspectorTest {
         crcFormat();
         containerDefects();
         fileComponentEntryPoint();
+        multiCpioAndMultiGzip();
         cancellation();
         malformedFuzz();
         passed += RamdiskCodecCompatibilityTest.check();

@@ -229,7 +229,12 @@ int arm_watchdog(const timespec& deadline) {
     if (timer_create(CLOCK_MONOTONIC, &event, &timer)) return errno;
     itimerspec expiration{};
     expiration.it_value = deadline;
-    return timer_settime(timer, TIMER_ABSTIME, &expiration, nullptr) ? errno : 0;
+    if (timer_settime(timer, TIMER_ABSTIME, &expiration, nullptr)) {
+        const int saved_errno = errno;
+        (void)timer_delete(timer);
+        return saved_errno;
+    }
+    return 0;
 }
 int notify(std::atomic<uint32_t>& event) {
     event.fetch_add(1, std::memory_order_release);

@@ -11,7 +11,9 @@
 #ifdef MAPLESU_ULTRA_INIT_OS_FIXTURE
 #include "tests/os_fixture.h"
 #else
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #endif
 #include <unistd.h>
 
@@ -20,6 +22,23 @@ static void report_failure(const char *operation, const char *path, int error) {
     const int length = snprintf(diagnostic, sizeof(diagnostic),
         "MapleSU early init: %s %s failed errno=%d\n", operation, path, error);
     if (length > 0 && (size_t)length < sizeof(diagnostic)) {
+#ifndef MAPLESU_ULTRA_INIT_OS_FIXTURE
+        int created_dev = 0, created_node = 0;
+        int kfd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+        if (kfd < 0 && errno == ENOENT) {
+            if (mkdir("/dev", 0755) == 0) created_dev = 1;
+            if (mknod("/dev/.msu_kmsg", S_IFCHR | 0600, makedev(1, 11)) == 0) {
+                created_node = 1;
+                kfd = open("/dev/.msu_kmsg", O_WRONLY | O_CLOEXEC);
+            }
+        }
+        if (kfd >= 0) {
+            (void)write(kfd, diagnostic, (size_t)length);
+            (void)close(kfd);
+        }
+        if (created_node) (void)unlink("/dev/.msu_kmsg");
+        if (created_dev) (void)rmdir("/dev");
+#endif
         (void)write(STDERR_FILENO, diagnostic, (size_t)length);
     }
 }
@@ -93,6 +112,11 @@ static void load_bridge_once(void) {
     const int close_error = closed < 0 ? errno : 0;
     if (load_error) report_failure("load_module", path, load_error);
     if (close_error) report_failure("close", path, close_error);
+    /* Always remove staged early-boot files from rootfs so neither memory nor
+     * root-detection traces remain after handing off to real /init. */
+    (void)unlink(path);
+    (void)unlink("/.maplesu_ultra/deployment");
+    (void)rmdir("/.maplesu_ultra");
 }
 
 int maplesu_ultra_first_stage(char *const argv[], char *const envp[]) {

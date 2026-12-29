@@ -17,6 +17,7 @@
 #include "manager_management.h"
 #include "manager_su_gate.h"
 #include "manager_deployment_namespace.h"
+#include "manager_dynamic_layout.h"
 
 /* KModErr values are part of the existing SDK result ABI.  This provider does
  * not include the C++ module header, but preserves its numeric contract. */
@@ -201,22 +202,18 @@ static int add_target(struct oem_operation_state *state, u64 address, u32 symbol
 
 static int write_state_byte(u64 address, u8 value)
 {
-    unsigned long page;
+    unsigned long untagged = (unsigned long)msu_untag_kernel_va(address);
     bool executable;
-    int error;
-    if (!copy_to_kernel_nofault((void *)(unsigned long)address, &value, sizeof(value)))
-        return 0;
     preempt_disable();
-    executable = core_kernel_text((unsigned long)address) ||
-        __module_text_address((unsigned long)address) != NULL;
+    executable = core_kernel_text(untagged) ||
+        __module_text_address(untagged) != NULL;
     preempt_enable();
     if (executable) return -EFAULT;
-    page = (unsigned long)address & PAGE_MASK;
-    error = set_memory_rw(page, 1);
-    if (error) return error;
-    error = copy_to_kernel_nofault((void *)(unsigned long)address, &value, sizeof(value)) ? -EFAULT : 0;
-    (void)set_memory_ro(page, 1);
-    return error;
+    /* Never call set_memory_rw/set_memory_ro on OEM module data pages:
+     * Gunyah/pKVM Stage-2 RO pages trigger an uncatchable hypervisor fault,
+     * and marking a shared 4KB module .data/.bss page RO crashes neighbor
+     * variables when MTE tag checks fail copy_to_kernel_nofault. */
+    return copy_to_kernel_nofault((void *)untagged, &value, sizeof(value)) ? -EFAULT : 0;
 }
 
 static int read_targets(struct oem_operation_state *state, u64 attempt, u32 operation)
@@ -263,15 +260,12 @@ static int collect_symbols(struct oem_operation_state *state, u64 attempt, u32 o
         "handle_mkp_err_action",
     };
     static const char *const guard[] = {
-        "oplus_exe_block_ret_handler", "oplus_harden_pre_handler",
-        "oplus_root_check_post_handler", "oplus_root_check_succ_upload",
+        /* Patch only normal enforcement/reboot/report functions; never patch
+         * atomic kprobe/kretprobe callbacks with spinlock-acquiring gates. */
+        "oplus_root_check_succ_upload",
         "oplus_root_check_succ", "oplus_report_execveat_new",
-        "do_execveat_common_entry_handler", "report_security_event",
-        "oplus_secure_harden_kevent", "oplus_check_execveat_perm",
-        "oplus_exec_block", "oplus_root_reboot", "oplus_secure_guard:handler_pre",
-        "oplus_secure_guard_new:handler_pre", "oplus_security_guard:handler_pre",
-        "oplus_secure_guard:uid_ret_handler", "oplus_secure_guard_new:uid_ret_handler",
-        "oplus_security_guard:uid_ret_handler",
+        "report_security_event", "oplus_secure_harden_kevent",
+        "oplus_check_execveat_perm", "oplus_exec_block", "oplus_root_reboot",
     };
     static const char *const inte[] = {
         "inte:add_ko_event", "inte:add_systbl_event", "inte:ko_proc_show",

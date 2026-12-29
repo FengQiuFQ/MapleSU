@@ -31,6 +31,9 @@ object UltraEnvironmentInstaller {
         /** 显式安装：由 SDK 决定能否安装，不以前置状态探测代替提交。 */
         InstallToBundledBuild,
 
+        /** 内核补丁/bridge 已在线且认证通过（例如离线修补 fastboot 刷入首启），同次启动热装用户态环境且不重启。 */
+        BootstrapLiveKernel,
+
         /** 升级：无论当前是否 Running，都必须提交一次随包载荷。 */
         UpgradeToBundledBuild,
 
@@ -135,11 +138,18 @@ object UltraEnvironmentInstaller {
      * 显式升级和软件刷新均提交真实 SDK 写入；Running 不代替写入。
      */
     fun portOf(client: UltraRuntimeClient, intent: Intent = Intent.ReuseRunning): InstallPort = object : InstallPort {
-        override val requiresReboot: Boolean = intent != Intent.RefreshToBundledBuild
+        override val requiresReboot: Boolean =
+            intent != Intent.RefreshToBundledBuild && intent != Intent.BootstrapLiveKernel
         override fun environmentState(): NativeReceipt = client.environmentState()
 
         override fun submitInstall(): NativeReceipt = client.installEnvironment(
-            if (intent == Intent.RefreshToBundledBuild) "Refresh" else "Boot", "")
+            when (intent) {
+                Intent.RefreshToBundledBuild -> "Refresh"
+                Intent.BootstrapLiveKernel -> "HotLoad"
+                else -> "Boot"
+            },
+            "",
+        )
     }
 
     /**
@@ -308,7 +318,7 @@ object UltraEnvironmentInstaller {
             return submittedUnverified(reason +
                 (observation.readbackFailure?.let { " readback=$it" } ?: ""), verified.buildId)
         }
-        val completeUpgrade = intent == Intent.UpgradeToBundledBuild
+        val completeUpgrade = intent == Intent.UpgradeToBundledBuild || intent == Intent.BootstrapLiveKernel
         val authorityFailure = if ((intent == Intent.InstallToBundledBuild || completeUpgrade) && verified.verified) {
             try { attachments.initializeAuthority() }
             catch (error: Exception) {

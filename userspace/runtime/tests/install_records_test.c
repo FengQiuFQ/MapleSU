@@ -187,6 +187,35 @@ int main(void) {
     rc = msu_read_install_records(b_list, b_abx, b_no_user, 10234, "dev.maplesu.manager", ws, &out);
     assert_eq(rc, 0, "ABX 80+ OEM attrs + non-whitespace text + comment");
 
+    /* Test ABX uninterned tags (0x22/0x23), 64-bit INT (0x8f), and non-target negative userId */
+    msu_rec_u8 abx_uninterned[1024];
+    size_t pu = 0;
+    memcpy(abx_uninterned + pu, "ABX\0", 4); pu += 4;
+    abx_uninterned[pu++] = 0x10;
+    abx_uninterned[pu++] = 0x22; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 8; memcpy(abx_uninterned + pu, "packages", 8); pu += 8;
+    /* Non-target package with negative userId="-1" */
+    abx_uninterned[pu++] = 0x22; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 7; memcpy(abx_uninterned + pu, "package", 7); pu += 7;
+    abx_uninterned[pu++] = 0x2f; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 4; memcpy(abx_uninterned + pu, "name", 4); pu += 4;
+    abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 13; memcpy(abx_uninterned + pu, "com.oem.ghost", 13); pu += 13;
+    abx_uninterned[pu++] = 0x2f; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 6; memcpy(abx_uninterned + pu, "userId", 6); pu += 6;
+    abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 2; memcpy(abx_uninterned + pu, "-1", 2); pu += 2;
+    abx_uninterned[pu++] = 0x23; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 7; memcpy(abx_uninterned + pu, "package", 7); pu += 7;
+    /* Target package with 0x8f (64-bit int) userId */
+    abx_uninterned[pu++] = 0x22; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 7; memcpy(abx_uninterned + pu, "package", 7); pu += 7;
+    abx_uninterned[pu++] = 0x2f; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 4; memcpy(abx_uninterned + pu, "name", 4); pu += 4;
+    abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 19; memcpy(abx_uninterned + pu, "dev.maplesu.manager", 19); pu += 19;
+    abx_uninterned[pu++] = 0x2f; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 8; memcpy(abx_uninterned + pu, "codePath", 8); pu += 8;
+    abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 31; memcpy(abx_uninterned + pu, "/data/app/dev.maplesu.manager-2", 31); pu += 31;
+    abx_uninterned[pu++] = 0x8f; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0xff; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 6; memcpy(abx_uninterned + pu, "userId", 6); pu += 6;
+    abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 0;
+    abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = (10234 >> 8) & 0xff; abx_uninterned[pu++] = 10234 & 0xff;
+    abx_uninterned[pu++] = 0x23; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 7; memcpy(abx_uninterned + pu, "package", 7); pu += 7;
+    abx_uninterned[pu++] = 0x23; abx_uninterned[pu++] = 0; abx_uninterned[pu++] = 8; memcpy(abx_uninterned + pu, "packages", 8); pu += 8;
+    abx_uninterned[pu++] = 0x11;
+    struct msu_record_bytes b_abx_uninterned = { abx_uninterned, pu };
+    rc = msu_read_install_records(b_list, b_abx_uninterned, b_no_user, 10234, "dev.maplesu.manager", ws, &out);
+    assert_eq(rc, 0, "ABX 0x22/0x23 uninterned tags + 0x8f 64-bit userId + non-target userId=-1");
+
     /* Test ABX TYPE_BYTES_HEX (0x40) with >1024-byte RSA-4096 cert (1600 bytes) */
     msu_rec_u8 big_cert[1600];
     for (size_t i = 0; i < sizeof(big_cert); ++i) big_cert[i] = (msu_rec_u8)((i * 37U + 0x30U) & 0xffU);

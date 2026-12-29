@@ -26,8 +26,15 @@ internal class LenovoSigningSession(
         if (!options.enabled) return candidate
         try {
             check(directory.mkdirs()) { "LENOVO_AVB_WORKSPACE_EXISTS" }
-            val names = if (fromFile) options.requiredImages(candidate.partition) else
-                (options.requiredImages(candidate.partition) + "vbmeta").distinct()
+            val mode = options.mode(candidate.partition)
+            val names = if (fromFile) {
+                if (mode == LenovoAvbSigner.Mode.NON_CHAINED) listOf(options.nonChainedContainer())
+                else options.requiredImages(candidate.partition)
+            } else when {
+                mode == LenovoAvbSigner.Mode.NON_CHAINED && options.useVbmetaSystem -> listOf("vbmeta_system")
+                mode == LenovoAvbSigner.Mode.NON_CHAINED -> listOf("vbmeta")
+                else -> (options.requiredImages(candidate.partition) + "vbmeta").distinct()
+            }
             fun acquire(name: String): File {
                 val image = File(directory, "$name.img")
                 if (fromFile) {
@@ -50,7 +57,12 @@ internal class LenovoSigningSession(
                 }
                 return image
             }
-            val companions = names.associateWith(::acquire)
+            val companions = LinkedHashMap<String, File>().apply {
+                names.forEach { put(it, acquire(it)) }
+                if (!fromFile && mode == LenovoAvbSigner.Mode.NON_CHAINED && !options.useVbmetaSystem) {
+                    runCatching { acquire("vbmeta_system") }.getOrNull()?.let { put("vbmeta_system", it) }
+                }
+            }
             val restored = if (fromFile) emptyMap() else {
                 val status = InstallerServiceClient.withService(context, persistent = true, rootTarget = target) { it.getBootInstall(taskId) }
                 status.getStringArrayList("originalPartitions").orEmpty().associateWith(::acquire)

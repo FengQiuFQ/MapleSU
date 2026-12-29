@@ -7,6 +7,8 @@
     <string name="install_lenovo_confirm_title">Enable Lenovo image signing?</string>
     <string name="install_lenovo_aosp">Newer Lenovo locked-device image signing (AOSP)</string>
     <string name="install_lenovo_aosp_hint">Leave unchecked for older versions. AOSP four-image signing applies to boot only; init_boot always uses non-chained signing.</string>
+    <string name="install_lenovo_vbmeta_system">Sign init_boot with vbmeta_system (non-chained)</string>
+    <string name="install_lenovo_vbmeta_system_hint">For Lenovo Y700 Gen 4 / port ROMs where modifying vbmeta triggers AVB Red State and init_boot must be signed with vbmeta_system.</string>
     <string name="install_lenovo_legacy">Legacy Lenovo AVB signing</string>
     <string name="install_lenovo_boot_target">Signs after all patches: chained for boot, non-chained for init_boot. Tap to configure newer AOSP signing.</string>
     <string name="install_lenovo_select_image">Select %1$s image</string>

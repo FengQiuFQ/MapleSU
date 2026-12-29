@@ -1,10 +1,12 @@
 #include "private/bootstrap_runtime.h"
+#include "maplesu_storage_private.h"
 #include "maplesu_storage_worker_private.h"
 #include "maplesu_module_environment_private.h"
 
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <memory>
 #include <new>
@@ -14,6 +16,7 @@
 #include <sys/klog.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -230,8 +233,72 @@ int capability_result(helper_context& context, int result) {
     helper_log_error(&context, "module-capability rc=", context.capability_error);
     if (context.capability_record_error)
         helper_log_error(&context, "module-capability record rc=", context.capability_record_error);
-    return result ? result : (context.capability_record_error || context.capability_stage != 'C' ||
-        context.capability_error ? HELPER_EXIT_ENVIRONMENT : HELPER_EXIT_OK);
+    return result;
+}
+
+bool os_safemode_requested() {
+    char prop[PROP_VALUE_MAX]{};
+    if (__system_property_get("persist.sys.safemode", prop) > 0 && helper_streq(prop, "1"))
+        return true;
+    prop[0] = '\0';
+    if (__system_property_get("ro.sys.safemode", prop) > 0 && helper_streq(prop, "1"))
+        return true;
+    return false;
+}
+
+bool directory_has_enabled_script_modules(const char* root) {
+    DIR* dir = opendir(root);
+    if (!dir) return false;
+    const int dfd = dirfd(dir);
+    bool found = false;
+    while (struct dirent* entry = readdir(dir)) {
+        if (!entry->d_name[0] || entry->d_name[0] == '.') continue;
+        struct stat st{};
+        if (fstatat(dfd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
+            continue;
+        char marker[HELPER_PATH_MAX];
+        if (snprintf(marker, sizeof(marker), "%s/%s/disable", root, entry->d_name) > 0 &&
+            faccessat(AT_FDCWD, marker, F_OK, AT_SYMLINK_NOFOLLOW) == 0)
+            continue;
+        if (snprintf(marker, sizeof(marker), "%s/%s/remove", root, entry->d_name) > 0 &&
+            faccessat(AT_FDCWD, marker, F_OK, AT_SYMLINK_NOFOLLOW) == 0)
+            continue;
+        found = true;
+        break;
+    }
+    closedir(dir);
+    return found;
+}
+
+bool directory_has_native_modules() {
+    std::string system_directory;
+    if (is_failed(maplesu::storage::current_system_directory(system_directory)) ||
+        system_directory.empty())
+        return false;
+    const std::string modules_root = system_directory + "modules";
+    DIR* dir = opendir(modules_root.c_str());
+    if (!dir) return false;
+    const int dfd = dirfd(dir);
+    bool found = false;
+    while (struct dirent* entry = readdir(dir)) {
+        if (!entry->d_name[0] || entry->d_name[0] == '.') continue;
+        struct stat st{};
+        if (fstatat(dfd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
+            continue;
+        const std::string binary = modules_root + "/" + entry->d_name + "/" + entry->d_name;
+        if (faccessat(AT_FDCWD, binary.c_str(), F_OK, AT_SYMLINK_NOFOLLOW) == 0) {
+            found = true;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
+bool has_enabled_user_modules() {
+    return directory_has_enabled_script_modules("/data/adb/modules") ||
+        directory_has_enabled_script_modules("/data/adb/modules_update") ||
+        directory_has_native_modules();
 }
 int dispatch_boot_event(helper_context& context, const char* event, char* const envp[], const char* boot_context);
 
@@ -365,26 +432,23 @@ void capture_boot_kernel(helper_context& context, helper_i64 error) noexcept {
 }
 int fail_initialization(helper_context& context, helper_i64 error) {
     capture_boot_kernel(context, error);
-    return helper_session_fail(&context, error);
+    helper_log_error(&context, "bootstrap-initialize rc=", error);
+    return HELPER_EXIT_ENVIRONMENT;
 }
 
 int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerScope>& worker,
                const char* before_modules = nullptr, char* const envp[] = nullptr,
-               const char* boot_context = nullptr) {
+               const char* boot_context = nullptr, int* out_safemode = nullptr) {
+    if (out_safemode) *out_safemode = 0;
     helper_u32 length = 0;
     int result = context.ops.read_boot_id(context.boot_id, sizeof(context.boot_id), &length);
     if (result || !helper_boot_id_valid(context.boot_id, length)) return HELPER_EXIT_ENVIRONMENT;
     helper_log_pair(&context, "boot-session attempt: ", context.boot_id);
+    const bool has_modules = has_enabled_user_modules();
+    const bool os_safemode = os_safemode_requested();
     int action = HELPER_SESSION_NORMAL;
-    result = helper_session_begin(&context, &action);
-    if (result == HELPER_E_AGAIN) {
-        helper_log(&context, "bootstrap incomplete in current boot; explicit recovery required");
-        return HELPER_EXIT_ENVIRONMENT;
-    }
+    result = helper_session_begin_ex(&context, has_modules ? 1 : 0, os_safemode ? 1 : 0, &action);
     if (result) {
-        // Reading/admitting a session has not executed initialization. Preserve
-        // malformed/unreadable state for repair instead of converting it into a
-        // new bootstrap crash and overwriting its original marker.
         helper_log_error(&context, "boot-session rc=", result);
         return HELPER_EXIT_ENVIRONMENT;
     }
@@ -392,26 +456,79 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
         read_capability(context);
         return before_modules ? dispatch_boot_event(context, before_modules, envp, boot_context) : HELPER_EXIT_OK;
     }
-    if (action == HELPER_SESSION_PROTECTED) {
-        helper_log(&context, "boot-session retained protection; initialization not attempted");
-        return HELPER_EXIT_PROTECTED;
+    if (action == HELPER_SESSION_PROTECTED_READY) {
+        if (out_safemode) *out_safemode = 1;
+        read_capability(context);
+        return HELPER_EXIT_OK;
     }
+
+    // Core SU & Manager Root runtime ALWAYS initializes, including in SafeMode,
+    // so Manager retains full Root/SU/module-disable/uninstall authority.
+    try {
+        const KModErr core = maplesu::bootstrap::initialize_core(context, worker);
+        if (is_failed(core)) return fail_initialization(context, static_cast<int64_t>(core));
+    } catch (...) {
+        return fail_initialization(context, HELPER_E_UNKNOWN);
+    }
+
+    if (action == HELPER_SESSION_PROTECTED) {
+        if (out_safemode) *out_safemode = 1;
+        helper_log(&context, "boot-session safemode: core initialized, skipping user modules");
+        if (worker) {
+            try {
+                const KModErr rooted = acquire_worker_root(context, *worker);
+                if (is_failed(rooted)) {
+                    helper_log_error(&context, "boot-worker-commit-root rc=", static_cast<int64_t>(rooted));
+                    return HELPER_EXIT_ENVIRONMENT;
+                }
+            } catch (...) {
+                helper_log_error(&context, "boot-worker-commit-root rc=", HELPER_E_UNKNOWN);
+                return HELPER_EXIT_ENVIRONMENT;
+            }
+        }
+        context.capability_stage = 'C';
+        context.capability_error = 0;
+        result = helper_session_finish_protected(&context);
+        if (result) {
+            helper_log_error(&context, "boot-session-protected-finish rc=", result);
+            return HELPER_EXIT_ENVIRONMENT;
+        }
+        record_capability(context);
+        return HELPER_EXIT_OK;
+    }
+
+    if (has_modules) {
+        if (worker) {
+            try {
+                const KModErr rooted = acquire_worker_root(context, *worker);
+                if (is_failed(rooted)) {
+                    helper_log_error(&context, "boot-worker-arm-root rc=", static_cast<int64_t>(rooted));
+                    return HELPER_EXIT_ENVIRONMENT;
+                }
+            } catch (...) {
+                helper_log_error(&context, "boot-worker-arm-root rc=", HELPER_E_UNKNOWN);
+                return HELPER_EXIT_ENVIRONMENT;
+            }
+        }
+        const int armed = helper_session_arm_modules(&context);
+        if (armed) {
+            helper_log_error(&context, "boot-session-arm rc=", armed);
+            return HELPER_EXIT_ENVIRONMENT;
+        }
+    }
+
     int event_result = HELPER_EXIT_OK;
     try {
         if (before_modules) {
-            const KModErr core = maplesu::bootstrap::initialize_core(context, worker);
-            if (is_failed(core)) return fail_initialization(context, static_cast<int64_t>(core));
             // The actual post-fs-data consumer finishes common scripts, module
             // policy, properties and mounts before a native Zygisk host loads.
             event_result = dispatch_boot_event(context, before_modules, envp, boot_context);
             if (event_result) helper_log_error(&context, "boot-event rc=", event_result);
-            const KModErr modules = maplesu::bootstrap::initialize_modules(context);
-            if (is_failed(modules)) return fail_initialization(context, static_cast<int64_t>(modules));
-        } else {
-            const KModErr initialized = maplesu::bootstrap::initialize(context, worker);
-            if (is_failed(initialized)) return fail_initialization(context, static_cast<int64_t>(initialized));
         }
+        const KModErr modules = maplesu::bootstrap::initialize_modules(context);
+        if (is_failed(modules)) return fail_initialization(context, static_cast<int64_t>(modules));
     } catch (...) { return fail_initialization(context, HELPER_E_UNKNOWN); }
+
     if (worker) {
         try {
             const KModErr rooted = acquire_worker_root(context, *worker);
@@ -425,7 +542,10 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
         }
     }
     result = helper_session_finish(&context);
-    if (result) return helper_session_fail(&context, result);
+    if (result) {
+        helper_log_error(&context, "boot-session-finish rc=", result);
+        return HELPER_EXIT_ENVIRONMENT;
+    }
     record_capability(context);
     helper_log_pair(&context, "boot session:", context.boot_id);
     return event_result;
@@ -534,9 +654,12 @@ int dispatch_boot_event(helper_context& context, const char* event, char* const 
 
 int boot_event_child(helper_context& context, std::optional<maplesu::storage::WorkerScope>& worker,
                      const char* event, char* const envp[], const char* boot_context) {
-    if (helper_streq(event, "post-fs-data")) return boot_child(context, worker, event, envp, boot_context);
-    const int initialized = boot_child(context, worker);
-    return initialized ? initialized : dispatch_boot_event(context, event, envp, boot_context);
+    int safemode_active = 0;
+    if (helper_streq(event, "post-fs-data"))
+        return boot_child(context, worker, event, envp, boot_context, &safemode_active);
+    const int initialized = boot_child(context, worker, nullptr, nullptr, nullptr, &safemode_active);
+    if (initialized || safemode_active) return initialized;
+    return dispatch_boot_event(context, event, envp, boot_context);
 }
 int passthrough(helper_context& context, char* const argv[], char* const envp[]) {
     // Preserve the original init-only interception handoff and exact argv/env.

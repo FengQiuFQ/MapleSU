@@ -107,9 +107,17 @@ static int native_layout_object(int (*query)(const char *, const char *, struct 
     const char *owner, const char *member, u32 at, u32 width, u32 extent, u32 *offset, u32 *owner_bytes)
 {
 #ifdef MODULE
-    /* Native API objects follow the selected DDK, as in pinned KernelSU.
-     * Optional BTF is not a second ABI gate for module-owned objects. */
-    (void)query; (void)owner; (void)member; (void)width;
+    /* Prefer live BTF offsets when BTF is present so vendor-extended kprobe or
+     * pt_regs fields match the running kernel; fall back to selected DDK ABI. */
+    struct msu_runtime_btf_field field;
+    if (query && !query(owner, member, &field) && field.bytes == width &&
+        field.owner_bytes && field.offset <= field.owner_bytes &&
+        field.bytes <= field.owner_bytes - field.offset &&
+        (!*owner_bytes || *owner_bytes == field.owner_bytes)) {
+        *offset = field.offset;
+        *owner_bytes = field.owner_bytes;
+        return 0;
+    }
     *offset = at; *owner_bytes = extent;
     return 0;
 #else

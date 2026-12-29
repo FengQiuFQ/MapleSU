@@ -150,7 +150,8 @@ void helper_log_error(struct helper_context* context, const char* prefix, helper
     helper_log_pair(context, prefix, value);
 }
 
-int helper_session_begin(struct helper_context* context, int* action) {
+int helper_session_begin_ex(struct helper_context* context, int has_modules,
+                            int os_safemode, int* action) {
     *action = HELPER_SESSION_NORMAL;
     char flag = 0;
     int present = 0;
@@ -164,6 +165,19 @@ int helper_session_begin(struct helper_context* context, int* action) {
     if (result != HELPER_OK) return result;
     const int work_current = length == HELPER_RECEIPT_LEN && receipt[HELPER_BOOT_ID_LEN] == '\n' &&
         helper_memeq(receipt, context->boot_id, HELPER_BOOT_ID_LEN);
+
+    result = read_state(context, HELPER_SUFFIX_DUPLICATE, receipt, sizeof(receipt), &length);
+    if (result != HELPER_OK) return result;
+    const int attempted = length == HELPER_RECEIPT_LEN && receipt[HELPER_BOOT_ID_LEN] == '\n' &&
+        helper_boot_id_valid(receipt, HELPER_BOOT_ID_LEN);
+    if (length != 0 && !attempted) return HELPER_E_INVAL;
+    const int same_boot = attempted && helper_memeq(receipt, context->boot_id, HELPER_BOOT_ID_LEN);
+
+    if (work_current && present && flag == '3' && same_boot) {
+        *action = HELPER_SESSION_PROTECTED_READY;
+        return HELPER_OK;
+    }
+
     // A module mutation may clear safe_flag after a completed bootstrap. It does
     // not erase a later explicit failure ('3'), or prove that a new attempt ('1')
     // completed. Both success receipts must belong to this boot.
@@ -172,59 +186,49 @@ int helper_session_begin(struct helper_context* context, int* action) {
         if (result != HELPER_OK) return result;
         if (length == HELPER_RECEIPT_LEN && receipt[HELPER_BOOT_ID_LEN] == '\n' &&
             helper_memeq(receipt, context->boot_id, HELPER_BOOT_ID_LEN)) {
-            // Repair clears both safe and duplicate; module mutation only
-            // clears safe. Do not let old success receipts erase that intent.
-            if (!present) {
-                result = read_state(context, HELPER_SUFFIX_DUPLICATE, receipt, sizeof(receipt), &length);
-                if (result != HELPER_OK) return result;
-                if (length && (length != HELPER_RECEIPT_LEN || receipt[HELPER_BOOT_ID_LEN] != '\n' ||
-                    !helper_memeq(receipt, context->boot_id, HELPER_BOOT_ID_LEN))) return HELPER_E_INVAL;
+            if (!present && !same_boot && length != 0) {
+                // Module mutation cleared safe_flag in this boot; completed + work
+                // already match context->boot_id.
             }
-            if (present || length) {
+            if (present || same_boot || work_current) {
                 *action = HELPER_SESSION_COMPLETED;
                 return HELPER_OK;
             }
         }
     }
 
-    result = read_state(context, HELPER_SUFFIX_DUPLICATE, receipt, sizeof(receipt), &length);
-    if (result != HELPER_OK) return result;
-    const int attempted = length == HELPER_RECEIPT_LEN && receipt[HELPER_BOOT_ID_LEN] == '\n' &&
-        helper_boot_id_valid(receipt, HELPER_BOOT_ID_LEN);
-    if (length != 0 && !attempted) return HELPER_E_INVAL;
-    const int same_boot = attempted && helper_memeq(receipt, context->boot_id, HELPER_BOOT_ID_LEN);
-    const int previous_failed = present && (flag == '3' || (flag == '1' && attempted));
-    int protection = 0;
-    if (previous_failed) {
+    if (os_safemode) {
+        helper_log(context, "android os safemode detected; skipping user modules");
+        *action = HELPER_SESSION_PROTECTED;
+        return HELPER_OK;
+    }
+
+    const int crashed_previous_module_boot = has_modules && present && flag == '1' &&
+        attempted && !same_boot;
+    if (crashed_previous_module_boot) {
+        int protection = 0;
         result = protection_enabled(context, &protection);
         if (result != HELPER_OK) return result;
-    }
-    // A bare install-time marker is not a failed boot. An incomplete attempt in
-    // this boot is also not evidence of a reboot caused by initialization. Keep
-    // its evidence and require the existing explicit recovery action to retry.
-    if (present && flag == '1' && same_boot && protection)
-        return HELPER_E_AGAIN;
-
-    // The duplicate guard is written before the protection branch: the SDK only
-    // reports Fault when this file belongs to the current boot.
-    const int duplicate = write_receipt(context, HELPER_SUFFIX_DUPLICATE);
-    if (duplicate != HELPER_OK) return duplicate;
-
-    if (previous_failed) {
-        helper_log(context, "bootstrap last failed");
-        const int protected_write = write_safe_flag(context, '3');
-        if (protected_write != HELPER_OK) return protected_write;
+        helper_log(context, "previous module boot did not finish");
         if (protection) {
             *action = HELPER_SESSION_PROTECTED;
             return HELPER_OK;
         }
-        // Protection was switched off by the user: retry this boot, but mark it
-        // again as initialising so a crash re-enters protection next time.
         *action = HELPER_SESSION_RETRY;
-        return write_safe_flag(context, '1');
+        return HELPER_OK;
     }
 
     *action = HELPER_SESSION_NORMAL;
+    return HELPER_OK;
+}
+
+int helper_session_begin(struct helper_context* context, int* action) {
+    return helper_session_begin_ex(context, 1, 0, action);
+}
+
+int helper_session_arm_modules(struct helper_context* context) {
+    const int duplicate = write_receipt(context, HELPER_SUFFIX_DUPLICATE);
+    if (duplicate != HELPER_OK) return duplicate;
     return write_safe_flag(context, '1');
 }
 
@@ -285,11 +289,24 @@ int helper_session_publish(struct helper_context* context, const char* suffix,
 }
 
 int helper_session_finish(struct helper_context* context) {
+    const int duplicate = write_receipt(context, HELPER_SUFFIX_DUPLICATE);
+    if (duplicate != HELPER_OK) return duplicate;
     char path[HELPER_PATH_MAX];
     const int result = helper_state_path(context, HELPER_SUFFIX_SAFE_FLAG, path, sizeof(path));
     if (result != HELPER_OK) return result;
     // Reuse the maintained same-fd commit, completion receipt and EINTR handling.
     if (maplesu_bootstrap_finish(path, 0) != 0) return HELPER_E_IO;
+    char receipt[HELPER_RECEIPT_LEN];
+    helper_memcopy(receipt, context->boot_id, HELPER_BOOT_ID_LEN);
+    receipt[HELPER_BOOT_ID_LEN] = '\n';
+    return helper_session_publish(context, HELPER_SUFFIX_WORK, receipt, sizeof(receipt));
+}
+
+int helper_session_finish_protected(struct helper_context* context) {
+    const int duplicate = write_receipt(context, HELPER_SUFFIX_DUPLICATE);
+    if (duplicate != HELPER_OK) return duplicate;
+    const int protection = write_safe_flag(context, '3');
+    if (protection != HELPER_OK) return protection;
     char receipt[HELPER_RECEIPT_LEN];
     helper_memcopy(receipt, context->boot_id, HELPER_BOOT_ID_LEN);
     receipt[HELPER_BOOT_ID_LEN] = '\n';

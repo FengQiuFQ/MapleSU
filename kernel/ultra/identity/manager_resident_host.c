@@ -14,8 +14,9 @@
 #include "manager_management.h"
 #include "legacy_module_credential.h"
 #include "manager_early_fixed.h"
-#if defined(MSU_BOOT_SDK_NATIVE) && defined(MSU_INIT_BRIDGE_RESIDENT_FACTORY)
+#if (defined(MSU_BOOT_SDK_NATIVE) && defined(MSU_INIT_BRIDGE_RESIDENT_FACTORY)) || defined(MSU_RAW_RESIDENT_LOOKUP)
 #include "manager_early_oem.h"
+#define MSU_RESIDENT_HAS_EARLY_OEM 1
 #endif
 #include "manager_owner_claim.h"
 #include "manager_resident_host.h"
@@ -609,6 +610,10 @@ static int msu_owner_request(unsigned long user)
     if (request.command == MAPLESU_REQUEST_QUERY && error == -EPERM &&
         caller_uid <= 2147483647U && caller_uid % 100000U >= 10000U &&
         caller_uid % 100000U <= 19999U) {
+#ifdef MSU_RESIDENT_HAS_EARLY_OEM
+        if (host.deployment_available && msu_resident_sleepable())
+            msu_early_oem_pre_root(&host.metadata.host, &host.deployment);
+#endif
         error = msu_manager_owner_claim_entry(&host.owner, &epoch);
         if (!error) error = msu_management_authorize(&uid, &epoch);
     }
@@ -620,7 +625,7 @@ static int msu_owner_request(unsigned long user)
     }
     if (management) {
         if (request.expected_epoch != epoch) goto respond;
-#if defined(MSU_BOOT_SDK_NATIVE) && defined(MSU_INIT_BRIDGE_RESIDENT_FACTORY)
+#ifdef MSU_RESIDENT_HAS_EARLY_OEM
         if ((request.command == MAPLESU_REQUEST_CRED_ROOT ||
              request.command == MAPLESU_REQUEST_CRED_CAPS) &&
             host.deployment_available)
@@ -659,7 +664,8 @@ static int msu_owner_request(unsigned long user)
         if (!msu_user_range(request.arg1, sizeof(read)) ||
             copy_from_user_nofault(&read, msu_user_pointer(request.arg1), sizeof(read))) goto fault;
         if (read.reserved || !read.length || read.length > MAPLESU_READ_MAX_BYTES ||
-            request.arg0 < 0xffff000000000000ULL || request.arg0 > ~0ULL - (read.length - 1) ||
+            !msu_is_kernel_va(request.arg0) ||
+            msu_untag_kernel_va(request.arg0) > ~0ULL - (read.length - 1) ||
             !msu_user_range(read.destination_user, read.length)) goto respond;
         if (helper) {
             u64 helper_address = 0;

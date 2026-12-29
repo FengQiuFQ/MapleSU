@@ -113,10 +113,14 @@ internal object InstallerServiceClient {
     fun verifyInitBootSource(context: Context, expected: InstallerSnapshot, source: File):
         dev.maplesu.manager.ultrakernel.UltraKernelDeploymentNamespace? {
         val current = expected.partitions["init_boot"] ?: error("ULTRA_INIT_PAIRED_BOOT_REQUIRED")
-        return dev.maplesu.manager.ultrakernel.UltraInitBootSourceBinding.requireSource(
-            source, current.size, current.sha256, context.cacheDir) {
-            capturePairedPartition(context, expected, "init_boot",
-                File(context.filesDir, "ultra-init-current-${current.sha256}.img"))
+        val temporary = File(context.filesDir, "ultra-init-current-${current.sha256}.img")
+        return try {
+            dev.maplesu.manager.ultrakernel.UltraInitBootSourceBinding.requireSource(
+                source, current.size, current.sha256, context.cacheDir) {
+                capturePairedPartition(context, expected, "init_boot", temporary)
+            }
+        } finally {
+            runCatching { temporary.delete() }
         }
     }
 

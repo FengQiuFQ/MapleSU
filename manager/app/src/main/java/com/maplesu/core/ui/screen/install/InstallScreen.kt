@@ -121,6 +121,7 @@ fun InstallScreen(
     var signingTouched by rememberSaveable { mutableStateOf(false) }
     var signingDialog by rememberSaveable { mutableStateOf(false) }
     var aospDraft by rememberSaveable { mutableStateOf(false) }
+    var useVbmetaSystemDraft by rememberSaveable { mutableStateOf(false) }
     var signingImageName by rememberSaveable { mutableStateOf<String?>(null) }
     var managerInstalled by remember { mutableStateOf<Boolean?>(null) }
     val detectionRevision by ModeRuntime.detectionRevision.collectAsStateWithLifecycle()
@@ -685,12 +686,20 @@ fun InstallScreen(
         onLenovoSigningChange = { enabled ->
             if (!selectionsLocked) {
                 signingTouched = true
-                if (enabled) { aospDraft = signing.aosp; signingDialog = true }
-                else signing = signing.copy(enabled = false)
+                if (enabled) {
+                    aospDraft = signing.aosp
+                    useVbmetaSystemDraft = signing.useVbmetaSystem
+                    signingDialog = true
+                } else signing = signing.copy(enabled = false)
             }
         },
         onConfigureLenovoSigning = {
-            if (!selectionsLocked) { signingTouched = true; aospDraft = signing.aosp; signingDialog = true }
+            if (!selectionsLocked) {
+                signingTouched = true
+                aospDraft = signing.aosp
+                useVbmetaSystemDraft = signing.useVbmetaSystem
+                signingDialog = true
+            }
         },
         onSelectVivoImage = { name ->
             if (!selectionsLocked) { vivoImageName = name; vivoImageLauncher.launch(arrayOf("*/*")) }
@@ -785,7 +794,12 @@ fun InstallScreen(
     LenovoSigningDialog(
         show = signingDialog, aosp = aospDraft,
         onAospChange = { aospDraft = it },
-        onConfirm = { signing = signing.copy(enabled = true, aosp = aospDraft); signingDialog = false },
+        useVbmetaSystem = useVbmetaSystemDraft,
+        onUseVbmetaSystemChange = { useVbmetaSystemDraft = it },
+        onConfirm = {
+            signing = signing.copy(enabled = true, aosp = aospDraft, useVbmetaSystem = useVbmetaSystemDraft)
+            signingDialog = false
+        },
         onDismiss = { signingDialog = false },
     )
     VivoBootChoiceDialog(show = vivoBootWarning,

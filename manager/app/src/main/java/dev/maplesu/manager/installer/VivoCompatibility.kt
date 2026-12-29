@@ -15,7 +15,11 @@ import org.json.JSONObject
 
 /** Shared producer for Normal, Ultra and mode switches. Never opens a block device. */
 object VivoCompatibility {
-    fun deviceSupported(manufacturer: String = Build.MANUFACTURER, brand: String = Build.BRAND): Boolean =
+    fun deviceSupported(
+        manufacturer: String = Build.MANUFACTURER,
+        brand: String = Build.BRAND,
+        propReader: (String) -> String = ::readLenovoSystemProperty,
+    ): Boolean = !isLenovoHardware(manufacturer = manufacturer, brand = brand, propReader = propReader) &&
         listOf(manufacturer, brand).any { it.equals("vivo", true) || it.equals("iqoo", true) }
 
     fun prepare(context: Context, mode: WorkMode, candidate: InstallCandidateImage,

@@ -4,6 +4,7 @@
 #else
 #include <crypto/sha.h>
 #endif
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/file.h>
@@ -70,7 +71,7 @@ struct msu_su_observed_provider {
     struct msu_su_registry *registry;
     struct fsnotify_group *group;
     struct msu_observed_mark *marks;
-    struct delayed_work work;
+    struct work_struct work;
     unsigned long work_oem_pad[8];
     struct msu_observed_uid uids[MSU_SU_REGISTRY_MAX_UIDS];
     u32 count;
@@ -78,9 +79,14 @@ struct msu_su_observed_provider {
     struct msu_su_observed_publication_receipt publication;
     int last_error;
     bool closed, started, uncertain, marks_detached, unpublished;
-    atomic_t authority_dirty;
+    atomic_t authority_dirty, retry_backoff;
 };
 static void msu_observed_scan_work(struct work_struct *work);
+static void msu_observed_queue_retry(struct msu_su_observed_provider *provider, bool backoff)
+{
+    if (backoff) atomic_set(&provider->retry_backoff, 1);
+    schedule_work(&provider->work);
+}
 static int msu_observed_uid_error(const char *stage,u32 uid,int error)
 {
     if (error)
@@ -472,10 +478,10 @@ static int msu_observed_quiesce(const void *owner)
         fsnotify_wait_marks_destroyed();
         provider->marks_detached = true;
     }
-    cancel_delayed_work(&provider->work);
+    cancel_work(&provider->work);
     mutex_unlock(&provider->scan);
     mutex_unlock(&provider->operation);
-    return work_busy(&provider->work.work) ? -EINPROGRESS : 0;
+    return work_busy(&provider->work) ? -EINPROGRESS : 0;
 }
 static void msu_observed_put_owner(const void *owner)
 {
@@ -506,14 +512,14 @@ int msu_observed_inode_event(struct fsnotify_mark *mark,u32 mask,struct inode *i
     if (watch->kind >= 2 && (!name || !watch->child[0] ||
         (MSU_DYN_FIELD(name, qstr, len) == strlen(watch->child) && !memcmp(MSU_DYN_FIELD(name, qstr, name),watch->child,MSU_DYN_FIELD(name, qstr, len)))))
         atomic_set(&watch->provider->authority_dirty,1);
-    schedule_delayed_work(&watch->provider->work,0);
+    msu_observed_queue_retry(watch->provider, false);
     return 0;
 }
 void msu_observed_freeing_mark(struct fsnotify_mark *mark,struct fsnotify_group *group)
 {
     struct msu_observed_mark *watch = container_of(mark,struct msu_observed_mark,mark);
     (void)group; WRITE_ONCE(watch->active,false);
-    if (!READ_ONCE(watch->provider->closed)) schedule_delayed_work(&watch->provider->work,0);
+    if (!READ_ONCE(watch->provider->closed)) msu_observed_queue_retry(watch->provider, false);
 }
 void msu_observed_free_mark(struct fsnotify_mark *mark)
 {
@@ -682,7 +688,7 @@ out:
     if (detail) *detail = receipt;
     if (!READ_ONCE(provider->closed) && provider->candidate && !provider->uncertain &&
         (error == -EINPROGRESS || error == -EAGAIN))
-        schedule_delayed_work(&provider->work,msecs_to_jiffies(100));
+        msu_observed_queue_retry(provider, true);
     return error;
 }
 static int msu_observed_publish_pending(struct msu_su_observed_provider *provider,
@@ -782,7 +788,7 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
         mutex_unlock(&provider->operation);
         if (error == -EINPROGRESS && receipt.inflight &&
             !READ_ONCE(provider->closed) && !provider->uncertain)
-            schedule_delayed_work(&provider->work,msecs_to_jiffies(100));
+            msu_observed_queue_retry(provider, true);
         msu_observed_put(fresh); return msu_observed_uid_error("source-revoke",uid,error);
     }
     mutex_lock(&provider->operation);
@@ -885,12 +891,16 @@ static int msu_observed_reload(struct msu_su_observed_provider *provider)
 }
 static void msu_observed_scan_work(struct work_struct *work)
 {
-    struct msu_su_observed_provider *provider = container_of(work,struct msu_su_observed_provider,work.work);
+    struct msu_su_observed_provider *provider = container_of(work,struct msu_su_observed_provider,work);
     u32 i,count;
     bool force,retry = false;
     int error = 0;
     if (READ_ONCE(provider->closed)) return;
-    if (!mutex_trylock(&provider->scan)) { schedule_delayed_work(&provider->work,msecs_to_jiffies(100)); return; }
+    if (atomic_xchg(&provider->retry_backoff, 0)) {
+        for (i = 0; i < 5 && !READ_ONCE(provider->closed); ++i) msleep(20);
+        if (READ_ONCE(provider->closed)) return;
+    }
+    if (!mutex_trylock(&provider->scan)) { msu_observed_queue_retry(provider, true); return; }
     force = atomic_xchg(&provider->authority_dirty,0) != 0;
     mutex_lock(&provider->operation);
     if (!provider->closed) {
@@ -927,7 +937,7 @@ static void msu_observed_scan_work(struct work_struct *work)
     mutex_unlock(&provider->scan);
     if (!READ_ONCE(provider->closed) && !provider->uncertain &&
         (retry || error == -EINPROGRESS || error == -EAGAIN))
-        schedule_delayed_work(&provider->work,msecs_to_jiffies(100));
+        msu_observed_queue_retry(provider, true);
 }
 int msu_su_observed_refresh(struct msu_su_observed_provider *provider,u32 uid)
 {
@@ -1133,7 +1143,7 @@ unlock:
             (int)MSU_DYN_FIELD(current,task_struct,pid),failed_uid,first_error,error,count,provider->count);
     msu_observed_uid_error(stage,0,error);
     if (!READ_ONCE(provider->closed) && !provider->uncertain && retry)
-        schedule_delayed_work(&provider->work,msecs_to_jiffies(100));
+        msu_observed_queue_retry(provider, true);
     mutex_unlock(&provider->scan); return error;
 out:
     mutex_unlock(&provider->operation);
@@ -1159,7 +1169,8 @@ int msu_su_observed_create(const maplesu_host_instance *host,u64 controller,
     provider = kvzalloc(sizeof(*provider),GFP_KERNEL);
     if (!provider) return -ENOMEM;
     mutex_init(&provider->operation); mutex_init(&provider->scan);
-    atomic_set(&provider->authority_dirty,0); INIT_DELAYED_WORK(&provider->work,msu_observed_scan_work);
+    atomic_set(&provider->authority_dirty,0); atomic_set(&provider->retry_backoff,0);
+    INIT_WORK(&provider->work,msu_observed_scan_work);
     provider->authority = *authority;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6,0,0)
     provider->group = fsnotify_alloc_group(&msu_observed_ops,0);

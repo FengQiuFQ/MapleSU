@@ -108,7 +108,13 @@ internal fun InstallAdvancedOptions(state: InstallUiState, actions: InstallScree
                         exit = shrinkVertically(tween(220)) + fadeOut(tween(140))) {
                         Column {
                             AdvancedAction(
-                                title = stringResource(if (state.lenovoSigning.mode(state.partition.wire) == dev.maplesu.image.LenovoAvbSigner.Mode.AOSP) R.string.install_lenovo_aosp else R.string.install_lenovo_legacy),
+                                title = stringResource(when {
+                                    state.lenovoSigning.mode(state.partition.wire) == dev.maplesu.image.LenovoAvbSigner.Mode.AOSP ->
+                                        R.string.install_lenovo_aosp
+                                    state.partition.wire == "init_boot" && state.lenovoSigning.useVbmetaSystem ->
+                                        R.string.install_lenovo_vbmeta_system
+                                    else -> R.string.install_lenovo_legacy
+                                }),
                                 summary = stringResource(R.string.install_lenovo_boot_target), enabled = state.targetSelectable,
                                 onClick = actions.onConfigureLenovoSigning,
                             )
@@ -148,6 +154,8 @@ private fun AdvancedAction(title: String, summary: String, enabled: Boolean, onC
 
 @Composable
 internal fun LenovoSigningDialog(show: Boolean, aosp: Boolean, onAospChange: (Boolean) -> Unit,
+                                 useVbmetaSystem: Boolean = false,
+                                 onUseVbmetaSystemChange: (Boolean) -> Unit = {},
                                  onConfirm: () -> Unit, onDismiss: () -> Unit) {
     if (!show) return
     val title = stringResource(R.string.install_lenovo_confirm_title)
@@ -160,6 +168,12 @@ internal fun LenovoSigningDialog(show: Boolean, aosp: Boolean, onAospChange: (Bo
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(aosp, null)
                         Text(stringResource(R.string.install_lenovo_aosp), Modifier.padding(start = 8.dp))
+                    }
+                    Text(stringResource(R.string.install_lenovo_vbmeta_system_hint))
+                    Row(Modifier.fillMaxWidth().toggleable(value = useVbmetaSystem, role = Role.Checkbox, onValueChange = onUseVbmetaSystemChange),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(useVbmetaSystem, null)
+                        Text(stringResource(R.string.install_lenovo_vbmeta_system), Modifier.padding(start = 8.dp))
                     }
                 }
             },
@@ -174,6 +188,9 @@ internal fun LenovoSigningDialog(show: Boolean, aosp: Boolean, onAospChange: (Bo
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CheckboxPreference(title = stringResource(R.string.install_lenovo_aosp),
                     summary = stringResource(R.string.install_lenovo_aosp_hint), checked = aosp, onCheckedChange = onAospChange)
+                CheckboxPreference(title = stringResource(R.string.install_lenovo_vbmeta_system),
+                    summary = stringResource(R.string.install_lenovo_vbmeta_system_hint), checked = useVbmetaSystem,
+                    onCheckedChange = onUseVbmetaSystemChange)
                 InstallActionButton(text = stringResource(R.string.confirm), onClick = onConfirm,
                     primary = true, modifier = Modifier.fillMaxWidth())
                 InstallActionButton(text = stringResource(android.R.string.cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth())

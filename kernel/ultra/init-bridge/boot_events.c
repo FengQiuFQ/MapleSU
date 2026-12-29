@@ -413,7 +413,9 @@ static bool bind_boot_file(struct file *file)
         (MSU_DYN_FIELD(inode, inode, i_mode) & (S_IWGRP | S_IWOTH)) ||
         !uid_eq(MSU_DYN_FIELD(MSU_DYN_FIELD(file, file, f_cred), cred, euid), GLOBAL_ROOT_UID)) return false;
     resolved = d_path(&MSU_DYN_FIELD(file, file, f_path), path, sizeof(path));
-    if (IS_ERR(resolved) || strcmp(resolved, "/system/etc/init/hw/init.rc")) return false;
+    if (IS_ERR(resolved) ||
+        (strcmp(resolved, "/system/etc/init/hw/init.rc") &&
+         strcmp(resolved, "/init.rc"))) return false;
     /* Init has reached rc parsing: no later exec may consume an unused blob. */
 #if !MSU_BOOT_EVENTS_RAW_RESIDENT
     msu_preinit_release();
@@ -522,6 +524,7 @@ static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
 #endif
     if (probe == &events.stat_probe) {
         if (READ_ONCE(events.stat_passthrough)) return 0;
+        regs->pstate &= ~0x00000c00ULL;
         regs->pc = (unsigned long)boot_fstat;
         return 1;
     }
@@ -573,6 +576,7 @@ int msu_boot_events_start(const struct msu_deployment_namespace_record *deployme
     events.started = true;
     error = register_kprobe(&events.probe);
     if (error) {
+        events.started = false;
         smp_store_release(&events.state, EVENTS_OFF);
 #if !MSU_BOOT_EVENTS_RAW_RESIDENT
         events.registration_ref = false;
@@ -585,6 +589,7 @@ int msu_boot_events_start(const struct msu_deployment_namespace_record *deployme
     if (error) {
         unregister_kprobe(&events.probe);
         events.registered = false;
+        events.started = false;
         smp_store_release(&events.state, EVENTS_OFF);
 #if !MSU_BOOT_EVENTS_RAW_RESIDENT
         events.registration_ref = false;

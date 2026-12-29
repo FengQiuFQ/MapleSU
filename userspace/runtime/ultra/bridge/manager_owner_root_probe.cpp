@@ -182,7 +182,11 @@ int arm_watchdog(const timespec& deadline) {
     if (timer_create(CLOCK_MONOTONIC, &event, &timer) != 0) return errno;
     itimerspec expiration{};
     expiration.it_value = deadline;
-    if (timer_settime(timer, TIMER_ABSTIME, &expiration, nullptr) != 0) return errno;
+    if (timer_settime(timer, TIMER_ABSTIME, &expiration, nullptr) != 0) {
+        const int saved_errno = errno;
+        (void)timer_delete(timer);
+        return saved_errno;
+    }
     return 0;
 }
 

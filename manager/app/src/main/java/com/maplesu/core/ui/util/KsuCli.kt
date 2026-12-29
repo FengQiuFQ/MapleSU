@@ -1214,6 +1214,8 @@ private fun installStockTarget(
     var nativePrepareSubmitted: Boolean? = null
     var preparedBridgeArtifact: dev.maplesu.image.UltraInitBootProducer.Artifact? = null
     var preparedKernelRelease: String? = null
+    var temporaryPairedBoot: File? = null
+    try {
     fun resolveComponentArtifact(releaseOverride: String? = null): dev.maplesu.image.UltraInitBootProducer.Artifact? {
         if (target != InstallTargetMode.ULTRA || partition != "init_boot" || pairedBootUri != null ||
             initBootArtifact?.isKmiComponent == false) return null
@@ -1249,7 +1251,9 @@ private fun installStockTarget(
                 }
                 val boot = observed.partitions["boot"] ?: error("ULTRA_INIT_PAIRED_BOOT_REQUIRED")
                 val paired = InstallerServiceClient.capturePairedBoot(ksuApp, observed,
-                    File(ksuApp.filesDir, "ultra-init-paired-${boot.sha256}.img"))
+                    File(ksuApp.filesDir, "ultra-init-paired-${boot.sha256}.img")).also {
+                    temporaryPairedBoot = it
+                }
                 initBootArtifact?.let { dev.maplesu.manager.ultrakernel.UltraInitBootTargetResolver.resolve(it, paired,
                     dev.maplesu.manager.ultrakernel.UltraKernelContextAssets(ksuApp)) }
                     ?: dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(ksuApp, paired)
@@ -1570,6 +1574,9 @@ private fun installStockTarget(
         onStderr(message)
         return recovery.copy(code = dev.maplesu.manager.installer.installerFailureExitCode(error, recovery.code),
             err = message, installationSubmitted = nativePrepareSubmitted)
+    }
+    } finally {
+        runCatching { temporaryPairedBoot?.delete() }
     }
     }
 }

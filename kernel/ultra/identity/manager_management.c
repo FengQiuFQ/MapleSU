@@ -83,7 +83,19 @@
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
 #include <linux/kprobes.h>
 #ifndef MSU_BOOT_SDK_NATIVE
-extern struct mutex kprobe_mutex;
+#include "native_lookup.h"
+static struct mutex *msu_resident_kprobe_mutex(void)
+{
+    static struct mutex *cached;
+    struct mutex *ptr = READ_ONCE(cached);
+    unsigned long addr;
+    if (ptr) return ptr;
+    addr = msu_init_bridge_lookup("kprobe_mutex");
+    if (!addr || (addr % __alignof__(struct mutex))) return NULL;
+    ptr = (struct mutex *)addr;
+    WRITE_ONCE(cached, ptr);
+    return ptr;
+}
 #endif
 #endif
 
@@ -515,6 +527,8 @@ static void msu_management_resource_free(struct msu_management_resource *resourc
 
 static bool msu_management_branch(u64 entry, u64 target, u32 *instruction)
 {
+    entry = msu_untag_kernel_va(entry);
+    target = msu_untag_kernel_va(target);
     if ((entry | target) & 3) return false;
     if (target >= entry) {
         if (target - entry > (1ULL << 27) - 4) return false;
@@ -525,7 +539,9 @@ static bool msu_management_branch(u64 entry, u64 target, u32 *instruction)
 
 static bool msu_management_overlaps(u64 start, u64 last, const void *address, u64 bytes)
 {
-    u64 other = (unsigned long)address;
+    u64 other = msu_untag_kernel_va((unsigned long)address);
+    start = msu_untag_kernel_va(start);
+    last = msu_untag_kernel_va(last);
     return address && bytes && start <= other + bytes - 1 && last >= other;
 }
 
@@ -972,7 +988,8 @@ static int msu_private_actor_attach(u64 id, u64 allocation, u64 target, u32 kcfi
     unsigned int i;
     u32 observed;
     int error;
-    if (target < 0xffff000000000004ULL || target > ~0ULL - 4 || (target & 3)) return -EINVAL;
+    if (!msu_is_kernel_va(target) || msu_untag_kernel_va(target) < 0xffff000000000004ULL ||
+        msu_untag_kernel_va(target) > ~0ULL - 4 || (target & 3)) return -EINVAL;
     raw_spin_lock_irqsave(&msu_management_lock, flags);
     publication = msu_publication_find(id);
     session = publication ? publication->session : NULL;
@@ -2345,8 +2362,8 @@ static int msu_management_write(struct msu_management_session *session,
         if (operation->address > resource->uploaded ||
             operation->address > resource->bytes ||
             operation->length > resource->bytes - operation->address) return -EINVAL;
-    } else if (operation->address < 0xffff000000000000ULL ||
-        operation->address > ~0ULL - (operation->length - 1)) return -EINVAL;
+    } else if (!msu_is_kernel_va(operation->address) ||
+        msu_untag_kernel_va(operation->address) > ~0ULL - (operation->length - 1)) return -EINVAL;
     bytes = vmalloc(operation->flags & MAPLESU_MANAGEMENT_WRITE_TEXT ?
         ALIGN(operation->length, sizeof(u32)) : operation->length);
     if (!bytes) return -ENOMEM;
@@ -2748,8 +2765,15 @@ static int msu_publication_resident_claim(struct msu_management_session *session
     void *entry = (void *)(unsigned long)publication->entry;
     u32 observed;
     int error;
+#ifndef MSU_BOOT_SDK_NATIVE
+    struct mutex *kp_lock = msu_resident_kprobe_mutex();
+    *effects = 0;
+    if (!kp_lock) return -EOPNOTSUPP;
+    mutex_lock(kp_lock);
+#else
     *effects = 0;
     mutex_lock(&kprobe_mutex);
+#endif
     cpus_read_lock();
     mutex_lock(&text_mutex);
     error = msu_management_construction_check(session, service);
@@ -2765,7 +2789,11 @@ static int msu_publication_resident_claim(struct msu_management_session *session
     }
     mutex_unlock(&text_mutex);
     cpus_read_unlock();
+#ifndef MSU_BOOT_SDK_NATIVE
+    mutex_unlock(kp_lock);
+#else
     mutex_unlock(&kprobe_mutex);
+#endif
     return error;
 }
 #endif
@@ -2929,7 +2957,15 @@ static int msu_publication_disable(struct msu_publication *publication,
     (void)observed;
 #else
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
+#ifndef MSU_BOOT_SDK_NATIVE
+    {
+        struct mutex *kp_lock = msu_resident_kprobe_mutex();
+        if (!kp_lock) return -EOPNOTSUPP;
+        mutex_lock(kp_lock);
+    }
+#else
     mutex_lock(&kprobe_mutex);
+#endif
 #endif
     cpus_read_lock();
     mutex_lock(&text_mutex);
@@ -2951,7 +2987,11 @@ static int msu_publication_disable(struct msu_publication *publication,
     mutex_unlock(&text_mutex);
     cpus_read_unlock();
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
+#ifndef MSU_BOOT_SDK_NATIVE
+    mutex_unlock(msu_resident_kprobe_mutex());
+#else
     mutex_unlock(&kprobe_mutex);
+#endif
 #endif
 #endif
     raw_spin_lock_irqsave(&msu_management_lock, flags);
@@ -4199,7 +4239,7 @@ static bool msu_management_shape(u32 command, const maplesu_management_v3 *value
         return !(value->flags & ~MAPLESU_MANAGEMENT_ALLOC_CODE) && value->session &&
             !value->handle && !value->data_user &&
             ((value->flags & MAPLESU_MANAGEMENT_ALLOC_CODE) ?
-                (!value->address || (value->address >= 0xffff000000000000ULL && !(value->address & 3))) :
+                (!value->address || (msu_is_kernel_va(value->address) && !(value->address & 3))) :
                 !value->address) &&
             value->length && value->length <= MAPLESU_MANAGEMENT_MAX_BYTES;
     case MAPLESU_REQUEST_WRITE:

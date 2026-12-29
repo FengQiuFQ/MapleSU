@@ -63,8 +63,11 @@ int msu_load_bridge_layout(unsigned char *module, size_t *bytes)
     unsigned char *btf = NULL;
     size_t btf_bytes = 0;
     error = fd < 0 ? (errno == ENOENT ? 0 : -errno) : read_btf(fd, &btf, &btf_bytes);
+#ifndef MNT_DETACH
+#define MNT_DETACH 2
+#endif
     if (fd >= 0 && close(fd) < 0 && !error) error = -errno;
-    if (mounted && umount2("/sys", 0) < 0 && !error) error = -errno;
+    if (mounted && umount2("/sys", MNT_DETACH) < 0 && !error) error = -errno;
     if (created && rmdir("/sys") < 0 && !error) error = -errno;
     if (!error) error = msu_bridge_variant_select(module, bytes, btf, btf_bytes);
     free(btf);

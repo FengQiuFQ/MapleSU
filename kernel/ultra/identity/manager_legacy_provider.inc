@@ -73,7 +73,7 @@ int maplesu_legacy_hook_provider_get(const struct maplesu_legacy_hook_provider *
 	if (!entry)
 		return -ENOMEM;
 	entry->task = current;
-	get_task_struct(entry->task);
+	msu_dynamic_get_task_struct(entry->task);
 	raw_spin_lock_irqsave(&maplesu_legacy_provider_lock, flags);
 	if (!READ_ONCE(management.ready) || !maplesu_legacy_provider.table ||
 	    maplesu_legacy_provider.draining)
@@ -88,7 +88,7 @@ int maplesu_legacy_hook_provider_get(const struct maplesu_legacy_hook_provider *
 	}
 	raw_spin_unlock_irqrestore(&maplesu_legacy_provider_lock, flags);
 	if (error) {
-		put_task_struct(entry->task);
+		msu_dynamic_put_task_struct(entry->task);
 		kfree(entry);
 	}
 	return error;
@@ -113,7 +113,7 @@ void maplesu_legacy_hook_provider_put(void *lease)
 	raw_spin_unlock_irqrestore(&maplesu_legacy_provider_lock, flags);
 	if (WARN_ON_ONCE(!found))
 		return;
-	put_task_struct(found->task);
+	msu_dynamic_put_task_struct(found->task);
 	kfree(found);
 }
 
@@ -135,7 +135,7 @@ void maplesu_legacy_hook_provider_task_exit(struct task_struct *task)
 	raw_spin_unlock_irqrestore(&maplesu_legacy_provider_lock, flags);
 	list_for_each_entry_safe(entry, next, &expired, node) {
 		list_del(&entry->node);
-		put_task_struct(entry->task);
+		msu_dynamic_put_task_struct(entry->task);
 		kfree(entry);
 	}
 }

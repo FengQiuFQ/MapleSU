@@ -2,6 +2,7 @@
 #include <linux/binfmts.h>
 #include <linux/cred.h>
 #include <linux/compat.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/file.h>
@@ -57,8 +58,8 @@ static struct {
     unsigned char generation[16], start_generation[16];
     maplesu_response_owner_v3 last_operation;
     bool initialized, bound, closed, started, published, work_initialized;
-    bool installation_bound, installation_closed, start_pending;
-    struct delayed_work start_work;
+    bool installation_bound, installation_closed, start_pending, start_backoff;
+    struct work_struct start_work;
     unsigned long start_work_oem_pad[8];
     char system_directory[25]; /* /data/ + 17 bytes + slash + NUL */
 } runtime;
@@ -68,8 +69,21 @@ static DEFINE_RAW_SPINLOCK(msu_su_runtime_lock);
 static int msu_su_runtime_start(bool resume);
 static void msu_su_runtime_start_work(struct work_struct *work)
 {
+    unsigned long irq;
+    bool backoff = false;
+    unsigned int step;
     int error;
-    if (work != &runtime.start_work.work) return;
+    if (work != &runtime.start_work) return;
+    raw_spin_lock_irqsave(&msu_su_runtime_lock, irq);
+    if (runtime.start_backoff) {
+        backoff = true;
+        runtime.start_backoff = false;
+    }
+    raw_spin_unlock_irqrestore(&msu_su_runtime_lock, irq);
+    if (backoff) {
+        for (step = 0; step < 5 && !READ_ONCE(runtime.closed) && READ_ONCE(runtime.start_pending); ++step)
+            msleep(20);
+    }
     error = msu_su_runtime_start(true);
     if (error && error != -EAGAIN && error != -EINPROGRESS)
         pr_warn("MapleSU native SU post-fs-data failed: %d\n", error);
@@ -80,8 +94,10 @@ void msu_su_runtime_post_fs_data_event(void)
      * never spawn a persistent process or perform slow I/O under its mutex. */
     unsigned long irq;
     raw_spin_lock_irqsave(&msu_su_runtime_lock, irq);
-    if (runtime.work_initialized && !runtime.closed && runtime.start_pending)
-        schedule_delayed_work(&runtime.start_work, 0);
+    if (runtime.work_initialized && !runtime.closed && runtime.start_pending) {
+        runtime.start_backoff = false;
+        schedule_work(&runtime.start_work);
+    }
     raw_spin_unlock_irqrestore(&msu_su_runtime_lock, irq);
 }
 
@@ -889,7 +905,7 @@ int msu_su_runtime_init(const maplesu_host_instance *host,
     mutex_lock(&msu_su_runtime_mutex);
     if (runtime.initialized || runtime.controller || runtime.provider) { error = -EALREADY; goto out; }
     runtime.host = *host;
-    INIT_DELAYED_WORK(&runtime.start_work, msu_su_runtime_start_work);
+    INIT_WORK(&runtime.start_work, msu_su_runtime_start_work);
     runtime.work_initialized = true;
     memcpy(runtime.system_directory, "/data/", 6);
     memcpy(runtime.system_directory + 6, deployment->name, 16);
@@ -1091,9 +1107,10 @@ out:
     if (runtime.start_pending && runtime.work_initialized && !runtime.closed &&
         runtime.installation_fence == runtime.start_fence &&
         (cleanup_pending || (source_pending &&
-         (error == -EAGAIN || error == -EINPROGRESS || error == -ENOMEM || error == -ENOENT))))
-        schedule_delayed_work(&runtime.start_work, msecs_to_jiffies(100));
-    else runtime.start_pending = false;
+         (error == -EAGAIN || error == -EINPROGRESS || error == -ENOMEM || error == -ENOENT)))) {
+        runtime.start_backoff = true;
+        schedule_work(&runtime.start_work);
+    } else runtime.start_pending = false;
     raw_spin_unlock_irqrestore(&msu_su_runtime_lock, irq);
     mutex_unlock(&msu_su_runtime_mutex);
     kvfree(uids);
@@ -1150,8 +1167,8 @@ int msu_su_runtime_close(void)
         msu_installation_helper_close(&runtime.host, &helper_effects) : 0;
     if (helper_error && !error) error = helper_error;
     if (runtime.work_initialized) {
-        cancel_delayed_work(&runtime.start_work);
-        if (work_busy(&runtime.start_work.work) && !error) error = -EINPROGRESS;
+        cancel_work(&runtime.start_work);
+        if (work_busy(&runtime.start_work) && !error) error = -EINPROGRESS;
     }
     if (runtime.provider) msu_su_observed_close(runtime.provider);
     if (runtime.service) {

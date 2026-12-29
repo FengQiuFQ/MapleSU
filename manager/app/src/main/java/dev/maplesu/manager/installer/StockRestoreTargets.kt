@@ -22,11 +22,12 @@ internal object StockRestoreTargets {
             val rows = record.getJSONObject("snapshot").getJSONObject("partitions")
             val expected = record.getJSONObject("expected")
             val signing = when (record.getString("signingMode")) {
-                "CHAINED", "NON_CHAINED" -> setOf("vbmeta")
+                "CHAINED" -> setOf("vbmeta")
+                "NON_CHAINED" -> setOf("vbmeta", "vbmeta_system").filter { rows.has(it) }.toSet()
                 "AOSP" -> setOf("vbmeta", "recovery", "vbmeta_system")
                 else -> return@runCatching true
             }
-            check(signing.all { rows.has(it) && expected.has(it) })
+            check(signing.isNotEmpty() && signing.all { rows.has(it) && expected.has(it) })
             // expected records the padded final bytes for every tracked partition, including
             // signing outputs that may be byte-identical to PRE. The mode alone is not a write set.
             val changed = expected.keys().asSequence().filter { name ->

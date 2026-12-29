@@ -39,9 +39,15 @@ static void restore(struct msu_su_encoder *e)
     emit(e, 0xf9407bfeU);
     emit(e, 0x910403ffU); /* add sp,sp,#256 */
 }
+static u64 gate_untag_va(u64 addr)
+{
+    return (addr & (1ULL << 55)) ? (addr | (0xffULL << 56)) : addr;
+}
 static bool branch(u64 from, u64 to, u32 *word)
 {
     s64 delta;
+    from = gate_untag_va(from);
+    to = gate_untag_va(to);
     if ((from | to) & 3U) return false;
     if (to >= from) {
         if (to - from > 0x7fffffcULL) return false;
@@ -126,12 +132,14 @@ static int build(u32 *output, u32 capacity, u64 base,
     int error;
     if (!written) return -EINVAL;
     *written = 0;
+    base = gate_untag_va(base);
     if (!output || !control || capacity < MSU_SU_GATE_BYTES || (base & 3U) ||
         base > ~0ULL - MSU_SU_GATE_BYTES || !control->publication_id ||
         control->schema != 1 || control->length != sizeof(*control) || control->reserved ||
         !control->enter_function || !control->leave_function || !control->payload_entry ||
         ((control->enter_function | control->leave_function | control->payload_entry) & 3U) ||
-        control->entry_address > ~0ULL - 4 || control->resume_address != control->entry_address + 4 ||
+        gate_untag_va(control->entry_address) > ~0ULL - 4 ||
+        gate_untag_va(control->resume_address) != gate_untag_va(control->entry_address) + 4 ||
         !msu_su_gate_instruction(instruction)) return -EOPNOTSUPP;
     memset(output, 0, capacity);
     if (path_register >= 0) {

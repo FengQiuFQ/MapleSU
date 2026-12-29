@@ -7,6 +7,8 @@
     <string name="install_lenovo_confirm_title">是否启用联想免解镜像签名支持？</string>
     <string name="install_lenovo_aosp">高版本联想免解镜像签名支持（AOSP签名）</string>
     <string name="install_lenovo_aosp_hint">非新版本可不勾选。AOSP 四镜像签名仅用于 boot；init_boot 始终使用非链式签名。</string>
+    <string name="install_lenovo_vbmeta_system">init_boot 使用 vbmeta_system 非链式签名</string>
+    <string name="install_lenovo_vbmeta_system_hint">适用于拯救者 Y700 四代及移植包等刷写 vbmeta 会爆红、需签 init_boot + vbmeta_system 的固件。</string>
     <string name="install_lenovo_legacy">旧版本联想 AVB 签名</string>
     <string name="install_lenovo_boot_target">全部修补完成后签名：boot 使用链式，init_boot 使用非链式。点击配置新版 AOSP 签名。</string>
     <string name="install_lenovo_select_image">请选择 %1$s 镜像</string>
