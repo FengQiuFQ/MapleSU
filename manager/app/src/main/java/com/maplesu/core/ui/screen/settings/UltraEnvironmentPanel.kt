@@ -368,6 +368,7 @@ fun rememberUltraEnvironmentPanel(
     val environment by UltraEnvironmentProbe.observations.collectAsStateWithLifecycle(
         initialValue = UltraEnvironmentProbe.currentSnapshot())
     val identityRevision by UltraInstalledIdentityProbe.readbackRevision.collectAsStateWithLifecycle()
+    val kernelRevision by UltraEnvironmentUpgrade.installedKernelRevision.collectAsStateWithLifecycle()
     val upgradeOperation by UltraEnvironmentUpgrade.operationFlow.collectAsStateWithLifecycle()
     // The Ultra brand may already be visible from saved local facts before the
     // live mode is active. Re-read when detection settles, without requiring a tab change.
@@ -380,6 +381,7 @@ fun rememberUltraEnvironmentPanel(
         if (visible && foreground && panel.readUnknown) panel.refresh()
     }
     LaunchedEffect(panel, identityRevision) { panel.readbackCompleted() }
+    LaunchedEffect(panel, kernelRevision) { if (visible && foreground) panel.refresh() }
     LaunchedEffect(panel, upgradeOperation) { panel.operationChanged(upgradeOperation) }
     return panel
 }

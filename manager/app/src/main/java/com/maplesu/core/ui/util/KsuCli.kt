@@ -1262,7 +1262,9 @@ private fun installStockTarget(
     }
     fun written(): FlashResult {
         InstallerServiceClient.rememberInstallTarget(ksuApp, id, target)
-        if (target == InstallTargetMode.ULTRA) {
+        if (target == InstallTargetMode.ULTRA && !ota &&
+            ModeRuntime.active == dev.maplesu.manager.workmode.WorkMode.LITE) {
+            dev.maplesu.manager.runtime.ultra.UltraEnvironmentUpgrade.refreshHelperForCommittedCarrier(ksuApp, id)
         }
         onStage(InstallStage.AWAITING_REBOOT)
         onStdout(ksuApp.getString(R.string.install_image_installed))

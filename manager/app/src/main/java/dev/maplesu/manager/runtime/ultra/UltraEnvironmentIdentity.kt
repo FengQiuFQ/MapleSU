@@ -112,7 +112,7 @@ object UltraInstalledIdentityProbe {
      * @param client 使用当前环境的 SDK Root 通道回读，不依赖独立的 su 授权。
      */
     fun read(context: Context, client: UltraRuntimeClient, force: Boolean = false): InstalledIdentity =
-        readWithBudget(context, client, force, 300) {}
+        readWithBudget(context, client, force, 2_500) {}
 
     private fun readWithBudget(context: Context, client: UltraRuntimeClient, force: Boolean,
                                timeoutMillis: Int, failure: (NativeReceipt?) -> Unit): InstalledIdentity {
@@ -173,7 +173,7 @@ object UltraInstalledIdentityProbe {
         client: UltraRuntimeClient,
         attempts: Int = 1,
         delayMillis: Long = 0L,
-        readbackTimeoutMillis: Int = 300,
+        readbackTimeoutMillis: Int = 2_500,
     ): IdentityObservation {
         var last = IdentityObservation(
             InstalledIdentity.unknown(),

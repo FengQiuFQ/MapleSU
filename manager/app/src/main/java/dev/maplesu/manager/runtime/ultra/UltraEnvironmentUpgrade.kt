@@ -251,6 +251,41 @@ object UltraEnvironmentUpgrade {
         }
     }
 
+    /**
+     * When a user performs a Direct Install overlay update on an already-running Ultra device,
+     * refresh `/data/<16>/init` (`autorun_bootstrap`) in-place before reboot so one single reboot
+     * boots both the updated kernel carrier and the updated userspace helper together.
+     */
+    internal fun refreshHelperForCommittedCarrier(context: Context, taskId: String) {
+        runCatchingCancellable {
+            requireBackground()
+            val app = context.applicationContext
+            if (ModeRuntime.active != WorkMode.LITE || UltraRootKeyStore.isSuspended(app) ||
+                LiteImplantQuiesceGate.isBlocked() || WorkModeSwitchSession.executing) return
+            val bootId = UltraEnvironmentAutoSetup.currentBootId() ?: return
+            val prefs = app.ultraPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_FULL_INSTALL_ENV_BOOT, null) == bootId) return
+            if (prefs.getString(KEY_FULL_INSTALL_TASK, null) != taskId) return
+            val binding = captureIdentity(app)
+            val state = runCatchingCancellable { binding.client.environmentState() }.getOrNull()
+                ?.takeIf { it.succeeded }?.string("state")
+            if (state != "Running") return
+            val refreshed = UltraEnvironmentInstaller.install(
+                app,
+                client = binding.client,
+                intent = UltraEnvironmentInstaller.Intent.RefreshToBundledBuild,
+            )
+            if (refreshed.ok && refreshed.verified &&
+                prefs.getString(KEY_FULL_INSTALL_TASK, null) == taskId &&
+                UltraEnvironmentAutoSetup.currentBootId() == bootId) {
+                prefs.edit()
+                    .putString(KEY_FULL_INSTALL_ENV_BOOT, bootId)
+                    .putString(KEY_FULL_INSTALL_STAGE, "VERIFY")
+                    .commit()
+            }
+        }
+    }
+
     /** Rollback closes only this unsubmitted continuation, never an existing SDK submission. */
     internal fun cancelVerifiedCarrier(context: Context, taskId: String) {
         val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)

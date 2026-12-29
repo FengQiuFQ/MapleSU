@@ -47,7 +47,7 @@ internal object UltraKernelEnvironmentUpgrade {
         check(image.length() == carrier.size && UltraKernelSpec.sha256(image) == carrier.sha256) {
             "INSTALLER_IMAGE_CHANGED"
         }
-        val updateRequired = required(context, partition)
+        val updateRequired = required(context, partition, observed)
         return InstalledUltraCarrier(bootId, partition, observed.slotSuffix, carrier.sha256,
             observed.kernelRelease, updateRequired)
     }
@@ -56,12 +56,21 @@ internal object UltraKernelEnvironmentUpgrade {
 
     fun preflight(context: Context): UltraKernelUpdatePreflight {
         val (partition, snapshot) = InstallerServiceClient.analyzeCurrentCarrier(context)
-        return UltraKernelUpdatePreflight(partition, snapshot, required(context, partition))
+        return UltraKernelUpdatePreflight(partition, snapshot, required(context, partition, snapshot))
     }
 
-    private fun required(context: Context, partition: String): Boolean {
+    private fun required(context: Context, partition: String, snapshot: InstallerSnapshot? = null): Boolean {
         if (partition == "init_boot") {
             val artifact = dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(context)
+                ?: snapshot?.takeIf { "boot" in it.partitions }?.let { observed ->
+                    val paired = File(context.cacheDir, "ultra-preflight-paired-${java.util.UUID.randomUUID()}.img")
+                    try {
+                        InstallerServiceClient.capturePairedBoot(context, observed, paired)
+                        dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(context, paired)
+                    } finally {
+                        paired.delete()
+                    }
+                }
                 ?: error("ULTRA_KERNEL_INIT_BOOT_ARTIFACT_REQUIRED:select-KMI-and-packaged-component")
             val image = File(context.filesDir, "images/imported.img")
             return dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootUpdateRequired(
@@ -84,7 +93,14 @@ internal object UltraKernelEnvironmentUpgrade {
         }
         if (spec == null && recovery.archivedKernelUpdateRequired(image)) return true
         if (UltraKernelUpdateRequirement.required(spec)) return true
-        return VivoCompatibility.deviceSupported() && !UltraKernelVivoFilter.present(UltraKernelPlan.readKernel(image))
+        if (VivoCompatibility.deviceSupported() && !UltraKernelVivoFilter.present(UltraKernelPlan.readKernel(image))) {
+            return true
+        }
+        return runCatching {
+            val currentKernelSha = UltraKernelSpec.sha256(UltraKernelPlan.readKernel(image))
+            val plan = dev.maplesu.manager.ultrakernel.UltraKernelFlow(context).generatePlan(image)
+            plan.derived?.patchedKernelSha256?.let { it != currentKernelSha } == true
+        }.getOrDefault(false)
     }
 
     fun signingOptions(context: Context): LenovoSigningOptions {
