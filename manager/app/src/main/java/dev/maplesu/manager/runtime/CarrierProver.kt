@@ -190,7 +190,7 @@ object CarrierProver {
         val executable = exec("test -x $ksud && echo ok")?.out?.contains("ok") == true
         val version = exec("$ksud -V")?.out?.trim()
         val loaded = modules.lineSequence().any { it.startsWith("kernelsu ") } ||
-            runCatching { com.maplesu.core.Natives.getVersion() > 0 }.getOrDefault(false) ||
+            runCatching { dev.maplesu.manager.ksu.NativesFacade.ksuPort().version > 0 }.getOrDefault(false) ||
             exec("$ksud debug version 2>/dev/null")?.out
                 ?.contains(Regex("Kernel Version:\\s*[1-9]\\d*")) == true
         val probe = exec("id -u")?.let { result ->
