@@ -87,9 +87,8 @@ static const char __user *get_user_arg_ptr(struct user_arg_ptr argv, int nr)
 #endif
 
     if (get_user(native, argv.ptr.native + nr)) {
-        const char __user *const __user *untagged_argv =
-            (const char __user *const __user *)untagged_addr((unsigned long)argv.ptr.native);
-        if (untagged_argv == argv.ptr.native || get_user(native, untagged_argv + nr))
+        if (!ksu_can_retry_untagged((unsigned long)argv.ptr.native) ||
+            get_user(native, (const char __user *const __user *)untagged_addr((unsigned long)argv.ptr.native) + nr))
             return ERR_PTR(-EFAULT);
     }
 

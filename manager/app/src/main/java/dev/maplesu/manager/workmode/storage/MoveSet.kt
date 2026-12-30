@@ -44,6 +44,7 @@ object MoveSet {
         MoveEntry("/data/adb/maplesu-su-policy", MoveKind.TREE, MoveMount.SAME_AS_STORE, WorkMode.LITE, MoveEntry.REAL_DIR),
         MoveEntry("/data/adb/maplesu-policy.lock", MoveKind.FILE, MoveMount.SAME_AS_STORE, WorkMode.LITE, MoveEntry.FILE),
         MoveEntry("/data/adb/ksu", MoveKind.TREE, MoveMount.SAME_AS_STORE, WorkMode.LITE, MoveEntry.REAL_DIR_EMPTY),
+        MoveEntry("/data/adb/ksud", MoveKind.SYMLINK, MoveMount.SAME_AS_STORE, WorkMode.LITE, MoveEntry.SYMLINK),
         MoveEntry("/data/adb/sevenk", MoveKind.TREE, MoveMount.SAME_AS_STORE, WorkMode.LITE, MoveEntry.REAL_DIR),
     )
 

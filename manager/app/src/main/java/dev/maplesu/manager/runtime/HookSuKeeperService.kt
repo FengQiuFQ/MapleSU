@@ -25,35 +25,46 @@ import java.util.concurrent.TimeUnit
 class HookSuKeeperService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun promoteToForeground() {
+        val notifications = getSystemService(NotificationManager::class.java)
+        notifications?.createNotificationChannel(NotificationChannel(CHANNEL,
+            getString(R.string.hook_su_channel), NotificationManager.IMPORTANCE_LOW))
+        val open = Intent().setClassName(this, "com.maplesu.core.ui.MainActivity")
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_logo_vector)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.hook_su_running))
+            .setContentIntent(PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setOngoing(true).setSilent(true).build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION, notification)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        runCatching { promoteToForeground() }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         @Suppress("DEPRECATION")
         val reply = intent?.getParcelableExtra<ResultReceiver>(EXTRA_REPLY)
+        var promoted = false
         try {
+            promoteToForeground()
+            promoted = true
             val status = JailbreakStatus.read(this)
             check(hookPublicationMayStayAlive(status, dev.maplesu.manager.runtime.BootId.read(), ModeRuntime.active) &&
                 status?.attemptId == intent?.getStringExtra(EXTRA_ATTEMPT) &&
                 SuGate.read(this, status?.attemptId, status?.bootId).armed &&
                 NativeSuBrokerService.isReady()) { "HOOK_PUBLICATION_NOT_READY" }
-            val notifications = getSystemService(NotificationManager::class.java)
-            notifications.createNotificationChannel(NotificationChannel(CHANNEL,
-                getString(R.string.hook_su_channel), NotificationManager.IMPORTANCE_LOW))
-            val open = Intent().setClassName(this, "com.maplesu.core.ui.MainActivity")
-            val notification = NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_logo_vector)
-                .setContentTitle(getString(R.string.app_name))
-                .setContentText(getString(R.string.hook_su_running))
-                .setContentIntent(PendingIntent.getActivity(this, 0, open,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-                .setOngoing(true).setSilent(true).build()
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else {
-                startForeground(NOTIFICATION, notification)
-            }
             reply?.send(1, Bundle())
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             reply?.send(0, Bundle().apply { putString("failure", error.javaClass.simpleName) })
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            if (promoted) runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelfResult(startId)
         }
         // Recovery belongs to trusted preparation/reproof; never replay a kernel attempt.

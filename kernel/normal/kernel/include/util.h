@@ -62,8 +62,14 @@ static_assert(1 == 0, "Unsupported architecture!");
 static inline void __user *userspace_stack_buffer(const void *d, size_t len)
 {
     // To avoid having to mmap a page in userspace, just write below the stack
-    // pointer.
-    char __user *p = (void __user *)current_user_stack_pointer() - len;
+    // pointer, preserving any top-byte tag without arithmetic borrow.
+    unsigned long raw_sp = current_user_stack_pointer();
+    unsigned long untagged_sp = (unsigned long)untagged_addr(raw_sp);
+    char __user *p;
+
+    if (!untagged_sp || untagged_sp <= len || (untagged_sp & (1UL << 55)))
+        return NULL;
+    p = (char __user *)(raw_sp - len);
 
     return copy_to_user(p, d, len) ? NULL : p;
 }
@@ -90,6 +96,17 @@ static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
     return f;
 }
 
+static inline bool ksu_can_retry_untagged(unsigned long addr)
+{
+    if (addr & (1UL << 55))
+        return false;
+#if defined(CONFIG_ARM64) && defined(TIF_TAGGED_ADDR)
+    if (test_thread_flag(TIF_TAGGED_ADDR))
+        return false;
+#endif
+    return (unsigned long)untagged_addr(addr) != addr;
+}
+
 static inline long ksu_strncpy_from_user_retry(char *dst, const char __user *src, long count)
 {
     long ret;
@@ -99,10 +116,9 @@ static inline long ksu_strncpy_from_user_retry(char *dst, const char __user *src
     ret = strncpy_from_user(dst, src, count);
     if (ret >= 0)
         return ret;
-    {
+    if (ksu_can_retry_untagged((unsigned long)src)) {
         const char __user *untagged = (const char __user *)untagged_addr((unsigned long)src);
-        if (untagged != src)
-            ret = strncpy_from_user(dst, untagged, count);
+        ret = strncpy_from_user(dst, untagged, count);
     }
     return ret;
 }
@@ -116,10 +132,9 @@ static inline unsigned long ksu_copy_from_user_retry(void *to, const void __user
     rem = copy_from_user(to, from, n);
     if (!rem || rem < n)
         return rem;
-    {
+    if (ksu_can_retry_untagged((unsigned long)from)) {
         const void __user *untagged = (const void __user *)untagged_addr((unsigned long)from);
-        if (untagged != from)
-            rem = copy_from_user(to, untagged, n);
+        rem = copy_from_user(to, untagged, n);
     }
     return rem;
 }
@@ -133,10 +148,9 @@ static inline unsigned long ksu_copy_to_user_retry(void __user *to, const void *
     rem = copy_to_user(to, from, n);
     if (!rem || rem < n)
         return rem;
-    {
+    if (ksu_can_retry_untagged((unsigned long)to)) {
         void __user *untagged = (void __user *)untagged_addr((unsigned long)to);
-        if (untagged != to)
-            rem = copy_to_user(untagged, from, n);
+        rem = copy_to_user(untagged, from, n);
     }
     return rem;
 }

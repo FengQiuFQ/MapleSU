@@ -2938,38 +2938,58 @@ Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_parasiteImplantSuEnv(
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_captureModuleEnvironment(
     JNIEnv* env, jclass) {
-    kernel_module::maplesu_request_owner_failure_reset();
-    maplesu::SdkCallScope scope("capture_module_environment");
-    std::vector<std::string> facts;
-    const auto error = scope.acquired() ? maplesu::capture_module_environment(facts) :
-        static_cast<KModErr>(-EBUSY);
-    if (is_failed(error)) {
-        std::string reason = "MODULE_ENVIRONMENT_CAPTURE_FAILED:" + std::to_string(static_cast<int64_t>(error));
-        auto diagnostic = owner_request_failure_json();
-        if (diagnostic) {
-            std::unique_ptr<char, decltype(&cJSON_free)> json(cJSON_PrintUnformatted(diagnostic.get()), cJSON_free);
-            if (json) {
-                try { reason += std::string(":sdkOwnerRequestDiagnostic=") + json.get(); }
-                catch (...) { /* Optional diagnostic allocation preserves the original error. */ }
+    try {
+        kernel_module::maplesu_request_owner_failure_reset();
+        maplesu::SdkCallScope scope("capture_module_environment");
+        std::vector<std::string> facts;
+        const auto error = scope.acquired() ? maplesu::capture_module_environment(facts) :
+            static_cast<KModErr>(-EBUSY);
+        if (is_failed(error)) {
+            std::string reason = "MODULE_ENVIRONMENT_CAPTURE_FAILED:" + std::to_string(static_cast<int64_t>(error));
+            auto diagnostic = owner_request_failure_json();
+            if (diagnostic) {
+                std::unique_ptr<char, decltype(&cJSON_free)> json(cJSON_PrintUnformatted(diagnostic.get()), cJSON_free);
+                if (json) {
+                    try { reason += std::string(":sdkOwnerRequestDiagnostic=") + json.get(); }
+                    catch (...) { /* Optional diagnostic allocation preserves the original error. */ }
+                }
+            }
+            jclass ioExceptionClass = env->FindClass("java/io/IOException");
+            if (ioExceptionClass) {
+                env->ThrowNew(ioExceptionClass, reason.c_str());
+                env->DeleteLocalRef(ioExceptionClass);
+            }
+            return nullptr;
+        }
+        jclass stringClass = env->FindClass("java/lang/String");
+        if (!stringClass) return nullptr;
+        jobjectArray result = env->NewObjectArray(facts.size(), stringClass, nullptr);
+        env->DeleteLocalRef(stringClass);
+        if (!result) return nullptr;
+        for (size_t i = 0; i < facts.size(); ++i) {
+            jstring fact = env->NewStringUTF(facts[i].c_str());
+            if (!fact) return nullptr;
+            env->SetObjectArrayElement(result, i, fact); env->DeleteLocalRef(fact);
+            if (env->ExceptionCheck()) return nullptr;
+        }
+        return result;
+    } catch (const std::exception& ex) {
+        if (!env->ExceptionCheck()) {
+            jclass ioExceptionClass = env->FindClass("java/io/IOException");
+            if (ioExceptionClass) {
+                env->ThrowNew(ioExceptionClass, ex.what() ? ex.what() : "MODULE_ENVIRONMENT_CAPTURE_EXCEPTION");
+                env->DeleteLocalRef(ioExceptionClass);
             }
         }
-        jclass ioExceptionClass = env->FindClass("java/io/IOException");
-        if (ioExceptionClass) {
-            env->ThrowNew(ioExceptionClass, reason.c_str());
-            env->DeleteLocalRef(ioExceptionClass);
+        return nullptr;
+    } catch (...) {
+        if (!env->ExceptionCheck()) {
+            jclass ioExceptionClass = env->FindClass("java/io/IOException");
+            if (ioExceptionClass) {
+                env->ThrowNew(ioExceptionClass, "MODULE_ENVIRONMENT_CAPTURE_EXCEPTION");
+                env->DeleteLocalRef(ioExceptionClass);
+            }
         }
         return nullptr;
     }
-    jclass stringClass = env->FindClass("java/lang/String");
-    if (!stringClass) return nullptr;
-    jobjectArray result = env->NewObjectArray(facts.size(), stringClass, nullptr);
-    env->DeleteLocalRef(stringClass);
-    if (!result) return nullptr;
-    for (size_t i = 0; i < facts.size(); ++i) {
-        jstring fact = env->NewStringUTF(facts[i].c_str());
-        if (!fact) return nullptr;
-        env->SetObjectArrayElement(result, i, fact); env->DeleteLocalRef(fact);
-        if (env->ExceptionCheck()) return nullptr;
-    }
-    return result;
 }

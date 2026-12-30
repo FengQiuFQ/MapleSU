@@ -893,7 +893,11 @@ static MSU_PH_NOCFI int sdk_copy_from_user(void *to, uptr raw_user, unsigned lon
 #ifdef MSU_BOOT_SDK_NATIVE
     return msu_copy_from_user_sleepable(to, (u64)raw_user, bytes) ? -14 : 0;
 #else
-    return copy_in(to, (const void *)untagged, bytes) ? -14 : 0;
+    if (!copy_in(to, (const void *)raw_user, bytes))
+        return 0;
+    if (((u64)raw_user >> 60) != 0)
+        return copy_in(to, (const void *)untagged, bytes) ? -14 : 0;
+    return -14;
 #endif
 }
 
@@ -906,7 +910,11 @@ static MSU_PH_NOCFI int sdk_copy_to_user(uptr raw_user, const void *from, unsign
 #ifdef MSU_BOOT_SDK_NATIVE
     return msu_copy_to_user_sleepable((u64)raw_user, from, bytes) ? -14 : 0;
 #else
-    return copy_out((void *)untagged, from, bytes) ? -14 : 0;
+    if (!copy_out((void *)raw_user, from, bytes))
+        return 0;
+    if (((u64)raw_user >> 60) != 0)
+        return copy_out((void *)untagged, from, bytes) ? -14 : 0;
+    return -14;
 #endif
 }
 
@@ -1339,9 +1347,10 @@ static MSU_PH_NOCFI int msu_su_name_matches(uptr filename)
 {
     char name[MSU_SU_NAME_MAX];
     unsigned int length;
-    if (!filename) return 0;
+    uptr untagged = sdk_untag_user(filename);
+    if (!untagged || (untagged & (1ULL << 55))) return 0;
     for (length = 0; length < sizeof(name) - 1; ++length) {
-        if (copy_in(name + length, (const void *)(filename + length), 1)) return 0;
+        if (sdk_copy_from_user(name + length, filename + length, 1)) return 0;
         if (!name[length]) break;
     }
     if (length >= sizeof(name) - 1) return 0;
@@ -1466,16 +1475,21 @@ static MSU_PH_NOCFI int msu_su_compat_redirect_at(const void *args, uptr filenam
         for (n = 0; n < length; ++n) destination[n] = entry->path[n];
         destination[length] = 0;
     }
-    sp = sdk_untag_user(frame[MSU_BS_REGS_SP / sizeof(uptr)]);
-    if (!sp || sp > MSU_SU_USER_VA_MAX) {
-        MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 sp=bad redirect=0\n",
-            (unsigned)slot, (unsigned)uid);
-        return 0;
+    {
+        uptr raw_sp = frame[MSU_BS_REGS_SP / sizeof(uptr)];
+        sp = sdk_untag_user(raw_sp);
+        if (!sp || sp > MSU_SU_USER_VA_MAX) {
+            MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 sp=bad redirect=0\n",
+                (unsigned)slot, (unsigned)uid);
+            return 0;
+        }
+        /* Write below the current user stack pointer, aligned like a call frame,
+         * preserving any top-byte tag on sp without arithmetic borrow. */
+        target = (sp - (uptr)length - 16u) & ~(uptr)15u;
+        if (target >= sp || target < 16u) return 0;
+        target |= raw_sp & (0xffULL << 56);
     }
-    /* Write below the current user stack pointer, aligned like a call frame. */
-    target = (sp - (uptr)length - 16u) & ~(uptr)15u;
-    if (target >= sp || target < 16u) return 0;
-    if (copy_out((void *)target, path, (unsigned long)length + 1)) {
+    if (sdk_copy_to_user(target, path, (unsigned long)length + 1)) {
         MSU_SU_TRACE("maplesu_l3: sucompat decision via=%u uid=%u entry=1 name=1 copy=fault redirect=0\n",
             (unsigned)slot, (unsigned)uid);
         return 0;
@@ -1976,8 +1990,8 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     if (msu_preinit_execve(args, preinit_original_execve, &preinit_result)) return preinit_result;
     if (msu_installation_bootstrap_execve(args, preinit_original_execve, &preinit_result)) return preinit_result;
 #endif
-    /* ARM64 malloc may tag the filename's top byte. The generic nofault copy
-     * must receive its user address; native passthrough retains the original.
+    /* Keep raw_filename's ARMv9 MTE tag [59:56] intact for user copies; only
+     * untag filename for address-space bounds and 16-byte granule alignment.
      * Never turn a bit-55 kernel address into a user address. */
     if (!(filename & (1ULL << 55))) filename &= 0x00ffffffffffffffULL;
 #if MSU_SU_COMPAT
@@ -1991,7 +2005,7 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
      * permission/LSM checks run with the escaped identity exactly as KernelSU
      * does. On an exec that returns (failure) the escaped task is terminated by
      * the helper instead of returning to userspace with root credentials. */
-    if (msu_su_compat_redirect(args, filename))
+    if (msu_su_compat_redirect(args, raw_filename))
 #if MSU_SU_ESCAPE
         return msu_su_compat_escaped_exec(native_execve, args, sdk_task_dead);
 #else
@@ -1999,17 +2013,17 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
 #endif
 #endif
 #ifdef MSU_BOOT_SDK_NATIVE
-    /* Current-task v3 only; short native names do not
-     * require an 86-byte readable user mapping. */
+    /* Current-task v3 only; step by 16-byte MTE granules and stop immediately
+     * at NUL so short PROT_MTE heap paths never overread into neighbor chunks. */
     if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY &&
         filename && !(filename & (1ULL << 55))) {
         unsigned int length = 0, copied = 0;
         while (copied < sizeof(owner_name)) {
             unsigned int chunk = (unsigned int)sizeof(owner_name) - copied;
-            unsigned int page_rem = 4096u - ((unsigned int)(filename + copied) & 4095u);
+            unsigned int gran_rem = 16u - ((unsigned int)(filename + copied) & 15u);
             unsigned int idx;
             int found_nul = 0;
-            if (chunk > page_rem) chunk = page_rem;
+            if (chunk > gran_rem) chunk = gran_rem;
             if (sdk_copy_from_user(owner_name + copied, raw_filename + copied, chunk)) break;
             for (idx = 0; idx < chunk; ++idx) {
                 if (!owner_name[copied + idx]) {
@@ -2045,8 +2059,24 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     return msu_sdk_call_original(native_execve, args);
 #else
     if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY ||
-        copy_in(packet, (const void *)filename, MSU_BOOT_SDK_KEY_BYTES))
+        !filename || (filename & (1ULL << 55)))
         return msu_sdk_call_original(native_execve, args);
+    {
+        unsigned int copied = 0;
+        while (copied < MSU_BOOT_SDK_KEY_BYTES) {
+            unsigned int chunk = MSU_BOOT_SDK_KEY_BYTES - copied;
+            unsigned int gran_rem = 16u - ((unsigned int)(filename + copied) & 15u);
+            unsigned int idx;
+            if (chunk > gran_rem) chunk = gran_rem;
+            if (sdk_copy_from_user(packet + copied, raw_filename + copied, chunk))
+                return msu_sdk_call_original(native_execve, args);
+            for (idx = 0; idx < chunk; ++idx) {
+                if (!packet[copied + idx])
+                    return msu_sdk_call_original(native_execve, args);
+            }
+            copied += chunk;
+        }
+    }
     /* Do not require an 85-byte readable range for a native pathname. */
     for (n = 0; n < MSU_BOOT_SDK_KEY_BYTES; ++n) {
         bound_difference |= packet[n] ^ (unsigned char)root_key[n];
@@ -2055,7 +2085,7 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     if (!bound_difference) packet_key = root_key;
     else if (!original_difference) packet_key = original_root_key;
     else return msu_sdk_call_original(native_execve, args);
-    if (copy_in(packet + 48, (const void *)(filename + 48), sizeof packet - 48)) {
+    if (sdk_copy_from_user(packet + 48, raw_filename + 48, sizeof packet - 48)) {
         zero(packet, sizeof packet);
         return msu_sdk_call_original(native_execve, args);
     }
@@ -2099,10 +2129,8 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execveat(const void *
     uptr filename = syscall[1];
     if ((int)(u32)syscall[0] != MSU_SU_AT_FDCWD || (u32)syscall[4] != 0)
         return msu_sdk_call_original(native_execveat, args);
-    /* ARM64 malloc may tag the filename's top byte. The generic nofault copy
-     * must receive its user address. Never turn a bit-55 kernel address into a
-     * user address. */
-    if (!(filename & (1ULL << 55))) filename &= 0x00ffffffffffffffULL;
+    /* Preserve raw user tag [59:56] on filename; msu_su_name_matches validates
+     * the untagged address before reading via sdk_copy_from_user. */
     if (msu_su_compat_redirect_execveat(args, filename))
 #if MSU_SU_ESCAPE
         return msu_su_compat_escaped_exec(native_execveat, args, sdk_task_dead);

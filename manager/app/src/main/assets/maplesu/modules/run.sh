@@ -110,11 +110,38 @@ if [ "$(/system/bin/getprop ro.config.per_app_memcg 2>/dev/null)" != false ] &&
   { printf '%s' "$$" >> /dev/memcg/apps/cgroup.procs; } 2>/dev/null || :
 fi
 
+resolve_module_domain() {
+  local domain_file=/data/adb/maplesu/module-boot/events/module-domain
+  local cur_boot saved_boot target_domain current_con mode
+  [ ! -L "$domain_file" ] && [ -f "$domain_file" ] || return 1
+  [ "$(stat -c '%u' "$domain_file" 2>/dev/null)" = 0 ] || return 1
+  mode=$(stat -c '%a' "$domain_file" 2>/dev/null) || return 1
+  case "$mode" in ''|*[!0-7]*) return 1 ;; esac
+  [ "$(( $(printf '%d' "0$mode") & 18 ))" = 0 ] || return 1
+  cur_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || return 1
+  read -r saved_boot target_domain < "$domain_file" 2>/dev/null || return 1
+  [ "$saved_boot" = "$cur_boot" ] && [ "$target_domain" = "u:r:su:s0" ] || return 1
+  current_con=$(tr -d '\0\r\n' < /proc/self/attr/current 2>/dev/null || :)
+  [ "$current_con" != "$target_domain" ] || return 1
+  if [ -x /system/bin/runcon ] && [ -x "$MAPLESU_BIN/busybox" ]; then
+    /system/bin/runcon "$target_domain" "$MAPLESU_BIN/busybox" true >/dev/null 2>&1 || return 1
+  elif [ -x "$MAPLESU_BIN/busybox" ]; then
+    "$MAPLESU_BIN/busybox" runcon "$target_domain" "$MAPLESU_BIN/busybox" true >/dev/null 2>&1 || return 1
+  elif [ -x /system/bin/runcon ]; then
+    /system/bin/runcon "$target_domain" /system/bin/sh -c : >/dev/null 2>&1 || return 1
+  else
+    return 1
+  fi
+  printf '%s\n' "$target_domain"
+}
+
 # Only the early boot stages wait, sharing KSU's absolute 35 second deadline.
 # Their timeout stops waiting, never the script. Late stages acknowledge launch
 # after setsid, close their stdio, and run independently of the Root IPC owner.
 run_boot_script() {
   [ -x "$MAPLESU_BIN/busybox" ] || return 69
+  local module_domain=
+  module_domain=$(resolve_module_domain || :)
   wait_ms=0
   case "$stage" in
     post-fs-data|post-mount)
@@ -129,14 +156,23 @@ run_boot_script() {
     "$MAPLESU_BIN/busybox" setsid "$MAPLESU_BIN/busybox" sh -c '
       exec 3>&1 1>/dev/null 2>&1
       printf "MAPLESU_BOOT_READY\n" >&3 || exit 74
-      wait_ms=$1; shift
-      if [ "$wait_ms" = 0 ]; then exec "$0" sh "$@" 3>&-; fi
-      "$0" sh "$@" 3>&-
+      wait_ms=$1; domain=$2; shift 2
+      if [ -n "$domain" ]; then
+        if [ -x /system/bin/runcon ]; then
+          set -- /system/bin/runcon "$domain" "$0" sh "$@"
+        else
+          set -- "$0" runcon "$domain" "$0" sh "$@"
+        fi
+      else
+        set -- "$0" sh "$@"
+      fi
+      if [ "$wait_ms" = 0 ]; then exec "$@" 3>&-; fi
+      "$@" 3>&-
       code=$?
       # A deadline may already have closed the reader. The script has finished;
       # a broken result pipe must not affect it or any daemon it started.
       printf "MAPLESU_BOOT_EXIT:%s\n" "$code" >&3 2>/dev/null || :
-    ' "$MAPLESU_BIN/busybox" "$wait_ms" "$script" </dev/null 2>/dev/null &
+    ' "$MAPLESU_BIN/busybox" "$wait_ms" "$module_domain" "$script" </dev/null 2>/dev/null &
   }
   if [ "$wait_ms" = 0 ]; then
     result=$(start_detached | "$MAPLESU_BIN/busybox" head -n 1)
@@ -234,7 +270,18 @@ run_metamount() (
     chown 0:0 "$work/ledger.pending" && chmod 0600 "$work/ledger.pending" &&
     mv -f "$work/ledger.pending" "$ledger" || exit 73
   exec 8>> "$ledger" || exit 73
-  if [ -x "$MAPLESU_BIN/busybox" ]; then
+  module_domain=$(resolve_module_domain || :)
+  if [ -n "$module_domain" ]; then
+    if [ -x /system/bin/runcon ] && [ -x "$MAPLESU_BIN/busybox" ]; then
+      (umask 000; exec /system/bin/runcon "$module_domain" "$MAPLESU_BIN/busybox" sh "$script" 8>&-) || code=$?
+    elif [ -x "$MAPLESU_BIN/busybox" ]; then
+      (umask 000; exec "$MAPLESU_BIN/busybox" runcon "$module_domain" "$MAPLESU_BIN/busybox" sh "$script" 8>&-) || code=$?
+    elif [ -x /system/bin/runcon ]; then
+      (umask 000; exec /system/bin/runcon "$module_domain" /system/bin/sh "$script" 8>&-) || code=$?
+    else
+      (umask 000; exec /system/bin/sh "$script" 8>&-) || code=$?
+    fi
+  elif [ -x "$MAPLESU_BIN/busybox" ]; then
     (umask 000; exec "$MAPLESU_BIN/busybox" sh "$script" 8>&-) || code=$?
   else
     (umask 000; exec /system/bin/sh "$script" 8>&-) || code=$?
@@ -336,6 +383,16 @@ run_script() {
     post-fs-data|post-mount|service|boot-completed) run_boot_script "${early_deadline:-}"; return $? ;;
   esac
   if [ "$stage" = metamount ]; then run_metamount; return $?; fi
+  module_domain=$(resolve_module_domain || :)
+  if [ -n "$module_domain" ]; then
+    if [ -x /system/bin/runcon ] && [ -x "$MAPLESU_BIN/busybox" ]; then
+      exec /system/bin/runcon "$module_domain" "$MAPLESU_BIN/busybox" sh "$script"
+    elif [ -x "$MAPLESU_BIN/busybox" ]; then
+      exec "$MAPLESU_BIN/busybox" runcon "$module_domain" "$MAPLESU_BIN/busybox" sh "$script"
+    elif [ -x /system/bin/runcon ]; then
+      exec /system/bin/runcon "$module_domain" /system/bin/sh "$script"
+    fi
+  fi
   if [ -x "$MAPLESU_BIN/busybox" ]; then
     exec "$MAPLESU_BIN/busybox" sh "$script"
   fi

@@ -4103,10 +4103,10 @@ static int msu_management_procattr(struct msu_management_session *session,
     response->metadata_length |= MAPLESU_EFFECT_PROC_WRITE_ATTEMPTED;
     {
         const char __user *raw_buf = (const char __user *)(unsigned long)operation->data_user;
-        const char __user *untagged_buf =
-            (const char __user *)msu_management_user_pointer(operation->data_user);
         written = vfs_write(file, raw_buf, operation->length, &position);
-        if (written == -EFAULT && untagged_buf != raw_buf) {
+        if (written == -EFAULT && msu_is_non_mte_tbi_user(operation->data_user)) {
+            const char __user *untagged_buf =
+                (const char __user *)msu_management_user_pointer(operation->data_user);
             position = 0;
             written = vfs_write(file, untagged_buf, operation->length, &position);
         }

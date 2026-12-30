@@ -38,3 +38,6 @@
 }
 -keep class rikka.shizuku.** { *; }
 -keep class moe.shizuku.server.** { *; }
+-keep class org.lsposed.hiddenapibypass.HiddenApiBypass {
+    public static boolean addHiddenApiExemptions(java.lang.String[]);
+}

@@ -27,13 +27,35 @@ struct KsuCompatInfo {
     uint32_t uapi_version = kDefaultKsuUapiVersion;
 };
 
+inline bool seccomp_disabled() {
+    const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[2048]{};
+    ssize_t total = 0;
+    while (total < static_cast<ssize_t>(sizeof(buf) - 1)) {
+        const ssize_t n = read(fd, buf + total, sizeof(buf) - 1 - static_cast<size_t>(total));
+        if (n < 0) { if (errno == EINTR) continue; break; }
+        if (n == 0) break;
+        total += n;
+    }
+    (void)close(fd);
+    buf[total > 0 ? total : 0] = '\0';
+    const char* hit = std::strstr(buf, "\nSeccomp:");
+    if (!hit && std::strncmp(buf, "Seccomp:", 8) == 0) hit = buf;
+    else if (hit) ++hit;
+    if (!hit) return false;
+    hit += 8;
+    while (*hit == ' ' || *hit == '\t') ++hit;
+    return *hit == '0' && (hit[1] == '\n' || hit[1] == '\r' || hit[1] == '\0');
+}
+
 // Probe inside the authenticated Root worker. Fall back to the UAPI 7 module
 // compatibility baseline when running on an older bridge or hotload session.
 inline KsuCompatInfo probe_ksu_compat() {
     const int saved_errno = errno;
     KsuCompatInfo result;
 #if defined(SYS_reboot)
-    if (getuid() == 0 && geteuid() == 0) {
+    if (getuid() == 0 && geteuid() == 0 && seccomp_disabled()) {
         int fd = -1;
         (void)syscall(SYS_reboot, 0xdeadbeefU, 0xcafebabeU, 0, &fd);
         if (fd >= 0) {
@@ -107,32 +129,46 @@ inline KModErr capture(uint32_t major, uint32_t minor, uint32_t patch,
     else if (!S_ISDIR(parent_info.st_mode) || parent_info.st_uid || (parent_info.st_mode & 0022))
         error = -EACCES;
     const int fd = error ? -1 : openat(parent, "install.mode", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0 && !error) error = -errno;
-    if (!error && fstat(fd, &before)) error = -errno;
-    if (!error && (!S_ISREG(before.st_mode) || before.st_uid || before.st_nlink != 1 ||
-        (before.st_mode & 0022) || (before.st_size != 4 && before.st_size != 7))) error = -EINVAL;
+    bool defaulted_boot = false;
+    if (fd < 0 && !error) {
+        const int open_err = errno;
+        if (open_err == ENOENT &&
+            fstatat(parent, "install.mode", &linked, AT_SYMLINK_NOFOLLOW) != 0 &&
+            errno == ENOENT) {
+            defaulted_boot = true;
+        } else {
+            error = -open_err;
+        }
+    }
+    if (!defaulted_boot) {
+        if (!error && fstat(fd, &before)) error = -errno;
+        if (!error && (!S_ISREG(before.st_mode) || before.st_uid || before.st_nlink != 1 ||
+            (before.st_mode & 0022) || (before.st_size != 4 && before.st_size != 7))) error = -EINVAL;
+    }
     char mode[8]{};
     size_t used = 0;
-    while (!error && used < sizeof(mode)) {
+    while (!defaulted_boot && !error && used < sizeof(mode)) {
         const ssize_t count = read(fd, mode + used, sizeof(mode) - used);
         if (count < 0) { if (errno != EINTR) error = -errno; }
         else if (!count) break;
         else used += static_cast<size_t>(count);
     }
-    if (!error && fstat(fd, &after)) error = -errno;
-    if (!error && fstatat(parent, "install.mode", &linked, AT_SYMLINK_NOFOLLOW)) error = -errno;
-    if (!error && (before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
-        before.st_size != after.st_size || before.st_mode != after.st_mode ||
-        before.st_uid != after.st_uid || after.st_nlink != 1 ||
-        before.st_mtim.tv_sec != after.st_mtim.tv_sec || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec ||
-        before.st_ctim.tv_sec != after.st_ctim.tv_sec || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec ||
-        linked.st_dev != after.st_dev || linked.st_ino != after.st_ino ||
-        used != static_cast<size_t>(after.st_size))) error = -ESTALE;
+    if (!defaulted_boot) {
+        if (!error && fstat(fd, &after)) error = -errno;
+        if (!error && fstatat(parent, "install.mode", &linked, AT_SYMLINK_NOFOLLOW)) error = -errno;
+        if (!error && (before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+            before.st_size != after.st_size || before.st_mode != after.st_mode ||
+            before.st_uid != after.st_uid || after.st_nlink != 1 ||
+            before.st_mtim.tv_sec != after.st_mtim.tv_sec || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec ||
+            before.st_ctim.tv_sec != after.st_ctim.tv_sec || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec ||
+            linked.st_dev != after.st_dev || linked.st_ino != after.st_ino ||
+            used != static_cast<size_t>(after.st_size))) error = -ESTALE;
+    }
     if (fd >= 0 && close(fd) && !error) error = -errno;
     if (close(parent) && !error) error = -errno;
     if (error) return static_cast<KModErr>(error);
-    const bool boot = used == 4 && !std::memcmp(mode, "boot", 4);
-    const bool hotload = used == 7 && !std::memcmp(mode, "hotload", 7);
+    const bool boot = defaulted_boot || (used == 4 && !std::memcmp(mode, "boot", 4));
+    const bool hotload = !defaulted_boot && (used == 7 && !std::memcmp(mode, "hotload", 7));
     if (!boot && !hotload) return static_cast<KModErr>(-EINVAL);
 
     std::vector<std::string> values;

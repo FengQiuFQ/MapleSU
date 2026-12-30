@@ -711,39 +711,88 @@ repair_module_contexts() {
   done
 }
 policies() {
-  local directory compatibility= zygisk=0 code=0
+  local directory domain_rules= compatibility= active_modules=0 zygisk=0 code=0 domain_tmp=
+  local policy_dir=/data/adb/maplesu/module-policy hide_active=0
+  rm -f -- "$state/module-domain"
   set --
   for directory in "$modules"/*; do
     active "$directory" || continue
+    active_modules=1
     if [ -f "$directory/sepolicy.rule" ] && [ ! -L "$directory/sepolicy.rule" ]; then
       set -- "$@" --rules "$directory/sepolicy.rule"
     fi
     case "${directory##*/}" in zygisksu|rezygisk) zygisk=1 ;; esac
   done
+  [ "$active_modules" = 1 ] || return 0
+  if [ ! -L "$policy_dir" ] && [ -f "$policy_dir/effective" ] && [ ! -L "$policy_dir/effective" ] &&
+     [ "$(cat "$policy_dir/effective" 2>/dev/null)" = "v1:3:3:$boot" ] &&
+     [ "$(cat "$policy_dir/fallback" 2>/dev/null)" != "v1:$boot" ] &&
+     [ "$(cat "$policy_dir/hook-pending" 2>/dev/null)" != "v1:$boot" ]; then
+    hide_active=1
+  fi
+  # Only create permissive u:r:su:s0 when Mode::Hide (3) owns this boot's clean
+  # pre-module policy_view snapshot (making u:r:su:s0 invisible to app UIDs).
+  if [ "$hide_active" = 1 ]; then
+    domain_rules=$(umask 077; mktemp "$state/.module-domain.XXXXXX")
+    code=$?
+    if [ "$code" = 0 ]; then
+      cat > "$domain_rules" <<'MAPLESU_MODULE_DOMAIN_RULES'
+type su domain
+permissive su
+typeattribute su mlstrustedsubject
+typeattribute su netdomain
+typeattribute su bluetoothdomain
+allow su * * *
+allowxperm su * { blk_file fifo_file chr_file file } ioctl *
+allow init init process setexec
+allow init su * *
+allow servicemanager su dir { search read }
+allow servicemanager su file { open read }
+allow servicemanager su process getattr
+allow hwservicemanager su dir search
+allow hwservicemanager su file { open read }
+allow hwservicemanager su process getattr
+allow logd su dir search
+allow logd su file { read open getattr }
+allow domain su process { sigchld transition }
+allow domain su fd use
+allow domain su fifo_file { write read open getattr }
+allow domain su unix_stream_socket { read write connectto getopt getattr setopt }
+allow domain su unix_dgram_socket { read write sendto getopt getattr setopt }
+allow domain su memfd_file { execute getattr map read write }
+allow domain su binder *
+allow system_server su process { getpgid sigkill }
+MAPLESU_MODULE_DOMAIN_RULES
+      code=$?
+      [ "$code" != 0 ] || set -- --rules "$domain_rules" "$@"
+    fi
+  fi
   # Next, NyaZygisk and NeoZygisk use zygisksu; ReZygisk uses rezygisk.
   # Their init-child tracers need this across zygote exec. Only active,
   # SDK-owned providers opt in, never modules that merely consume Zygisk.
-  if [ "$zygisk" = 1 ]; then
+  if [ "$code" = 0 ] && [ "$zygisk" = 1 ]; then
     compatibility=$(umask 077; mktemp "$state/.next-policy.XXXXXX")
     code=$?
     if [ "$code" = 0 ]; then
       cat > "$compatibility" <<'MAPLESU_ZYGISK_COMPAT_RULES'
 allow init domain process ptrace
+allow init domain dir { getattr open read search }
+allow init domain file { getattr open read write }
+allow init domain lnk_file { getattr read }
 allow init init process execmem
 allow init adb_data_file dir { getattr open read search }
-allow init adb_data_file file { execute execute_no_trans getattr map open read }
+allow init adb_data_file file { execute execute_no_trans getattr map open read relabelfrom relabelto }
 allow init adb_data_file lnk_file { getattr read }
-allow zygote init fd use
-allow zygote init unix_stream_socket { connectto getattr getopt read setopt write }
-allow webview_zygote init fd use
-allow webview_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
-allow app_zygote init fd use
-allow app_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
-allow system_server init fd use
-allow system_server init unix_stream_socket { connectto getattr getopt read setopt write }
-allow appdomain init fd use
-allow appdomain init unix_stream_socket { connectto getattr getopt read setopt write }
-allow zygote adb_data_file dir search
+allow init { tmpfs system_data_file } file { relabelfrom relabelto }
+allow init unshare_lock_file file { create getattr setattr open read write lock unlink relabelfrom relabelto }
+allow { zygote zygote_next } init dir search
+allow { zygote zygote_next } init lnk_file read
+allow { zygote zygote_next } init file { getattr open read }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init fd use
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init unix_stream_socket { connectto getattr getopt read setopt write }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init memfd_file { execute getattr map read write }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init fifo_file { getattr open read write }
+allow { zygote zygote_next } adb_data_file dir search
 MAPLESU_ZYGISK_COMPAT_RULES
       code=$?
       [ "$code" != 0 ] || set -- "$@" --rules "$compatibility"
@@ -753,8 +802,21 @@ MAPLESU_ZYGISK_COMPAT_RULES
     [ "$#" -gt 0 ] || return 0
     "$bin/maplesu-policy" module-apply --require-boot-policy "$@" 9>&-
     code=$?
+    if [ "$code" = 0 ] && [ "$hide_active" = 1 ]; then
+      domain_tmp=$(umask 077; mktemp "$state/.domain.XXXXXX") &&
+        printf '%s u:r:su:s0\n' "$boot" > "$domain_tmp" &&
+        chmod 0600 "$domain_tmp" && mv -f "$domain_tmp" "$state/module-domain" || {
+          rm -f -- "$domain_tmp"
+          code=73
+        }
+    fi
   fi
   record "$code" policy
+  if [ -n "$domain_rules" ]; then
+    rm -f -- "$domain_rules"
+    code=$?
+    [ "$code" = 0 ] || record "$code" policy-domain-cleanup
+  fi
   if [ -n "$compatibility" ]; then
     rm -f -- "$compatibility"
     code=$?

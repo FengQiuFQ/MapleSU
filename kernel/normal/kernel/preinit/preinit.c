@@ -89,9 +89,8 @@ static bool is_selinux_setup(const char __user *const __user *argv_user)
     if (!argv_user)
         return false;
     if (get_user(arg, argv_user + 1)) {
-        const char __user *const __user *untagged_argv =
-            (const char __user *const __user *)untagged_addr((unsigned long)argv_user);
-        if (untagged_argv == argv_user || get_user(arg, untagged_argv + 1))
+        if (!ksu_can_retry_untagged((unsigned long)argv_user) ||
+            get_user(arg, (const char __user *const __user *)untagged_addr((unsigned long)argv_user) + 1))
             return false;
     }
     if (!arg)

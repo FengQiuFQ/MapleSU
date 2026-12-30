@@ -420,9 +420,12 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         getSystemService(UserManager::class.java)?.isUserUnlocked == true
 
     private val ultraRecoveryRequests by lazy {
+        val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "Ultra automatic recovery unhandled error", throwable)
+        }
         dev.maplesu.manager.runtime.ultra.UltraRecoveryRequests(
             scope = kotlinx.coroutines.CoroutineScope(
-                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO + handler),
             recover = { recoverUltraEnvironment() },
             failed = { Log.w(TAG, "Ultra automatic recovery pending", it) },
         )
@@ -467,7 +470,7 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
                 Thread.currentThread().interrupt()
                 throw java.util.concurrent.CancellationException("Ultra recovery interrupted").apply { initCause(error) }
             }
-            if (error !is Exception) throw error
+            if (error is OutOfMemoryError || error is StackOverflowError) throw error
             Log.w(TAG, message, error)
         }
         var startupReady = false

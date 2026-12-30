@@ -33,7 +33,17 @@ object RootManagement {
         check(Looper.myLooper() != Looper.getMainLooper()) { "MANAGEMENT_BACKGROUND_THREAD_REQUIRED" }
         if (ModeRuntime.active == WorkMode.KSU) return start(context, argv)
         if (UltraEnvironmentProbe.usesUltraBackend(context) || ModeRuntime.active == WorkMode.LITE) {
-            val environment = UltraSdkCredentials.client(context).captureModuleEnvironment()
+            val environment = try {
+                UltraSdkCredentials.client(context).captureModuleEnvironment()
+            } catch (error: java.io.IOException) {
+                val msg = error.message
+                if (msg == "MODULE_ENVIRONMENT_CAPTURE_FAILED:-2" ||
+                    msg?.startsWith("MODULE_ENVIRONMENT_CAPTURE_FAILED:-2:") == true) {
+                    ModuleTaskEnvironment.captureNonSdk(hook = false)
+                } else {
+                    throw error
+                }
+            }
             return SdkRootShellClient.startModule(context, argv, environment)
         }
         if (HookRootExecutor.production(context).available()) {

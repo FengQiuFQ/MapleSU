@@ -95,10 +95,8 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     if (msu_strncpy_from_user_sleepable(path, native->regs[0], sizeof(path)-1) < 0 ||
         strcmp(path, INIT_PATH) || !native->regs[1]) return false;
     if (get_user(arg, (const char __user *const __user *)native->regs[1] + 1)) {
-        const char __user *const __user *untagged_argv =
-            (const char __user *const __user *)untagged_addr(native->regs[1]);
-        if ((unsigned long)untagged_argv == native->regs[1] ||
-            get_user(arg, untagged_argv + 1))
+        if (!msu_is_non_mte_tbi_user(native->regs[1]) ||
+            get_user(arg, (const char __user *const __user *)untagged_addr(native->regs[1]) + 1))
             return false;
     }
     if (!arg ||

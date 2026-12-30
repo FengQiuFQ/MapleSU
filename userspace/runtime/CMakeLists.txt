@@ -131,7 +131,6 @@ add_library(maplesu_ultra_bridge SHARED
     ultra/bridge/sdk_call_scope.cpp
     ultra/bridge/manager_owner_root_probe.cpp
     ultra/bridge/installed_helper_readback.cpp
-    ultra/bridge/sdk_syscall.S
     ultra/bridge/uninstall_callback_watchdog.cpp
     ultra/bridge/webui_lifecycle.cpp
     ultra/third_party/cJSON/cJSON.cpp)
@@ -165,7 +164,6 @@ set(MAPLESU_UNINSTALL_CALLBACK_SYMBOL
     maplesu_module_uninstall_callback)
 target_link_options(maplesu_ultra_bridge PRIVATE
     -Wl,--wrap=${MAPLESU_UNINSTALL_CALLBACK_SYMBOL}
-    -Wl,--wrap=syscall
     -Wl,--wrap=fork -Wl,--wrap=pipe2 -Wl,--wrap=close -Wl,--wrap=waitpid
     -Wl,--no-undefined -Wl,--gc-sections -Wl,-z,relro,-z,now)
 # dlsym alone does not extract archive members. Retain the three current keyless exports.

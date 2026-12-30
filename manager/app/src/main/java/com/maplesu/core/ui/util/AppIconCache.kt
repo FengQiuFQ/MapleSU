@@ -90,7 +90,7 @@ object AppIconCache {
                         break
                     }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.w(TAG, "Failed to resolve main user id via hasBadge", e)
             }
             cachedMainUserId = foundMainUserId

@@ -34,8 +34,15 @@ static inline bool msu_is_kernel_va(u64 addr)
 
 /* Sleepable user-copy helpers that preserve ARMv9 PROT_MTE tags [59:56] on the
  * primary copy_from_user/copy_to_user/strncpy_from_user call (whose access_ok()
- * untags internally on CONFIG_ARM64), falling back to untagged_addr() only when
- * the raw pointer is rejected before LDTR/STTR (e.g. non-TIF_TAGGED_ADDR TBI). */
+ * untags internally on CONFIG_ARM64). Hardware MTE tags occupy bits [59:56] with
+ * bits [63:60] == 0, whereas software TBI pointers (e.g. 0xb4...) have non-zero
+ * bits [63:60]. Never retry a 4-bit MTE pointer with tag 0, as an untagged LDTR
+ * or STTR under PR_MTE_TCF_ASYNC / PR_MTE_TCF_ASYMM latches TFSRE0_EL1.TF0. */
+static inline bool msu_is_non_mte_tbi_user(u64 user_addr)
+{
+    return !(user_addr & (1ULL << 55)) && ((user_addr >> 60) != 0);
+}
+
 static inline int msu_copy_from_user_sleepable(void *to, u64 user_addr, size_t bytes)
 {
     const void __user *raw = (const void __user *)(unsigned long)user_addr;
@@ -44,17 +51,15 @@ static inline int msu_copy_from_user_sleepable(void *to, u64 user_addr, size_t b
     if (!copy_from_user(to, raw, bytes))
         return 0;
 #ifdef CONFIG_ARM64
-    {
+    if (msu_is_non_mte_tbi_user(user_addr)) {
         const void __user *untagged =
             (const void __user *)untagged_addr((unsigned long)user_addr);
-        if (untagged != raw) {
-            if (!copy_from_user(to, untagged, bytes))
-                return 0;
+        if (!copy_from_user(to, untagged, bytes))
+            return 0;
 #if defined(MSU_CLAIM_RAW_RESIDENT) || defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
-            if (!copy_from_user_nofault(to, untagged, bytes))
-                return 0;
+        if (!copy_from_user_nofault(to, untagged, bytes))
+            return 0;
 #endif
-        }
     }
 #endif
     return -EFAULT;
@@ -68,17 +73,15 @@ static inline int msu_copy_to_user_sleepable(u64 user_addr, const void *from, si
     if (!copy_to_user(raw, from, bytes))
         return 0;
 #ifdef CONFIG_ARM64
-    {
+    if (msu_is_non_mte_tbi_user(user_addr)) {
         void __user *untagged =
             (void __user *)untagged_addr((unsigned long)user_addr);
-        if (untagged != raw) {
-            if (!copy_to_user(untagged, from, bytes))
-                return 0;
+        if (!copy_to_user(untagged, from, bytes))
+            return 0;
 #if defined(MSU_CLAIM_RAW_RESIDENT) || defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
-            if (!copy_to_user_nofault(untagged, from, bytes))
-                return 0;
+        if (!copy_to_user_nofault(untagged, from, bytes))
+            return 0;
 #endif
-        }
     }
 #endif
     return -EFAULT;
@@ -88,7 +91,7 @@ static inline bool msu_match_user_cstr_sleepable(u64 user_addr,
     const char *expected, size_t expected_bytes)
 {
     unsigned long untagged;
-    size_t first;
+    size_t copied = 0;
     char buf[64];
     if (!expected || !expected_bytes || expected_bytes > sizeof(buf))
         return false;
@@ -99,19 +102,17 @@ static inline bool msu_match_user_cstr_sleepable(u64 user_addr,
 #endif
     if (!untagged || (untagged & (1UL << 55)) || untagged > ~0UL - (expected_bytes - 1))
         return false;
-    first = PAGE_SIZE - (untagged & (PAGE_SIZE - 1));
-    if (first > expected_bytes)
-        first = expected_bytes;
-    if (msu_copy_from_user_sleepable(buf, user_addr, first))
-        return false;
-    if (first < expected_bytes) {
-        if (memchr(buf, '\0', first))
+    while (copied < expected_bytes) {
+        size_t step = 16UL - ((untagged + copied) & 15UL);
+        if (step > expected_bytes - copied)
+            step = expected_bytes - copied;
+        if (msu_copy_from_user_sleepable(buf + copied, user_addr + copied, step))
             return false;
-        if (msu_copy_from_user_sleepable(buf + first, user_addr + first,
-                expected_bytes - first))
+        if (memcmp(buf + copied, expected + copied, step))
             return false;
+        copied += step;
     }
-    return !memcmp(buf, expected, expected_bytes);
+    return true;
 }
 
 #if defined(MSU_CLAIM_RAW_RESIDENT) || defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
@@ -121,14 +122,16 @@ static inline int msu_copy_user_chunk_atomic(void *to, u64 user_addr,
     const void __user *raw = (const void __user *)(unsigned long)user_addr;
     if (access_ok(raw, bytes) && !raw_copy_from_user(to, raw, bytes))
         return 0;
-    return copy_from_user_nofault(to, (const void __user *)untagged_addr_val, bytes) ? -EFAULT : 0;
+    if (msu_is_non_mte_tbi_user(user_addr))
+        return copy_from_user_nofault(to, (const void __user *)untagged_addr_val, bytes) ? -EFAULT : 0;
+    return -EFAULT;
 }
 
 static inline bool msu_match_user_cstr_atomic(u64 user_addr,
     const char *expected, size_t expected_bytes)
 {
     unsigned long untagged;
-    size_t first;
+    size_t copied = 0;
     char buf[64];
     if (!expected || !expected_bytes || expected_bytes > sizeof(buf))
         return false;
@@ -139,19 +142,18 @@ static inline bool msu_match_user_cstr_atomic(u64 user_addr,
 #endif
     if (!untagged || (untagged & (1UL << 55)) || untagged > ~0UL - (expected_bytes - 1))
         return false;
-    first = PAGE_SIZE - (untagged & (PAGE_SIZE - 1));
-    if (first > expected_bytes)
-        first = expected_bytes;
-    if (msu_copy_user_chunk_atomic(buf, user_addr, untagged, first))
-        return false;
-    if (first < expected_bytes) {
-        if (memchr(buf, '\0', first))
+    while (copied < expected_bytes) {
+        size_t step = 16UL - ((untagged + copied) & 15UL);
+        if (step > expected_bytes - copied)
+            step = expected_bytes - copied;
+        if (msu_copy_user_chunk_atomic(buf + copied, user_addr + copied,
+                untagged + copied, step))
             return false;
-        if (msu_copy_user_chunk_atomic(buf + first, user_addr + first,
-                untagged + first, expected_bytes - first))
+        if (memcmp(buf + copied, expected + copied, step))
             return false;
+        copied += step;
     }
-    return !memcmp(buf, expected, expected_bytes);
+    return true;
 }
 #endif
 
@@ -165,11 +167,10 @@ static inline long msu_strncpy_from_user_sleepable(char *dst, u64 user_addr, lon
     if (ret >= 0)
         return ret;
 #ifdef CONFIG_ARM64
-    {
+    if (msu_is_non_mte_tbi_user(user_addr)) {
         const char __user *untagged =
             (const char __user *)untagged_addr((unsigned long)user_addr);
-        if (untagged != raw)
-            ret = strncpy_from_user(dst, untagged, count);
+        ret = strncpy_from_user(dst, untagged, count);
     }
 #endif
     return ret;

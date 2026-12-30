@@ -80,8 +80,9 @@ class ModeBootstrapCoordinator(
             pipeline?.run(request) ?: BootstrapOutcome.Failed("MODE_PIPELINE_UNAVAILABLE", "environment detector unavailable")
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
-            BootstrapOutcome.Failed("MODE_BOOTSTRAP_FAILED", error.message.orEmpty())
+        } catch (error: Throwable) {
+            if (error is OutOfMemoryError || error is StackOverflowError) throw error
+            BootstrapOutcome.Failed("MODE_BOOTSTRAP_FAILED", error.message ?: error.javaClass.simpleName)
         }
         notify(phase, outcome)
         return outcome

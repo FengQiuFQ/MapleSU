@@ -55,6 +55,28 @@ static uptr ph_untag_user(uptr addr)
 {
     return (addr & (1ULL << 55)) ? addr : (addr & ~(0xffULL << 56));
 }
+static MSU_PH_NOCFI int ph_copy_in(void *to, uptr raw_user, unsigned long bytes)
+{
+    uptr u = ph_untag_user(raw_user);
+    if (!u || (u & (1ULL << 55)) || (bytes && bytes - 1 > ~0UL - u))
+        return -14;
+    if (!copy_in(to, (const void *)raw_user, bytes))
+        return 0;
+    if (((u64)raw_user >> 60) != 0)
+        return copy_in(to, (const void *)u, bytes) ? -14 : 0;
+    return -14;
+}
+static MSU_PH_NOCFI int ph_copy_out(uptr raw_user, const void *from, unsigned long bytes)
+{
+    uptr u = ph_untag_user(raw_user);
+    if (!u || (u & (1ULL << 55)) || (bytes && bytes - 1 > ~0UL - u))
+        return -14;
+    if (!copy_out((void *)raw_user, from, bytes))
+        return 0;
+    if (((u64)raw_user >> 60) != 0)
+        return copy_out((void *)u, from, bytes) ? -14 : 0;
+    return -14;
+}
 /* One atomic receipt pairs the first runtime error with restoration progress.
  * A reader must never mistake a closed gate for completed VMA restoration. */
 static u64 failure_state;
@@ -362,12 +384,12 @@ static MSU_PH_NOCFI int command(struct msu_policy_hook_request *r)
         uptr read_addr = ph_untag_kernel((uptr)r->address);
         if (!r->bytes || r->bytes > MSU_POLICY_HOOK_CHUNK ||
             (!owned(read_addr,r->bytes) && !readable_symbol(read_addr,r->bytes))) return -22;
-        return copy_out((void *)ph_untag_user((uptr)r->data),(const void *)read_addr,r->bytes) ? -14 : 0;
+        return ph_copy_out((uptr)r->data,(const void *)read_addr,r->bytes);
     }
     case MSU_PH_WRITE:
         if (!r->bytes || r->bytes > MSU_POLICY_HOOK_CHUNK || installed ||
             !pages_have(r->address,r->bytes,writable)) return -22;
-        return copy_in((void *)(uptr)r->address,(const void *)ph_untag_user((uptr)r->data),r->bytes) ? -14 : 0;
+        return ph_copy_in((void *)(uptr)r->address,(uptr)r->data,r->bytes);
     case MSU_PH_CALL: return call(r);
     case MSU_PH_BIND: {
         struct msu_policy_hook_dispatch entries[MSU_POLICY_HOOK_COUNT];
@@ -379,7 +401,7 @@ static MSU_PH_NOCFI int command(struct msu_policy_hook_request *r)
             !pages_have(r->predicate,8,executable) ||
             !pages_have(r->activation,4,writable) || (r->activation & 3) ||
             *(const u32 *)(uptr)r->activation) return -22;
-        if (copy_in(entries,(const void *)ph_untag_user((uptr)r->data),sizeof entries)) return -14;
+        if (ph_copy_in(entries,(uptr)r->data,sizeof entries)) return -14;
         for (i=0;i<MSU_POLICY_HOOK_COUNT;++i) {
             if (entries[i].operation != i || entries[i].installed ||
                 !entries[i].target || entries[i].target != resolve(targets[i]) ||
@@ -400,9 +422,10 @@ static MSU_PH_NOCFI int command(struct msu_policy_hook_request *r)
         int rc;
         if (!native_write || !prepared || !module_write_entry || !r->bytes ||
             r->bytes > (64u << 20) || r->args[0] > 0x7fffffff) return -22;
+        if (!ph_untag_user((uptr)r->data) || ((uptr)r->data & (1ULL << 55))) return -14;
         rc = mark(0);
         if (rc) return rc;
-        r->result = (u64)native_write((unsigned int)r->args[0],(const void *)ph_untag_user((uptr)r->data),r->bytes);
+        r->result = (u64)native_write((unsigned int)r->args[0],(const void *)(uptr)r->data,r->bytes);
         rc = mark(1);
         if (rc) msu_policy_backend_note_error(rc);
         msu_policy_backend_reconcile();
@@ -480,9 +503,8 @@ long msu_policy_ioctl(struct file *file, unsigned int request, unsigned long use
     (void)file;
     if (request != MSU_POLICY_HOOK_IOCTL) return -25;
     if (!root()) return -1;
-    user = ph_untag_user(user);
     if (!__atomic_compare_exchange_n(&busy,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) return -16;
-    rc = copy_in(&r,(const void *)user,sizeof r) ? -14 : 0;
+    rc = ph_copy_in(&r,user,sizeof r);
     if (!rc && (r.version != MSU_POLICY_HOOK_VERSION || r.flags || r.reserved)) rc=-22;
     if (!rc) rc=command(&r);
     if (rc != -14) {
@@ -491,7 +513,7 @@ long msu_policy_ioctl(struct file *file, unsigned int request, unsigned long use
         u64 failure=__atomic_load_n(&failure_state,__ATOMIC_ACQUIRE);
         r.args[1]=(u64)(long)(int)(u32)failure;
         r.args[2]=(u64)(long)(int)(u32)(failure >> 32);
-        rc=copy_out((void *)user,&r,sizeof r) ? -14 : 0;
+        rc=ph_copy_out(user,&r,sizeof r);
     }
     __atomic_store_n(&busy,0,__ATOMIC_RELEASE);
     return rc;

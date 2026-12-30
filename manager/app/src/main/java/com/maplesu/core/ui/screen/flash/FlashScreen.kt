@@ -254,9 +254,10 @@ fun FlashScreen(flashIt: FlashIt, onBackEnabledChange: (Boolean) -> Unit) {
                         if (confirmed) model.type else null
                     }
                 }
-                if (chosen != null && dev.maplesu.manager.workmode.ModeRuntime.active ==
-                    dev.maplesu.manager.workmode.WorkMode.LITE &&
-                    dev.maplesu.manager.ModuleArchiveInspector.Feature.SELINUX_POLICY in report.features) {
+                if (chosen != null && dev.maplesu.manager.workmode.ModeRuntime.active !=
+                    dev.maplesu.manager.workmode.WorkMode.KSU &&
+                    (dev.maplesu.manager.ModuleArchiveInspector.Feature.SELINUX_POLICY in report.features ||
+                        report.id in setOf("zygisksu", "rezygisk"))) {
                     val policySnapshot = withContext(Dispatchers.IO) {
                         val repository = dev.maplesu.manager.modules.UltraModulePolicyRepository
                         val state = runCatching { repository.read(context.applicationContext) }
@@ -274,9 +275,13 @@ fun FlashScreen(flashIt: FlashIt, onBackEnabledChange: (Boolean) -> Unit) {
                             val decision = request.result.await()
                             if (decision != null) withContext(Dispatchers.IO) {
                                 if (decision.enablePolicyLoading) {
+                                    val targetMode = if (
+                                        policyState.backend == dev.maplesu.manager.modules.UltraModulePolicyBackend.SDK ||
+                                        policyState.capabilities and 2 != 0
+                                    ) 3 else 1
                                     runCatching {
                                         dev.maplesu.manager.modules.UltraModulePolicyRepository
-                                            .save(context.applicationContext, 1)
+                                            .save(context.applicationContext, targetMode)
                                     }.onFailure {
                                         showMessage(resources.getString(R.string.ui_polish_setting_failed))
                                     }

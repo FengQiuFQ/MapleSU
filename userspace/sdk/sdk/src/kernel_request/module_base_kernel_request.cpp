@@ -109,19 +109,16 @@ static int64_t dispatch_kernel_request(KernelCmdFlag flag, uint8_t sub, uint64_t
     }
     const size_t key_len = root_key_len;
 
-    try {
-        std::vector<uint8_t> packet(key_len + kMaskSize + kFrameSize + kPacketTrailer);
-        uint8_t* const base = packet.data();
-        std::memcpy(base, root_key, key_len);
-        std::memcpy(base + key_len, mask.data(), kMaskSize);
-        std::memcpy(base + key_len + kMaskSize, request.data(), kFrameSize);
+    alignas(16) uint8_t packet[kRootKeyMaxLen + kMaskSize + kFrameSize + kPacketTrailer]{};
+    uint8_t* const base = packet;
+    std::memcpy(base, root_key, key_len);
+    std::memcpy(base + key_len, mask.data(), kMaskSize);
+    std::memcpy(base + key_len + kMaskSize, request.data(), kFrameSize);
 
-        if (!maplesu::deadline::available()) return to_num(KModErr::ERR_MODULE_TEST_CHANNEL);
-        const auto result = ::syscall(kKernelRequestSyscall, base, nullptr, nullptr);
-        if (syscall_error) *syscall_error = result == -1 ? errno : 0;
-    } catch (const std::bad_alloc&) {
-        return to_num(KModErr::ERR_NO_MEM);
-    }
+    if (!maplesu::deadline::available()) return to_num(KModErr::ERR_MODULE_TEST_CHANNEL);
+    const auto result = ::syscall(kKernelRequestSyscall, base, nullptr, nullptr);
+    if (syscall_error) *syscall_error = result == -1 ? errno : 0;
+    std::memset(packet, 0, key_len + kMaskSize + kFrameSize + kPacketTrailer);
     return 0;
 }
 

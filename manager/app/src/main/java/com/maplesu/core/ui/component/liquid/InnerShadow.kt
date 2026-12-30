@@ -25,9 +25,12 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 @Immutable
 data class InnerShadow(
@@ -100,6 +103,10 @@ private class InnerShadowNode(
 
         val shadow = shadow() ?: return
         val layer = shadowLayer ?: return
+        if (!size.width.isFinite() || !size.height.isFinite()) return
+        val layerWidth = size.width.roundToInt()
+        val layerHeight = size.height.roundToInt()
+        if (layerWidth <= 0 || layerHeight <= 0) return
 
         val radius = shadow.radius.toPx()
         val offsetX = shadow.offset.x.toPx()
@@ -121,7 +128,11 @@ private class InnerShadowNode(
             prevRadius = radius
         }
 
-        layer.record {
+        layer.record(
+            density = Density(density, fontScale),
+            layoutDirection = layoutDirection,
+            size = IntSize(layerWidth, layerHeight),
+        ) {
             drawContext.canvas.let { canvas ->
                 canvas.save()
                 canvas.clipPath(clipPath)

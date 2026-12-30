@@ -296,7 +296,7 @@ final class UltraInitRamdisk {
             String name = canonical(item.path);
             if (origPointsToReal) {
                 if (owned(name) || name.equals("init") || name.equals("kernelsu.ko") ||
-                        name.equals("sevenk.ko") || name.equals("ksu_config")) continue;
+                        name.equals("sevenk.ko") || name.equals("ksu_config") || name.equals("maplesu_id")) continue;
                 if (item == real) {
                     byte[] restored = rename(cpio, real, "init");
                     append(out, restored, 0, restored.length);

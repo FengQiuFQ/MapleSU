@@ -323,6 +323,10 @@ MAPLESU_KSUD_SHIM
                 /system/bin/rm -f "${'$'}ksu_link"
                 /system/bin/ln -s ${quote(BINARY_DIR)}/"${'$'}ksu_entry" "${'$'}ksu_link"
             done
+            if [ ! -d /data/adb/ksud ]; then
+                /system/bin/rm -f /data/adb/ksud
+                /system/bin/ln -s ${quote(BINARY_DIR)}/ksud /data/adb/ksud
+            fi
             # A previous build published `magisk` directly in BINARY_DIR. Its presence
             # makes the Manager's Magisk probe succeed, which the module page reports as
             # "conflict with Magisk: all modules unavailable". The shim now lives in
