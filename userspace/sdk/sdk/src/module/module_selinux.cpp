@@ -848,7 +848,10 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
     //   再 fork 子进程 sleep(10) 后 close_adbd() 一次（_exit(127)）。
     selinux_kernel_status status{};
     RETURN_IF_ERROR(read_selinux_kernel_status(status));
-    const uint32_t sequence = status.policyload == 1 ? 4 : 0;
+    const uint32_t sequence = status.policyload == 0u ? 0u :
+        (status.policyload == 1u ? 4u :
+            ((status.sequence >= status.policyload * 2u && (status.sequence & 1u) == 0u)
+                ? status.sequence : (status.policyload * 2u + 2u)));
     if (status.sequence != sequence)
         RETURN_IF_ERROR(write_selinux_kernel_status_sequence(sequence));
     RETURN_IF_ERROR(read_selinux_kernel_status(status));

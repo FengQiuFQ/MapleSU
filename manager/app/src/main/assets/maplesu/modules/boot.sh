@@ -736,6 +736,10 @@ allow su * * *
 allowxperm su * { blk_file fifo_file chr_file file } ioctl *
 allow init init process setexec
 allow init su * *
+allow shell shell process setexec
+allow shell su process { transition dyntransition sigchld }
+allow kernel kernel process setexec
+allow kernel su process { transition dyntransition sigchld }
 allow servicemanager su dir { search read }
 allow servicemanager su file { open read }
 allow servicemanager su process getattr

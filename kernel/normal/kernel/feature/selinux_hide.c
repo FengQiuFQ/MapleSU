@@ -494,8 +494,17 @@ out:
 }
 
 typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
+typedef void (*zap_vma_ptes_fn_t)(struct vm_area_struct *vma, unsigned long address, unsigned long size);
 static sel_open_handle_status_fn orig_sel_open_handle_status, *sel_open_handle_status_slot;
 static const struct file_operations *sel_handle_status_ops_ptr;
+static zap_vma_ptes_fn_t zap_vma_ptes_fn;
+
+static void __nocfi call_zap_vma_ptes(struct vm_area_struct *vma, unsigned long address, unsigned long size)
+{
+    zap_vma_ptes_fn_t fn = READ_ONCE(zap_vma_ptes_fn);
+    if (fn)
+        fn(vma, address, size);
+}
 
 struct ksu_status_retarget_work {
     struct callback_head cb;
@@ -508,7 +517,8 @@ static void ksu_selinux_hide_retarget_tw(struct callback_head *cb)
     struct page *target_page = READ_ONCE(fake_status);
     const struct file_operations *status_ops = READ_ONCE(sel_handle_status_ops_ptr);
 
-    if (mm && target_page && status_ops && READ_ONCE(ksu_selinux_hide_enabled) &&
+    if (mm && target_page && status_ops && READ_ONCE(zap_vma_ptes_fn) &&
+        READ_ONCE(ksu_selinux_hide_enabled) &&
         ksu_selinux_hide_target_uid(current_uid().val) && !(current->flags & PF_EXITING)) {
         struct vm_area_struct *vma;
         unsigned long addr = 0;
@@ -520,7 +530,7 @@ static void ksu_selinux_hide_retarget_tw(struct callback_head *cb)
                     !(vma->vm_flags & VM_PFNMAP) || (vma->vm_flags & VM_WRITE) ||
                     vma->vm_end - vma->vm_start != PAGE_SIZE)
                     continue;
-                zap_vma_ptes(vma, vma->vm_start, PAGE_SIZE);
+                call_zap_vma_ptes(vma, vma->vm_start, PAGE_SIZE);
                 if (remap_pfn_range(vma, vma->vm_start, page_to_pfn(target_page),
                                     PAGE_SIZE, vma->vm_page_prot)) {
                     struct page *orig_page = vma->vm_file->private_data;
@@ -541,6 +551,7 @@ void ksu_selinux_hide_on_setresuid(uid_t new_uid)
 
     if (!ksu_selinux_hide_target_uid(new_uid) || !READ_ONCE(ksu_selinux_hide_enabled) ||
         !READ_ONCE(fake_status) || !READ_ONCE(sel_handle_status_ops_ptr) ||
+        !READ_ONCE(zap_vma_ptes_fn) ||
         !current->mm || (current->flags & PF_EXITING))
         return;
 
@@ -555,7 +566,8 @@ static void ksu_selinux_hide_retarget_running_apps(void)
 {
     struct task_struct *p;
 
-    if (!READ_ONCE(fake_status) || !READ_ONCE(sel_handle_status_ops_ptr))
+    if (!READ_ONCE(fake_status) || !READ_ONCE(sel_handle_status_ops_ptr) ||
+        !READ_ONCE(zap_vma_ptes_fn))
         return;
 
     rcu_read_lock();
@@ -620,6 +632,7 @@ static int ksu_selinux_hide_enable()
         return -ENOSYS;
     }
     initialize_fake_status();
+    WRITE_ONCE(zap_vma_ptes_fn, (zap_vma_ptes_fn_t)find_kernel_symbol_exact("zap_vma_ptes"));
     hook_selinux_status_open();
 
     security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");

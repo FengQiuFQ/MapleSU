@@ -4,8 +4,11 @@
 
 #include "persist.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <vector>
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -211,52 +214,84 @@ struct AreaTimestampGuard {
     }
 };
 
-void walk_live_high_water(const uint8_t* data, uint32_t limit, uint32_t offset,
-                          uint32_t depth, uint32_t& max_end) {
-    if (depth > 256u || offset + sizeof(RawTrieNode) > limit) return;
-    RawTrieNode node{};
-    std::memcpy(&node, data + offset, sizeof(node));
-    const uint32_t node_bytes = (node.namelen == 0u)
-        ? static_cast<uint32_t>(sizeof(RawTrieNode))
-        : align4(static_cast<uint32_t>(sizeof(RawTrieNode)) + node.namelen + 1u);
-    if (offset + node_bytes > limit) return;
-    if (offset + node_bytes > max_end) max_end = offset + node_bytes;
+bool walk_live_high_water(const uint8_t* data, uint32_t limit, uint32_t& max_end) {
+    if (limit < sizeof(RawTrieNode)) return false;
+    const size_t max_words = (static_cast<size_t>(limit) >> 2) + 1u;
+    std::vector<uint8_t> visited((max_words + 7u) >> 3, 0u);
+    std::vector<uint32_t> stack;
+    stack.reserve(64);
+    visited[0] |= 1u;
+    stack.push_back(0u);
 
-    if (node.prop != 0u && node.prop + 96u < limit) {
-        uint32_t serial = 0;
-        std::memcpy(&serial, data + node.prop, sizeof(serial));
-        const char* prop_name = reinterpret_cast<const char*>(data + node.prop + 96u);
-        const size_t max_name = limit - (node.prop + 96u);
-        const void* nul = std::memchr(prop_name, 0, max_name);
-        if (nul != nullptr) {
+    while (!stack.empty()) {
+        const uint32_t offset = stack.back();
+        stack.pop_back();
+        if ((offset & 3u) != 0u || offset > limit || limit - offset < sizeof(RawTrieNode)) {
+            return false;
+        }
+        RawTrieNode node{};
+        std::memcpy(&node, data + offset, sizeof(node));
+        if (node.namelen > limit) return false;
+        const uint32_t raw_node_bytes = (node.namelen == 0u)
+            ? static_cast<uint32_t>(sizeof(RawTrieNode))
+            : (static_cast<uint32_t>(sizeof(RawTrieNode)) + node.namelen + 1u);
+        if (raw_node_bytes > limit - offset ||
+            raw_node_bytes > std::numeric_limits<uint32_t>::max() - 3u) {
+            return false;
+        }
+        const uint32_t node_bytes = align4(raw_node_bytes);
+        if (node_bytes > limit - offset) return false;
+        if (offset + node_bytes > max_end) max_end = offset + node_bytes;
+
+        if (node.prop != 0u) {
+            if ((node.prop & 3u) != 0u || node.prop > limit || limit - node.prop <= 96u) {
+                return false;
+            }
+            uint32_t serial = 0;
+            std::memcpy(&serial, data + node.prop, sizeof(serial));
+            const char* prop_name = reinterpret_cast<const char*>(data + node.prop + 96u);
+            const size_t max_name = limit - (node.prop + 96u);
+            const void* nul = std::memchr(prop_name, 0, max_name);
+            if (nul == nullptr) return false;
             const uint32_t name_len = static_cast<uint32_t>(
                 static_cast<const char*>(nul) - prop_name);
-            const uint32_t prop_end = align4(node.prop + 96u + name_len + 1u);
-            if (prop_end <= limit && prop_end > max_end) max_end = prop_end;
-            if ((serial & kAndroidLongFlag) != 0u && node.prop + 64u <= limit) {
+            const uint32_t raw_prop_end = node.prop + 96u + name_len + 1u;
+            if (raw_prop_end > std::numeric_limits<uint32_t>::max() - 3u) return false;
+            const uint32_t prop_end = align4(raw_prop_end);
+            if (prop_end > limit) return false;
+            if (prop_end > max_end) max_end = prop_end;
+
+            if ((serial & kAndroidLongFlag) != 0u) {
+                if (limit - node.prop < 64u) return false;
                 uint32_t rel_long = 0;
                 std::memcpy(&rel_long, data + node.prop + 4u + 56u, sizeof(rel_long));
+                if (rel_long >= limit - node.prop) return false;
                 const uint32_t long_off = node.prop + rel_long;
-                if (long_off < limit) {
-                    const char* lval = reinterpret_cast<const char*>(data + long_off);
-                    const void* lnul = std::memchr(lval, 0, limit - long_off);
-                    if (lnul != nullptr) {
-                        const uint32_t llen = static_cast<uint32_t>(
-                            static_cast<const char*>(lnul) - lval);
-                        const uint32_t long_end = align4(long_off + llen + 1u);
-                        if (long_end <= limit && long_end > max_end) max_end = long_end;
-                    }
-                }
+                const char* lval = reinterpret_cast<const char*>(data + long_off);
+                const void* lnul = std::memchr(lval, 0, limit - long_off);
+                if (lnul == nullptr) return false;
+                const uint32_t llen = static_cast<uint32_t>(
+                    static_cast<const char*>(lnul) - lval);
+                const uint32_t raw_long_end = long_off + llen + 1u;
+                if (raw_long_end > std::numeric_limits<uint32_t>::max() - 3u) return false;
+                const uint32_t long_end = align4(raw_long_end);
+                if (long_end > limit) return false;
+                if (long_end > max_end) max_end = long_end;
             }
         }
-    }
 
-    if (node.left != 0u && node.left > offset)
-        walk_live_high_water(data, limit, node.left, depth + 1u, max_end);
-    if (node.children != 0u && node.children > offset)
-        walk_live_high_water(data, limit, node.children, depth + 1u, max_end);
-    if (node.right != 0u && node.right > offset)
-        walk_live_high_water(data, limit, node.right, depth + 1u, max_end);
+        const uint32_t links[3] = {node.left, node.children, node.right};
+        for (uint32_t child_off : links) {
+            if (child_off == 0u) continue;
+            if ((child_off & 3u) != 0u || child_off >= limit) return false;
+            const size_t word_idx = static_cast<size_t>(child_off) >> 2;
+            const uint8_t mask = static_cast<uint8_t>(1u << (word_idx & 7u));
+            if ((visited[word_idx >> 3] & mask) != 0u) return false;
+            visited[word_idx >> 3] |= mask;
+            stack.push_back(child_off);
+        }
+    }
+    return true;
 }
 
 void scrub_dirty_backup(const std::string& area_path) {
@@ -301,8 +336,11 @@ void reclaim_area_tail(const std::string& area_path) {
         if (mapped != MAP_FAILED) {
             auto* hdr = static_cast<RawPropAreaHeader*>(mapped);
             const uint32_t capacity = static_cast<uint32_t>(total - sizeof(RawPropAreaHeader));
-            if (hdr->magic == kPropAreaMagic && hdr->version == kPropAreaVersion &&
-                hdr->bytes_used <= capacity && hdr->bytes_used >= sizeof(RawTrieNode)) {
+            const uint32_t serial_before = __atomic_load_n(&hdr->serial, __ATOMIC_ACQUIRE);
+            const uint32_t used_before = __atomic_load_n(&hdr->bytes_used, __ATOMIC_ACQUIRE);
+            if ((serial_before & 1u) == 0u &&
+                hdr->magic == kPropAreaMagic && hdr->version == kPropAreaVersion &&
+                used_before <= capacity && used_before >= sizeof(RawTrieNode)) {
                 auto* data = reinterpret_cast<uint8_t*>(mapped) + sizeof(RawPropAreaHeader);
                 RawTrieNode root{};
                 std::memcpy(&root, data, sizeof(root));
@@ -310,11 +348,18 @@ void reclaim_area_tail(const std::string& area_path) {
                     (root.left == 20u || root.right == 20u || root.children == 20u || root.prop == 20u)
                     ? static_cast<uint32_t>(sizeof(RawTrieNode))
                     : static_cast<uint32_t>(sizeof(RawTrieNode) + align4(kPropValueMax));
-                uint32_t max_end = min_base <= hdr->bytes_used ? min_base : static_cast<uint32_t>(sizeof(RawTrieNode));
-                walk_live_high_water(data, hdr->bytes_used, 0u, 0u, max_end);
-                if (max_end < hdr->bytes_used) {
-                    std::memset(data + max_end, 0, hdr->bytes_used - max_end);
-                    __atomic_store_n(&hdr->bytes_used, max_end, __ATOMIC_RELEASE);
+                uint32_t max_end = min_base <= used_before ? min_base : static_cast<uint32_t>(sizeof(RawTrieNode));
+                if (walk_live_high_water(data, used_before, max_end) &&
+                    max_end < used_before &&
+                    __atomic_load_n(&hdr->serial, __ATOMIC_ACQUIRE) == serial_before &&
+                    __atomic_load_n(&hdr->bytes_used, __ATOMIC_ACQUIRE) == used_before) {
+                    std::memset(data + max_end, 0, used_before - max_end);
+                    if (__atomic_load_n(&hdr->serial, __ATOMIC_ACQUIRE) == serial_before) {
+                        uint32_t expected_used = used_before;
+                        (void)__atomic_compare_exchange_n(
+                            &hdr->bytes_used, &expected_used, max_end, false,
+                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+                    }
                 }
             }
             ::munmap(mapped, total);

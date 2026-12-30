@@ -206,9 +206,18 @@ class NativeSuDirectoryProvider : ContentProvider() {
         val app = requireNotNull(context)
         if (method == "refreshSuDiscovery") {
             check(caller == app.applicationInfo.uid) { "SU_DIRECTORY_MANAGER_ONLY" }
-            NativeSuAdmission.accept(extras?.getString("snapshot")?.let {
-                dev.maplesu.manager.runtime.authorization.SuperuserWire.decode(it)
-            })
+            if (extras != null && extras.containsKey("snapshot")) {
+                NativeSuAdmission.accept(extras.getString("snapshot")?.let {
+                    dev.maplesu.manager.runtime.authorization.SuperuserWire.decode(it)
+                })
+            } else {
+                runCatching {
+                    NativeSuAdmission.accept(
+                        dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(app)
+                    )
+                }
+            }
+            NativeSuBrokerService.syncComponentState(app)
             return Bundle()
         }
         if (method == "prepare") {
@@ -536,16 +545,21 @@ class NativeSuDirectoryProvider : ContentProvider() {
             }
         }
         check(caller == 0) { "SU_DIRECTORY_ROOT_ONLY" }
-        return synchronized(lock) {
+        val reply = synchronized(lock) {
             val root = requireNotNull(extras?.getBinder("root"))
             when (method) {
                 "publish" -> {
                     check(endpoint == null) { "SU_DIRECTORY_ALREADY_PUBLISHED" }
                     val admin = requireNotNull(extras?.getBinder("manager"))
                     val death = IBinder.DeathRecipient {
+                        var cleared = false
                         synchronized(lock) {
-                            if (endpoint == root) { endpoint = null; manager = null; recipient = null }
+                            if (endpoint == root) {
+                                endpoint = null; manager = null; recipient = null
+                                cleared = true
+                            }
                         }
+                        if (cleared) NativeSuBrokerService.syncComponentState(app)
                     }
                     root.linkToDeath(death, 0)
                     endpoint = root; manager = admin; recipient = death
@@ -562,6 +576,8 @@ class NativeSuDirectoryProvider : ContentProvider() {
                 putBoolean("published", endpoint != null)
             }
         }
+        NativeSuBrokerService.syncComponentState(app)
+        return reply
     }
 
     /**

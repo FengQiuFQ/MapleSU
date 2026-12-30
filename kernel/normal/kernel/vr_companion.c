@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Ultra early-boot companion. Deliberately has no KSU root/dispatcher entry.
 #include <linux/init.h>
+#include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
 #include <linux/panic.h>
+#endif
 #include "hook/syscall_hook.h"
 #include "hook/patch_memory.h"
 #include "hook/init_module_filter.h"

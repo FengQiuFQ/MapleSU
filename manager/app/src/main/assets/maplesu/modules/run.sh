@@ -123,6 +123,15 @@ resolve_module_domain() {
   [ "$saved_boot" = "$cur_boot" ] && [ "$target_domain" = "u:r:su:s0" ] || return 1
   current_con=$(tr -d '\0\r\n' < /proc/self/attr/current 2>/dev/null || :)
   [ "$current_con" != "$target_domain" ] || return 1
+  if [ -x /system/bin/runcon ] && [ -x "$MAPLESU_BIN/busybox" ]; then
+    /system/bin/runcon "$target_domain" "$MAPLESU_BIN/busybox" true >/dev/null 2>&1 || return 1
+  elif [ -x "$MAPLESU_BIN/busybox" ]; then
+    "$MAPLESU_BIN/busybox" runcon "$target_domain" "$MAPLESU_BIN/busybox" true >/dev/null 2>&1 || return 1
+  elif [ -x /system/bin/runcon ]; then
+    /system/bin/runcon "$target_domain" /system/bin/sh -c : >/dev/null 2>&1 || return 1
+  else
+    return 1
+  fi
   printf '%s\n' "$target_domain"
 }
 

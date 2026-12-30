@@ -23,13 +23,142 @@
 
 #include "kernel_module_kit_umbrella.h"
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <functional>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
 
 #include "module_proc_bootconfig_private.h"
 #include "boot_retained_kernel_mem.h"
+
+namespace {
+
+struct fd_guard {
+    int fd = -1;
+    void reset(int new_fd) {
+        if (fd > -1) ::close(fd);
+        fd = new_fd;
+    }
+    ~fd_guard() { reset(-1); }
+};
+
+KModErr exec_kernel_shellcode_no_result(
+    std::function<KModErr(asmjit::a64::Assembler*)> emit) {
+    aarch64_asm_ctx asm_ctx = init_aarch64_asm();
+    asmjit::a64::Assembler* a = asm_ctx.assembler();
+    kernel_module::arm64_module_asm_func_start(a);
+    KModErr err = emit(a);
+    if (is_failed(err)) return err;
+    kernel_module::arm64_module_asm_func_end(a);
+    std::vector<uint8_t> func_bytes = aarch64_asm_to_bytes(a);
+    uint64_t result_addr = 0;
+    return kernel_module::execute_kernel_asm_func(func_bytes, result_addr);
+}
+
+struct kpath {
+    uint64_t mnt = 0;
+    uint64_t dentry = 0;
+};
+
+struct scoped_kpath {
+    kpath path;
+    uint64_t path_buf_kaddr = 0;
+
+    void reset() {
+        if (path_buf_kaddr == 0) {
+            std::memset(static_cast<void*>(&path), 0, sizeof(path));
+            return;
+        }
+        const uint64_t kaddr = path_buf_kaddr;
+        std::memset(static_cast<void*>(this), 0, sizeof(*this));
+        exec_kernel_shellcode_no_result([kaddr](asmjit::a64::Assembler* a) -> KModErr {
+            KModErr err = KModErr::ERR_MODULE_PARAM;
+            kernel_module::export_symbol::path_put(a, err, kaddr);
+            return err;
+        });
+        kernel_module::free_kernel_mem(kaddr);
+    }
+    ~scoped_kpath() { reset(); }
+};
+
+KModErr acquire_kpath(const std::string& path, scoped_kpath& out) {
+    const uint32_t page_size = kernel_module::get_page_size();
+    uint64_t buf_kaddr = 0;
+    KModErr err = kernel_module::alloc_kernel_mem(page_size, buf_kaddr);
+    if (is_failed(err)) return err;
+    err = kernel_module::fill00_kernel_mem(buf_kaddr, page_size, kernel_module::KernMemProt::KMP_RW);
+    if (is_failed(err)) {
+        kernel_module::free_kernel_mem(buf_kaddr);
+        return err;
+    }
+    err = exec_kernel_shellcode_no_result(
+        [buf_kaddr, &path](asmjit::a64::Assembler* a) -> KModErr {
+            KModErr call_err = KModErr::ERR_MODULE_PARAM;
+            aarch64_asm_set_x_cstr_ptr(a, asmjit::a64::x10, path);
+            kernel_module::export_symbol::kern_path(
+                a, call_err, asmjit::a64::x10,
+                kernel_module::export_symbol::LookupFlags::LOOKUP_FOLLOW, buf_kaddr);
+            return call_err;
+        });
+    if (is_failed(err)) {
+        kernel_module::free_kernel_mem(buf_kaddr);
+        return err;
+    }
+    kpath kp;
+    err = kernel_module::read_kernel_mem(buf_kaddr, &kp, sizeof(kp));
+    if (is_failed(err)) {
+        kernel_module::free_kernel_mem(buf_kaddr);
+        return err;
+    }
+    out.reset();
+    out.path = kp;
+    out.path_buf_kaddr = buf_kaddr;
+    return KModErr::OK;
+}
+
+KModErr sync_proc_bootconfig_isize(uint64_t new_size) {
+    const char* const kProcBootconfig = "/proc/bootconfig";
+    fd_guard fd;
+    fd.fd = ::open(kProcBootconfig, O_RDONLY | O_CLOEXEC);
+    if (fd.fd < 0) {
+        return errno == ENOENT ? KModErr::OK : KModErr::ERR_MODULE_OPEN_DIR;
+    }
+    struct stat st {};
+    if (::fstat(fd.fd, &st) != 0) {
+        return KModErr::ERR_MODULE_OPEN_DIR;
+    }
+    if (st.st_size == 0) {
+        return KModErr::OK;
+    }
+    scoped_kpath kp;
+    KModErr ret = acquire_kpath(std::string(kProcBootconfig), kp);
+    if (is_failed(ret)) return ret;
+    uint32_t d_inode_off = 0;
+    ret = kernel_module::get_dentry_d_inode_offset(d_inode_off);
+    if (is_failed(ret)) return ret;
+    uint64_t inode = 0;
+    ret = kernel_module::read_kernel_mem(kp.path.dentry + d_inode_off, &inode, sizeof(inode));
+    if (is_failed(ret) || inode == 0) return is_failed(ret) ? ret : KModErr::ERR_MODULE_PARAM;
+    uint32_t i_size_off = 0;
+    ret = kernel_module::get_inode_i_size_offset(i_size_off);
+    if (is_failed(ret)) return ret;
+    ret = kernel_module::write_kernel_mem(
+        inode + i_size_off, &new_size, sizeof(new_size), kernel_module::KernMemProt::KMP_RW);
+    if (is_ok(ret)) {
+        // Retain the kernel path reference so the procfs inode stays pinned with the updated i_size.
+        std::memset(static_cast<void*>(&kp), 0, sizeof(kp));
+    }
+    return ret;
+}
+
+}  // namespace
 
 namespace default_modules {
 namespace module_proc_bootconfig {
@@ -190,13 +319,32 @@ KModErr init() {
                             if (patched == raw_bootconfig) {
                                 puts("patch_kernel_handler ret: OK, no change");
                             } else {
-                                uint64_t patched_kaddr = 0;
-                                if (bootconfig_kaddr != 0 &&
+                                const uint32_t patched_size =
+                                    static_cast<uint32_t>(patched.size() + 1);
+                                if (patched.size() <= raw_bootconfig.size() &&
                                     !kernel_ro_section_helper::
                                         is_addr_in_kernel_known_readonly_section(
-                                            bootconfig_kaddr, nullptr)) {
-                                    const uint32_t patched_size =
-                                        static_cast<uint32_t>(patched.size() + 1);
+                                            bootconfig_ptr, nullptr)) {
+                                    ret = kernel_module::fill00_kernel_mem(
+                                        bootconfig_ptr,
+                                        static_cast<uint32_t>(raw_bootconfig.size() + 1),
+                                        kernel_module::KernMemProt::KMP_RW);
+                                    if (is_ok(ret)) {
+                                        ret = kernel_module::write_kernel_mem(
+                                            bootconfig_ptr, patched.data(), patched_size,
+                                            kernel_module::KernMemProt::KMP_RW);
+                                    }
+                                    if (is_ok(ret)) {
+                                        ret = sync_proc_bootconfig_isize(patched.size());
+                                    }
+                                    if (is_ok(ret)) {
+                                        puts("patch_kernel_handler ret: OK");
+                                    }
+                                } else if (bootconfig_kaddr != 0 &&
+                                           !kernel_ro_section_helper::
+                                               is_addr_in_kernel_known_readonly_section(
+                                                   bootconfig_kaddr, nullptr)) {
+                                    uint64_t patched_kaddr = 0;
                                     ret = kernel_module::alloc_boot_retained_kernel_mem(
                                         patched_size, patched_kaddr);
                                     if (is_ok(ret)) {
@@ -213,6 +361,9 @@ KModErr init() {
                                         ret = kernel_module::write_kernel_mem(
                                             bootconfig_kaddr, &patched_kaddr, sizeof(patched_kaddr),
                                             kernel_module::KernMemProt::KMP_RW);
+                                    }
+                                    if (is_ok(ret)) {
+                                        ret = sync_proc_bootconfig_isize(patched.size());
                                     }
                                     if (is_ok(ret)) {
                                         puts("patch_kernel_handler ret: OK");

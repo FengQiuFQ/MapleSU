@@ -3,17 +3,17 @@
   "appVersion": "5.2.1",
   "versionCode": 50201,
   "sdkVersion": "5.2.1",
-  "sdkBuildId": "maplesu-ultra-source-2a7b4f0042037ed3",
+  "sdkBuildId": "maplesu-ultra-source-5bf9250251bbbdec",
   "archive": {
     "path": "lib/arm64-v8a/libkernel_module_kit_static.a",
-    "size": 22723820,
-    "sha256": "2a7b4f0042037ed36cc04f2a9173656232624408f6068d34cc34c18e10a43448"
+    "size": 22833176,
+    "sha256": "5bf9250251bbbdec3b4dcae932cb14768fa23ef34fd5340ed3d5eb0bbee88f35"
   },
   "helper": {
     "path": "helper/autorun_bootstrap",
-    "size": 4686368,
-    "sha256": "596f15b0c15527f5e8d45db0c4d8c2dccbbf4b64cd7fd175d106e83bbee7d96d",
-    "buildId": "d88fde32390a01524057a4ecf58cc2ccd7f9c1d7"
+    "size": 4691184,
+    "sha256": "eed651b9e6c37f585af49cba51610196f8c78f8279b5a78a4d70064b2d76e565",
+    "buildId": "286d5af18e219456c888b7b5e329c7cbe7e7a693"
   },
   "environmentPolicyBoot": {
     "backend": {

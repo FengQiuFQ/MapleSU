@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <linux/errno.h>
 #include <linux/init.h>
+#include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
-#include <linux/panic.h>
 #include <linux/pid.h>
 #include <linux/sched.h>
 #include <linux/string.h>
 #include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
+#include <linux/panic.h>
+#endif
 #include "manager_dynamic_layout.h"
 #include "manager_credential_domain.h"
 #if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS

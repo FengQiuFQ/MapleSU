@@ -181,12 +181,29 @@ fn publish(adb: &File, metadata: &File) -> io::Result<()> {
         }
     }
     if content.is_empty() && !any_preinit {
+        for parent in [
+            optional(metadata, "vold", true).ok().flatten(),
+            optional(metadata, "watchdog", true).ok().flatten(),
+            metadata.try_clone().ok(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Ok(Some(target)) = optional(&parent, "maplesu", true) {
+                if let Ok(path) = fs::canonicalize(format!("/proc/self/fd/{}", target.as_raw_fd())) {
+                    let _ = fs::remove_dir_all(path);
+                }
+            }
+        }
         for candidate in ["/metadata/vold/maplesu", "/metadata/watchdog/maplesu", "/metadata/maplesu"] {
             if let Ok(meta) = fs::symlink_metadata(candidate) {
                 if meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0 {
                     let _ = fs::remove_dir_all(candidate);
                 }
             }
+        }
+        if let Ok(Some(working)) = optional(adb, "maplesu", true) {
+            unsafe { libc::unlinkat(working.as_raw_fd(), c"preinit_status".as_ptr(), 0); }
         }
         let _ = fs::remove_file("/data/adb/maplesu/preinit_status");
         return Ok(());

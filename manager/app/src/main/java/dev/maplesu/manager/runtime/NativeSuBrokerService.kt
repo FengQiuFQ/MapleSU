@@ -1,16 +1,17 @@
 package dev.maplesu.manager.runtime
 
+import android.app.Application
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.Process
 import dev.maplesu.manager.jailbreak.JailbreakStatus
 import dev.maplesu.manager.runtime.authorization.SuperuserControl
 import dev.maplesu.manager.workmode.ModeRuntime
@@ -34,21 +35,8 @@ class NativeSuBrokerService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder? {
-        if (intent?.action != PEEK_ACTION) return null
-        val caller = Binder.getCallingUid()
-        if (caller != Process.SYSTEM_UID && caller != applicationInfo.uid) {
-            val identity = Binder.clearCallingIdentity()
-            try {
-                if (!NativeSuAdmission.eligible(caller) || !NativeSuAdmission.authorized(this, caller)) {
-                    return null
-                }
-            } finally {
-                Binder.restoreCallingIdentity(identity)
-            }
-        }
-        return discovery
-    }
+    override fun onBind(intent: Intent?): IBinder? =
+        if (intent?.action == PEEK_ACTION) discovery else null
 
     companion object {
         const val PEEK_ACTION = "dev.maplesu.manager.action.NATIVE_SU_PEEK"
@@ -62,6 +50,16 @@ class NativeSuBrokerService : Service() {
         }
 
         internal fun isReady(): Boolean = root?.isBinderAlive == true && brokerPublicationReady(publication)
+
+        private fun isDirectoryProcess(): Boolean =
+            runCatching { Application.getProcessName().endsWith(":root_directory") }.getOrDefault(false)
+
+        private fun isComponentEnabled(context: Context): Boolean {
+            val pm = context.packageManager
+            val component = ComponentName(context, NativeSuBrokerService::class.java)
+            return pm.getComponentEnabledSetting(component) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }
 
         private fun setComponentEnabled(context: Context, enabled: Boolean) {
             val pm = context.packageManager
@@ -106,7 +104,9 @@ class NativeSuBrokerService : Service() {
         }
 
         private fun syncOnMain(app: Context) {
-            val needed = shouldEnableBroker(app)
+            val ksuMode = ModeRuntime.active == WorkMode.KSU
+            val needed = !ksuMode && shouldEnableBroker(app)
+            val directoryProcess = isDirectoryProcess()
             main.post {
                 runCatching {
                     if (needed) {
@@ -128,7 +128,20 @@ class NativeSuBrokerService : Service() {
                         connection = null
                         publication = null
                         clearRoot()
-                        setComponentEnabled(app, false)
+                        if (ksuMode || directoryProcess) {
+                            setComponentEnabled(app, false)
+                        } else if (isComponentEnabled(app)) {
+                            io.execute {
+                                runCatching {
+                                    app.contentResolver.call(
+                                        Uri.parse("content://${app.packageName}.root_directory"),
+                                        "refreshSuDiscovery",
+                                        null,
+                                        null,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -233,7 +233,7 @@ extern int _printk(const char *fmt, ...);
 
 /* The ARM owner range, from the ABI: an app uid across multi-user profiles. */
 #define MAPLESU_L3_OWNER_MIN	10000u
-#define MAPLESU_L3_OWNER_MAX	0x80000000u
+#define MAPLESU_L3_OWNER_MAX	2147483648u
 #define MAPLESU_L3_APPID_VALID(u) \
 	((((u32)(u) % 100000u) >= 10000u) && (((u32)(u) % 100000u) <= 19999u))
 

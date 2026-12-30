@@ -560,6 +560,18 @@ static void msu_management_code_free_raw(void *address)
 #endif
 }
 
+static bool msu_management_branch(u64 entry, u64 target, u32 *instruction)
+{
+    entry = msu_untag_kernel_va(entry);
+    target = msu_untag_kernel_va(target);
+    if ((entry | target) & 3) return false;
+    if (target >= entry) {
+        if (target - entry > (1ULL << 27) - 4) return false;
+    } else if (entry - target > (1ULL << 27)) return false;
+    if (instruction) *instruction = 0x14000000U | (u32)(((target - entry) >> 2) & 0x03ffffffU);
+    return true;
+}
+
 #ifdef MODULE
 static void msu_gate_pool_prewarm(void)
 {
@@ -624,18 +636,6 @@ static void msu_management_resource_free(struct msu_management_resource *resourc
         return;
 #endif
     msu_management_code_free_raw(resource->address);
-}
-
-static bool msu_management_branch(u64 entry, u64 target, u32 *instruction)
-{
-    entry = msu_untag_kernel_va(entry);
-    target = msu_untag_kernel_va(target);
-    if ((entry | target) & 3) return false;
-    if (target >= entry) {
-        if (target - entry > (1ULL << 27) - 4) return false;
-    } else if (entry - target > (1ULL << 27)) return false;
-    if (instruction) *instruction = 0x14000000U | (u32)(((target - entry) >> 2) & 0x03ffffffU);
-    return true;
 }
 
 static bool msu_management_overlaps(u64 start, u64 last, const void *address, u64 bytes)

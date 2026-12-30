@@ -1,4 +1,3 @@
-#include "feature/selinux_hide.h"
 #include <linux/rcupdate.h>
 #include <linux/slab.h>
 #include <linux/mm.h>
@@ -21,6 +20,7 @@
 #include <linux/uio.h>
 #include <linux/stat.h>
 
+#include "feature/selinux_hide.h"
 #include "arch.h"
 #include "klog.h" // IWYU pragma: keep
 #include "ksu.h"

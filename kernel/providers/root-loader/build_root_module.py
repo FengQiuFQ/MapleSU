@@ -463,7 +463,7 @@ L3_ABI = {
     "originTagLo": 0x4F524947,
     "originTagHi": 0x2D33554D,
     "pool": 64,
-    "ownerRange": [10000, 100000],
+    "ownerRange": [10000, 2147483648],
     "errno": {"EPERM": 1, "EIO": 5, "ENOMEM": 12, "ENOSYS": 38},
     # The magic, as one statement: the option test in the callback plus this.
     # A zero token is never magic, so SU's comparison can never be vacuous.

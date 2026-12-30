@@ -355,8 +355,16 @@ ParasiteError implant(const char* cmdline, const char* original, const char* su_
     }
     int linked = patch(path, loader, false);
     if (linked != 0 && linked != 2) return PARASITE_VERIFY;
+    uint64_t dir_fnv = 14695981039346656037ULL;
+    for (unsigned char ch : directory) {
+        dir_fnv ^= ch;
+        dir_fnv *= 1099511628211ULL;
+    }
+    char dir_hash[17]{};
+    std::snprintf(dir_hash, sizeof(dir_hash), "%016llx",
+                  static_cast<unsigned long long>(dir_fnv));
     const std::string backup = recovery_dir.value >= 0
-        ? ("sdk-orig-" + safe_tag + "-" + filename)
+        ? ("sdk-orig-" + safe_tag + "-" + dir_hash + "-" + filename)
         : ("." + filename + ".bak");
     {
         Fd saved(openat(state_dir, backup.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
