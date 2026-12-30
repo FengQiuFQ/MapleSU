@@ -67,9 +67,8 @@ class LiteWebAdminController(
     /** 最近一次 prepare 失败的结构化原因（null/空 = 成功）。 */
     fun previewError(): String = previewFailure
 
-    /** 当前 WebUI 端口（配置 > prefs > 默认 18427）。 */
-    fun getPort(): Int = runCatching { readWebuiConfig()?.port }.getOrNull()
-        ?: prefs.getInt(KEY_PORT, LiteWebPortPolicy.DEFAULT_PORT)
+    /** 当前 WebUI 端口（配置 > prefs > 随机高端口持久化）。 */
+    fun getPort(): Int = configuredPort()
 
     /**
      * 隐藏设置页"隐藏后 WebUI 链接"预览：确保 webui.conf（token+webuiPort，0600）存在，
@@ -113,8 +112,16 @@ class LiteWebAdminController(
         }
     }
 
-    private fun configuredPort(): Int = runCatching { readWebuiConfig()?.port }.getOrNull()
-        ?: prefs.getInt(KEY_PORT, LiteWebPortPolicy.DEFAULT_PORT)
+    private fun configuredPort(): Int {
+        runCatching { readWebuiConfig()?.port }.getOrNull()?.let { return it }
+        if (prefs.contains(KEY_PORT)) {
+            val saved = prefs.getInt(KEY_PORT, -1)
+            if (LiteWebPortPolicy.validate(saved) == null) return saved
+        }
+        val randomized = LiteWebPortPolicy.randomHighPort()
+        prefs.edit().putInt(KEY_PORT, randomized).apply()
+        return randomized
+    }
 
     /** Live owners rebind over authenticated HTTP; a stopped owner changes config under the same lease. */
     private fun applyRecoveryPort(current: LiteWebPreviewConfig, requestedPort: Int): LiteWebPreviewResult.Failed? {
@@ -170,13 +177,17 @@ class LiteWebAdminController(
         }.getOrNull() ?: return null
         if (!result.ok) return null
         val parsed = LiteWebConfig.parse(result.output) ?: return null
-        return runCatching { LiteWebPreviewConfig(parsed.token, parsed.port) }.getOrNull()
+        return runCatching { LiteWebPreviewConfig(parsed.token, parsed.port, parsed.prefix) }.getOrNull()
     }
 
     /** root 原子写 `webui.conf` 0600 并回读校验（无 root/失败 → false）。 */
     private fun writeWebuiConfig(config: LiteWebPreviewConfig): Boolean {
         val content = LiteWebConfig(
-            token = config.token, port = config.port, enabled = false, startedAt = 0L,
+            token = config.token,
+            port = config.port,
+            enabled = false,
+            startedAt = 0L,
+            prefix = config.prefix,
         ).render() + "workMode=LITE\n"
         val quoted = "'" + content.replace("'", "'\\''") + "'"
         val script = "umask 077; mkdir -p /data/adb/maplesu/recovery || exit 1; " +
@@ -187,7 +198,7 @@ class LiteWebAdminController(
         val result = runCatching { RootExec.execute(app, script) }.getOrNull() ?: return false
         if (!result.ok) return false
         val readback = readWebuiConfig() ?: return false
-        return readback.token == config.token && readback.port == config.port
+        return readback.token == config.token && readback.port == config.port && readback.prefix == config.prefix
     }
 
     private val previewStore = object : LiteWebPreviewStore {
@@ -351,7 +362,10 @@ class LiteWebAdminController(
                     return@withContext offline(stopped.error.ifEmpty { "LITEWEB_STOP_FAILED" }, route.warning)
                 }
             }
-            val rotated = current.copy(token = LiteWebToken.generate())
+            val rotated = current.copy(
+                token = LiteWebToken.generate(),
+                prefix = LiteWebPrefix.generate(),
+            )
             if (!writeWebuiConfig(rotated)) {
                 return@withContext offline("LITEWEB_RESET_FAILED", route.warning)
             }

@@ -90,11 +90,11 @@ int ksu_handle_umount(uid_t old_uid, uid_t new_uid)
     // 4. Webview zygote forked from zygote: zygote -> webview_zygote
     // 5. Isolated process forked from app zygote: appuid -> isolated_process (already handled by 3)
     // 6. Isolated process forked from webview zygote (already handled by 4)
-    if (!is_appuid(new_uid) && new_uid != WEBVIEW_ZYGOTE_UID && !is_isolated_process(new_uid)) {
+    if (!is_untrusted_process_uid(new_uid)) {
         return 0;
     }
 
-    if (!ksu_uid_should_umount(new_uid) && !is_isolated_process(new_uid)) {
+    if (!ksu_uid_should_umount(new_uid) && !is_isolated_process(new_uid) && !is_sdk_sandbox_uid(new_uid)) {
         return 0;
     }
 

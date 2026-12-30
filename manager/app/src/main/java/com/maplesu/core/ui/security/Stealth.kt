@@ -25,6 +25,7 @@ import com.maplesu.core.Natives
 object Stealth {
 
     private const val LAUNCHER_ALIAS = "com.maplesu.core.ui.LauncherAlias"
+    private const val STEALTH_RECEIVER = "com.maplesu.core.ui.security.StealthReceiver"
 
     /**
      * 内核 UAPI 里**隐身功能**是哪一版加进来的。
@@ -137,11 +138,33 @@ object Stealth {
     fun setEnabled(enabled: Boolean): Boolean =
         runCatching { Natives.stealthSet(enabled) }.getOrDefault(false)
             .also { success ->
+                if (success) {
+                    runCatching { syncStealthReceiver(com.maplesu.core.ksuApp, enabled) }
+                }
                 if (success && dev.maplesu.manager.workmode.ModeRuntime.active == dev.maplesu.manager.workmode.WorkMode.KSU) {
                     runCatching { HiddenStartupConfirm.rememberNormalState(com.maplesu.core.ksuApp, if (enabled) 1 else 0) }
                 }
                 HiddenFactsSignal.notifyChanged()
             }
+
+    /**
+     * 拨号盘密令接收器只在隐身激活期间启用：默认关闭可避免零权限应用通过
+     * `android_secret_code` `<queries>` 枚举发现管理器包名。
+     */
+    fun syncStealthReceiver(context: Context, enabled: Boolean) {
+        runCatching {
+            val pm = context.packageManager
+            val component = ComponentName(context.packageName, STEALTH_RECEIVER)
+            val target = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            if (pm.getComponentEnabledSetting(component) != target) {
+                pm.setComponentEnabledSetting(component, target, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
 
     /**
      * 设置页用:开/关隐身并**把成败说出来**(v2.1,审计 P0-2)。
@@ -182,6 +205,13 @@ object Stealth {
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                         PackageManager.DONT_KILL_APP
                     )
+                }
+                when (kernelState()) {
+                    1 -> syncStealthReceiver(context, true)
+                    0 -> syncStealthReceiver(context, false)
+                    else -> if (dev.maplesu.manager.workmode.ModeRuntime.active == dev.maplesu.manager.workmode.WorkMode.LITE) {
+                        syncStealthReceiver(context, false)
+                    }
                 }
             }
         }.start()

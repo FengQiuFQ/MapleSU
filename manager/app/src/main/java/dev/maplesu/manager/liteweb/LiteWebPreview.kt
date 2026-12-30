@@ -10,13 +10,18 @@ package dev.maplesu.manager.liteweb
 
 data class LiteWebUrlInfo(val url: String, val port: Int)
 
-data class LiteWebPreviewConfig(val token: String, val port: Int) {
+data class LiteWebPreviewConfig(
+    val token: String,
+    val port: Int,
+    val prefix: String = LiteWebConstants.PATH_PREFIX,
+) {
     init {
         require(LiteWebToken.isValid(token)) { "LITEWEB_PREVIEW_TOKEN_INVALID" }
         require(port in LiteWebPortPolicy.MIN_PORT..LiteWebPortPolicy.MAX_PORT) { "LITEWEB_PREVIEW_PORT_INVALID" }
+        require(LiteWebPrefix.isValid(prefix)) { "LITEWEB_PREVIEW_PREFIX_INVALID" }
     }
 
-    fun url(): String = LiteWebUrls.url(port, token)
+    fun url(): String = LiteWebUrls.url(port, token, prefix)
 }
 
 /** Bind a root-only port change to the config that the manager actually read, without exposing its token. */
@@ -65,7 +70,8 @@ object UnavailableLiteWebPreviewStore : LiteWebPreviewStore {
 class LiteWebPreviewCoordinator(
     private val store: LiteWebPreviewStore,
     private val tokenGenerator: () -> String = { LiteWebToken.generate() },
-    private val defaultPort: Int = LiteWebPortPolicy.DEFAULT_PORT,
+    private val defaultPort: Int = LiteWebPortPolicy.randomHighPort(),
+    private val prefixGenerator: () -> String = { LiteWebPrefix.generate() },
 ) {
     @Volatile
     private var cached: LiteWebPreviewConfig? = null
@@ -102,7 +108,11 @@ class LiteWebPreviewCoordinator(
             }
             else -> {
                 val created = runCatching {
-                    LiteWebPreviewConfig(token = tokenGenerator(), port = requestedPort ?: defaultPort)
+                    LiteWebPreviewConfig(
+                        token = tokenGenerator(),
+                        port = requestedPort ?: defaultPort,
+                        prefix = prefixGenerator(),
+                    )
                 }.getOrElse {
                     return LiteWebPreviewResult.Failed(
                         LiteWebPreviewCodes.CONFIG_UNAVAILABLE, it.message.orEmpty(),

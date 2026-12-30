@@ -687,9 +687,14 @@ object KsuBackendRegistry {
                 onStdout = { line -> Log.i(TAG, "ksu-bootstrap: $line") },
                 onStderr = { line -> Log.w(TAG, "ksu-bootstrap: $line") },
             ).also { outcome ->
-                if (outcome.ok) runCatching {
-                    dev.maplesu.manager.policy.SelinuxStatusHide.prepareNormal(application)
-                }.onFailure { Log.w("MapleSUSELinux", "Normal default hiding failed", it) }
+                if (outcome.ok) {
+                    runCatching {
+                        RootExec.execute(application, dev.maplesu.manager.installer.InstallerPending.retireLegacyRecoveryScript())
+                    }
+                    runCatching {
+                        dev.maplesu.manager.policy.SelinuxStatusHide.prepareNormal(application)
+                    }.onFailure { Log.w("MapleSUSELinux", "Normal default hiding failed", it) }
+                }
             }
         }
     }

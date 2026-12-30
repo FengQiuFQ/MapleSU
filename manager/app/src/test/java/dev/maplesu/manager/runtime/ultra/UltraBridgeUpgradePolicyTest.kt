@@ -4,11 +4,21 @@ package dev.maplesu.manager.runtime.ultra
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UltraBridgeUpgradePolicyTest {
+
+    @Test
+    fun loadedBridgeProbeNeverTouchesSysModuleOrFlagsMissingKobjectAsOutdated() {
+        val fakeClient = UltraRuntimeClient { _ ->
+            error("root fallback must never probe /sys/module")
+        }
+        UltraBridgeBuildIdProbe.invalidate()
+        assertNull(UltraBridgeBuildIdProbe.readLoadedBuildId(fakeClient))
+    }
 
     @Test
     fun extractsGnuBuildIdFromElfNote() {

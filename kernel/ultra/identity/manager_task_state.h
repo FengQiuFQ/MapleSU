@@ -163,6 +163,7 @@ int msu_task_profile_check_current(int (*validate)(void *context), void *context
 int msu_task_profile_apply_current(u64 flags,
     int (*validate)(void *context), void *context,
     struct msu_task_profile_receipt *receipt);
+void msu_task_profile_unmark_ungranted_current(void);
 
 /* Separate from the unchanged 53-word seccomp layout and all public ABIs. */
 enum msu_task_profile_layout_word {

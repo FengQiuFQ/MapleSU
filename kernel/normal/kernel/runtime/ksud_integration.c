@@ -12,6 +12,7 @@
 #include <linux/version.h>
 #include <linux/input-event-codes.h>
 #include <linux/kprobes.h>
+#include <linux/timekeeping.h>
 #include <linux/printk.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
@@ -168,6 +169,7 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
             cache_sid();
             setup_ksu_cred();
             // after apply_kernelsu_rules, so that selinux_hide has its sepolicy backup
+            ksu_selinux_hide_ensure_started();
             ksu_feature_apply_forced();
             init_second_stage_executed = true;
         }
@@ -479,6 +481,11 @@ static void ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *
 
 static unsigned int volumedown_pressed_count = 0;
 static unsigned int volumeup_pressed_count = 0;
+static bool volumedown_held = false;
+static bool volumeup_held = false;
+static u64 volumedown_last_ns = 0;
+static u64 volumeup_last_ns = 0;
+static bool input_hook_stopped = false;
 
 static bool is_volumedown_enough(unsigned int count)
 {
@@ -492,24 +499,41 @@ static bool is_volumeup_enough(unsigned int count)
 
 int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value)
 {
+    if (READ_ONCE(input_hook_stopped))
+        return 0;
+
     if (*type == EV_KEY && *code == KEY_VOLUMEDOWN) {
         int val = *value;
-        if (val) {
-            // key pressed, count it
-            volumedown_pressed_count += 1;
-            if (is_volumedown_enough(volumedown_pressed_count)) {
-                ksu_stop_input_hook_runtime();
+        if (val == 0) {
+            WRITE_ONCE(volumedown_held, false);
+        } else if (val == 1 && !READ_ONCE(volumedown_held)) {
+            u64 now = ktime_get_mono_fast_ns();
+            u64 last = READ_ONCE(volumedown_last_ns);
+            WRITE_ONCE(volumedown_held, true);
+            if (!last || now - last >= 40000000ULL) {
+                WRITE_ONCE(volumedown_last_ns, now);
+                volumedown_pressed_count += 1;
+                if (is_volumedown_enough(volumedown_pressed_count)) {
+                    ksu_stop_input_hook_runtime();
+                }
             }
         }
     }
 
     if (*type == EV_KEY && *code == KEY_VOLUMEUP) {
         int val = *value;
-        if (val) {
-            // key pressed, count it
-            volumeup_pressed_count += 1;
-            if (is_volumeup_enough(volumeup_pressed_count)) {
-                ksu_stop_input_hook_runtime();
+        if (val == 0) {
+            WRITE_ONCE(volumeup_held, false);
+        } else if (val == 1 && !READ_ONCE(volumeup_held)) {
+            u64 now = ktime_get_mono_fast_ns();
+            u64 last = READ_ONCE(volumeup_last_ns);
+            WRITE_ONCE(volumeup_held, true);
+            if (!last || now - last >= 40000000ULL) {
+                WRITE_ONCE(volumeup_last_ns, now);
+                volumeup_pressed_count += 1;
+                if (is_volumeup_enough(volumeup_pressed_count)) {
+                    ksu_stop_input_hook_runtime();
+                }
             }
         }
     }
@@ -666,11 +690,10 @@ static void stop_init_rc_hook()
 
 void ksu_stop_input_hook_runtime(void)
 {
-    static bool input_hook_stopped = false;
-    if (input_hook_stopped) {
+    if (READ_ONCE(input_hook_stopped)) {
         return;
     }
-    input_hook_stopped = true;
+    WRITE_ONCE(input_hook_stopped, true);
     schedule_work(&stop_input_hook_work);
 }
 

@@ -85,7 +85,7 @@ class HostSoPatchEngine(
             uid = meta(originalPath, "%u")?.trim()?.toIntOrNull() ?: uid
             gid = meta(originalPath, "%g")?.trim()?.toIntOrNull() ?: gid
 
-            val temporary = "$libraryDir/$name.maplesu.new"
+            val temporary = "$libraryDir/.$name.tmp"
             if (!writeFile(temporary, patched.bytes)) return fail("PATCH_WRITE_FAILED", name)
             if (!applyMetadata(temporary, name, mode, uid, gid, label)) return fail("PATCH_METADATA_FAILED", name)
             if (!moveIntoPlace(temporary, "$libraryDir/$name")) return fail("PATCH_RENAME_FAILED", name)
@@ -114,10 +114,11 @@ class HostSoPatchEngine(
             return fail("PATCH_NO_ELIGIBLE", "files=${targets.size}")
         }
 
-        val loaderBytes = runCatching { File(loaderSource).readBytes() }.getOrNull()
+        val rawLoaderBytes = runCatching { File(loaderSource).readBytes() }.getOrNull()
             ?: return fail("PATCH_LOADER_MISSING", loaderSource)
+        val loaderBytes = rewriteLoaderSoname(rawLoaderBytes, loaderName)
         val loaderSha = Hashes.sha256(loaderBytes)
-        val loaderTemp = "$libraryDir/$loaderName.maplesu.new"
+        val loaderTemp = "$libraryDir/.$loaderName.tmp"
         if (!writeFile(loaderTemp, loaderBytes)) return fail("PATCH_LOADER_WRITE_FAILED", loaderName)
         if (!applyMetadata(loaderTemp, loaderName, "755", uid, gid, label)) {
             return fail("PATCH_LOADER_METADATA_FAILED", loaderName)
@@ -163,6 +164,38 @@ class HostSoPatchEngine(
         File(path).writeBytes(bytes)
         File(path).isFile && File(path).length() == bytes.size.toLong()
     }.getOrDefault(false)
+
+    /**
+     * Overwrite the packaged `DT_SONAME` (`libmaplesu_parasite.so\0`) in-place when
+     * deploying under a randomized `lib<16hex>.so` filename so neither the filename
+     * nor `.dynstr` in the host's world-readable `lib/arm64/` carries `maplesu`.
+     */
+    private fun rewriteLoaderSoname(source: ByteArray, loaderName: String): ByteArray {
+        val original = (ParasitePaths.LOADER_NAME + "\u0000").toByteArray(Charsets.US_ASCII)
+        if (loaderName == ParasitePaths.LOADER_NAME) return source
+        val replacement = (loaderName + "\u0000").toByteArray(Charsets.US_ASCII)
+        if (replacement.size > original.size) return source
+        val copy = source.copyOf()
+        var index = 0
+        while (index <= copy.size - original.size) {
+            var match = true
+            for (offset in original.indices) {
+                if (copy[index + offset] != original[offset]) {
+                    match = false
+                    break
+                }
+            }
+            if (match) {
+                for (offset in original.indices) {
+                    copy[index + offset] = if (offset < replacement.size) replacement[offset] else 0
+                }
+                index += original.size
+            } else {
+                index++
+            }
+        }
+        return copy
+    }
 
     private fun moveIntoPlace(from: String, to: String): Boolean = runCatching {
         Files.move(File(from).toPath(), File(to).toPath(), StandardCopyOption.REPLACE_EXISTING)

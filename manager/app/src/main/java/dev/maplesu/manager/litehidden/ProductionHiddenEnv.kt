@@ -477,11 +477,14 @@ class HttpHiddenDaemonProbe(
     private val connectTimeoutMs: Int = 1_500,
     private val readTimeoutMs: Int = 2_000,
 ) : HiddenDaemonProbe {
-    override fun ping(port: Int, token: String): Boolean = runCatching {
+    override fun ping(port: Int, token: String): Boolean =
+        ping(port, token, ParasitePaths.WEBUI_PATH_PREFIX)
+
+    override fun ping(port: Int, token: String, prefix: String): Boolean = runCatching {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), connectTimeoutMs)
             socket.soTimeout = readTimeoutMs
-            val request = "GET /${ParasitePaths.WEBUI_PATH_PREFIX}/$token/ping HTTP/1.0\r\n" +
+            val request = "GET /$prefix/$token/ping HTTP/1.0\r\n" +
                 "Host: 127.0.0.1\r\n\r\n"
             socket.getOutputStream().apply {
                 write(request.toByteArray(Charsets.UTF_8))

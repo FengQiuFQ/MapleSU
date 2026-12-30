@@ -96,9 +96,15 @@ constexpr unsigned L3_OP_CLAIM_ORIGIN = 6u;
 constexpr unsigned L3_ORIGIN_TAG_LO = 0x4f524947u; /* "ORIG" */
 constexpr unsigned L3_ORIGIN_TAG_HI = 0x2d33554du; /* "MU3-" */
 
-/* The only UID range the allowlist can ever contain (Android app uids). */
+/* The only UID range the allowlist can ever contain (Android app uids across users). */
 constexpr unsigned L3_APP_UID_MIN = 10000u;
-constexpr unsigned L3_APP_UID_MAX = 100000u;
+constexpr unsigned L3_APP_UID_MAX = 0x80000000u;
+
+inline bool is_l3_app_uid(unsigned uid) noexcept {
+    if (uid < L3_APP_UID_MIN || uid >= L3_APP_UID_MAX) return false;
+    const unsigned app = uid % 100000u;
+    return app >= 10000u && app <= 19999u;
+}
 
 /* L3 ABI version this client speaks; v2 gate requests are still valid. */
 constexpr unsigned L3_ABI_VERSION = 4u;

@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -14,6 +15,7 @@
 #include <sched.h>
 #include <sys/mount.h>
 #include <sys/ioctl.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 namespace maplesu::payload::su {
@@ -86,6 +88,25 @@ bool validate_session_receipt(int fd) {
     return true;
 }
 
+void switch_cgroup(const char* directory, pid_t pid) noexcept {
+    char path[128];
+    const int n = std::snprintf(path, sizeof(path), "%s/cgroup.procs", directory);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) return;
+    const int fd = ::open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (fd < 0) return;
+    char pid_buf[32];
+    const int len = std::snprintf(pid_buf, sizeof(pid_buf), "%d", static_cast<int>(pid));
+    if (len > 0 && static_cast<size_t>(len) < sizeof(pid_buf)) {
+        (void)::write(fd, pid_buf, static_cast<size_t>(len));
+    }
+    ::close(fd);
+}
+
+bool per_app_memcg_enabled() noexcept {
+    char value[PROP_VALUE_MAX] = {};
+    const int len = ::__system_property_get("ro.config.per_app_memcg", value);
+    return len <= 0 || std::strcmp(value, "false") != 0;
+}
 
 }  // namespace
 
@@ -102,6 +123,35 @@ bool acquire_root() {
     if (getuid() == 0 && geteuid() == 0) return true;
     errno = EPERM;
     return false;
+}
+
+void switch_cgroups() noexcept {
+    const int saved_errno = errno;
+    const pid_t pid = ::getpid();
+    switch_cgroup("/acct", pid);
+    switch_cgroup("/dev/cg2_bpf", pid);
+    switch_cgroup("/sys/fs/cgroup", pid);
+    switch_cgroup("/dev/memcg", pid);
+    if (per_app_memcg_enabled()) {
+        switch_cgroup("/dev/memcg/apps", pid);
+    }
+    switch_cgroup("/dev/freezer", pid);
+    switch_cgroup("/sys/fs/cgroup/freezer", pid);
+    switch_cgroup("/sys/fs/cgroup/cpuacct", pid);
+    switch_cgroup("/sys/fs/cgroup/memory", pid);
+    errno = saved_errno;
+}
+
+bool current_identity_is_root() noexcept {
+    const int saved_errno = errno;
+    uid_t ruid = 1, euid = 1, suid = 1;
+    gid_t rgid = 1, egid = 1, sgid = 1;
+    const bool ok = ::getresuid(&ruid, &euid, &suid) == 0 &&
+                    ::getresgid(&rgid, &egid, &sgid) == 0 &&
+                    ruid == 0 && euid == 0 && suid == 0 &&
+                    rgid == 0 && egid == 0 && sgid == 0;
+    errno = saved_errno;
+    return ok;
 }
 
 bool set_identity(unsigned int uid, unsigned int gid,

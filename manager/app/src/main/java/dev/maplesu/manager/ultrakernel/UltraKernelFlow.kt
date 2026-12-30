@@ -15,6 +15,7 @@ internal class UltraKernelFlow internal constructor(
     private val vivoVrFilter: Boolean = false,
     private val managerClaimAssets: UltraKernelAssetSource? = null,
     private val moduleArtifact: (File) -> UltraInitBootProducer.Artifact? = { null },
+    private val bestEffortVivoVrFilter: Boolean = false,
 ) {
     internal constructor(context: Context) : this(
         dev.maplesu.manager.compat.UltraStateStorage.flash(context.filesDir),
@@ -28,17 +29,26 @@ internal class UltraKernelFlow internal constructor(
             else artifactForKernelBoot(context.filesDir, { path -> context.assets.open(path) }, source,
                 UltraKernelContextAssets(context))
         },
+        bestEffortVivoVrFilter = true,
     )
 
     private val builder get() = UltraKernelBuilder(workspace)
     private val freshSpecGenerator by lazy {
-        UltraKernelSpecGenerator(vivoVrFilter = vivoVrFilter, managerClaimAssets = managerClaimAssets)
+        UltraKernelSpecGenerator(
+            vivoVrFilter = vivoVrFilter,
+            managerClaimAssets = managerClaimAssets,
+            bestEffortVivoVrFilter = bestEffortVivoVrFilter,
+        )
     }
     private fun specGenerator(deployment: UltraKernelDeploymentNamespace?): UltraKernelSpecGenerator {
         if (deployment != null) synchronized(this) { selectedDeploymentNamespace = deployment }
         val retained = deployment ?: synchronized(this) { selectedDeploymentNamespace }
         return if (retained == null) freshSpecGenerator else UltraKernelSpecGenerator(
-            vivoVrFilter = vivoVrFilter, managerClaimAssets = managerClaimAssets, deploymentNamespace = retained)
+            vivoVrFilter = vivoVrFilter,
+            managerClaimAssets = managerClaimAssets,
+            deploymentNamespace = retained,
+            bestEffortVivoVrFilter = bestEffortVivoVrFilter,
+        )
     }
     private var selectedDeploymentNamespace: UltraKernelDeploymentNamespace? = null
 

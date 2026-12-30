@@ -178,6 +178,13 @@ KModErr maplesu_request_helper_fixed(uint32_t operation, uint32_t mode,
 // A complete authenticated provider error publishes its validated diagnostics but
 // still returns the original error/errno. Missing, malformed or authority-lost
 // results preserve output and full wire receipts. Manager/helper only; no replay.
+#ifndef MAPLESU_SU_RUNTIME_BOOT_SAFEMODE
+#define MAPLESU_SU_RUNTIME_BOOT_SAFEMODE 64u
+#define MAPLESU_SU_RUNTIME_QUERY_BOOT_SAFEMODE 1u
+#endif
+#ifndef MAPLESU_SU_RUNTIME_SAFEMODE_INPUT_MAGIC
+#define MAPLESU_SU_RUNTIME_SAFEMODE_INPUT_MAGIC 0x53414645u
+#endif
 KModErr maplesu_request_owner_su_runtime(RequestSuRuntimeStatus& output);
 // Sole R02 installation bridge. Complete errors retain original status/effects.
 // An uncertain mutation is never replayed. READ publishes only after final local

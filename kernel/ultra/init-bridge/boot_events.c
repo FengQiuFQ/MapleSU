@@ -7,8 +7,10 @@
 #include <linux/file.h>
 #include <linux/slab.h>
 #include <linux/irqflags.h>
+#include <linux/input-event-codes.h>
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
+#include <linux/timekeeping.h>
 #include <linux/limits.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -79,6 +81,12 @@ static struct {
     unsigned long probe_oem_pad[16];
     struct kprobe stat_probe;
     unsigned long stat_probe_oem_pad[16];
+    struct kprobe input_probe;
+    unsigned long input_probe_oem_pad[16];
+    u64 input_start_ns;
+    u64 volumedown_last_ns;
+    unsigned int volumedown_count;
+    int input_stopped;
     struct file_operations proxy;
     const struct file_operations *original;
     struct task_struct *owner;
@@ -90,10 +98,11 @@ static struct {
     bool module_rc_loaded;
     char rc[MSU_BOOT_RC_BYTES];
     int state;
-    bool linear, registered, stat_registered, stat_passthrough, registration_ref, started;
+    bool linear, registered, stat_registered, input_registered, volumedown_held, safemode_latched, stat_passthrough, registration_ref, started;
 } events = {
     .probe = { .symbol_name = "vfs_read", .pre_handler = boot_read_pre },
     .stat_probe = { .symbol_name = "__arm64_sys_newfstat", .pre_handler = boot_read_pre },
+    .input_probe = { .symbol_name = "input_event", .pre_handler = boot_read_pre },
 };
 static DEFINE_MUTEX(event_lifecycle);
 static DEFINE_MUTEX(event_io);
@@ -102,7 +111,11 @@ static void boot_remove_probe(struct work_struct *work)
 {
     (void)work;
     mutex_lock(&event_lifecycle);
-    if (events.registered) {
+    if (events.input_registered && READ_ONCE(events.input_stopped)) {
+        unregister_kprobe(&events.input_probe);
+        events.input_registered = false;
+    }
+    if (events.registered && smp_load_acquire(&events.state) >= EVENTS_BOUND) {
         unregister_kprobe(&events.probe);
         events.registered = false;
     }
@@ -514,6 +527,43 @@ static int boot_read_pre(struct kprobe *probe, struct pt_regs *regs)
 {
     int state;
     loff_t *position;
+    if (probe == &events.input_probe) {
+        unsigned int type, code;
+        int value;
+#if MSU_BOOT_EVENTS_RAW_RESIDENT
+        if (!boot_resident_ready()) return 0;
+#endif
+        if (READ_ONCE(events.input_stopped)) return 0;
+        if (READ_ONCE(events.input_start_ns) &&
+            ktime_get_mono_fast_ns() - READ_ONCE(events.input_start_ns) > 45000000000ULL) {
+            if (!xchg(&events.input_stopped, 1))
+                schedule_work(&boot_remove_work);
+            return 0;
+        }
+        type = (unsigned int)regs_get_kernel_argument(regs, 1);
+        code = (unsigned int)regs_get_kernel_argument(regs, 2);
+        value = (int)regs_get_kernel_argument(regs, 3);
+        if (type == EV_KEY && code == KEY_VOLUMEDOWN) {
+            if (value == 0) {
+                WRITE_ONCE(events.volumedown_held, false);
+            } else if (value == 1 && !READ_ONCE(events.volumedown_held)) {
+                u64 now = ktime_get_mono_fast_ns();
+                u64 last = READ_ONCE(events.volumedown_last_ns);
+                WRITE_ONCE(events.volumedown_held, true);
+                if (!last || now - last >= 40000000ULL) {
+                    unsigned int count = READ_ONCE(events.volumedown_count) + 1U;
+                    WRITE_ONCE(events.volumedown_last_ns, now);
+                    WRITE_ONCE(events.volumedown_count, count);
+                    if (count >= 3U) {
+                        WRITE_ONCE(events.safemode_latched, true);
+                        if (!xchg(&events.input_stopped, 1))
+                            schedule_work(&boot_remove_work);
+                    }
+                }
+            }
+        }
+        return 0;
+    }
     if (current != events.owner || READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1) return 0;
     state = smp_load_acquire(&events.state);
     if (state != EVENTS_ARMED && state != EVENTS_BOUND) return 0;
@@ -559,7 +609,7 @@ int msu_boot_events_start(const struct msu_deployment_namespace_record *deployme
     /* Bootstrap uses init's existing context before any optional SU domain is
      * created. An empty seclabel requires a ROM-specific automatic transition. */
     bytes = snprintf(events.rc, sizeof(events.rc),
-        "\non post-fs-data\n    write /dev/kmsg \"MSU_BOOT_ACTION post-fs-data\"\n    exec u:r:init:s0 root -- %s --boot-event post-fs-data\n"
+        "\non post-fs-data\n    exec u:r:init:s0 root -- %s --boot-event post-fs-data\n"
         "\non nonencrypted\n    exec u:r:init:s0 root -- %s --boot-event service\n"
         "\non property:vold.decrypt=trigger_restart_framework\n    exec u:r:init:s0 root -- %s --boot-event service\n"
         "\non property:sys.boot_completed=1\n    exec u:r:init:s0 root -- %s --boot-event boot-completed\n\n",
@@ -598,6 +648,16 @@ int msu_boot_events_start(const struct msu_deployment_namespace_record *deployme
         goto owner;
     }
     events.stat_registered = true;
+    events.input_start_ns = ktime_get_mono_fast_ns();
+    events.volumedown_last_ns = 0;
+    events.volumedown_count = 0;
+    events.volumedown_held = false;
+    events.safemode_latched = false;
+    WRITE_ONCE(events.input_stopped, 0);
+    if (!register_kprobe(&events.input_probe))
+        events.input_registered = true;
+    else
+        pr_warn("[MSU-BOOT] stage=input-probe-skipped\n");
     pr_info("[MSU-BOOT] stage=armed rc_bytes=%zu\n", events.rc_bytes);
     goto out;
 owner:
@@ -621,6 +681,11 @@ int msu_boot_events_stop(void)
     msu_preinit_release();
 #endif
     mutex_lock(&event_lifecycle);
+    WRITE_ONCE(events.input_stopped, 1);
+    if (events.input_registered) {
+        unregister_kprobe(&events.input_probe);
+        events.input_registered = false;
+    }
     if (events.registered) {
         unregister_kprobe(&events.probe);
         events.registered = false;
@@ -658,4 +723,26 @@ int msu_boot_events_stop(void)
 out:
     mutex_unlock(&event_lifecycle);
     return error;
+}
+
+bool msu_boot_events_check_safemode(void)
+{
+    bool safemode;
+
+#if MSU_BOOT_EVENTS_RAW_RESIDENT
+    if (!boot_resident_ready())
+        return false;
+#endif
+    if (!READ_ONCE(events.started))
+        return false;
+    if (!xchg(&events.input_stopped, 1))
+        schedule_work(&boot_remove_work);
+    safemode = READ_ONCE(events.safemode_latched) ||
+        READ_ONCE(events.volumedown_count) >= 3U;
+    if (safemode) {
+        WRITE_ONCE(events.safemode_latched, true);
+        pr_info("[MSU-BOOT] stage=safemode-detected count=%u\n",
+            READ_ONCE(events.volumedown_count));
+    }
+    return safemode;
 }

@@ -156,8 +156,10 @@ internal class UltraAuthorizationState(
                     deliveryIncomplete = true), cacheCurrent))
                 return attempt.withFailure(port.uidProfileReadError() ?: "READBACK_FAILED")
             }
-            val match = after.singleOrNull { it.uid == uid } == SuUidProfile(uid, allow, packageName) ||
-                (!allow && attempt.succeeded && readReceipt?.succeeded == true && after.none { it.uid == uid })
+            val uidRows = after.filter { it.uid == uid }
+            val match = uidRows.singleOrNull() == SuUidProfile(uid, allow, packageName) ||
+                (!allow && attempt.succeeded && readReceipt?.succeeded == true &&
+                    uidRows.size <= 1 && uidRows.singleOrNull()?.allow != true)
             updateProfiles(after, cacheCurrent, !attempt.succeeded || !match)
             attempt = attempt.withReadback(match)
             if (readReceipt?.succeeded == true) attempt = attempt.withUidReadback(

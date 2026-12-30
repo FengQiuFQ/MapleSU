@@ -58,7 +58,47 @@ static bool msu_su_sleepable(void)
 
 static bool msu_su_full_uid(u32 uid)
 {
-    return uid <= 0x7fffffffU && (uid == 1000U || uid >= 2000U);
+    return uid <= 0x7fffffffU && (uid == 1000U || uid == 1053U || uid >= 2000U);
+}
+
+static bool msu_su_nonroot_app_uid(u32 uid)
+{
+    const u32 app = uid % 100000U;
+    return uid <= 0x7fffffffU &&
+        ((app >= 10000U && app <= 29999U) ||
+         (app >= 90000U && app <= 99999U) ||
+         app == 1053U);
+}
+
+static u64 msu_su_uid_bloom[16];
+
+static inline u32 msu_su_uid_bloom_bit(u32 uid)
+{
+    return (uid * 0x9e3779b1U) >> 22;
+}
+
+static void msu_su_rebuild_bloom_locked(const struct msu_su_registry *registry)
+{
+    u64 next[16] = {0};
+    u32 i;
+    if (registry && !registry->closed && !registry->gateway_retired) {
+        for (i = 0; i < registry->count; ++i) {
+            const struct msu_su_install_entry *entry = registry->entries[i];
+            if (entry && !entry->revoked && !entry->cancelled &&
+                !entry->source_invalidated && entry->granted) {
+                const u32 bit = msu_su_uid_bloom_bit(entry->full_uid);
+                next[bit >> 6] |= 1ULL << (bit & 63U);
+            }
+        }
+    }
+    for (i = 0; i < 16U; ++i)
+        WRITE_ONCE(msu_su_uid_bloom[i], next[i]);
+}
+
+bool msu_su_uid_may_be_granted(u32 full_uid)
+{
+    const u32 bit = msu_su_uid_bloom_bit(full_uid);
+    return (READ_ONCE(msu_su_uid_bloom[bit >> 6]) & (1ULL << (bit & 63U))) != 0ULL;
 }
 
 /* Slow-producer projection only. The explicit name was checked against these
@@ -230,6 +270,7 @@ int msu_su_registry_refresh(struct msu_su_registry *registry, u32 full_uid,
         entry->profile = *effective;
         entry->granted = grant->decision != 0;
         entry->source_invalidated = false;
+        msu_su_rebuild_bloom_locked(registry);
     }
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     /* busy pins the registry AND source owner until all sleeping cleanup has
@@ -251,6 +292,7 @@ int msu_su_registry_refresh(struct msu_su_registry *registry, u32 full_uid,
         record->profile_revision = generation;
         msu_su_record_package(entry, record);
     }
+    msu_su_rebuild_bloom_locked(registry);
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     return error;
 unlock:
@@ -759,8 +801,41 @@ int msu_su_registry_revoke(struct msu_su_registry *registry, u32 full_uid,
         receipt->generation = entry->generation;
         receipt->inflight = entry->users;
         if (entry->users) error = -EINPROGRESS;
+        msu_su_rebuild_bloom_locked(registry);
     }
     raw_spin_unlock_irqrestore(&registry->lock, irq);
+    return error;
+}
+
+int msu_su_registry_clear_absent(struct msu_su_registry *registry, u32 full_uid)
+{
+    struct msu_su_install_entry *removed = NULL;
+    unsigned long irq;
+    u32 position;
+    int error = 0;
+    if (!registry || !msu_su_full_uid(full_uid)) return -EINVAL;
+    if (in_nmi()) return -EWOULDBLOCK;
+    raw_spin_lock_irqsave(&registry->lock, irq);
+    position = msu_su_position(registry, full_uid);
+    if (position < registry->count && registry->entries[position]->full_uid == full_uid) {
+        struct msu_su_install_entry *entry = registry->entries[position];
+        entry->revoked = true;
+        entry->cancelled = true;
+        entry->source_invalidated = true;
+        if (entry->users || entry->busy) {
+            error = -EINPROGRESS;
+        } else {
+            removed = entry;
+            if (position + 1 < registry->count)
+                memmove(&registry->entries[position], &registry->entries[position + 1],
+                    (size_t)(registry->count - position - 1) * sizeof(registry->entries[0]));
+            registry->count--;
+            registry->entries[registry->count] = NULL;
+        }
+        msu_su_rebuild_bloom_locked(registry);
+    }
+    raw_spin_unlock_irqrestore(&registry->lock, irq);
+    kfree(removed);
     return error;
 }
 
@@ -806,6 +881,7 @@ int msu_su_registry_revoke_package(struct msu_su_registry *registry, u32 full_ui
     receipt->generation = entry->generation;
     receipt->inflight = entry->users;
     if (entry->users) error = -EINPROGRESS;
+    msu_su_rebuild_bloom_locked(registry);
 out:
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     return error;
@@ -826,6 +902,7 @@ int msu_su_registry_shutdown(struct msu_su_registry *registry)
         registry->entries[i]->cancelled = true;
         if (registry->entries[i]->users || registry->entries[i]->busy) error = -EINPROGRESS;
     }
+    msu_su_rebuild_bloom_locked(registry);
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     return error;
 }
@@ -873,20 +950,31 @@ bool msu_su_registry_non_root_wants_transition(struct msu_su_registry *registry,
     unsigned long irq;
     u32 position;
     bool wants = false;
-    if (!registry || !msu_su_full_uid(full_uid) || !in_task() || in_nmi()) return false;
+    if (!registry || !msu_su_nonroot_app_uid(full_uid) || !in_task() || in_nmi()) return false;
     cred = msu_dynamic_current_real_cred();
     if (!cred || cred != msu_dynamic_current_cred() || MSU_DYN_FIELD(cred, cred, user_ns) != &init_user_ns ||
         __kuid_val(MSU_DYN_FIELD(cred, cred, uid))) return false;
     raw_spin_lock_irqsave(&registry->lock, irq);
     position = msu_su_position(registry, full_uid);
     if (!registry->closed && !registry->gateway_retired && !registry->gateway_binding &&
-        registry->gateway_bound && position != registry->count) {
-        entry = registry->entries[position];
-        wants = !entry->busy && !entry->cancelled && !entry->source_invalidated &&
-            !entry->granted && entry->installation.pin &&
-            entry->installation.full_uid == full_uid && entry->saved_profile.explicit_profile &&
-            !entry->saved_profile.allow_su && entry->saved_profile.non_root &&
-            !entry->saved_profile.non_root_use_default && entry->saved_profile.umount_modules;
+        registry->gateway_bound) {
+        if (position == registry->count || registry->entries[position]->full_uid != full_uid) {
+            wants = true;
+        } else {
+            entry = registry->entries[position];
+            if (!entry->busy && !entry->cancelled && !entry->source_invalidated &&
+                !entry->granted && entry->installation.pin &&
+                entry->installation.full_uid == full_uid) {
+                if (!entry->saved_profile.explicit_profile ||
+                    entry->saved_profile.non_root_use_default) {
+                    wants = true;
+                } else {
+                    wants = !entry->saved_profile.allow_su &&
+                        entry->saved_profile.non_root &&
+                        entry->saved_profile.umount_modules;
+                }
+            }
+        }
     }
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     return wants;
@@ -917,7 +1005,8 @@ int msu_su_registry_non_root_policy(struct msu_su_registry *registry,
     if (registry->closed || registry->gateway_retired) error = -ESHUTDOWN;
     else if (registry->gateway_binding || !registry->gateway_bound) error = -EINPROGRESS;
     position = msu_su_position(registry, full_uid);
-    if (!error && position == registry->count) {
+    if (!error && (position == registry->count ||
+        registry->entries[position]->full_uid != full_uid)) {
         raw_spin_unlock_irqrestore(&registry->lock, irq);
         return 0;
     }

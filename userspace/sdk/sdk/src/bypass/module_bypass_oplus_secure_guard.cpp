@@ -242,28 +242,17 @@ static std::vector<uint8_t> build_return_zero_patch_bytes(uint32_t prologue_insn
     return patch_bytes;
 }
 
-// 函数体自身没有独立符号；kSymbols = .data.rel.ro+0 的 18 项）。
-// 返回：KModErr（成功 = OK）。
+// 仅修补非原子普通进程上下文拦截/上报函数；严禁修补 kprobe/kretprobe 异常态回调。
 static KModErr resolve_oplus_guard_ret0_patch_targets() {
     static const char* const kSymbols[] = {
-        "oplus_exe_block_ret_handler",
-        "oplus_harden_pre_handler",
-        "oplus_root_check_post_handler",
         "oplus_root_check_succ_upload",
         "oplus_root_check_succ",
         "oplus_report_execveat_new",
-        "do_execveat_common_entry_handler",
         "report_security_event",
         "oplus_secure_harden_kevent",
         "oplus_check_execveat_perm",
         "oplus_exec_block",
         "oplus_root_reboot",
-        "oplus_secure_guard:handler_pre",
-        "oplus_secure_guard_new:handler_pre",
-        "oplus_security_guard:handler_pre",
-        "oplus_secure_guard:uid_ret_handler",
-        "oplus_secure_guard_new:uid_ret_handler",
-        "oplus_security_guard:uid_ret_handler",
     };
 
     SymbolLookupSilentGuard_c67c0e4fed21dd11b34c67e0a5b878c8 silent_guard;
@@ -316,38 +305,20 @@ static KModErr resolve_oplus_guard_ret0_patch_targets() {
         }
     }
 
-    // 读每个 g_boot_state 的第 1 字节：读取失败原样返回，最后一次读到的字节非 0 时，
-    // 逐个 set_kernel_mem_protection(RW) -> write 0 -> set_kernel_mem_protection(RO)。
+    // 仅在 g_boot_state 所在页本身可写时写 ORANGE(1)；严禁调用 set_memory_rw/set_memory_ro，
+    // 否则在 Gunyah/pKVM 下触发 EL2 Stage-2 异常或将同页相邻可写全局变量锁成只读导致内核崩溃。
     std::set<uint64_t> boot_state_targets;
     RETURN_IF_ERROR(resolve_oplus_guard_boot_state_targets(boot_state_targets));
-    uint8_t boot_state_value = 0;
+    const uint8_t orange_value = 1;
     for (uint64_t target : boot_state_targets) {
-        boot_state_value = 0;
+        uint8_t boot_state_value = 0;
         RETURN_IF_ERROR(kernel_module::read_kernel_mem(target, &boot_state_value,
-                                           sizeof(boot_state_value)));
-    }
-
-    if (!boot_state_targets.empty() && boot_state_value != 0) {
-        std::set<uint64_t> patch_targets;
-        RETURN_IF_ERROR(resolve_oplus_guard_boot_state_targets(patch_targets));
-        const uint8_t zero_value = 0;
-        for (uint64_t target : patch_targets) {
-            KModErr err = kernel_module::set_kernel_mem_protection(
-                target, sizeof(zero_value), kernel_module::KernMemProt::KMP_RW);
-            if (err == KModErr::OK) {
-                err = kernel_module::write_kernel_mem(target, &zero_value, sizeof(zero_value),
-                                                      kernel_module::KernMemProt::KMP_RW);
-            }
-            if (err == KModErr::OK) {
-                err = kernel_module::set_kernel_mem_protection(
-                    target, sizeof(zero_value), kernel_module::KernMemProt::KMP_RO);
-            }
-            if (err != KModErr::OK) {
-                return err;
-            }
-        }
-        if (patch_targets.empty()) {
-            return KModErr::ERR_MODULE_SYMBOL_PARAM;
+                                                       sizeof(boot_state_value)));
+        if (boot_state_value == orange_value) continue;
+        const KModErr write_err = kernel_module::write_kernel_mem(
+            target, &orange_value, sizeof(orange_value), kernel_module::KernMemProt::KMP_RW);
+        if (write_err != KModErr::OK && write_err != KModErr::ERR_MODULE_NOT_KADDR) {
+            return write_err;
         }
     }
 

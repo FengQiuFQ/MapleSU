@@ -9,6 +9,7 @@
 #include <asm/unistd.h>
 #include "infra/symbol_resolver.h"
 #include "../patch_memory.h"
+#include "../tp_marker.h"
 #include "arch.h"
 #include "klog.h" // IWYU pragma: keep
 #include "syscall_regs.h"
@@ -147,6 +148,9 @@ static int __init ksu_find_ni_syscall_slots(int *out_slots, int max_slots)
  */
 static long __nocfi ksu_syscall_dispatcher(const struct pt_regs *regs)
 {
+    if (unlikely(!ksu_task_marked(current)))
+        return -ENOSYS;
+
     /* Restore the trap state before the real handler (and signal restart)
      * sees it. Do not use a user argument register as scratch storage.
      */

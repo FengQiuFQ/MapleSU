@@ -55,7 +55,7 @@ class DaemonParasiteUnhide(
         steps += ok(LiteWebUnhideSteps.RESTORE_HOST_SO, restored.joinToString(";") { it.step.detail })
 
         val removed = hosts.mapIndexed { index, host ->
-            val step = removeLoader(host, restored[index].libraryDir)
+            val step = removeLoader(host, restored[index].libraryDir, restored[index].loaderName)
             if (!step.ok) {
                 steps += step
                 return steps
@@ -104,7 +104,11 @@ class DaemonParasiteUnhide(
 
     // ------------------------------------------------------------------ 步骤 1
 
-    private class RestoreOutcome(val step: LiteWebRestoreStep, val libraryDir: String = "")
+    private class RestoreOutcome(
+        val step: LiteWebRestoreStep,
+        val libraryDir: String = "",
+        val loaderName: String = "",
+    )
 
     private class BackupFact(
         val name: String,
@@ -171,8 +175,17 @@ class DaemonParasiteUnhide(
             ParasitePolicy.isAbsolutePath(manifestLibDir) -> manifestLibDir
             else -> ""
         }
+        val manifestLoader = manifest?.loaderName ?: manifestText.lineSequence()
+            .firstOrNull { it.trim().startsWith("loader=") }
+            ?.substringAfter('=')
+            ?.trim()
+            .orEmpty()
+        val loaderName = manifestLoader.takeIf { ParasitePolicy.isSafeLibName(it) }
+            ?: runScript(ParasiteScripts.readLoaderName(hostPackage)).output.trim()
+                .takeIf { ParasitePolicy.isSafeLibName(it) }
+            .orEmpty()
         val label = runScript(ParasiteScripts.readLabel(hostPackage)).output.trim()
-        val restore = runScript(ParasiteScripts.restore(hostPackage, libDir, label))
+        val restore = runScript(ParasiteScripts.restore(hostPackage, libDir, label, emptyMap(), loaderName))
         if (restore.code != 0 || !restore.output.contains(ParasiteMarkers.RESTORE_OK)) {
             return RestoreOutcome(
                 fail(
@@ -188,16 +201,17 @@ class DaemonParasiteUnhide(
         return RestoreOutcome(
             ok(LiteWebUnhideSteps.RESTORE_HOST_SO, "restored=$count;host=$hostPackage"),
             libraryDir = libDir,
+            loaderName = loaderName,
         )
     }
 
     // ------------------------------------------------------------------ 步骤 2
 
-    private fun removeLoader(hostPackage: String?, libraryDir: String): LiteWebRestoreStep {
+    private fun removeLoader(hostPackage: String?, libraryDir: String, loaderName: String = ""): LiteWebRestoreStep {
         if (hostPackage == null && libraryDir.isEmpty()) {
             return ok(LiteWebUnhideSteps.REMOVE_LOADER, "no_backup")
         }
-        val result = runScript(ParasiteScripts.removeLoader(libraryDir, hostPackage.orEmpty()))
+        val result = runScript(ParasiteScripts.removeLoader(libraryDir, hostPackage.orEmpty(), loaderName))
         if (result.code != 0 || !result.output.contains(ParasiteMarkers.LOADER_GONE)) {
             return fail(LiteWebUnhideSteps.REMOVE_LOADER, LiteWebUnhideCodes.LOADER_DELETE_FAILED, failureDetail(result))
         }
@@ -348,7 +362,7 @@ object DaemonSelfStop {
                 cleanup()
                 runCatching { halt(0) }
             },
-            "maplesu-liteweb-self-stop",
+            "pool-stop",
         )
         worker.isDaemon = false
         worker.start()

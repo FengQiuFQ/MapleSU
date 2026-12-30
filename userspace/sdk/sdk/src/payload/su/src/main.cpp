@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <pwd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "cli_contract.h"
@@ -93,6 +94,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    ::umask(022);
+    maplesu::payload::su::switch_cgroups();
+
     const uid_t target_uid = user_requested ? static_cast<uid_t>(request.uid) : ::getuid();
     struct passwd* target = ::getpwuid(target_uid);
     if (target != nullptr && !request.keepenv) {
@@ -129,8 +133,13 @@ int main(int argc, char* argv[]) {
         if (::chdir(target->pw_dir) == 0) set_env_pair("PWD", target->pw_dir);
     }
 
-    const bool identity_requested = user_requested ||
-                                    request.has_gid || !request.groups.empty();
+    // Preserve the kernel-committed group_info (msu_su_root_groups in Ultra) when
+    // the caller requested root ("su 0" / "su root") without explicit -g/-G groups.
+    const bool explicit_group_requested = request.has_gid || !request.groups.empty();
+    const bool redundant_root_identity = user_requested && target_uid == 0 &&
+        !explicit_group_requested && maplesu::payload::su::current_identity_is_root();
+    const bool identity_requested = (user_requested && !redundant_root_identity) ||
+                                    explicit_group_requested;
     if (identity_requested) {
         const unsigned int target_gid = request.has_gid ? request.gid :
             (!request.groups.empty() ? request.groups.front() :

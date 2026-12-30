@@ -31,10 +31,8 @@ _Static_assert(__builtin_types_compatible_p(typeof(&path_umount),
 static bool application_uid(u32 uid)
 {
     u32 app = uid % 100000U;
-    /* Fixed KSU also handles webview_zygote 1053. This registry has no Profile
-     * authority for that UID; do not manufacture an isolated/global default. */
-    return uid <= 0x7fffffffU && ((app >= 10000U && app <= 19999U) ||
-        (app >= 99000U && app <= 99999U));
+    return uid <= 0x7fffffffU && ((app >= 10000U && app <= 29999U) ||
+        (app >= 90000U && app <= 99999U) || app == 1053U);
 }
 
 static int same_source(struct msu_su_registry *registry,
@@ -64,7 +62,7 @@ static int same_source(struct msu_su_registry *registry,
         return live.flags & MAPLESU_INSTALLATION_PENDING ? -EINPROGRESS : -ESTALE;
     error = msu_su_registry_non_root_policy(registry, mounts->full_uid, &policy);
     if (error) return error;
-    return policy == MSU_SU_NON_ROOT_UMOUNT_ENABLED ? 0 : -ESTALE;
+    return policy != MSU_SU_NON_ROOT_UMOUNT_DISABLED ? 0 : -ESTALE;
 }
 
 int msu_su_nonroot_after_setresuid(struct msu_su_registry *registry,
@@ -97,7 +95,7 @@ int msu_su_nonroot_after_setresuid(struct msu_su_registry *registry,
     error = msu_su_registry_non_root_policy(registry, uid, &policy);
     if (error) goto validation;
     receipt->policy = policy;
-    if (policy != MSU_SU_NON_ROOT_UMOUNT_ENABLED) return 0;
+    if (policy == MSU_SU_NON_ROOT_UMOUNT_DISABLED) return 0;
 
     /* Existing claimed Manager classification. Cold Manager exclusion must
      * additionally come from protected source membership, never !authorize. */
@@ -125,15 +123,24 @@ int msu_su_nonroot_after_setresuid(struct msu_su_registry *registry,
     error = same_source(registry, mounts, original, ns, exec_id);
     if (error) goto validation;
     if (!mounts->count) { receipt->effects = MSU_SU_NONROOT_COMPLETED; return 0; }
-    /* Same zygote domain check as fixed KSU, via public native security APIs.
-     * No comm/PID/old_uid heuristic and no global SELinux policy mutation. */
-    error = security_secctx_to_secid("u:r:zygote:s0", sizeof("u:r:zygote:s0") - 1, &zygote_sid);
-    if (error) goto validation;
-    security_cred_getsecid(original, &sid);
-    if (!zygote_sid || sid != zygote_sid || !mounts->cred ||
-        MSU_DYN_FIELD(mounts->cred, cred, user_ns) != &init_user_ns ||
-        !cap_raised(MSU_DYN_FIELD(mounts->cred, cred, cap_effective), CAP_SYS_ADMIN)) {
-        error = -EPERM; goto validation;
+    /* Match fixed KSU's zygote domain check across zygote, app_zygote, and
+     * webview_zygote so isolated/sandbox children also detach module mounts. */
+    {
+        u32 app_zygote_sid = 0, webview_zygote_sid = 0;
+        bool from_zygote = false;
+        error = security_secctx_to_secid("u:r:zygote:s0", sizeof("u:r:zygote:s0") - 1, &zygote_sid);
+        if (error) goto validation;
+        (void)security_secctx_to_secid("u:r:app_zygote:s0", sizeof("u:r:app_zygote:s0") - 1, &app_zygote_sid);
+        (void)security_secctx_to_secid("u:r:webview_zygote:s0", sizeof("u:r:webview_zygote:s0") - 1, &webview_zygote_sid);
+        security_cred_getsecid(original, &sid);
+        from_zygote = (zygote_sid && sid == zygote_sid) ||
+                      (app_zygote_sid && sid == app_zygote_sid) ||
+                      (webview_zygote_sid && sid == webview_zygote_sid);
+        if (!from_zygote || !mounts->cred ||
+            MSU_DYN_FIELD(mounts->cred, cred, user_ns) != &init_user_ns ||
+            !cap_raised(MSU_DYN_FIELD(mounts->cred, cred, cap_effective), CAP_SYS_ADMIN)) {
+            error = -EPERM; goto validation;
+        }
     }
     if (mounts->count > 1024U) { error = -E2BIG; goto validation; }
     /* All immutable metadata can be checked before propagation changes.
@@ -151,25 +158,19 @@ int msu_su_nonroot_after_setresuid(struct msu_su_registry *registry,
     if (root.dentry != MSU_DYN_FIELD(root.mnt, vfsmount, mnt_root) || !our_mnt(root.mnt)) {
         path_put(&root); error = -EXDEV; goto validation;
     }
-    error = same_source(registry, mounts, original, ns, exec_id);
-    if (error) { path_put(&root); goto validation; }
-    /* A different namespace alone does not exclude shared propagation. Only
-     * explicit Enabled reaches this native operation, in the child's namespace. */
-    saved = override_creds(mounts->cred);
-    error = path_mount(NULL, &root, NULL, MS_PRIVATE | MS_REC, NULL);
-    revert_creds(saved);
     path_put(&root);
-    receipt->operation_error = error;
-    if (!error) receipt->effects |= MSU_SU_NONROOT_PRIVATE_COMPLETED;
-    receipt->validation_error = same_source(registry, mounts, original, ns, exec_id);
-    if (error || receipt->validation_error) goto done;
+    error = same_source(registry, mounts, original, ns, exec_id);
+    if (error) goto validation;
+    /* Android application mount namespaces are already MS_SLAVE: path_umount
+     * with MNT_DETACH never propagates up, while preserving stock master:X
+     * propagation tags in /proc/self/mountinfo untouched. */
     for (i = 0; i < mounts->count; ++i) {
         struct msu_su_nonroot_mount *entry = &mounts->entries[i];
         receipt->index = i;
         error = same_source(registry, mounts, original, ns, exec_id);
         if (error) goto validation;
         saved = override_creds(mounts->cred);
-        error = kern_path(entry->name, LOOKUP_NO_SYMLINKS | LOOKUP_NO_MAGICLINKS, &resolved);
+        error = kern_path(entry->name, 0, &resolved);
         if (!error) {
             error = vfs_getattr(&resolved, &stat, STATX_BASIC_STATS, AT_STATX_SYNC_AS_STAT);
             if (error) path_put(&resolved);

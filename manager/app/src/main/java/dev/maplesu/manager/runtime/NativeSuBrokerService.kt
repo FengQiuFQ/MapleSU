@@ -5,11 +5,18 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
+import dev.maplesu.manager.jailbreak.JailbreakStatus
+import dev.maplesu.manager.runtime.authorization.SuperuserControl
+import dev.maplesu.manager.workmode.ModeRuntime
+import dev.maplesu.manager.workmode.WorkMode
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Stable public discovery; only admitted callers receive the original restricted Binder. */
@@ -27,8 +34,21 @@ class NativeSuBrokerService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder? =
-        if (intent?.action == PEEK_ACTION) discovery else null
+    override fun onBind(intent: Intent?): IBinder? {
+        if (intent?.action != PEEK_ACTION) return null
+        val caller = Binder.getCallingUid()
+        if (caller != Process.SYSTEM_UID && caller != applicationInfo.uid) {
+            val identity = Binder.clearCallingIdentity()
+            try {
+                if (!NativeSuAdmission.eligible(caller) || !NativeSuAdmission.authorized(this, caller)) {
+                    return null
+                }
+            } finally {
+                Binder.restoreCallingIdentity(identity)
+            }
+        }
+        return discovery
+    }
 
     companion object {
         const val PEEK_ACTION = "dev.maplesu.manager.action.NATIVE_SU_PEEK"
@@ -37,30 +57,92 @@ class NativeSuBrokerService : Service() {
         private var death: IBinder.DeathRecipient? = null
         private var publication: CompletableFuture<Unit>? = null
         private val main = Handler(Looper.getMainLooper())
+        private val io = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "Binder:broker-sync").apply { isDaemon = true }
+        }
 
         internal fun isReady(): Boolean = root?.isBinderAlive == true && brokerPublicationReady(publication)
 
+        private fun setComponentEnabled(context: Context, enabled: Boolean) {
+            val pm = context.packageManager
+            val component = ComponentName(context, NativeSuBrokerService::class.java)
+            val desired = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+
+        private fun shouldEnableBroker(app: Context): Boolean {
+            if (ModeRuntime.active == WorkMode.KSU) return false
+            if (NativeSuDirectoryProvider.endpoint?.isBinderAlive == true) return true
+            if (NativeSuAdmission.hasExternalGrants(app.applicationInfo.uid)) return true
+            val boot = BootId.read()
+            if (runCatching { JailbreakStatus.read(app)?.claimsCurrentBoot(boot) }.getOrNull() == true) {
+                return true
+            }
+            return false
+        }
+
         /**
-         * Binds the broker so AMS holds a `ServiceRecord` for it - `peekService` only
-         * answers for an already-connected service.
-         *
-         * The public object stays the same when the Root endpoint changes. Discovery
-         * authenticates each caller, then returns the original restricted interface;
-         * execution is never proxied under the Manager UID.
+         * Enables and binds the broker only when an active external grant or published
+         * restricted SU endpoint requires discovery; otherwise leaves it disabled so
+         * zero-permission apps cannot probe or bind the service.
          */
         internal fun initialize(context: Context) {
             val app = context.applicationContext
-            main.post { runCatching { bindDiscovery(app) } }
+            io.execute {
+                runCatching { NativeSuAdmission.accept(SuperuserControl.snapshot(app)) }
+                syncOnMain(app)
+            }
+        }
+
+        internal fun syncComponentState(context: Context) {
+            val app = context.applicationContext
+            io.execute { syncOnMain(app) }
+        }
+
+        private fun syncOnMain(app: Context) {
+            val needed = shouldEnableBroker(app)
+            main.post {
+                runCatching {
+                    if (needed) {
+                        setComponentEnabled(app, true)
+                        bindDiscovery(app)
+                        if (root == null) {
+                            val published = NativeSuDirectoryProvider.endpoint?.takeIf { it.isBinderAlive }
+                            if (published != null) {
+                                root = published
+                                val recipient = IBinder.DeathRecipient {
+                                    main.post { if (root == published) clearRoot() }
+                                }
+                                death = recipient
+                                runCatching { published.linkToDeath(recipient, 0) }.onFailure { clearRoot() }
+                            }
+                        }
+                    } else {
+                        connection?.let { runCatching { app.unbindService(it) } }
+                        connection = null
+                        publication = null
+                        clearRoot()
+                        setComponentEnabled(app, false)
+                    }
+                }
+            }
         }
 
         internal fun publish(context: Context) {
             val app = context.applicationContext
-            dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(app)
+            SuperuserControl.snapshot(app)
             val done = CompletableFuture<Unit>()
             main.post {
                 try {
                     val published = NativeSuDirectoryProvider.endpoint
                         ?: throw IllegalStateException("SU_DIRECTORY_NOT_PUBLISHED")
+                    setComponentEnabled(app, true)
                     val binding = bindDiscovery(app)
                     if (root != published) {
                         clearRoot()

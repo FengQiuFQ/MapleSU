@@ -67,6 +67,7 @@ object MoveSet {
 
     /** Manager identity recovery is shared by both modes, not Ultra configuration. */
     const val RECOVERY_ROOT = "/data/adb/maplesu/recovery"
+    const val INSTALL_RECOVERY_ROOT = "/data/adb/maplesu/install-recovery"
     const val ULTRA_IDENTITY_ROOT = "/data/adb/maplesu/ultra-identity"
     const val HIDDEN_STATE = "/data/adb/maplesu/lite_hidden"
     const val NORMAL_RECOVERY_TOKEN = "/data/adb/maplesu/normal-webui-token"
@@ -75,7 +76,7 @@ object MoveSet {
     /** 主文档:310：永远不移动（含控制面自身 + installer 锁目录）。 */
     // KSU payloads, pending updates and their mount provider are shared by both modes.
     // Moving them to a mode slot hides existing modules and can strand their configuration.
-    val NEVER_MOVE: Set<String> = setOf(ADB_ROOT, CONTROL_ROOT, INSTALLER_ROOT, RECOVERY_ROOT, ULTRA_IDENTITY_ROOT, NORMAL_RECOVERY_TOKEN, HIDDEN_STATE,
+    val NEVER_MOVE: Set<String> = setOf(ADB_ROOT, CONTROL_ROOT, INSTALLER_ROOT, INSTALL_RECOVERY_ROOT, RECOVERY_ROOT, ULTRA_IDENTITY_ROOT, NORMAL_RECOVERY_TOKEN, HIDDEN_STATE,
         ORDER_MODULES, ORDER_MODULES_UPDATE, ORDER_METAMODULE)
 
     /** 错误码（01 §3.5 原子性约束 A1–A8）。 */

@@ -256,7 +256,6 @@ static int read_targets(struct oem_operation_state *state, u64 attempt, u32 oper
 static int collect_symbols(struct oem_operation_state *state, u64 attempt, u32 operation)
 {
     static const char *const mtk[] = {
-        "pkvm_mkp:handle_mkp_err_action", "mkp:handle_mkp_err_action",
         "handle_mkp_err_action",
     };
     static const char *const guard[] = {
@@ -273,7 +272,23 @@ static int collect_symbols(struct oem_operation_state *state, u64 attempt, u32 o
     };
     const char *const *names = NULL;
     u32 count = 0, i;
-    if (operation == MSU_EARLY_FIXED_OEM_MTK) { names = mtk; count = ARRAY_SIZE(mtk); }
+    if (operation == MSU_EARLY_FIXED_OEM_MTK) {
+        u64 pkvm_addr = 0, mkp_addr = 0;
+        /* pkvm_mkp.ko and mkp.ko lock their own module .text physical pages
+         * Stage-2 RO in EL2 (MKP_POLICY_MKP_CODE). Patching them via
+         * aarch64_insn_patch_text inside stop_machine triggers an uncatchable
+         * EL2 Stage-2 Data Abort and hard watchdog reboot. */
+        if (lookup_optional("pkvm_mkp:handle_mkp_err_action", &pkvm_addr) ||
+            lookup_optional("mkp:handle_mkp_err_action", &mkp_addr))
+            return oem_failure(attempt, operation, "symbol", "lookup-mkp", 0, 0, -EFAULT, 0, 0);
+        if (pkvm_addr || mkp_addr) {
+            state->count = 0;
+            state->byte_count = 0;
+            return 0;
+        }
+        names = mtk;
+        count = ARRAY_SIZE(mtk);
+    }
     else if (operation == MSU_EARLY_FIXED_OEM_OPLUS_GUARD) { names = guard; count = ARRAY_SIZE(guard); }
     else if (operation == MSU_EARLY_FIXED_OEM_OPLUS_INTE) { names = inte; count = ARRAY_SIZE(inte); }
     else return oem_failure(attempt, operation, "argument", "operation", -1, -1, -EINVAL, 0, 0);

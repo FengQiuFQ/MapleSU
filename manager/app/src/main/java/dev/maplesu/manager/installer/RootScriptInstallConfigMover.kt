@@ -310,7 +310,7 @@ class RootScriptInstallConfigMover(
             if (MoveSet.RECOVERY_ROOT in preserved) {
                 // Older stores contain shared recovery data. Keep the live identity and retain the old
                 // encrypted copy outside the mode stores; different ciphertext is normal.
-                append("  if { [ \"\$n\" = recovery ] || [ \"\$n\" = normal-webui-token ] || [ \"\$n\" = lite_hidden ]; } && { [ -e \"\$S/\$n\" ] || [ -L \"\$S/\$n\" ]; }; then\n")
+                append("  if { [ \"\$n\" = recovery ] || [ \"\$n\" = install-recovery ] || [ \"\$n\" = normal-webui-token ] || [ \"\$n\" = lite_hidden ]; } && { [ -e \"\$S/\$n\" ] || [ -L \"\$S/\$n\" ]; }; then\n")
                 append("    mkdir -p ").append(q(MoveSet.LEGACY_RECOVERY_ROOT))
                     .append(" || { echo 'MKDIR_FAILED'; exit 42; }\n")
                 append("    a=\$(mktemp -d ").append(q("${MoveSet.LEGACY_RECOVERY_ROOT}/${step.entry.owner.suffix}.XXXXXXXX"))

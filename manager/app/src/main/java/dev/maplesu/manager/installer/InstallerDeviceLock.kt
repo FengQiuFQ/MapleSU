@@ -19,7 +19,8 @@ import java.nio.channels.OverlappingFileLockException
  */
 internal object InstallerDeviceLock {
     val defaultRoot = File("/data/adb/maplesu/installer")
-    private val recoveryRoot = File("/data/local/maplesu-recovery")
+    private val recoveryRoot = File(InstallerPending.MODE_SWITCH_RECOVERY_ROOT)
+    private val legacyRecoveryRoot = File(InstallerPending.LEGACY_MODE_SWITCH_RECOVERY_ROOT)
     private val borrowed = ThreadLocal<File>()
 
     internal fun writerLockRoot(recovery: File) = File(recovery, "writer-lock")
@@ -57,8 +58,68 @@ internal object InstallerDeviceLock {
                 }
                 requirePrivateDirectory(folder)
             }
+            retireLegacyRecoveryRoot(recoveryRoot)
         }
         return acquireFile(directory, chmod = true)
+    }
+
+    /** Eagerly retire `/data/local/maplesu-recovery` on root service startup before any partition write. */
+    fun retireLegacyRecoveryIfRoot() {
+        runCatching {
+            if (android.os.Process.myUid() != 0) return
+            val legacyExists = try { Os.lstat(legacyRecoveryRoot.path); true } catch (_: Throwable) { false }
+            if (!legacyExists) return
+            ensureStateDirectories(defaultRoot)
+            if (!recoveryRoot.exists()) {
+                check(recoveryRoot.mkdir()) { "INSTALLER_STATE_DIRECTORY_FAILED" }
+                Os.chmod(recoveryRoot.path, 0x1c0)
+                syncDirectory(requireNotNull(recoveryRoot.parentFile))
+            }
+            requirePrivateDirectory(recoveryRoot)
+            retireLegacyRecoveryRoot(recoveryRoot)
+        }
+    }
+
+    /** Migrate non-conflicting legacy state from `/data/local/maplesu-recovery` and remove its footprint. */
+    private fun retireLegacyRecoveryRoot(targetRoot: File) {
+        runCatching {
+            val legacyStat = try { Os.lstat(legacyRecoveryRoot.path) } catch (_: Throwable) { return }
+            if (OsConstants.S_ISLNK(legacyStat.st_mode)) {
+                Os.remove(legacyRecoveryRoot.path)
+                return
+            }
+            if (!OsConstants.S_ISDIR(legacyStat.st_mode)) {
+                legacyRecoveryRoot.delete()
+                return
+            }
+            if (legacyStat.st_uid == 0) {
+                retireLegacyRecoveryDirectories(targetRoot, legacyRecoveryRoot)
+            } else {
+                legacyRecoveryRoot.deleteRecursively()
+            }
+        }
+    }
+
+    /** Pure host-testable migration of non-symlink, non-conflicting children + legacy directory removal. */
+    internal fun retireLegacyRecoveryDirectories(targetRoot: File, legacyRoot: File) {
+        if (java.nio.file.Files.isSymbolicLink(legacyRoot.toPath())) {
+            java.nio.file.Files.deleteIfExists(legacyRoot.toPath())
+            return
+        }
+        if (!legacyRoot.exists()) return
+        if (!legacyRoot.isDirectory) {
+            legacyRoot.delete()
+            return
+        }
+        if (!targetRoot.isDirectory) targetRoot.mkdirs()
+        legacyRoot.listFiles()?.forEach { child ->
+            if (java.nio.file.Files.isSymbolicLink(child.toPath()) || child.name == "writer-lock") return@forEach
+            val destination = File(targetRoot, child.name)
+            if (!destination.exists() && !java.nio.file.Files.isSymbolicLink(destination.toPath())) {
+                runCatching { child.copyRecursively(destination, overwrite = false) }
+            }
+        }
+        legacyRoot.deleteRecursively()
     }
 
     /**

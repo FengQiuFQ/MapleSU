@@ -268,7 +268,7 @@ int main(int argc, char* argv[]) {
     // unanswered policy keeps the conservative behaviour: stop.
     unsigned int action = 0;
     bool keep_running = false;
-    if (module.loaded() &&
+    if (args.open_browser && module.loaded() &&
         module.before_server_exit_action(action) == as_code(KModErr::OK)) {
         out_printf("[webui_loader] get before exit action: %d\n",
                    static_cast<int>(action));

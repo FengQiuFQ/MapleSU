@@ -54,13 +54,6 @@ class ParasiteUnhideAndRestoreChainTest {
                         "${ParasiteMarkers.BACKUP_FACT}com.example.host|0|128|3|1\n" +
                             "${ParasiteMarkers.BACKUP_FACT}com.example.stale|0|0|0|0\n",
                     )
-                    script.contains("libdir.txt") -> DaemonShellResult(0, "")
-                    script.contains("host.manifest") -> DaemonShellResult(
-                        0,
-                        // Incremental manifest lacking loader_sha (HostManifestCodec.decode == null)
-                        "schema=1\npackage=com.example.host\nlibdir=/data/app/~~old/com.example.host-1/lib/arm64\n",
-                    )
-                    script.contains("label.txt") -> DaemonShellResult(1, "")
                     script.contains(ParasiteMarkers.RESTORE_OK) -> DaemonShellResult(
                         0,
                         "${ParasiteMarkers.RESTORE_OK} count=0\n",
@@ -73,6 +66,14 @@ class ParasiteUnhideAndRestoreChainTest {
                         0,
                         "${ParasiteMarkers.QUARANTINED} n=2;dir=/data/adb/maplesu/recovery/host-quarantine\n",
                     )
+                    script.contains("libdir.txt") -> DaemonShellResult(0, "")
+                    script.contains("loader.txt") -> DaemonShellResult(1, "")
+                    script.contains("host.manifest") -> DaemonShellResult(
+                        0,
+                        // Incremental manifest lacking loader_sha (HostManifestCodec.decode == null)
+                        "schema=1\npackage=com.example.host\nlibdir=/data/app/~~old/com.example.host-1/lib/arm64\n",
+                    )
+                    script.contains("label.txt") -> DaemonShellResult(1, "")
                     else -> DaemonShellResult(0, "${ParasiteMarkers.IDENTITY_GONE}\nLITE_OK\n")
                 }
             }
@@ -195,5 +196,28 @@ class ParasiteUnhideAndRestoreChainTest {
         assertFalse("data repair must not fail with DATA_PACKAGE_UID_MISMATCH", dataScript.contains("DATA_PACKAGE_UID_MISMATCH"))
         assertFalse("data repair must not block on tar snapshot pre-gate", dataScript.contains("DATA_BACKUP_FAILED"))
         assertTrue("data repair must tolerate multi-user UID lists", dataScript.contains("CANDIDATE=\${CANDIDATE%%,*}"))
+    }
+
+    @Test
+    fun managerUninstallRemovesArtProfileDirectoriesToEliminateEaccesOracle() {
+        val daemonScript = DaemonManagerUninstall.script("/data/adb/maplesu/recovery/manager-uninstall.receipt")
+        assertTrue(daemonScript.contains("pm uninstall -k 'dev.maplesu.manager'"))
+        val profileCleanup = "rm -rf /data/misc/profiles/cur/*/'dev.maplesu.manager' /data/misc/profiles/ref/'dev.maplesu.manager'"
+        assertEquals(
+            "both already-absent and fresh pm uninstall -k branches must purge ART profiles",
+            2,
+            daemonScript.split(profileCleanup).size - 1,
+        )
+
+        val commands = mutableListOf<String>()
+        val step = UltraEnvBackend(root = { cmd ->
+            commands += cmd
+            RecoveryCommandResult(0, "Success\n")
+        }).uninstallManager()
+        assertTrue(step.ok)
+        assertEquals(1, commands.size)
+        assertTrue(commands.single().contains("pm uninstall -k dev.maplesu.manager"))
+        assertTrue(commands.single().contains("/data/misc/profiles/cur/*/dev.maplesu.manager"))
+        assertTrue(commands.single().contains("/data/misc/profiles/ref/dev.maplesu.manager"))
     }
 }

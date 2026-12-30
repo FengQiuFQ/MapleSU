@@ -94,4 +94,30 @@ class InstallerPendingReconciliationTest {
         assertEquals("RESTORED", InstallerPending.reconciledInstallState(pending, vivo(boot, beforeVendor), "new-boot"))
         assertNull(InstallerPending.reconciledInstallState(pending, snapshot(candidate), "new-boot"))
     }
+
+    @Test fun eagerLegacyRecoveryRetirementMigratesNonConflictingStateAndRemovesLegacyFootprint() {
+        val temp = java.nio.file.Files.createTempDirectory("maplesu-legacy-retire-").toFile()
+        try {
+            val legacy = java.io.File(temp, "legacy").apply { mkdirs() }
+            val target = java.io.File(temp, "install-recovery").apply { mkdirs() }
+            java.io.File(legacy, "signed-installs/tx1").apply { mkdirs(); java.io.File(this, "record.json").writeText("{\"id\":1}") }
+            java.io.File(legacy, "writer-lock").apply { mkdirs(); java.io.File(this, "install.lock").writeText("lock") }
+            java.io.File(legacy, "mode-switch-lease.properties").writeText("switchId=legacy\n")
+            java.io.File(target, "mode-switch-lease.properties").writeText("switchId=current\n")
+
+            InstallerDeviceLock.retireLegacyRecoveryDirectories(target, legacy)
+
+            assertFalse("legacy /data/local/maplesu-recovery footprint must be deleted", legacy.exists())
+            assertEquals("{\"id\":1}", java.io.File(target, "signed-installs/tx1/record.json").readText())
+            assertEquals("switchId=current\n", java.io.File(target, "mode-switch-lease.properties").readText())
+            assertFalse(java.io.File(target, "writer-lock").exists())
+
+            val script = InstallerPending.retireLegacyRecoveryScript()
+            assertTrue(script.contains("/data/local/maplesu-recovery"))
+            assertTrue(script.contains("/data/adb/maplesu/install-recovery"))
+            assertTrue(script.contains("rm -rf '/data/local/maplesu-recovery'"))
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
 }

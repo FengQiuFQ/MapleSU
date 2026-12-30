@@ -13,7 +13,7 @@ static void record_failure(const char* helper, const char* stage, int detail) {
     char path[4096];
     int n = helper && *helper
         ? snprintf(path, sizeof(path), "%s.launch.error", helper)
-        : snprintf(path, sizeof(path), "/data/local/tmp/maplesu-installer-launch.error");
+        : snprintf(path, sizeof(path), "/data/adb/maplesu/install-recovery/launch.error");
     if (n > 0 && (size_t)n < sizeof(path)) {
         const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd >= 0) {

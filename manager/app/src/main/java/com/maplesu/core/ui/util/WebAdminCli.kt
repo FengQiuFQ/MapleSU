@@ -28,7 +28,7 @@ object WebAdminCli {
      * 这里把所有 `/{前缀}/{长十六进制}` 形式统一抹成 `<已隐藏>`，日志只保留形状。
      */
     private fun redact(s: String): String =
-        s.replace(Regex("(/x7k9f/)[0-9a-fA-F]{16,}"), "$1<已隐藏>")
+        s.replace(Regex("(/[a-z0-9]{4,32}/)[0-9a-fA-F]{16,}"), "$1<已隐藏>")
 
     /** Normal settings and hidden recovery share MapleSU's independent WebUI. */
     private fun run(args: String): String = if (ModeRuntime.active == WorkMode.KSU) {
@@ -50,7 +50,7 @@ object WebAdminCli {
             else runBlocking(Dispatchers.IO) {
                 val controller = NormalHiddenEnv.create(com.maplesu.core.ksuApp) ?: return@runBlocking ""
                 val result = controller.prepare(NormalHiddenEnv.configuredPort()
-                    ?: dev.maplesu.manager.liteweb.LiteWebPortPolicy.DEFAULT_PORT)
+                    ?: dev.maplesu.manager.liteweb.LiteWebPortPolicy.randomHighPort())
                 controller.cancel()
                 if (result.ok) result.recoveryUrl else ""
             }

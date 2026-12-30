@@ -59,10 +59,12 @@ internal object RecoveryWebUiScripts {
           CMD=${'$'}(tr '\000' ' ' < "/proc/${'$'}P/cmdline" 2>/dev/null) || return 2
           A0=${'$'}{CMD%% *}
           case "${'$'}A0" in
-            maplesu-liteweb) ;;
+            app_process64|maplesu-liteweb) ;;
             /system/bin/app_process|/system/bin/app_process64)
-              case "${'$'}CMD" in *'--nice-name=maplesu-liteweb '*'dev.maplesu.manager.liteweb.daemon.LiteWebDaemonMain'*) ;;
-                *) return 1;; esac;;
+              case "${'$'}CMD" in
+                *'--nice-name=app_process64 '*'dev.maplesu.manager.liteweb.daemon.LiteWebDaemonMain'*|*'--nice-name=maplesu-liteweb '*'dev.maplesu.manager.liteweb.daemon.LiteWebDaemonMain'*) ;;
+                *) return 1;;
+              esac;;
             *) return 1;;
           esac
           [ -r "/proc/${'$'}P/status" ] && [ -r "/proc/${'$'}P/environ" ] || return 2

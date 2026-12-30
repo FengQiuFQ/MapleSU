@@ -175,6 +175,7 @@ class ParasiteBackendTest {
 
         /** 模拟设备上已存在的 webui.conf token（非 null 时 `cat webui.conf` 返回它）。 */
         var reuseToken: String? = null
+        var lastLoaderName: String = ParasitePaths.LOADER_NAME
 
         fun origSha(name: String): String = Hashes.sha256("orig:$name".toByteArray())
         fun patchedSha(name: String): String = Hashes.sha256("patched:$name".toByteArray())
@@ -185,7 +186,7 @@ class ParasiteBackendTest {
                 packageName = host,
                 libraryDir = libDir,
                 label = label,
-                loaderName = ParasitePaths.LOADER_NAME,
+                loaderName = lastLoaderName,
                 loaderSha256 = loaderSha,
                 files = targets.map {
                     HostBackupFile(it, origSha(it), patchedSha(it), "755", 1000, 1000)
@@ -286,12 +287,15 @@ class ParasiteBackendTest {
                 script.contains("HostSoPatchMain") -> if (injectFails) {
                     RecoveryCommandResult(60, "PARASITE_FAIL code=PATCH_RENAME_FAILED detail=liba.so")
                 } else {
+                    Regex("--loader-name '([^']+)'").find(script)?.groupValues?.get(1)?.let {
+                        lastLoaderName = it
+                    }
                     val patched = targets.joinToString("\n") {
                         "PARASITE_PATCHED name=$it orig=${origSha(it)} patched=${patchedSha(it)} inserted=1"
                     }
                     RecoveryCommandResult(
                         0,
-                        "$patched\nPARASITE_LOADER name=${ParasitePaths.LOADER_NAME} sha=$loaderSha\n" +
+                        "$patched\nPARASITE_LOADER name=$lastLoaderName sha=$loaderSha\n" +
                             "PARASITE_OK files=${targets.size}",
                     )
                 }
@@ -369,6 +373,7 @@ class ParasiteBackendTest {
         identity: RecoveryIdentity? = RecoveryIdentity.of("0123456789abcdef", "dev.maplesu.manager", 10489),
         logger: (String) -> Unit = {},
         managerRemoval: HiddenManagerRemoval = HiddenManagerRemoval { _, _ -> HiddenManagerRemovalResult(true) },
+        prefixFactory: () -> String = { ParasitePaths.WEBUI_PATH_PREFIX },
     ): ProductionHiddenModeBackend = ProductionHiddenModeBackend(
         modeProvider = { mode },
         deps = mapOf(
@@ -398,6 +403,7 @@ class ParasiteBackendTest {
         pause = {},
         logger = logger,
         managerRemoval = managerRemoval,
+        prefixFactory = prefixFactory,
     )
 
     private fun activate(b: ProductionHiddenModeBackend) = runBlocking { b.activate(host, port) }
@@ -1725,6 +1731,43 @@ class ParasiteBackendTest {
     fun recoveryUrlShapeMatchesUiTokenExtraction() {
         val url = ParasitePaths.webUiUrl(18427, token)
         assertEquals("http://127.0.0.1:18427/x7k9f/$token/", url)
-        assertNotNull(Regex("/x7k9f/([0-9a-fA-F]+)").find(url))
+        assertNotNull(Regex("/[a-z0-9]{4,32}/([0-9a-fA-F]{16,})").find(url))
+    }
+
+    // 43
+    @Test
+    fun defaultProductionActivationRandomizesLoaderFilenameAndWebUiPrefix() {
+        val root = FakeRoot()
+        val prodDefaultBackend = ProductionHiddenModeBackend(
+            modeProvider = { WorkMode.LITE },
+            deps = mapOf(
+                WorkMode.LITE to HiddenModeDeps(
+                    mode = WorkMode.LITE,
+                    root = root,
+                    suAuth = FakeSuAuth(),
+                    state = FakeState(),
+                    identity = { RecoveryIdentity.of("0123456789abcdef", "dev.maplesu.manager", 10489) },
+                ),
+            ),
+            hostFacts = FakeHostFacts(HostFactsLookup.Ok(facts())),
+            bundle = bundle(),
+            probe = FakeProbe(),
+            managerApkPath = apk.absolutePath,
+            managerVersionCode = 2,
+            loaderSourcePath = loader.absolutePath,
+            tokenFactory = { token },
+            pause = {},
+            managerRemoval = HiddenManagerRemoval { _, _ -> HiddenManagerRemovalResult(true) },
+        )
+        val result = activate(prodDefaultBackend)
+        assertTrue(result.steps.toString(), result.success)
+        assertFalse(root.lastLoaderName == ParasitePaths.LOADER_NAME)
+        assertTrue(root.lastLoaderName, root.lastLoaderName.matches(Regex("^lib[0-9a-f]{16}\\.so$")))
+        assertFalse(result.recoveryUrl, result.recoveryUrl.contains("/x7k9f/"))
+        val match = Regex("^http://127\\.0\\.0\\.1:18427/([a-z0-9]{10})/$token/$").matchEntire(result.recoveryUrl)
+        assertNotNull("expected randomized 10-char prefix in ${result.recoveryUrl}", match)
+        val generatedPrefix = match!!.groupValues[1]
+        val savedConf = File(bundleDir, "webui.conf").readText()
+        assertTrue(savedConf, savedConf.contains("prefix=$generatedPrefix\n"))
     }
 }

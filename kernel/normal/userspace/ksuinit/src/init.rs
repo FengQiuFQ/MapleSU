@@ -91,6 +91,86 @@ fn unlimit_kmsg() {
     }
 }
 
+fn vr_token_matches(token: &str) -> bool {
+    let token = token.trim().trim_matches(|c| matches!(c, ':' | ','));
+    let base = token.rsplit('/').next().unwrap_or(token);
+    let base = [".gz", ".xz", ".zst", ".lz4"]
+        .into_iter()
+        .find_map(|s| base.strip_suffix(s))
+        .unwrap_or(base);
+    let stem = base.strip_suffix(".ko").unwrap_or(base);
+    stem.eq_ignore_ascii_case("vr")
+}
+
+fn non_vr_depends_on_vr(dir: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join("modules.dep")) else {
+        return false;
+    };
+    for line in text.lines() {
+        let Some((module, deps)) = line.split_once(':') else {
+            continue;
+        };
+        if !vr_token_matches(module) && deps.split_whitespace().any(vr_token_matches) {
+            return true;
+        }
+    }
+    false
+}
+
+fn blocklist_has_vr(path: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    text.lines().any(|line| {
+        let content = line.split('#').next().unwrap_or("");
+        let mut iter = content.split_whitespace();
+        matches!(iter.next(), Some("blocklist")) && iter.next().is_some_and(vr_token_matches)
+    })
+}
+
+fn neutralize_vr_in_dir(dir: &std::path::Path) {
+    let has_vr = ["vr.ko", "vr.ko.gz", "vr.ko.xz", "vr.ko.zst", "vr.ko.lz4"]
+        .into_iter()
+        .any(|name| dir.join(name).is_file());
+    if !has_vr || non_vr_depends_on_vr(dir) {
+        return;
+    }
+    let blocklist = dir.join("modules.blocklist");
+    if blocklist_has_vr(&blocklist) {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&blocklist)
+    {
+        let _ = file.write_all(b"\nblocklist vr\n");
+    }
+}
+
+fn neutralize_first_stage_vr() {
+    for root in [
+        "/lib/modules",
+        "/first_stage_ramdisk/lib/modules",
+        "/vendor/lib/modules",
+        "/odm/lib/modules",
+    ] {
+        let root_path = std::path::Path::new(root);
+        if !root_path.is_dir() {
+            continue;
+        }
+        neutralize_vr_in_dir(root_path);
+        if let Ok(entries) = std::fs::read_dir(root_path) {
+            for entry in entries.flatten() {
+                let sub = entry.path();
+                if sub.is_dir() {
+                    neutralize_vr_in_dir(&sub);
+                }
+            }
+        }
+    }
+}
+
 pub fn init() -> Result<()> {
     // Setup kernel log first
     setup_kmsg();
@@ -111,6 +191,8 @@ pub fn init() -> Result<()> {
             log::error!("Cannot load kernelsu.ko: {:?}", e);
         }
     }
+
+    neutralize_first_stage_vr();
 
     // And now we should prepare the real init to transfer control to it
     unlink("/init")?;

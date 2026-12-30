@@ -177,7 +177,7 @@ int msu_legacy_raw_publish(const struct msu_legacy_raw_image *image)
     last = first + image->text_bytes;
     memset(owner, 0, sizeof(*owner));
     owner->state = MODULE_STATE_COMING;
-    strlcpy(owner->name, "maplesu_raw_cfi", sizeof(owner->name));
+    strlcpy(owner->name, "cfi_jt_stub", sizeof(owner->name));
     INIT_LIST_HEAD(&owner->list);
     atomic_set(&owner->refcnt, 1); /* real base reference; never a borrowed module */
     owner->core_layout.base = (void *)first;

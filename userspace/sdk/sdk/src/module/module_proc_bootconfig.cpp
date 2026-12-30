@@ -29,6 +29,7 @@
 #include <string>
 
 #include "module_proc_bootconfig_private.h"
+#include "boot_retained_kernel_mem.h"
 
 namespace default_modules {
 namespace module_proc_bootconfig {
@@ -196,8 +197,8 @@ KModErr init() {
                                             bootconfig_kaddr, nullptr)) {
                                     const uint32_t patched_size =
                                         static_cast<uint32_t>(patched.size() + 1);
-                                    ret = kernel_module::alloc_kernel_mem(patched_size,
-                                                                          patched_kaddr);
+                                    ret = kernel_module::alloc_boot_retained_kernel_mem(
+                                        patched_size, patched_kaddr);
                                     if (is_ok(ret)) {
                                         ret = kernel_module::fill00_kernel_mem(
                                             patched_kaddr, patched_size,
@@ -209,8 +210,9 @@ KModErr init() {
                                             kernel_module::KernMemProt::KMP_RW);
                                     }
                                     if (is_ok(ret)) {
-                                        ret = kernel_module::write_kernel_rw_mem_atomic64(
-                                            bootconfig_kaddr, patched_kaddr);
+                                        ret = kernel_module::write_kernel_mem(
+                                            bootconfig_kaddr, &patched_kaddr, sizeof(patched_kaddr),
+                                            kernel_module::KernMemProt::KMP_RW);
                                     }
                                     if (is_ok(ret)) {
                                         puts("patch_kernel_handler ret: OK");

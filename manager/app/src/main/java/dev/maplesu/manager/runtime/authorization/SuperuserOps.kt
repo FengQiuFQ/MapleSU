@@ -138,8 +138,12 @@ internal object SuperuserOps {
             operation == "save-profile" && args.size == 1 -> {
                 val profile = SuperuserProfileWire.decode(args[0])
                 val identity = identities.read(profile.currentUid)
-                    ?: throw IllegalStateException(SuCodes.AUTH_IDENTITY_UNAVAILABLE)
-                outcome(transaction().saveProfile(identity, profile, origin = "manager"))
+                if (identity == null && !profile.allowSu) {
+                    outcome(transaction().revoke(profile.currentUid, profile.name, origin = "manager"))
+                } else {
+                    val verified = identity ?: throw IllegalStateException(SuCodes.AUTH_IDENTITY_UNAVAILABLE)
+                    outcome(transaction().saveProfile(verified, profile, origin = "manager"))
+                }
             }
             operation == "revoke" && args.size == 1 -> {
                 val uid = args[0].toInt()

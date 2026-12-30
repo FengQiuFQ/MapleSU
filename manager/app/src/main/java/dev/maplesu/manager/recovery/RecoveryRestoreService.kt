@@ -70,7 +70,8 @@ internal fun stageApkForInstall(
     runner: (String) -> RecoveryCommandResult,
     apkPath: String,
 ): String? {
-    val staged = "/data/local/tmp/maplesu-install-${System.currentTimeMillis()}.apk"
+    val token = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+    val staged = "/data/local/tmp/.pkg-$token.apk"
     var ready = false
     try {
         val copy = runner("cp -f '$apkPath' '$staged' && chmod 0644 '$staged' && echo LITE_OK")
@@ -82,7 +83,7 @@ internal fun stageApkForInstall(
 }
 
 internal fun cleanupStagedApk(runner: (String) -> RecoveryCommandResult, staged: String) {
-    runner("rm -f '$staged' 2>/dev/null; echo LITE_OK")
+    runner("rm -f '$staged' /data/local/tmp/maplesu-install-*.apk 2>/dev/null; echo LITE_OK")
 }
 
 internal fun installStagedApk(

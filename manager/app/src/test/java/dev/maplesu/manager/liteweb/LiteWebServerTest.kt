@@ -187,8 +187,24 @@ class LiteWebServerTest {
         }
     }
 
+    private fun assertDroppedZeroBytes(port: Int, rawRequest: String) {
+        Socket(LiteWebConstants.LOOPBACK, port).use { socket ->
+            socket.soTimeout = 5_000
+            socket.getOutputStream().write(rawRequest.toByteArray(Charsets.ISO_8859_1))
+            socket.getOutputStream().flush()
+            val bytes = try {
+                socket.getInputStream().readBytes()
+            } catch (_: java.net.SocketException) {
+                ByteArray(0)
+            } catch (_: java.io.EOFException) {
+                ByteArray(0)
+            }
+            assertEquals("expected 0 HTTP response bytes, got: ${bytes.toString(Charsets.ISO_8859_1)}", 0, bytes.size)
+        }
+    }
+
     @Test
-    fun wrongHostOverRealSocketIsRejected() {
+    fun wrongHostOverRealSocketIsDroppedWithZeroBytes() {
         val server = LiteWebServer(
             handler = fixtures.handler(FakeBackend()),
             portCandidates = listOf(0),
@@ -196,16 +212,10 @@ class LiteWebServerTest {
         server.start()
         try {
             val port = server.boundPort
-            Socket(LiteWebConstants.LOOPBACK, port).use { socket ->
-                socket.soTimeout = 5_000
-                socket.getOutputStream().write(
-                    ("GET /${fixtures.PREFIX}/$token/api/ping HTTP/1.1\r\n" +
-                        "Host: evil.example\r\n\r\n").toByteArray(Charsets.ISO_8859_1),
-                )
-                socket.getOutputStream().flush()
-                val response = readAll(socket)
-                assertTrue(response, response.startsWith("HTTP/1.1 403"))
-            }
+            assertDroppedZeroBytes(
+                port,
+                "GET /${fixtures.PREFIX}/$token/api/ping HTTP/1.1\r\nHost: evil.example\r\n\r\n",
+            )
         } finally {
             server.stop()
         }
@@ -282,5 +292,38 @@ class LiteWebServerTest {
         }
         assertTrue(rejected)
         assertNotNull(LiteWebUrls.apiUrl(18427, token, "api/ping"))
+    }
+
+    @Test
+    fun unauthenticatedAndMalformedProbesAreDroppedWithZeroHttpBytes() {
+        assertTrue(LiteWebPortPolicy.DEFAULT_PORT in LiteWebPortPolicy.RANDOM_MIN_PORT..LiteWebPortPolicy.RANDOM_MAX_PORT)
+        val server = LiteWebServer(
+            handler = fixtures.handler(FakeBackend()),
+            portCandidates = listOf(0),
+        )
+        server.start()
+        try {
+            val port = server.boundPort
+            for (rawProbe in listOf(
+                "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /api/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /${fixtures.PREFIX}/ HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /${fixtures.PREFIX}/${fixtures.OTHER_TOKEN}/api/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "PUT /${fixtures.PREFIX}/$token/api/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GARBAGE_SCANNER_LINE\r\n\r\n",
+            )) {
+                assertDroppedZeroBytes(port, rawProbe)
+            }
+            // Authenticated session request still receives a full 200 HTTP response.
+            Socket(LiteWebConstants.LOOPBACK, port).use { socket ->
+                socket.soTimeout = 5_000
+                socket.getOutputStream().write(getRequest(host = "127.0.0.1:$port").toByteArray(Charsets.ISO_8859_1))
+                socket.getOutputStream().flush()
+                val authed = readAll(socket)
+                assertTrue(authed, authed.startsWith("HTTP/1.1 200 OK\r\n"))
+            }
+        } finally {
+            server.stop()
+        }
     }
 }

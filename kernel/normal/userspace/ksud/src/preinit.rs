@@ -221,13 +221,37 @@ fn read_manifest(path: &Path) -> HashMap<String, Vec<String>> {
 
 fn write_atomic(path: &Path, content: &str) -> Result<()> {
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content).with_context(|| format!("Failed to write {}", tmp.display()))?;
-    File::open(&tmp)?.sync_all()?;
+    {
+        use std::io::Write as _;
+        #[cfg(unix)]
+        let mut f = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)
+                .with_context(|| format!("Failed to create {}", tmp.display()))?;
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+            file
+        };
+        #[cfg(not(unix))]
+        let mut f = File::create(&tmp)
+            .with_context(|| format!("Failed to create {}", tmp.display()))?;
+        f.write_all(content.as_bytes())
+            .with_context(|| format!("Failed to write {}", tmp.display()))?;
+        f.sync_all()?;
+    }
     fs::rename(&tmp, path).with_context(|| format!("Failed to rename to {}", path.display()))?;
     Ok(())
 }
 
 fn write_status(status: &[Status]) {
+    if status.is_empty() {
+        let _ = fs::remove_file(defs::PREINIT_STATUS_PATH);
+        return;
+    }
     let mut content = String::new();
     for s in status {
         let _ = writeln!(content, "{} {} {}", s.id, s.state, s.message);
@@ -259,6 +283,7 @@ fn remove_all(ksu_dir: &Path) {
         warn!("Failed to remove {}: {e}", preinit_dir.display());
     }
     fs::remove_file(ksu_dir.join(defs::PREINIT_BOOTCOUNT_FILE)).ok();
+    fs::remove_dir(ksu_dir).ok();
 }
 
 /// Make `<ksu_dir>/preinit/` mirror the `preinit/` dirs of `modules` (id -> module dir, enabled
@@ -355,9 +380,9 @@ fn sync_candidates(
     let preinit_dir = ksu_dir.join(defs::PREINIT_SUBDIR);
 
     // ksud runs with umask 0, tighten what was created by earlier versions
-    secure(ksu_dir, 0o755, con)?;
+    secure(ksu_dir, 0o700, con)?;
     ensure_dir_exists(&preinit_dir)?;
-    secure(&preinit_dir, 0o755, con)?;
+    secure(&preinit_dir, 0o700, con)?;
 
     let manifest_path = preinit_dir.join(defs::PREINIT_MANIFEST_FILE);
     let old_manifest = read_manifest(&manifest_path);

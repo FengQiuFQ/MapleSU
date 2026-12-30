@@ -62,13 +62,8 @@ static void ksu_sys_enter_handler(void *data, struct pt_regs *regs, long id)
 static bool sys_enter_registered;
 
 #ifdef CONFIG_KRETPROBES
-enum {
-    TP_ADD_PROBE,
-    TP_REMOVE_PROBE,
-    TP_PROBE_COUNT,
-};
-
 static struct kretprobe *tp_probes;
+static unsigned int tp_probe_count;
 static unsigned int pending_changes;
 static bool tracking;
 
@@ -144,36 +139,40 @@ static void remove_tp_probes(void)
     ksu_set_only_listener_locked(false);
     ksu_tp_marker_unlock(&flags);
 
-    free_tp_probes(TP_PROBE_COUNT);
+    free_tp_probes(tp_probe_count);
+    tp_probe_count = 0;
 }
 
 static void __init init_tp_probes(void)
 {
-    const char *add_name = "tracepoint_add_func";
+    const char *names[3];
+    unsigned int count = 0;
     unsigned int i;
     int ret;
 
-    // LTO can inline the public registration functions into ftrace and BPF
-    // GKI 5.10.43 instead inlines tracepoint_add_func into its only caller
-    // https://android.googlesource.com/kernel/common/+/142d4b0ce255c0faeee56eb76cd789e9ebcd9365/kernel/tracepoint.c#390
-    if (!find_kernel_symbol_exact(add_name)) {
-        // The prio probe alone would miss BPF when it uses the may_exist path
+    // LTO can inline tracepoint_add_func into both prio and prio_may_exist
+    // registration entrypoints on GKI 6.1+; track all active entrypoints so
+    // ksu_only_listener clears SYSCALL_TRACEPOINT on ungranted app threads.
+    if (find_kernel_symbol_exact("tracepoint_add_func")) {
+        names[count++] = "tracepoint_add_func";
+    } else if (find_kernel_symbol_exact("tracepoint_probe_register_prio")) {
+        names[count++] = "tracepoint_probe_register_prio";
         if (find_kernel_symbol_exact("tracepoint_probe_register_prio_may_exist"))
-            goto shared;
-        add_name = "tracepoint_probe_register_prio";
+            names[count++] = "tracepoint_probe_register_prio_may_exist";
+    } else {
+        goto shared;
     }
+    names[count++] = "tracepoint_probe_unregister";
 
-    tp_probes = kcalloc(TP_PROBE_COUNT, sizeof(*tp_probes), GFP_KERNEL);
+    tp_probes = kcalloc(count, sizeof(*tp_probes), GFP_KERNEL);
     if (!tp_probes)
         goto shared;
 
-    tp_probes[TP_ADD_PROBE].kp.symbol_name = add_name;
-    tp_probes[TP_REMOVE_PROBE].kp.symbol_name = "tracepoint_probe_unregister";
-
     // syscall_regfunc misses additional probes on an already enabled event
-    for (i = 0; i < TP_PROBE_COUNT; i++) {
+    for (i = 0; i < count; i++) {
         struct kretprobe *rp = &tp_probes[i];
 
+        rp->kp.symbol_name = names[i];
         rp->entry_handler = tp_change_begin;
         rp->handler = tp_change_end;
         ret = register_kretprobe(rp);
@@ -183,6 +182,7 @@ static void __init init_tp_probes(void)
             goto shared;
         }
     }
+    tp_probe_count = count;
     return;
 
 shared:

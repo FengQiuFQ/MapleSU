@@ -83,8 +83,8 @@ class LiteModuleBootService : Service() {
         // Normal（KSU）下模块由 ksud 在内核侧 mount，这套前台服务根本不适用；
         // 以前这里只判断 MapleSuRuntime，于是 Normal 下也可能被 BOOT_COMPLETED 拉起来，
         // 和 ksud 的 post-fs-data/service 双跑。未判定同样不执行（fail-closed）。
-        if (!isLiteMode()) {
-            Log.i("MapleSUModules", "lite module worker skipped: active mode is not LITE")
+        if (!isLiteMode() || !shouldLaunch(this)) {
+            Log.i("MapleSUModules", "lite module worker skipped: mode=${ModeRuntime.active}")
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -148,7 +148,7 @@ class LiteModuleBootService : Service() {
 
     override fun onDestroy() {
         destroyed.set(true)
-        startup.complete(dispatchToken, finishing.get() && retryPreparation, isLiteMode())
+        startup.complete(dispatchToken, finishing.get() && retryPreparation, shouldLaunch(this))
         deadline.close()
         // A worker may hold the module lock during root IPC. Never wait for it on Main.
         workers.shutdownNow()
@@ -176,9 +176,67 @@ class LiteModuleBootService : Service() {
          */
         fun allowsRun(mode: WorkMode?): Boolean = LiteModuleModePolicy.allowsRun(mode)
 
+        /**
+         * In-process check (zero root probe, zero foreground notification) for whether Manager
+         * needs to launch [LiteModuleBootService] to replay Lite script modules.
+         */
+        fun shouldLaunch(context: Context): Boolean {
+            val app = context.applicationContext
+            return LiteModuleModePolicy.shouldLaunchService(
+                mode = ModeRuntime.active,
+                residentSdkOwnsBoot = residentSdkOwnsBoot(app),
+                hasLocalLiteScriptModules = hasLocalLiteScriptModules(
+                    filesDir = app.filesDir,
+                    deviceProtectedFilesDir = runCatching {
+                        app.createDeviceProtectedStorageContext().filesDir
+                    }.getOrNull(),
+                ),
+            )
+        }
+
+        private fun residentSdkOwnsBoot(app: Context): Boolean = runCatching {
+            if (dev.maplesu.manager.runtime.HookRootExecutor.production(app).available()) return@runCatching false
+            if (dev.maplesu.manager.runtime.ultra.UltraSdkSession.current(app) != null) return@runCatching false
+            val boot = dev.maplesu.manager.runtime.BootId.read()
+            if (dev.maplesu.manager.jailbreak.JailbreakStatus.read(app)?.claimsCurrentBoot(boot) == true) {
+                return@runCatching false
+            }
+            dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.usesUltraBackend(app)
+        }.getOrDefault(false)
+
+        internal fun hasLocalLiteScriptModules(
+            filesDir: java.io.File?,
+            deviceProtectedFilesDir: java.io.File? = null,
+        ): Boolean {
+            if (filesDir != null) {
+                if (java.io.File(filesDir, "module-catalog/installed").listFiles()?.any { it.isFile } == true) {
+                    return true
+                }
+                if (java.io.File(filesDir, "module-runtime/receipts").listFiles()?.any {
+                        it.isFile && it.name != "_common.properties" && it.name.endsWith(".properties")
+                    } == true
+                ) {
+                    return true
+                }
+                if (java.io.File(filesDir, "module-runtime/revisions").listFiles()?.any { it.isDirectory } == true) {
+                    return true
+                }
+            }
+            if (deviceProtectedFilesDir != null) {
+                if (java.io.File(deviceProtectedFilesDir, "module-zygisk/revisions").listFiles()?.any { it.isDirectory } == true) {
+                    return true
+                }
+                if (java.io.File(deviceProtectedFilesDir, "module-zygisk/retired").listFiles()?.isNotEmpty() == true) {
+                    return true
+                }
+            }
+            return false
+        }
+
         fun request(context: Context) {
             val application = context.applicationContext
-            if (allowsRun(ModeRuntime.active)) registerForegroundReplay(application as Application)
+            if (!shouldLaunch(application)) return
+            registerForegroundReplay(application as Application)
             dispatchRequest(application, fromForeground = false)
         }
 
@@ -203,12 +261,13 @@ class LiteModuleBootService : Service() {
         }
 
         private fun dispatchRequest(context: Context, fromForeground: Boolean) {
-            // 请求侧先拦一次：Normal 下连前台服务都不该起来（onStartCommand 里还有一道门，
-            // 两道都保留：request 可能来自别处，进入服务后模式也可能已判定完成）。
+            // 请求侧先拦一次：Normal / Ultra SDK 已接管 / 零本地脚本模块下连前台服务都不该起来
+            // （onStartCommand 里还有一道门，直接启动也遵循 startForeground -> stopSelf 契约）。
             val mode = ModeRuntime.active
-            val token = startup.begin(allowsRun(mode), fromForeground)
+            val allowed = shouldLaunch(context)
+            val token = startup.begin(allowed, fromForeground)
             if (token == null) {
-                if (!allowsRun(mode)) {
+                if (!allowed) {
                     Log.i("MapleSUModules", "lite module worker not requested: mode=$mode")
                 }
                 return
@@ -223,7 +282,7 @@ class LiteModuleBootService : Service() {
                 deferred = true
                 Log.w("MapleSUModules", "Late module startup waiting for Manager foreground", error)
             } finally {
-                startup.finish(token, submitted, deferred, allowsRun(ModeRuntime.active))
+                startup.finish(token, submitted, deferred, shouldLaunch(context))
             }
         }
     }

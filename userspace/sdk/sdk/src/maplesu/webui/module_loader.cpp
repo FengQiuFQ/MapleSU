@@ -142,7 +142,14 @@ static KModErr start_module_web_ui_server(const char* mod_id32,
 
     RETURN_IF_ERROR(kernel_module::maplesu_request_worker_admission());
     CpuPinGuardAuto cpu_pin_guard(false);
-    const int32_t caller_pid = static_cast<int32_t>(getpid());
+    int32_t caller_pid = static_cast<int32_t>(getpid());
+    if (const char* owner_env = std::getenv("MAPLESU_WEBUI_OWNER_PID"); owner_env && *owner_env) {
+        char* end = nullptr;
+        const long parsed = std::strtol(owner_env, &end, 10);
+        if (end != owner_env && *end == '\0' && parsed > 0 && parsed <= 0x7fffffffL) {
+            caller_pid = static_cast<int32_t>(parsed);
+        }
+    }
     srand(static_cast<unsigned int>(time(nullptr)));
     const int port = 20000 + rand() % 40001;
     compat::fork_pipe_info pipe;

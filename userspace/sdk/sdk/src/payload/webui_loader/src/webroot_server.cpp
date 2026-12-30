@@ -42,7 +42,6 @@ public:
 
         mg_printf(conn,
                   "HTTP/1.1 200 OK\r\n"
-                  "Access-Control-Allow-Origin: *\r\n"
                   "Content-Type: text/html; charset=UTF-8\r\n"
                   "Content-Length: %zu\r\n"
                   "Connection: close\r\n\r\n",
@@ -80,7 +79,31 @@ bool WebRootServer::start(const ServerConfig& config) {
 
     auto* impl = new Impl();
     try {
-        impl->server = new CivetServer(options);
+        CivetCallbacks callbacks{};
+        callbacks.begin_request = [](struct mg_connection* conn) -> int {
+            const char* sec_site = mg_get_header(conn, "Sec-Fetch-Site");
+            if (sec_site != nullptr && std::strcmp(sec_site, "cross-site") == 0) {
+                mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                return 403;
+            }
+            const char* host = mg_get_header(conn, "Host");
+            if (host == nullptr || *host == '\0' ||
+                (std::strncmp(host, "127.0.0.1", 9) != 0 &&
+                 std::strncmp(host, "localhost", 9) != 0) ||
+                (host[9] != '\0' && host[9] != ':')) {
+                mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                return 403;
+            }
+            const char* origin = mg_get_header(conn, "Origin");
+            if (origin != nullptr && *origin != '\0' &&
+                std::strncmp(origin, "http://127.0.0.1:", 17) != 0 &&
+                std::strncmp(origin, "http://localhost:", 17) != 0) {
+                mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                return 403;
+            }
+            return 0;
+        };
+        impl->server = new CivetServer(options, &callbacks);
     } catch (const std::exception& exc) {
         err_printf("[webui_loader] webroot server: %s\n", exc.what());
         delete impl->server;

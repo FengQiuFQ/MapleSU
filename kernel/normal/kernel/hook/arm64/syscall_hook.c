@@ -7,6 +7,7 @@
 #include <asm/cacheflush.h>
 #include "infra/symbol_resolver.h"
 #include "../patch_memory.h"
+#include "../tp_marker.h"
 #include "arch.h"
 #include "klog.h" // IWYU pragma: keep
 
@@ -144,6 +145,9 @@ static int __init ksu_find_ni_syscall_slots(int *out_slots, int max_slots)
 // otherwise it's a spurious call — return -ENOSYS.
 static long __nocfi ksu_syscall_dispatcher(const struct pt_regs *regs)
 {
+    if (unlikely(!ksu_task_marked(current)))
+        return -ENOSYS;
+
     if (regs->syscallno != ksu_dispatcher_nr)
         return -ENOSYS;
 

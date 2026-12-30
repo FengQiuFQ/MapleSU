@@ -114,14 +114,22 @@ object NoSuperuserMirror : SuperuserMirror {
  * commit, then clears the intent at the same reserved revision. Recovery retains the
  * actual bin value and never replays an interrupted enable.
  */
-class SuperuserTransaction(
+class SuperuserTransaction @JvmOverloads constructor(
     private val directory: File,
     private val store: SuperuserStorePort,
     private val journalFile: File,
     private val mirror: SuperuserMirror? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val audit: (SuperuserAuditRecord) -> Unit = {},
+    private val isUidStillLive: ((Int, ApplicationIdentity) -> Boolean)? = null,
 ) {
+    private fun isOrphanedReinstallUid(oldUid: Int, oldId: ApplicationIdentity, resolved: ApplicationIdentity): Boolean {
+        if (oldUid == resolved.uid || oldUid / 100_000 != resolved.uid / 100_000) return false
+        if (!oldId.members.keys.all { it in resolved.members.keys }) return false
+        val liveCheck = isUidStillLive
+        if (liveCheck != null) return !liveCheck(oldUid, oldId)
+        return oldId.firstInstallTime != resolved.firstInstallTime || oldId.apkPath != resolved.apkPath
+    }
     /** A committed decision can carry diagnostics; retries use `pendingApply`, not audit warnings. */
     data class Outcome(
         val ok: Boolean,
@@ -185,13 +193,27 @@ class SuperuserTransaction(
                     return@locked Outcome(false, journal.rev, SuCodes.AUTH_IDENTITY_CHANGED)
             }
             val at = now()
-            val prepared = journal.revoked(resolved.uid, resolved.packageName, at)
-            val profile = requested ?: state.profiles[resolved.uid]?.takeIf { it.identity.matches(resolved) }
+            val sameUserStaleUids = (state.grants.entries.filter { (oldUid, oldId) ->
+                isOrphanedReinstallUid(oldUid, oldId, resolved)
+            }.map { it.key } + state.profiles.entries.filter { (oldUid, oldProfile) ->
+                isOrphanedReinstallUid(oldUid, oldProfile.identity, resolved)
+            }.map { it.key }).distinct().sorted()
+            var prepared = journal
+            var prunedGrants = state.grants
+            var prunedProfiles = state.profiles
+            for (oldUid in sameUserStaleUids) {
+                val oldPkg = prunedGrants[oldUid]?.packageName ?: prunedProfiles[oldUid]?.identity?.packageName ?: resolved.packageName
+                prepared = prepared.revoked(oldUid, oldPkg, at).withProfileRevision(oldUid, false)
+                prunedGrants = prunedGrants - oldUid
+                prunedProfiles = prunedProfiles - oldUid
+            }
+            prepared = prepared.revoked(resolved.uid, resolved.packageName, at)
+            val profile = requested ?: prunedProfiles[resolved.uid]?.takeIf { it.identity.matches(resolved) }
                 ?.profile?.copy(allowSu = true)
-            val profiles = if (profile == null) state.profiles - resolved.uid
-                else state.profiles + (resolved.uid to StoredSuProfile(resolved, profile))
-            val next = journal.granted(resolved.uid, at).withProfileRevision(resolved.uid, profile != null)
-            val saved = state.copy(grants = state.grants + (resolved.uid to resolved), profiles = profiles)
+            val profiles = if (profile == null) prunedProfiles - resolved.uid
+                else prunedProfiles + (resolved.uid to StoredSuProfile(resolved, profile))
+            val next = prepared.granted(resolved.uid, at).withProfileRevision(resolved.uid, profile != null)
+            val saved = state.copy(grants = prunedGrants + (resolved.uid to resolved), profiles = profiles)
             writeDecision(state, prepared, next, saved)
             val applied = applyMirror(next, saved)
             afterCommit(applied, SuCodes.SU_AUDIT_WRITE_FAILED) {
@@ -212,13 +234,32 @@ class SuperuserTransaction(
     private fun revokeProfile(uid: Int, packageName: String?, origin: String, requested: StoredSuProfile?): Outcome = locked { state, journal ->
         // The tombstone is written first: after this line the uid is denied even if the
         // binary store write below never happens.
-        val revokedPackage = packageName ?: state.grants[uid]?.packageName
+        val at = now()
+        var prepared = journal
+        var prunedGrants = state.grants
+        var prunedProfiles = state.profiles
+        if (requested != null) {
+            val resolved = requested.identity
+            val sameUserStaleUids = (state.grants.entries.filter { (oldUid, oldId) ->
+                isOrphanedReinstallUid(oldUid, oldId, resolved)
+            }.map { it.key } + state.profiles.entries.filter { (oldUid, oldProfile) ->
+                isOrphanedReinstallUid(oldUid, oldProfile.identity, resolved)
+            }.map { it.key }).distinct().sorted()
+            for (oldUid in sameUserStaleUids) {
+                val oldPkg = prunedGrants[oldUid]?.packageName ?: prunedProfiles[oldUid]?.identity?.packageName ?: resolved.packageName
+                prepared = prepared.revoked(oldUid, oldPkg, at).withProfileRevision(oldUid, false)
+                prunedGrants = prunedGrants - oldUid
+                prunedProfiles = prunedProfiles - oldUid
+            }
+        }
+        val revokedPackage = packageName ?: prunedGrants[uid]?.packageName
+            ?: prunedProfiles[uid]?.identity?.packageName
             ?: journal.tombs.lastOrNull { it.uid == uid }?.packageName
-        val prepared = journal.revoked(uid, revokedPackage, now())
-        val profile = requested ?: state.profiles[uid]?.let { it.copy(profile = it.profile.copy(allowSu = false)) }
-        val next = if (profile == null) prepared else prepared.withProfileRevision(uid, true)
-        val saved = state.copy(grants = state.grants - uid,
-            profiles = if (profile == null) state.profiles else state.profiles + (uid to profile))
+        prepared = prepared.revoked(uid, revokedPackage, at)
+        val profile = requested
+        val next = prepared.withProfileRevision(uid, profile != null)
+        val saved = state.copy(grants = prunedGrants - uid,
+            profiles = if (profile == null) prunedProfiles - uid else prunedProfiles + (uid to profile))
         writeDecision(state, prepared, next, saved)
         val applied = applyMirror(next, saved)
         afterCommit(applied, SuCodes.SU_AUDIT_WRITE_FAILED) {
@@ -616,6 +657,7 @@ object SuperuserTransactions {
         storeFile: Path,
         mirror: SuperuserMirror? = null,
         audit: (SuperuserAuditRecord) -> Unit = {},
+        isUidStillLive: ((Int, ApplicationIdentity) -> Boolean)? = null,
     ): SuperuserTransaction {
         val parent = storeFile.toAbsolutePath().parent ?: throw IllegalArgumentException("SU_STORE_PATH")
         return SuperuserTransaction(
@@ -624,6 +666,7 @@ object SuperuserTransactions {
             journalFile = File(parent.toFile(), SuperuserJournalStore.FILE),
             mirror = mirror,
             audit = audit,
+            isUidStillLive = isUidStillLive,
         )
     }
 }

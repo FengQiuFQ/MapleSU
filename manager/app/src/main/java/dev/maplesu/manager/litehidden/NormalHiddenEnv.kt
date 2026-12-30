@@ -16,7 +16,7 @@ object NormalHiddenEnv {
         val result = RouterRootRunner().run("cat '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null")
         if (result.code != 0) return null
         val config = dev.maplesu.manager.liteweb.daemon.LiteWebDaemonConfig.parse(result.output) ?: return null
-        return config.takeIf { it.workMode == "KSU" }?.let { ParasitePaths.webUiUrl(it.port, it.token) }
+        return config.takeIf { it.workMode == "KSU" }?.let { ParasitePaths.webUiUrl(it.port, it.token, it.prefix) }
     }
 
     fun configuredPort(): Int? = RouterRootRunner()
@@ -49,6 +49,10 @@ object NormalHiddenEnv {
                     val old = root.run("cat '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null").output
                     val existing = old.lineSequence().firstOrNull { it.startsWith("token=") }
                         ?.substringAfter('=')?.trim()?.takeIf { it.length >= 16 && it.all(Char::isLetterOrDigit) }
+                    val prefix = old.lineSequence().firstOrNull { it.startsWith("prefix=") }
+                        ?.substringAfter('=')?.trim()
+                        ?.takeIf { dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(it) }
+                        ?: dev.maplesu.manager.liteweb.LiteWebPrefix.generate()
                     val token = sessionToken.resolve(existing)
                         ?: return@NormalHiddenController NormalHiddenResult(false, "NORMAL_SESSION_UNREADABLE")
                     // Stop before replacing the recovery APK/config so an older process never owns activation.
@@ -59,7 +63,7 @@ object NormalHiddenEnv {
                         val prepared = bundle.prepare(
                             app.packageName, version, apk,
                             extras = listOf(RecoverySource("NORMAL_RECOVERY_HELPER", helper.absolutePath, "lib/libksud_ksu.so", 0x1c0)),
-                            webuiConfig = "webuiPort=$port\ntoken=$token\nworkMode=KSU\n".toByteArray(),
+                            webuiConfig = "webuiPort=$port\ntoken=$token\nprefix=$prefix\nworkMode=KSU\n".toByteArray(),
                         )
                         if (prepared !is RecoveryPrepareResult.Ok || !bundle.verify().ok) {
                             NormalHiddenResult(false, "NORMAL_RECOVERY_PREPARE_FAILED")
@@ -69,9 +73,9 @@ object NormalHiddenEnv {
                                 return@NormalHiddenController NormalHiddenResult(false, "NORMAL_BOOT_RECOVERY_UNVERIFIED")
                             }
                             val started = root.run(RecoveryWebUiScripts.resume() + "\n" + ParasiteScripts.daemonStart())
-                            val supported = started.code == 0 && probe.ping(port, token) &&
-                                HttpHiddenManagerRemoval().supported(port, token) && client.ready(port, token)
-                            if (supported) NormalHiddenResult(true, recoveryUrl = ParasitePaths.webUiUrl(port, token))
+                            val supported = started.code == 0 && probe.ping(port, token, prefix) &&
+                                HttpHiddenManagerRemoval().supported(port, token, prefix) && client.ready(port, token, prefix)
+                            if (supported) NormalHiddenResult(true, recoveryUrl = ParasitePaths.webUiUrl(port, token, prefix))
                             else NormalHiddenResult(false, "NORMAL_INDEPENDENT_RECOVERY_UNVERIFIED")
                         }
                     }

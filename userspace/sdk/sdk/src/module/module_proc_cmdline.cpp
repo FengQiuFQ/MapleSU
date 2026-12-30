@@ -304,17 +304,34 @@ KModErr init() {
                                 item.has_value = true;
 
                                 const std::string key_lower = lower_copy(trim_copy(item.name));
-                                if (key_lower == "msm_kgsl.preempt_enable" ||
-                                    key_lower == "androidboot.selinux") {
-                                    changed = true;
-                                    continue;
+                                const std::string value_lower = lower_copy(unquote_copy(item.value));
+                                if (key_lower == "msm_kgsl.preempt_enable") {
+                                    if (value_lower != "0" && value_lower != "1") {
+                                        changed = true;
+                                        continue;
+                                    }
+                                } else if (key_lower == "androidboot.selinux") {
+                                    if (value_lower == "permissive") {
+                                        item.raw = item.name + "=enforcing";
+                                        changed = true;
+                                    }
+                                } else if (key_lower == "androidboot.vbmeta.device_state") {
+                                    if (value_lower == "unlocked") {
+                                        item.raw = item.name + "=locked";
+                                        changed = true;
+                                    }
+                                } else if (key_lower == "androidboot.verifiedbootstate") {
+                                    if (value_lower == "orange" || value_lower == "yellow" ||
+                                        value_lower == "red") {
+                                        item.raw = item.name + "=green";
+                                        changed = true;
+                                    }
                                 }
                                 // 过滤 3：value 里内嵌 androidboot.<x>=…
                                 //   p = value_lower.find("androidboot.");
                                 //   if (p != npos) { q = value_lower.find('=', p);
                                 //                    if (q != npos && q > p + 12) drop; }
                                 //   （12 == strlen("androidboot.")）
-                                const std::string value_lower = lower_copy(unquote_copy(item.value));
                                 const std::string::size_type p = value_lower.find("androidboot.");
                                 if (p != std::string::npos) {
                                     const std::string::size_type q = value_lower.find('=', p);

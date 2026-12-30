@@ -429,7 +429,7 @@
     <string name="work_mode_images_read_failed">Image read failed. Please select the file again.</string>
     <string name="home_safe_mode_title">MapleSU (Safe mode)</string>
     <string name="home_safe_mode_banner_title">Safe mode triggered</string>
-    <string name="home_safe_mode_banner_summary">The environment did not confirm a successful startup. This can also happen without user modules. Check Settings → Ultra environment → Repair environment to re-prepare it while retaining data. If modules were changed recently, inspect them before repairing.</string>
+    <string name="home_safe_mode_banner_summary">Safe mode is active for this boot only (triggered by pressing Volume Down 3 times on the first screen or by boot protection). All modules have been disabled; inspect your modules and reboot to exit safe mode.</string>
     <string name="home_safe_mode_manage_modules">Manage modules</string>
     <string name="maplesu_superuser_load_failed">Superuser list failed to load. Tap to retry. (%1$s)</string>
     <string name="module_install_failed_rolled_back">Module installation failed; changes rolled back.</string>

@@ -15,11 +15,28 @@ package dev.maplesu.manager.liteweb
 
 /** 端口策略：默认 18427，1024..65535；启动自定义端口优先 + 默认候选回退；显式改端口严格绑定。 */
 object LiteWebPortPolicy {
-    const val DEFAULT_PORT = 18427
     const val MIN_PORT = 1024
     const val MAX_PORT = 65535
+    const val RANDOM_MIN_PORT = 20000
+    const val RANDOM_MAX_PORT = 59999
     const val CODE_RANGE = "LITEWEB_PORT_RANGE"
     const val CODE_CONFLICT = "LITEWEB_PORT_CONFLICT"
+    val DEFAULT_PORT: Int = randomHighPort()
+
+    fun randomHighPort(random: java.security.SecureRandom = java.security.SecureRandom()): Int =
+        RANDOM_MIN_PORT + random.nextInt(RANDOM_MAX_PORT - RANDOM_MIN_PORT + 1)
+
+    fun randomCandidates(
+        count: Int = 4,
+        random: java.security.SecureRandom = java.security.SecureRandom(),
+    ): List<Int> {
+        val chosen = LinkedHashSet<Int>(count + 1)
+        while (chosen.size < count) {
+            chosen += randomHighPort(random)
+        }
+        chosen += 0
+        return chosen.toList()
+    }
 
     fun validate(port: Int): String? =
         if (port in MIN_PORT..MAX_PORT) null else CODE_RANGE

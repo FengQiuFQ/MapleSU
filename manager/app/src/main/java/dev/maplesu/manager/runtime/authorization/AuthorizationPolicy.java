@@ -53,7 +53,15 @@ public final class AuthorizationPolicy {
                 : this.privateStore.getParent().resolve(SuperuserJournalStore.FILE);
         store = new FileAuthorizationStore(this.privateStore);
         state = store.load();
-        transaction = SuperuserTransactions.local(this.privateStore);
+        transaction = SuperuserTransactions.local(this.privateStore, null, record -> kotlin.Unit.INSTANCE,
+                (oldUid, oldId) -> {
+                    try {
+                        ApplicationIdentity live = this.identities.read(oldUid);
+                        return oldId.matches(live);
+                    } catch (Throwable error) {
+                        return false;
+                    }
+                });
     }
 
     /** Management-only operation: its IPC adapter must first authenticate the Manager. */

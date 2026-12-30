@@ -38,7 +38,10 @@ class LiteWebDaemonCoreTest {
         val status = service.handle("GET", "$prefix/api/restore/status", emptyMap(), "")
         assertTrue(status.body.contains("\"awaitingConfirmation\":true"))
         assertFalse(status.body.contains(nonce))
-        assertEquals(401, service.handle("POST", "/x7k9f/api/manager/confirm", emptyMap(), """{"nonce":"$nonce"}""").status)
+        val unauthConfirm = service.handle("POST", "/x7k9f/api/manager/confirm", emptyMap(), """{"nonce":"$nonce"}""")
+        assertEquals(404, unauthConfirm.status)
+        assertEquals("", unauthConfirm.body)
+        assertTrue(unauthConfirm.dropConnection)
         assertEquals(400, service.handle("POST", "$prefix/api/manager/confirm", emptyMap(), "{}").status)
         assertEquals(0, confirmations)
         assertEquals(200, service.handle("POST", "$prefix/api/manager/confirm", emptyMap(), """{"nonce":"$nonce"}""").status)
@@ -84,11 +87,41 @@ class LiteWebDaemonCoreTest {
     }
 
     @Test
-    fun unauthorizedRequestsAreRejectedBeforeRouting() {
+    fun unauthorizedRequestsAreDroppedWithZeroHttpBytesOverDaemonWire() {
         val response = core().handle("GET", "/x7k9f/ping", emptyMap(), "")
-        assertEquals(401, response.status)
-        assertTrue(response.body.contains("LITEWEB_UNAUTHORIZED"))
-        assertFalse(response.body.contains("\"ok\":true"))
+        assertEquals(404, response.status)
+        assertEquals("", response.body)
+        assertTrue(response.dropConnection)
+
+        val server = dev.maplesu.manager.liteweb.LiteWebServer(
+            handler = DaemonRequestHandler(core()),
+            portCandidates = listOf(0),
+        )
+        server.start()
+        try {
+            val port = server.boundPort
+            for (rawProbe in listOf(
+                "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /x7k9f/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /x7k9f/${config.token}/ping HTTP/1.1\r\nHost: evil.example\r\n\r\n",
+            )) {
+                java.net.Socket("127.0.0.1", port).use { socket ->
+                    socket.soTimeout = 5_000
+                    socket.getOutputStream().write(rawProbe.toByteArray(Charsets.ISO_8859_1))
+                    socket.getOutputStream().flush()
+                    val bytes = try {
+                        socket.getInputStream().readBytes()
+                    } catch (_: java.net.SocketException) {
+                        ByteArray(0)
+                    } catch (_: java.io.EOFException) {
+                        ByteArray(0)
+                    }
+                    assertEquals(0, bytes.size)
+                }
+            }
+        } finally {
+            server.stop()
+        }
     }
 
     @Test
@@ -165,13 +198,18 @@ class LiteWebDaemonCoreTest {
 
     @Test
     fun pathTokenMustMatchExactlyAndNeverBeTreatedAsRoute() {
-        assertEquals(
-            401,
-            core().handle("GET", "/x7k9f/${"f".repeat(32)}/ping", emptyMap(), "").status,
-        )
-        // 前缀不对 → 404（不暴露 daemon 存在性）；token 段太短按路由处理 → 未鉴权 401。
-        assertEquals(404, core().handle("GET", "/nope/${config.token}/ping", emptyMap(), "").status)
-        assertEquals(401, core().handle("GET", "/x7k9f/abc/ping", emptyMap(), "").status)
+        val badToken = core().handle("GET", "/x7k9f/${"f".repeat(32)}/ping", emptyMap(), "")
+        assertEquals(404, badToken.status)
+        assertEquals("", badToken.body)
+        assertTrue(badToken.dropConnection)
+        val badPrefix = core().handle("GET", "/nope/${config.token}/ping", emptyMap(), "")
+        assertEquals(404, badPrefix.status)
+        assertEquals("", badPrefix.body)
+        assertTrue(badPrefix.dropConnection)
+        val shortToken = core().handle("GET", "/x7k9f/abc/ping", emptyMap(), "")
+        assertEquals(404, shortToken.status)
+        assertEquals("", shortToken.body)
+        assertTrue(shortToken.dropConnection)
     }
 
     @Test
@@ -180,14 +218,20 @@ class LiteWebDaemonCoreTest {
         val parsed = LiteWebDaemonConfig.parse("webuiPort=18427\ntoken=$token\n")
         assertEquals(18427, parsed?.port)
         assertEquals(token, parsed?.token)
+        val customPrefix = dev.maplesu.manager.liteweb.LiteWebPrefix.generate()
+        val withPrefix = LiteWebDaemonConfig.parse("webuiPort=39124\ntoken=$token\nprefix=$customPrefix\nworkMode=LITE\n")
+        assertEquals(39124, withPrefix?.port)
+        assertEquals(customPrefix, withPrefix?.prefix)
+        val customCore = LiteWebDaemonCore(withPrefix!!)
+        assertEquals(404, customCore.handle("GET", "/x7k9f/$token/ping", emptyMap(), "").status)
+        assertEquals(200, customCore.handle("GET", "/$customPrefix/$token/ping", emptyMap(), "").status)
     }
 
     @Test
     fun mismatchTokenIsUnauthorized() {
-        assertEquals(
-            401,
-            core().handle("GET", "/x7k9f/ping?token=ffffffffffffffffffffffffffffffff", emptyMap(), "").status,
-        )
+        val mismatch = core().handle("GET", "/x7k9f/ping?token=ffffffffffffffffffffffffffffffff", emptyMap(), "")
+        assertEquals(404, mismatch.status)
+        assertEquals("", mismatch.body)
     }
 
     @Test
@@ -198,7 +242,7 @@ class LiteWebDaemonCoreTest {
             """{"ok":true,"state":"absent","data":"retained"}"""
         })
         val path = "/x7k9f/${config.token}/api/manager/uninstall"
-        assertEquals(401, service.handle("POST", "/x7k9f/api/manager/uninstall", emptyMap(), "{}").status)
+        assertEquals(404, service.handle("POST", "/x7k9f/api/manager/uninstall", emptyMap(), "{}").status)
         assertEquals(404, service.handle("GET", path, emptyMap(), "{}").status)
         assertEquals(400, service.handle("POST", path, emptyMap(), """{"package":"other.app"}""").status)
         assertEquals(0, removed)

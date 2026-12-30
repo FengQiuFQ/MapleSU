@@ -17,6 +17,14 @@ namespace maplesu::payload::su {
 // On failure, errno retains the syscall error or EPROTO/EPERM.
 bool acquire_root();
 
+// Moves the elevated su process out of the caller app's uid/pid cgroup hierarchies
+// (matching KernelSU ksud switch_cgroups) so background root helpers survive when
+// ActivityManagerService freezes or kills the calling app's cgroup on exit.
+void switch_cgroups() noexcept;
+
+// True when real, effective and saved UID and GID are all already 0.
+bool current_identity_is_root() noexcept;
+
 // Applies an explicitly requested identity using the granted credentials:
 // setgroups, then setresgid, then setresuid; preserves the first syscall error.
 bool set_identity(unsigned int uid, unsigned int gid,

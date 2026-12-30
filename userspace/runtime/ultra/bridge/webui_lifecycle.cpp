@@ -4,6 +4,8 @@
 #include "maplesu_sdk/features/maplesu_module_webui_loader.h"
 #include "../../../sdk/sdk/src/maplesu_core/module_webui_host.h"
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -22,9 +24,14 @@ KModErr start_detached_module_webui(const char* id, int& port, std::string* modu
     if (!reservation.acquire()) return static_cast<KModErr>(-EBUSY);
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) != 0) return receipt.error;
+    const pid_t owner_pid = getpid();
     const pid_t worker = fork();
     if (worker == 0) {
         close(fds[0]);
+        char owner_buf[32];
+        if (std::snprintf(owner_buf, sizeof(owner_buf), "%d", static_cast<int>(owner_pid)) > 0) {
+            setenv("MAPLESU_WEBUI_OWNER_PID", owner_buf, 1);
+        }
         try {
             if (module_directory) {
                 std::string directory;

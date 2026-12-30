@@ -11,53 +11,68 @@ import java.util.zip.ZipOutputStream
  * - `module.prop`：标准模块元数据（KSU/Magisk 使用；Ultra SDK 若要求 `libmodule_*.so` 描述符，
  *   安装器会显式拒绝——见 [UltraModuleFormat] 审计，不假装可安装）；
  * - `service.sh`：开机后从 `/data/adb/maplesu/recovery/manager.apk` 副本启动自包含 daemon，
- *   写 `/data/adb/maplesu/boot-hook.log`（时间/pid/端口），并写一份到
- *   `/sdcard/Download/maplesu_boot_probe.log` 供 adb 读取（/data/adb 对 adb shell 不可读）；
+ *   仅写 `/data/adb/maplesu/boot-hook.log`（时间/pid/配置路径，0600，绝不写 `/sdcard`）；
  * - `post-fs-data.sh`：仅记录启动阶段；`uninstall.sh`：清理 daemon/pid。
  */
 object BootHookModule {
     const val MODULE_ID = "maplesu_boot_hook"
     const val RECOVERY_APK = "/data/adb/maplesu/recovery/manager.apk"
     const val RECOVERY_CONFIG = "/data/adb/maplesu/recovery/webui.conf"
+    const val DAEMON_PID_FILE = "/data/adb/maplesu/recovery/liteweb.pid"
     const val BOOT_LOG = "/data/adb/maplesu/boot-hook.log"
-    const val PROBE_LOG = "/sdcard/Download/maplesu_boot_probe.log"
     const val DAEMON_CLASS = "dev.maplesu.manager.liteweb.daemon.LiteWebDaemonMain"
 
     val SERVICE_SCRIPT: String = buildString {
         appendLine("#!/system/bin/sh")
         appendLine("MODDIR=\${0%/*}")
         appendLine("LOG=$BOOT_LOG")
-        appendLine("PROBE=$PROBE_LOG")
+        appendLine("PID_FILE=$DAEMON_PID_FILE")
         appendLine("mkdir -p /data/adb/maplesu 2>/dev/null")
+        appendLine("chmod 700 /data/adb/maplesu 2>/dev/null")
         appendLine("TS=\$(date '+%Y-%m-%d %H:%M:%S')")
         appendLine("if [ ! -f '$RECOVERY_APK' ]; then")
         appendLine("  echo \"\$TS recovery apk missing\" >> \"\$LOG\" 2>/dev/null")
-        appendLine("  echo \"\$TS recovery apk missing\" >> \"\$PROBE\" 2>/dev/null")
+        appendLine("  chmod 600 \"\$LOG\" 2>/dev/null")
         appendLine("  exit 0")
         appendLine("fi")
-        appendLine("DAEMON_PID=\$(pidof maplesu-liteweb 2>/dev/null)")
+        appendLine("DAEMON_PID=\"\"")
+        appendLine("if [ -f \"\$PID_FILE\" ]; then")
+        appendLine("  P=\$(tr -cd '0-9' < \"\$PID_FILE\" 2>/dev/null)")
+        appendLine("  if [ -n \"\$P\" ] && [ -d \"/proc/\$P\" ]; then")
+        appendLine("    CMD=\$(tr '\\000' ' ' < \"/proc/\$P/cmdline\" 2>/dev/null)")
+        appendLine("    case \"\$CMD\" in *app_process64*|*LiteWebDaemonMain*) DAEMON_PID=\"\$P\" ;; esac")
+        appendLine("  fi")
+        appendLine("fi")
         appendLine("if [ -z \"\$DAEMON_PID\" ]; then")
         // classpath 必须走 CLASSPATH 环境变量：app_process 只把 `--nice-name=` 之类当开关，
         // `-Djava.class.path=` 会被当成主类名（真机表现为 Unable to find class）。
         appendLine("  CLASSPATH='$RECOVERY_APK' nohup /system/bin/app_process /system/bin \\")
-        appendLine("    --nice-name=maplesu-liteweb $DAEMON_CLASS \\")
+        appendLine("    --nice-name=app_process64 $DAEMON_CLASS \\")
         appendLine("    </dev/null >>/data/adb/maplesu/boot-hook-daemon.log 2>&1 &")
         appendLine("  DAEMON_PID=\$!")
         appendLine("fi")
         appendLine("sleep 1")
         appendLine("echo \"\$TS pid=\$DAEMON_PID config=$RECOVERY_CONFIG\" >> \"\$LOG\" 2>/dev/null")
-        appendLine("echo \"\$TS pid=\$DAEMON_PID\" >> \"\$PROBE\" 2>/dev/null")
         appendLine("chmod 600 \"\$LOG\" 2>/dev/null")
     }
 
     val POST_FS_DATA_SCRIPT: String = buildString {
         appendLine("#!/system/bin/sh")
         appendLine("echo \"post-fs-data \$(date '+%Y-%m-%d %H:%M:%S')\" >> '$BOOT_LOG' 2>/dev/null")
+        appendLine("chmod 600 '$BOOT_LOG' 2>/dev/null")
     }
 
     val UNINSTALL_SCRIPT: String = buildString {
         appendLine("#!/system/bin/sh")
-        appendLine("pidof maplesu-liteweb 2>/dev/null | xargs -r kill 2>/dev/null")
+        appendLine("PID_FILE='$DAEMON_PID_FILE'")
+        appendLine("if [ -f \"\$PID_FILE\" ]; then")
+        appendLine("  P=\$(tr -cd '0-9' < \"\$PID_FILE\" 2>/dev/null)")
+        appendLine("  if [ -n \"\$P\" ] && [ -d \"/proc/\$P\" ]; then")
+        appendLine("    CMD=\$(tr '\\000' ' ' < \"/proc/\$P/cmdline\" 2>/dev/null)")
+        appendLine("    case \"\$CMD\" in *app_process64*|*LiteWebDaemonMain*) kill \"\$P\" 2>/dev/null ;; esac")
+        appendLine("  fi")
+        appendLine("  rm -f \"\$PID_FILE\" 2>/dev/null")
+        appendLine("fi")
     }
 
     val MODULE_PROP: String = buildString {

@@ -22,9 +22,25 @@ import dev.maplesu.manager.workmode.gating.ModeComponentIds
 object ModeComponentSwitcher {
 
     fun apply(context: Context, mode: WorkMode) {
+        disableShizukuProvider(context)
         when (mode) {
             WorkMode.LITE -> Unit // 原实现不动；见类注释
             WorkMode.KSU -> disableAll(context)
+        }
+    }
+
+    private fun disableShizukuProvider(context: Context) {
+        runCatching {
+            val pm = context.packageManager
+            val component = ComponentName(context.packageName, "rikka.shizuku.ShizukuProvider")
+            val current = pm.getComponentEnabledSetting(component)
+            if (current == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
         }
     }
 

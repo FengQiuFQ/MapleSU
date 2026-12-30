@@ -99,6 +99,26 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     /* The runner's own original-init exec passes through unmodified. */
     file = xchg(&runner, NULL);
     if (!file) return false;
+    {
+        static const char *const manifests[] = {
+            "/metadata/vold/maplesu/preinit/.manifest",
+            "/metadata/watchdog/maplesu/preinit/.manifest",
+            "/metadata/maplesu/preinit/.manifest",
+        };
+        unsigned int i;
+        bool has_preinit = false;
+        for (i = 0; i < ARRAY_SIZE(manifests); ++i) {
+            if (!kern_path(manifests[i], LOOKUP_FOLLOW, &resolved)) {
+                path_put(&resolved);
+                has_preinit = true;
+                break;
+            }
+        }
+        if (!has_preinit) {
+            fput(file);
+            return false;
+        }
+    }
     fd = get_unused_fd_flags(O_CLOEXEC);
     if (fd < 0) { fput(file); pr_warn("MapleSU preinit fd: %d\n", fd); return false; }
     fd_install(fd, file);

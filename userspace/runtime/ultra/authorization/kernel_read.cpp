@@ -56,20 +56,21 @@ KModErr maplesu_kernel_metadata_facts(RequestMetadataFacts& facts, bool& support
 #endif
 extern "C" __attribute__((visibility("hidden")))
 KModErr MAPLESU_KERNEL_READ_ENTRY(uint64_t source, void* destination, uint32_t size) {
-    if (!destination || !size || source < UINT64_C(0xffff000000000000) ||
-        source > std::numeric_limits<uint64_t>::max() - (size - 1) ||
+    const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(source);
+    if (!destination || !size || untagged < UINT64_C(0xffff000000000000) ||
+        untagged > std::numeric_limits<uint64_t>::max() - (size - 1) ||
         reinterpret_cast<uintptr_t>(destination) >
             std::numeric_limits<uintptr_t>::max() - (size - 1))
         return KModErr::ERR_MODULE_PARAM;
     try {
         if (kernel_module::maplesu_request_auth_legacy(kernel_module::maplesu_request_auth_state()))
-            return kernel_module::maplesu_kernel_legacy_read(source, destination, size);
+            return kernel_module::maplesu_kernel_legacy_read(untagged, destination, size);
         maplesu_metadata_owner_v3 metadata{};
         kernel_module::RequestOwnerBinding binding{};
         uint64_t descriptor = 0;
         const auto error = kernel_module::maplesu_request_owner_channel(metadata, descriptor, binding);
         if (is_failed(error)) return error;
-        return kernel_module::maplesu_request_owner_read(source, destination, size, binding);
+        return kernel_module::maplesu_request_owner_read(untagged, destination, size, binding);
     } catch (const std::bad_alloc&) {
         return KModErr::ERR_NO_MEM;
     }

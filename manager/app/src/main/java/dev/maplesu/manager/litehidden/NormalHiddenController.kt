@@ -20,7 +20,7 @@ class NormalHiddenController(
     private var preparedUrl: String? = null
     private var activating = false
 
-    suspend fun prepare(port: Int = LiteWebPortPolicy.DEFAULT_PORT): NormalHiddenResult {
+    suspend fun prepare(port: Int = LiteWebPortPolicy.randomHighPort()): NormalHiddenResult {
         if (!busy.compareAndSet(false, true)) return NormalHiddenResult(false, "NORMAL_HIDDEN_BUSY")
         val current = synchronized(lock) { preparedUrl = null; ++generation }
         return try {

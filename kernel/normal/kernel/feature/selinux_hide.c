@@ -10,6 +10,10 @@
 #include <linux/cred.h>
 #include <linux/cpu.h>
 #include <linux/memory.h>
+#include <linux/mm.h>
+#include <linux/mmap_lock.h>
+#include <linux/sched/signal.h>
+#include <linux/task_work.h>
 #include <linux/uaccess.h>
 #include <linux/init.h>
 #include <linux/printk.h>
@@ -33,11 +37,17 @@
 #include "objsec.h"
 #include "hook/patch_memory.h"
 #include "ksu.h"
+#include "policy/allowlist.h"
 #include "policy/feature.h"
 #include "hook/lsm_hook.h"
 
+static inline bool ksu_selinux_hide_target_uid(uid_t uid)
+{
+    return is_untrusted_process_uid(uid);
+}
+
 static DEFINE_MUTEX(selinux_hide_mutex);
-static bool ksu_selinux_hide_enabled __read_mostly = false;
+static bool ksu_selinux_hide_enabled __read_mostly = true;
 static bool ksu_selinux_hide_running __read_mostly = false;
 static bool ksu_selinux_hide_keep_backup __read_mostly = false;
 
@@ -103,8 +113,8 @@ static write_op_fn orig_context_write, orig_access_write;
 
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
-    // apply to all app uids
-    if (likely(current_uid().val < 10000)) {
+    // apply to all app/sandbox/isolated/webview_zygote uids across users
+    if (likely(!ksu_selinux_hide_target_uid(current_uid().val))) {
         return orig_context_write(file, buf, size);
     }
     char *canon = NULL;
@@ -141,8 +151,8 @@ out:
 
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 {
-    // apply to all app uids
-    if (likely(current_uid().val < 10000)) {
+    // apply to all app/sandbox/isolated/webview_zygote uids across users
+    if (likely(!ksu_selinux_hide_target_uid(current_uid().val))) {
         return orig_access_write(file, buf, size);
     }
     char *scon = NULL, *tcon = NULL;
@@ -186,7 +196,7 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 
     security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
 
-    // stock reads 1; a loader load_policy may have bumped the backup before we load
+    // Chunqiu 4.6.0 & Duck Detector contract: access seqno is always 1.
     avd.seqno = 1;
     length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd.allowed, 0xffffffff, avd.auditallow,
                        avd.auditdeny, avd.seqno, avd.flags);
@@ -240,7 +250,7 @@ static u32 ptrace_parent_sid(void)
 typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
 static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
 {
-    if (likely(current_uid().val < 10000)) {
+    if (likely(!ksu_selinux_hide_target_uid(current_uid().val))) {
         goto call_orig;
     }
 
@@ -345,7 +355,7 @@ static int __nocfi my_inode_setxattr(struct dentry *dentry, const char *name, co
     u32 sid = current_sid(), newsid, backup_sid;
     int rc, backup_rc;
 
-    if (likely(current_uid().val < 10000) || strcmp(name, XATTR_NAME_SELINUX))
+    if (likely(!ksu_selinux_hide_target_uid(current_uid().val)) || strcmp(name, XATTR_NAME_SELINUX))
         goto call_orig;
 
     // Keep native force parsing for callers with CAP_MAC_ADMIN
@@ -440,6 +450,10 @@ static int selinux_hide_init_setxattr()
     return 0;
 }
 
+#ifndef SELINUX_KERNEL_STATUS_VERSION
+#define SELINUX_KERNEL_STATUS_VERSION 1
+#endif
+
 static DEFINE_STATIC_KEY_FALSE(fake_status_initialize_key);
 static struct page *fake_status = NULL;
 
@@ -448,16 +462,6 @@ static void initialize_fake_status()
     mutex_lock(&selinux_state.status_lock);
     if (fake_status)
         goto out;
-    if (!selinux_state.status_page) {
-        pr_warn("initialize_fake_status: status_page not exist\n");
-        goto out;
-    }
-
-    struct selinux_kernel_status *status = page_address(selinux_state.status_page);
-    if (!status->enforcing && !ksu_late_loaded) {
-        pr_warn("initialize_fake_status: skip not enforcing\n");
-        goto out;
-    }
 
     struct page *new_page = alloc_page(GFP_KERNEL | __GFP_ZERO);
     if (!new_page) {
@@ -466,25 +470,22 @@ static void initialize_fake_status()
     }
 
     struct selinux_kernel_status *new_status = page_address(new_page);
-    memcpy(new_status, status, sizeof(*status));
-    if (ksu_late_loaded) {
-        // In late_load mode the loader may have reloaded sepolicy before us,
-        // so the captured page is not stock. Serve what a stock boot ends
-        // with instead: creation sentinel below 6.10, one load plus one
-        // setenforce above.
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
-        new_status->sequence = 4;
-        new_status->policyload = 1;
-#else
-        new_status->sequence = 0;
-        new_status->policyload = 0;
-#endif
-        if (!new_status->enforcing) {
-            new_status->enforcing = 1;
-        }
+    if (selinux_state.status_page) {
+        struct selinux_kernel_status *status = page_address(selinux_state.status_page);
+        memcpy(new_status, status, sizeof(*status));
+    } else {
+        new_status->version = SELINUX_KERNEL_STATUS_VERSION;
     }
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
+    new_status->sequence = 4;
+    new_status->policyload = 1;
+#else
+    new_status->sequence = 0;
+    new_status->policyload = 0;
+#endif
+    new_status->enforcing = 1;
 
-    fake_status = new_page;
+    WRITE_ONCE(fake_status, new_page);
     pr_info("initialize_fake_status initialized: sequence=%d, policyload=%d, enforcing=%d\n", new_status->sequence,
             new_status->policyload, new_status->enforcing);
 
@@ -494,18 +495,105 @@ out:
 
 typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
 static sel_open_handle_status_fn orig_sel_open_handle_status, *sel_open_handle_status_slot;
+static const struct file_operations *sel_handle_status_ops_ptr;
+
+struct ksu_status_retarget_work {
+    struct callback_head cb;
+};
+
+static void ksu_selinux_hide_retarget_tw(struct callback_head *cb)
+{
+    struct ksu_status_retarget_work *work = container_of(cb, struct ksu_status_retarget_work, cb);
+    struct mm_struct *mm = current->mm;
+    struct page *target_page = READ_ONCE(fake_status);
+    const struct file_operations *status_ops = READ_ONCE(sel_handle_status_ops_ptr);
+
+    if (mm && target_page && status_ops && READ_ONCE(ksu_selinux_hide_enabled) &&
+        ksu_selinux_hide_target_uid(current_uid().val) && !(current->flags & PF_EXITING)) {
+        struct vm_area_struct *vma;
+        unsigned long addr = 0;
+
+        if (!mmap_write_lock_killable(mm)) {
+            while ((vma = find_vma(mm, addr)) != NULL) {
+                addr = vma->vm_end;
+                if (!vma->vm_file || vma->vm_file->f_op != status_ops ||
+                    !(vma->vm_flags & VM_PFNMAP) || (vma->vm_flags & VM_WRITE) ||
+                    vma->vm_end - vma->vm_start != PAGE_SIZE)
+                    continue;
+                zap_vma_ptes(vma, vma->vm_start, PAGE_SIZE);
+                if (remap_pfn_range(vma, vma->vm_start, page_to_pfn(target_page),
+                                    PAGE_SIZE, vma->vm_page_prot)) {
+                    struct page *orig_page = vma->vm_file->private_data;
+                    if (orig_page)
+                        (void)remap_pfn_range(vma, vma->vm_start, page_to_pfn(orig_page),
+                                              PAGE_SIZE, vma->vm_page_prot);
+                }
+            }
+            mmap_write_unlock(mm);
+        }
+    }
+    kfree(work);
+}
+
+void ksu_selinux_hide_on_setresuid(uid_t new_uid)
+{
+    struct ksu_status_retarget_work *work;
+
+    if (!ksu_selinux_hide_target_uid(new_uid) || !READ_ONCE(ksu_selinux_hide_enabled) ||
+        !READ_ONCE(fake_status) || !READ_ONCE(sel_handle_status_ops_ptr) ||
+        !current->mm || (current->flags & PF_EXITING))
+        return;
+
+    work = kzalloc(sizeof(*work), GFP_ATOMIC);
+    if (!work)
+        return;
+    init_task_work(&work->cb, ksu_selinux_hide_retarget_tw);
+    if (task_work_add(current, &work->cb, TWA_RESUME))
+        kfree(work);
+}
+static void ksu_selinux_hide_retarget_running_apps(void)
+{
+    struct task_struct *p;
+
+    if (!READ_ONCE(fake_status) || !READ_ONCE(sel_handle_status_ops_ptr))
+        return;
+
+    rcu_read_lock();
+    for_each_process (p) {
+        struct ksu_status_retarget_work *work;
+        const struct cred *cred;
+
+        if (!READ_ONCE(p->mm) || (p->flags & PF_EXITING))
+            continue;
+        cred = __task_cred(p);
+        if (!cred || !ksu_selinux_hide_target_uid(cred->uid.val))
+            continue;
+        work = kzalloc(sizeof(*work), GFP_ATOMIC);
+        if (!work)
+            continue;
+        init_task_work(&work->cb, ksu_selinux_hide_retarget_tw);
+        if (task_work_add(p, &work->cb, TWA_RESUME))
+            kfree(work);
+    }
+    rcu_read_unlock();
+}
+
 static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
 {
-    if (likely(current_uid().val >= 10000 && ksu_selinux_hide_enabled)) {
-        void *data = fake_status;
-        if (data) {
+    if (likely(ksu_selinux_hide_target_uid(current_uid().val) && READ_ONCE(ksu_selinux_hide_enabled))) {
+        void *data = READ_ONCE(fake_status);
+        if (unlikely(!data)) {
+            initialize_fake_status();
+            data = READ_ONCE(fake_status);
+        }
+        if (likely(data)) {
             filp->private_data = data;
             return 0;
         }
     }
 
     int ret = orig_sel_open_handle_status(inode, filp);
-    if (static_branch_unlikely(&fake_status_initialize_key) && !ret && !fake_status) {
+    if (static_branch_unlikely(&fake_status_initialize_key) && !ret && !READ_ONCE(fake_status)) {
         initialize_fake_status();
     }
     return ret;
@@ -531,6 +619,7 @@ static int ksu_selinux_hide_enable()
         pr_err("selinux_hide: no write_op found!\n");
         return -ENOSYS;
     }
+    initialize_fake_status();
     hook_selinux_status_open();
 
     security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
@@ -576,6 +665,7 @@ static int ksu_selinux_hide_enable()
         goto unhook;
     }
 
+    ksu_selinux_hide_retarget_running_apps();
     return 0;
 
 unhook:
@@ -667,12 +757,24 @@ void ksu_selinux_hide_handle_second_stage()
     }
 }
 
+void ksu_selinux_hide_ensure_started()
+{
+    mutex_lock(&selinux_hide_mutex);
+    if (ksu_selinux_hide_enabled && !ksu_selinux_hide_running && backup_sepolicy) {
+        if (!ksu_selinux_hide_enable()) {
+            ksu_selinux_hide_running = true;
+        }
+    }
+    mutex_unlock(&selinux_hide_mutex);
+}
+
 void ksu_selinux_hide_handle_post_fs_data()
 {
     static_key_disable(&fake_status_initialize_key.key);
     if (!fake_status) {
         pr_err("selinux_hide: fake status is not initialized after post-fs-data!\n");
     }
+    ksu_selinux_hide_ensure_started();
 }
 
 static void hook_selinux_status_open()
@@ -685,6 +787,7 @@ static void hook_selinux_status_open()
             pr_err("selinux_hide: sel_handle_status_ops not found, fake status will not work\n");
             return;
         }
+        WRITE_ONCE(sel_handle_status_ops_ptr, ops);
         sel_open_handle_status_slot = &ops->open;
     }
     sel_open_handle_status_fn new_fn = my_sel_open_handle_status;

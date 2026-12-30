@@ -166,7 +166,7 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
     }
     LaunchedEffect(method) {
         while (method == JailbreakMethod.MAPLESU_93260) {
-            shizuku = withContext(Dispatchers.IO) { ShizukuAccess.state() }
+            shizuku = withContext(Dispatchers.IO) { ShizukuAccess.state(context) }
             delay(600)
         }
     }

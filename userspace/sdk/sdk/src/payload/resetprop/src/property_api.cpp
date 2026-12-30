@@ -8,6 +8,10 @@
 #include <cstring>
 
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace maplesu::payload::resetprop {
 namespace {
@@ -129,7 +133,7 @@ const char* PropertyApi::context(const char* key) const {
 
 bool PropertyApi::is_long(const PropInfo* info) const {
     if (info == nullptr) return false;
-    return (info->serial & kLongPropertyFlag) != 0;
+    return (info->serial & (kLongPropertyFlag | 0x00010000u)) != 0;
 }
 
 PropInfo* PropertyApi::find_mutable(const char* key) const {
@@ -152,20 +156,213 @@ bool PropertyApi::set(const char* key, const char* value) const {
     return set_(key, value) == 0;
 }
 
+namespace {
+
+struct RawAndroidPropInfo {
+    uint32_t serial;
+    char value[kPropValueMax];
+    char name[1];
+};
+
+struct RawPropAreaHeader {
+    uint32_t bytes_used;
+    uint32_t serial;
+    uint32_t magic;
+    uint32_t version;
+    uint32_t reserved[28];
+};
+
+struct RawTrieNode {
+    uint32_t namelen;
+    uint32_t prop;
+    uint32_t left;
+    uint32_t right;
+    uint32_t children;
+};
+
+constexpr uint32_t kPropAreaMagic = 0x504f5250u;
+constexpr uint32_t kPropAreaVersion = 0xfc6ed0abu;
+constexpr uint32_t kAndroidLongFlag = 0x00010000u;
+
+inline uint32_t align4(uint32_t v) { return (v + 3u) & ~3u; }
+
+struct AreaTimestampGuard {
+    std::string path;
+    struct timespec times[2]{};
+    bool valid = false;
+
+    AreaTimestampGuard(const PropertyApi& api, const char* key) {
+        const char* ctx = (key != nullptr) ? api.context(key) : nullptr;
+        if (ctx != nullptr && *ctx != '\0') {
+            path = std::string("/dev/__properties__/") + ctx;
+            struct stat st {};
+            if (::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+                times[0] = st.st_atim;
+                times[1] = st.st_mtim;
+                valid = true;
+            }
+        }
+    }
+
+    ~AreaTimestampGuard() {
+        if (valid) {
+            (void)::utimensat(AT_FDCWD, path.c_str(), times, 0);
+        }
+    }
+};
+
+void walk_live_high_water(const uint8_t* data, uint32_t limit, uint32_t offset,
+                          uint32_t depth, uint32_t& max_end) {
+    if (depth > 256u || offset + sizeof(RawTrieNode) > limit) return;
+    RawTrieNode node{};
+    std::memcpy(&node, data + offset, sizeof(node));
+    const uint32_t node_bytes = (node.namelen == 0u)
+        ? static_cast<uint32_t>(sizeof(RawTrieNode))
+        : align4(static_cast<uint32_t>(sizeof(RawTrieNode)) + node.namelen + 1u);
+    if (offset + node_bytes > limit) return;
+    if (offset + node_bytes > max_end) max_end = offset + node_bytes;
+
+    if (node.prop != 0u && node.prop + 96u < limit) {
+        uint32_t serial = 0;
+        std::memcpy(&serial, data + node.prop, sizeof(serial));
+        const char* prop_name = reinterpret_cast<const char*>(data + node.prop + 96u);
+        const size_t max_name = limit - (node.prop + 96u);
+        const void* nul = std::memchr(prop_name, 0, max_name);
+        if (nul != nullptr) {
+            const uint32_t name_len = static_cast<uint32_t>(
+                static_cast<const char*>(nul) - prop_name);
+            const uint32_t prop_end = align4(node.prop + 96u + name_len + 1u);
+            if (prop_end <= limit && prop_end > max_end) max_end = prop_end;
+            if ((serial & kAndroidLongFlag) != 0u && node.prop + 64u <= limit) {
+                uint32_t rel_long = 0;
+                std::memcpy(&rel_long, data + node.prop + 4u + 56u, sizeof(rel_long));
+                const uint32_t long_off = node.prop + rel_long;
+                if (long_off < limit) {
+                    const char* lval = reinterpret_cast<const char*>(data + long_off);
+                    const void* lnul = std::memchr(lval, 0, limit - long_off);
+                    if (lnul != nullptr) {
+                        const uint32_t llen = static_cast<uint32_t>(
+                            static_cast<const char*>(lnul) - lval);
+                        const uint32_t long_end = align4(long_off + llen + 1u);
+                        if (long_end <= limit && long_end > max_end) max_end = long_end;
+                    }
+                }
+            }
+        }
+    }
+
+    if (node.left != 0u && node.left > offset)
+        walk_live_high_water(data, limit, node.left, depth + 1u, max_end);
+    if (node.children != 0u && node.children > offset)
+        walk_live_high_water(data, limit, node.children, depth + 1u, max_end);
+    if (node.right != 0u && node.right > offset)
+        walk_live_high_water(data, limit, node.right, depth + 1u, max_end);
+}
+
+void scrub_dirty_backup(const std::string& area_path) {
+    if (area_path.empty()) return;
+    const int fd = ::open(area_path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return;
+    struct stat st {};
+    const size_t min_bytes = sizeof(RawPropAreaHeader) + sizeof(RawTrieNode) + align4(kPropValueMax);
+    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+        st.st_size >= static_cast<off_t>(min_bytes) && st.st_size <= 1024 * 1024) {
+        const size_t total = static_cast<size_t>(st.st_size);
+        void* mapped = ::mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (mapped != MAP_FAILED) {
+            auto* hdr = static_cast<RawPropAreaHeader*>(mapped);
+            const uint32_t capacity = static_cast<uint32_t>(total - sizeof(RawPropAreaHeader));
+            if (hdr->magic == kPropAreaMagic && hdr->version == kPropAreaVersion &&
+                hdr->bytes_used <= capacity && hdr->bytes_used >= sizeof(RawTrieNode) + align4(kPropValueMax) &&
+                (__atomic_load_n(&hdr->serial, __ATOMIC_ACQUIRE) & 1u) == 0u) {
+                auto* data = reinterpret_cast<uint8_t*>(mapped) + sizeof(RawPropAreaHeader);
+                RawTrieNode root{};
+                std::memcpy(&root, data, sizeof(root));
+                if (root.left != 20u && root.right != 20u && root.children != 20u && root.prop != 20u) {
+                    std::memset(data + sizeof(RawTrieNode), 0, kPropValueMax);
+                }
+            }
+            ::munmap(mapped, total);
+        }
+    }
+    ::close(fd);
+}
+
+void reclaim_area_tail(const std::string& area_path) {
+    if (area_path.empty()) return;
+    const int fd = ::open(area_path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return;
+    struct stat st {};
+    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+        st.st_size >= static_cast<off_t>(sizeof(RawPropAreaHeader) + sizeof(RawTrieNode)) &&
+        st.st_size <= 1024 * 1024) {
+        const size_t total = static_cast<size_t>(st.st_size);
+        void* mapped = ::mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (mapped != MAP_FAILED) {
+            auto* hdr = static_cast<RawPropAreaHeader*>(mapped);
+            const uint32_t capacity = static_cast<uint32_t>(total - sizeof(RawPropAreaHeader));
+            if (hdr->magic == kPropAreaMagic && hdr->version == kPropAreaVersion &&
+                hdr->bytes_used <= capacity && hdr->bytes_used >= sizeof(RawTrieNode)) {
+                auto* data = reinterpret_cast<uint8_t*>(mapped) + sizeof(RawPropAreaHeader);
+                RawTrieNode root{};
+                std::memcpy(&root, data, sizeof(root));
+                const uint32_t min_base =
+                    (root.left == 20u || root.right == 20u || root.children == 20u || root.prop == 20u)
+                    ? static_cast<uint32_t>(sizeof(RawTrieNode))
+                    : static_cast<uint32_t>(sizeof(RawTrieNode) + align4(kPropValueMax));
+                uint32_t max_end = min_base <= hdr->bytes_used ? min_base : static_cast<uint32_t>(sizeof(RawTrieNode));
+                walk_live_high_water(data, hdr->bytes_used, 0u, 0u, max_end);
+                if (max_end < hdr->bytes_used) {
+                    std::memset(data + max_end, 0, hdr->bytes_used - max_end);
+                    __atomic_store_n(&hdr->bytes_used, max_end, __ATOMIC_RELEASE);
+                }
+            }
+            ::munmap(mapped, total);
+        }
+    }
+    ::close(fd);
+}
+
+}  // namespace
+
 bool PropertyApi::update(PropInfo* info, const char* value, size_t length) const {
     if (update_ == nullptr || info == nullptr || value == nullptr) return false;
-    return update_(info, value, static_cast<uint32_t>(length)) == 0;
+    auto* raw = reinterpret_cast<RawAndroidPropInfo*>(info);
+    AreaTimestampGuard ts_guard(*this, raw->name);
+    if (update_(info, value, static_cast<uint32_t>(length)) != 0) return false;
+    if (!is_long(info) && length < kPropValueMax) {
+        if (length + 1u < kPropValueMax) {
+            std::memset(raw->value + length + 1u, 0, kPropValueMax - (length + 1u));
+        }
+        if (std::strncmp(raw->name, "ro.", 3) == 0) {
+            __atomic_store_n(&raw->serial, static_cast<uint32_t>(length) << 24, __ATOMIC_RELEASE);
+        }
+    } else if (is_long(info) && std::strncmp(raw->name, "ro.", 3) == 0) {
+        const uint32_t high = raw->serial & 0xff000000u;
+        __atomic_store_n(&raw->serial, high | kAndroidLongFlag, __ATOMIC_RELEASE);
+    }
+    if (ts_guard.valid) {
+        scrub_dirty_backup(ts_guard.path);
+    }
+    return true;
 }
 
 bool PropertyApi::add(const char* key, const char* value, size_t length) const {
     if (add_ == nullptr || key == nullptr || value == nullptr) return false;
+    AreaTimestampGuard ts_guard(*this, key);
     return add_(key, static_cast<uint32_t>(std::strlen(key)), value,
                 static_cast<uint32_t>(length)) == 0;
 }
 
 bool PropertyApi::remove(const char* key, bool prune) const {
     if (remove_ == nullptr || key == nullptr) return false;
-    return remove_(key, prune) == 0;
+    AreaTimestampGuard ts_guard(*this, key);
+    const bool ok = remove_(key, prune) == 0;
+    if (ok && prune && ts_guard.valid) {
+        scrub_dirty_backup(ts_guard.path);
+        reclaim_area_tail(ts_guard.path);
+    }
+    return ok;
 }
 
 uint32_t PropertyApi::area_serial() const {

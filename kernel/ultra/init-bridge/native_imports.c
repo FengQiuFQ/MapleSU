@@ -189,6 +189,8 @@ IMPORT_RETURN(char *, __d_path, (const struct path *path, const struct path *roo
 struct rw_semaphore *msu_native_namespace_sem;
 typeof(&init_nsproxy) msu_native_init_nsproxy;
 #endif
+IMPORT_RETURN(long, __arm64_sys_init_module, (const struct pt_regs *regs), (regs))
+IMPORT_RETURN(long, __arm64_sys_finit_module, (const struct pt_regs *regs), (regs))
 IMPORT_RETURN(long, __arm64_sys_newfstat, (const struct pt_regs *regs), (regs))
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
 IMPORT_RETURN(long, __arm64_sys_setns, (const struct pt_regs *regs), (regs))
@@ -408,6 +410,8 @@ int msu_init_bridge_imports_init(void)
     msu_native_namespace_sem = address && !(address % __alignof__(struct rw_semaphore)) ?
         (struct rw_semaphore *)address : NULL;
 #endif
+    IMPORT(__arm64_sys_init_module);
+    IMPORT(__arm64_sys_finit_module);
     IMPORT(__arm64_sys_newfstat);
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
     IMPORT(__arm64_sys_setns);
@@ -482,6 +486,8 @@ static const char msu_direct_calls[] __used __section(".msu_direct_calls") =
 #if defined(MSU_BOOT_SDK_NATIVE)
     "msu_direct_target___arm64_sys_execve\0__arm64_sys_execve\0"
 #endif
+    "msu_direct_target___arm64_sys_finit_module\0__arm64_sys_finit_module\0"
+    "msu_direct_target___arm64_sys_init_module\0__arm64_sys_init_module\0"
     "msu_direct_target___arm64_sys_newfstat\0__arm64_sys_newfstat\0"
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
     "msu_direct_target___arm64_sys_setns\0__arm64_sys_setns\0"

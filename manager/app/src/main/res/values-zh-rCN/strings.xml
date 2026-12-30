@@ -439,7 +439,7 @@
     <string name="work_mode_images_read_failed">镜像读取失败，请重新选择文件。</string>
     <string name="home_safe_mode_title">MapleSU（安全模式）</string>
     <string name="home_safe_mode_banner_title">已触发安全模式</string>
-    <string name="home_safe_mode_banner_summary">环境尚未确认本次启动成功，未安装用户模块时也可能出现。可在「设置 → Ultra 工作环境 → 修复工作环境」中保留数据重新准备环境。若近期修改过模块，请先核查相关模块。</string>
+    <string name="home_safe_mode_banner_summary">本次启动已进入安全模式（第一屏连按三次音量减或启动保护触发），所有模块已自动停用；排查问题模块后直接重启即可退出安全模式。</string>
     <string name="home_safe_mode_manage_modules">管理模块</string>
     <string name="maplesu_superuser_load_failed">超级用户列表加载失败，点击重试。（%1$s）</string>
     <string name="module_install_failed_rolled_back">安装失败，已回滚</string>

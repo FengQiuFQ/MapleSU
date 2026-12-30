@@ -749,25 +749,48 @@ respond:
     return 1;
 }
 
+static bool msu_resident_caller_admitted(void)
+{
+    const u32 caller_uid = __kuid_val(msu_dynamic_current_uid());
+    u32 uid = 0, epoch = 0, appid = ~0U;
+
+    if (msu_dynamic_current_user_ns() == &init_user_ns &&
+        !caller_uid && !__kuid_val(msu_dynamic_current_euid()))
+        return true;
+    if (!msu_management_authorize(&uid, &epoch))
+        return true;
+    if (caller_uid <= 2147483647U &&
+        caller_uid % 100000U >= 10000U &&
+        caller_uid % 100000U <= 19999U &&
+        !msu_manager_owner_discover_appid(&host.owner, &appid) &&
+        appid != ~0U && caller_uid % 100000U == appid)
+        return true;
+    return false;
+}
+
 int msu_manager_resident_dispatch(const char *name)
 {
     unsigned char frame[18];
     unsigned long request = 0;
     unsigned int i;
-    if (!msu_runtime_layout_ready()) return -EPROTO;
-    if (!msu_resident_sleepable()) return -EWOULDBLOCK;
-    if (!host.initialized || !name) return 0;
+    bool is_envelope;
+    if (!msu_runtime_layout_ready() || !msu_resident_sleepable() ||
+        !host.initialized || !name) return 0;
 #if defined(MSU_LEGACY_RAW_OWNER)
-    if (msu_legacy_raw_ready()) return -ESHUTDOWN;
+    if (msu_legacy_raw_ready()) return 0;
 #endif
-    if (strncmp(name, MAPLESU_OWNER_ENVELOPE_PREFIX, MAPLESU_OWNER_ENVELOPE_PREFIX_BYTES))
+    if (strnlen(name, 86) != 84) return 0;
+    is_envelope = !strncmp(name, MAPLESU_OWNER_ENVELOPE_PREFIX, MAPLESU_OWNER_ENVELOPE_PREFIX_BYTES);
+    if (is_envelope) {
+        for (i = 0; i < sizeof(frame); ++i)
+            frame[i] = (unsigned char)name[66 + i] + (unsigned char)name[48 + i];
+        if (frame[0] != MAPLESU_REQUEST_SELECTOR_FLAG || frame[1] != MAPLESU_REQUEST_SELECTOR_SUB)
+            return 0;
+        for (i = 2; i < 10; ++i) if (frame[i]) return 0;
+    }
+    if (!msu_resident_caller_admitted()) return 0;
+    if (!is_envelope)
         return msu_manager_claim_entry(&host.legacy, name);
-    if (strnlen(name, 86) != 84) return -EINVAL;
-    for (i = 0; i < sizeof(frame); ++i)
-        frame[i] = (unsigned char)name[66 + i] + (unsigned char)name[48 + i];
-    if (frame[0] != MAPLESU_REQUEST_SELECTOR_FLAG || frame[1] != MAPLESU_REQUEST_SELECTOR_SUB)
-        return -EINVAL;
-    for (i = 2; i < 10; ++i) if (frame[i]) return -EINVAL;
     for (i = 0; i < 8; ++i) request |= (unsigned long)frame[10 + i] << (8 * i);
     return msu_owner_request(request);
 }

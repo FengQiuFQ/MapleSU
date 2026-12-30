@@ -166,8 +166,8 @@ internal object InstallerPartitionReader {
     }
 
     private fun readPartitionKernelRelease(bootHandle: PartitionHandle, expectedSha256: String): String? {
-        val dir = File("/data/local/tmp").takeIf { it.isDirectory && it.canWrite() }
-            ?: InstallerDeviceLock.defaultRoot.apply { mkdirs() }
+        val dir = InstallerDeviceLock.defaultRoot.apply { mkdirs() }.takeIf { it.isDirectory && it.canWrite() }
+            ?: File("/data/adb/maplesu").apply { mkdirs() }
         val temp = File.createTempFile("ota-boot-probe-", ".img", dir)
         return try {
             ParcelFileDescriptor.AutoCloseInputStream(bootHandle.copyReadOnly(dir, expectedSha256)).use { input ->

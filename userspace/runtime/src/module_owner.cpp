@@ -11,6 +11,9 @@
 #include <poll.h>
 #include <signal.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #include <cerrno>
 #include <cstdio>
@@ -568,6 +571,43 @@ static void daemon_loop(int ready_fd) {
     unlinkat(run, "modules.sock", 0);
     close(states); close(lock); close(run);
 }
+static void switch_one_cgroup(const char* directory, pid_t pid) noexcept {
+    char path[128];
+    const int n = std::snprintf(path, sizeof(path), "%s/cgroup.procs", directory);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) return;
+    const int fd = ::open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (fd < 0) return;
+    char pid_buf[32];
+    const int len = std::snprintf(pid_buf, sizeof(pid_buf), "%d", static_cast<int>(pid));
+    if (len > 0 && static_cast<size_t>(len) < sizeof(pid_buf)) {
+        (void)::write(fd, pid_buf, static_cast<size_t>(len));
+    }
+    ::close(fd);
+}
+
+static void switch_cgroups() noexcept {
+    const int saved_errno = errno;
+    const pid_t pid = ::getpid();
+    switch_one_cgroup("/acct", pid);
+    switch_one_cgroup("/dev/cg2_bpf", pid);
+    switch_one_cgroup("/sys/fs/cgroup", pid);
+    switch_one_cgroup("/dev/memcg", pid);
+#ifdef __ANDROID__
+    char value[PROP_VALUE_MAX] = {};
+    const int len = ::__system_property_get("ro.config.per_app_memcg", value);
+    if (len <= 0 || std::strcmp(value, "false") != 0) {
+        switch_one_cgroup("/dev/memcg/apps", pid);
+    }
+#else
+    switch_one_cgroup("/dev/memcg/apps", pid);
+#endif
+    switch_one_cgroup("/dev/freezer", pid);
+    switch_one_cgroup("/sys/fs/cgroup/freezer", pid);
+    switch_one_cgroup("/sys/fs/cgroup/cpuacct", pid);
+    switch_one_cgroup("/sys/fs/cgroup/memory", pid);
+    errno = saved_errno;
+}
+
 static void detach_fds(int ready) {
     close_other_fds({ready});
     int nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -586,6 +626,7 @@ static void ensure_owner() {
         close(ready[0]);
         try {
             if (setsid() < 0 || chdir("/")) fail("detach owner");
+            switch_cgroups();
             detach_fds(ready[1]);
             daemon_loop(ready[1]);
             _exit(0);
@@ -618,7 +659,7 @@ int main(int argc, char** argv) {
         int directory = prepare(); close(directory);
         std::string command = argv[1];
         if (command == "ensure" && argc == 2) ensure_owner();
-        else if (command == "serve" && argc == 2) { detach_fds(-1); daemon_loop(-1); }
+        else if (command == "serve" && argc == 2) { switch_cgroups(); detach_fds(-1); daemon_loop(-1); }
         else {
             require((argc == 2 && (command == "status" || command == "shutdown")) ||
                 (argc == 4 && (command == "start" || command == "stop" || command == "status")), "invalid command");

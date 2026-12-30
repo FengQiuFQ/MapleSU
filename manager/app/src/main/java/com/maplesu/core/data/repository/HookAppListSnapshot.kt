@@ -13,26 +13,30 @@ internal class HookAppListSnapshot private constructor(
     val pendingApply: Boolean get() = authority.pendingApply()
     val authorityEnabled: Boolean get() = authority.enabled
 
-    // Keep a stored grant visible while the master switch is off. Execution still uses
-    // ManagerSuperuserPolicy, including its switch, tombstone and live identity checks.
-    fun isGranted(packageName: String, uid: Int): Boolean =
-        !authority.revoked(uid) && authority.grantOf(uid)?.members?.containsKey(packageName) == true
+    // Keep a stored grant visible while the master switch is off, only when the live
+    // installation still matches. Uninstalled or reinstalled UIDs never display active SU.
+    fun isGranted(packageName: String, uid: Int): Boolean {
+        val live = identities[uid] ?: return false
+        return !authority.revoked(uid) &&
+            authority.grantOf(uid)?.let { it.members.containsKey(packageName) && it.matches(live) } == true
+    }
 
     fun profile(packageName: String, uid: Int): Natives.Profile {
         val record = authority.profileOf(uid)
         check((uid in authority.profileRev) == (record != null)) { "AUTH_STORE_PROFILE_MISSING" }
-        val recordedIdentity = record?.identity ?: authority.grantOf(uid)
-        if (recordedIdentity?.members?.containsKey(packageName) != true)
-            return Natives.Profile(packageName, currentUid = uid)
-        // Display the saved installation; live identity mismatch remains visible through isStale.
-        return ManagerSuProfiles.read(authority, packageName, recordedIdentity)
+        val live = identities[uid] ?: return Natives.Profile(packageName, currentUid = uid)
+        if (!live.members.containsKey(packageName)) return Natives.Profile(packageName, currentUid = uid)
+        return ManagerSuProfiles.read(authority, packageName, live)
     }
 
     fun isStale(packageName: String, uid: Int): Boolean {
+        val live = identities[uid] ?: return false
         val record = authority.profileOf(uid)
         val profileStale = record?.identity?.members?.containsKey(packageName) == true &&
-            !record.identity.matches(identities[uid])
-        return profileStale || (isGranted(packageName, uid) && authority.grantOf(uid)?.matches(identities[uid]) != true)
+            record.profile.allowSu && !record.identity.matches(live)
+        val grantStale = !authority.revoked(uid) &&
+            authority.grantOf(uid)?.let { it.members.containsKey(packageName) && !it.matches(live) } == true
+        return profileStale || grantStale
     }
 
     companion object {

@@ -66,6 +66,8 @@ interface HiddenStatePort {
 /** WebUI daemon 真实 HTTP 探活（不是「端口能 connect」）。 */
 fun interface HiddenDaemonProbe {
     fun ping(port: Int, token: String): Boolean
+
+    fun ping(port: Int, token: String, prefix: String): Boolean = ping(port, token)
 }
 
 /** Keep the daemon's fixed failure code instead of flattening it into a Boolean. */
@@ -75,7 +77,11 @@ data class HiddenManagerRemovalResult(val removed: Boolean, val code: String = "
 fun interface HiddenManagerRemoval {
     fun uninstall(port: Int, token: String): HiddenManagerRemovalResult
 
+    fun uninstall(port: Int, token: String, prefix: String): HiddenManagerRemovalResult = uninstall(port, token)
+
     fun supported(port: Int, token: String): Boolean = true
+
+    fun supported(port: Int, token: String, prefix: String): Boolean = supported(port, token)
 }
 
 /** 一个模式的后端装配（A/B 各一份；跨模式调用一律 BACKEND_UNAVAILABLE）。 */
@@ -129,6 +135,8 @@ class ProductionHiddenModeBackend(
     private val logger: (String) -> Unit = {},
     private val managerRemoval: HiddenManagerRemoval = HiddenManagerRemoval { _, _ -> HiddenManagerRemovalResult(false) },
     private val takeRootReceipts: () -> List<RecoveryCommandResult> = { emptyList() },
+    private val prefixFactory: () -> String = { dev.maplesu.manager.liteweb.LiteWebPrefix.generate() },
+    private val loaderNameFactory: (String) -> String = { ParasitePaths.generateLoaderName() },
 ) : HiddenModeBackend {
 
     @Volatile
@@ -201,22 +209,25 @@ class ProductionHiddenModeBackend(
 
         // 3. WEBUI_START：恢复包 → 启动脚本 → daemon
         // 若已经有一个**健康**的 daemon 在监听（例如用户先在「WebUI 自检」里启动过），
-        // 必须复用它并沿用它的 token：否则新 daemon 会因端口被占立即退出
-        // （真机实测 DAEMON_EXITED），而且换 token 会让已复制的链接立刻失效。
-        val existingToken = existingDaemonToken(plan, port)
-        val token = existingToken ?: runCatching { tokenFactory() }.getOrNull().orEmpty()
+        // 必须复用它并沿用它的 token 与 prefix：否则新 daemon 会因端口被占立即退出
+        // （真机实测 DAEMON_EXITED），而且换 token/prefix 会让已复制的链接立刻失效。
+        val existingDaemon = existingDaemonEndpoint(plan, port)
+        val token = existingDaemon?.first ?: runCatching { tokenFactory() }.getOrNull().orEmpty()
+        val prefix = existingDaemon?.second ?: runCatching { prefixFactory() }.getOrNull()
+            ?.takeIf { dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(it) }
+            ?: ParasitePaths.WEBUI_PATH_PREFIX
         if (token.length < 16 || !token.all { it.isLetterOrDigit() }) {
             steps += step(
                 HiddenActivateStep.WEBUI_START.wire, false, ParasiteCodes.RECOVERY_PREPARE_FAILED, "token",
             )
             return failed(steps, ParasiteCodes.RECOVERY_PREPARE_FAILED, "token", host, rollback)
         }
-        val webui = startWebUi(plan, port, token, rollback, reuseExistingDaemon = existingToken != null)
+        val webui = startWebUi(plan, port, token, prefix, rollback, reuseExistingDaemon = existingDaemon != null)
         steps += webui.step
         if (!webui.ok) return failed(steps, webui.step.code, webui.step.detail, host, rollback)
 
         // 4. WEBUI_PING
-        val pinged = pingDaemon(port, token)
+        val pinged = pingDaemon(port, token, prefix)
         steps += step(
             HiddenActivateStep.WEBUI_PING.wire,
             ok = pinged,
@@ -234,7 +245,7 @@ class ProductionHiddenModeBackend(
         // process belongs to this activation and must be stopped on a verified rollback.
         if (plan.mode == WorkMode.LITE) rollback.daemonStarted = true
         // 终检：loader sha + 本次宿主启动证明 + WebUI + 隐藏状态。
-        val finalFailure = finalVerify(prepared, plan, port, token)
+        val finalFailure = finalVerify(prepared, plan, port, token, prefix)
         if (finalFailure != null) {
             steps += finalFailure.step
             return failed(steps, finalFailure.step.code, finalFailure.step.detail, host, rollback)
@@ -245,7 +256,7 @@ class ProductionHiddenModeBackend(
             // PM can still be processing a request after the HTTP client times out.
             // From this boundary onward an app-side rollback must retain the daemon.
             rollback.keepDaemon = true
-            val removal = runCatching { managerRemoval.uninstall(port, token) }
+            val removal = runCatching { managerRemoval.uninstall(port, token, prefix) }
                 .getOrElse { HiddenManagerRemovalResult(false) }
             if (!removal.removed) {
                 val removalCode = removal.code.ifEmpty { HiddenFailure.MANAGER_REMOVAL_FAILED.wire }
@@ -271,7 +282,7 @@ class ProductionHiddenModeBackend(
                         success = false, failure = failureOf(removalCode),
                         code = removalCode, hostPackage = host,
                         steps = steps,
-                        recoveryUrl = ParasitePaths.webUiUrl(port, token),
+                        recoveryUrl = ParasitePaths.webUiUrl(port, token, prefix),
                     )
                 }
                 steps.removeAt(steps.lastIndex)
@@ -283,7 +294,7 @@ class ProductionHiddenModeBackend(
             success = true,
             hostPackage = host,
             steps = steps,
-            recoveryUrl = ParasitePaths.webUiUrl(port, token),
+            recoveryUrl = ParasitePaths.webUiUrl(port, token, prefix),
         )
     }
 
@@ -469,6 +480,7 @@ class ProductionHiddenModeBackend(
                 return reject(ParasiteCodes.DAEMON_START_FAILED, "boot_recovery_unavailable")
             }
         }
+        val loaderName = generateDistinctLoaderName(validated.facts.packageName, validated.targets.toSet())
         return PrecheckOutcome(
             step = step(
                 HiddenActivateStep.PRECHECK.wire,
@@ -483,12 +495,22 @@ class ProductionHiddenModeBackend(
                     packageName = validated.facts.packageName,
                     libraryDir = validated.facts.nativeLibraryDir,
                     label = "",
-                    loaderName = ParasitePaths.LOADER_NAME,
+                    loaderName = loaderName,
                     loaderSha256 = "",
                     files = emptyList(),
                 ),
             ),
         )
+    }
+
+    private fun generateDistinctLoaderName(hostPackage: String, existingLibs: Set<String>): String {
+        repeat(8) {
+            val candidate = runCatching { loaderNameFactory(hostPackage) }.getOrNull()
+                ?.takeIf { ParasitePolicy.isSafeLibName(it) }
+                ?: ParasitePaths.generateLoaderName()
+            if (candidate !in existingLibs) return candidate
+        }
+        return ParasitePaths.generateLoaderName()
     }
 
     private fun injectHost(
@@ -497,13 +519,17 @@ class ProductionHiddenModeBackend(
         rollback: RollbackBook,
     ): HostSoOutcome {
         val facts = prepared.facts
+        val loaderName = prepared.manifest.loaderName
         rollback.libraryDir = facts.nativeLibraryDir
+        rollback.loaderName = loaderName
         // 2a. 备份（label 取目录自身；双向 sha 校验）。真实宿主可能有 48 个库：
         // 按 BACKUP_CHUNK 分批跑，最后单独落「完成标记」（半截备份永远不可用于恢复）。
         val shas = mutableMapOf<String, String>()
         var label = ""
         prepared.targets.chunked(ParasitePolicy.BACKUP_CHUNK).forEachIndexed { index, chunk ->
-            val backup = runCatching { plan.root.run(ParasiteScripts.backup(facts, chunk, complete = false)) }
+            val backup = runCatching {
+                plan.root.run(ParasiteScripts.backup(facts, chunk, complete = false, loaderName = loaderName))
+            }
                 .getOrNull()
                 ?: return HostSoOutcome(
                     step(
@@ -559,7 +585,7 @@ class ProductionHiddenModeBackend(
         prepared.targets.chunked(ParasitePolicy.INJECT_CHUNK).forEachIndexed { index, chunk ->
             val inject = runCatching {
                 plan.root.run(
-                    ParasiteScripts.inject(facts, chunk, managerApkPath, loaderSourcePath, label),
+                    ParasiteScripts.inject(facts, chunk, managerApkPath, loaderSourcePath, label, loaderName),
                 )
             }.getOrNull() ?: return HostSoOutcome(
                 step(
@@ -692,17 +718,18 @@ class ProductionHiddenModeBackend(
         plan: HiddenModeDeps,
         port: Int,
         token: String,
+        prefix: String,
         rollback: RollbackBook,
         reuseExistingDaemon: Boolean = false,
     ): SimpleOutcome {
-        rollback.recoveryUrl = ParasitePaths.webUiUrl(port, token)
+        rollback.recoveryUrl = ParasitePaths.webUiUrl(port, token, prefix)
         // Replacing a live daemon's classpath APK can break later class/resource loads.
-        if (reuseExistingDaemon && managerRemoval.supported(port, token)) {
+        if (reuseExistingDaemon && managerRemoval.supported(port, token, prefix)) {
             val existing = runCatching { bundle.verify() }.getOrNull()
             val sourceHash = runCatching { dev.maplesu.manager.workmode.Hashes.sha256(java.io.File(managerApkPath)) }.getOrNull()
             if (existing?.ok == true && existing.manifest?.packageName == managerPackage &&
                 existing.manifest.versionCode == managerVersionCode && existing.manifest.apkSha256 == sourceHash &&
-                pingDaemon(port, token)) {
+                pingDaemon(port, token, prefix)) {
                 rollback.bundlePrepared = true
                 // Recreate an entry removed by a preceding recovery attempt even if HTTP is alive.
                 val wrote = runCatching { plan.root.run(ParasiteScripts.writeStartScript()) }.getOrNull()
@@ -721,7 +748,8 @@ class ProductionHiddenModeBackend(
             return SimpleOutcome(step(HiddenActivateStep.WEBUI_START.wire, false,
                 ParasiteCodes.DAEMON_START_FAILED, "previous_daemon_stop_unverified"))
         }
-        val config = "webuiPort=$port\ntoken=$token\nworkMode=${plan.mode.name}\n".toByteArray(Charsets.UTF_8)
+        val config = "webuiPort=$port\ntoken=$token\nprefix=$prefix\nworkMode=${plan.mode.name}\n"
+            .toByteArray(Charsets.UTF_8)
         val preparedBundle = runCatching {
             bundle.prepare(
                 packageName = managerPackage,
@@ -781,7 +809,7 @@ class ProductionHiddenModeBackend(
                 ),
             )
         }
-        if (!managerRemoval.supported(port, token)) {
+        if (!managerRemoval.supported(port, token, prefix)) {
             return SimpleOutcome(
                 step(HiddenActivateStep.WEBUI_START.wire, false, ParasiteCodes.DAEMON_START_FAILED, "daemon_upgrade_required"),
             )
@@ -795,9 +823,9 @@ class ProductionHiddenModeBackend(
         )
     }
 
-    private fun pingDaemon(port: Int, token: String): Boolean {
+    private fun pingDaemon(port: Int, token: String, prefix: String): Boolean {
         repeat(PING_ATTEMPTS) { attempt ->
-            val ok = runCatching { probe.ping(port, token) }.getOrDefault(false)
+            val ok = runCatching { probe.ping(port, token, prefix) }.getOrDefault(false)
             if (ok) return true
             if (attempt < PING_ATTEMPTS - 1) runCatching { pause(PING_BACKOFF_MS) }
         }
@@ -805,12 +833,9 @@ class ProductionHiddenModeBackend(
     }
 
     /**
-     * 现有 daemon 可复用吗：读 `webui.conf` 的 token，且**该 token 能 ping 通**才返回它。
-     *
-     * 用于「用户先启动过 WebUI 自检 daemon，再点开启隐藏」的场景：复用同一个 daemon/token，
-     * 既避免端口冲突（第二个 daemon 会立即退出 → DAEMON_EXITED），也保证已复制的链接不失效。
+     * 现有 daemon 可复用吗：读 `webui.conf` 的 token 与 prefix，且能 ping 通才返回它们。
      */
-    private fun existingDaemonToken(plan: HiddenModeDeps, port: Int): String? {
+    private fun existingDaemonEndpoint(plan: HiddenModeDeps, port: Int): Pair<String, String>? {
         val result = runCatching {
             plan.root.run("cat ${ParasitePaths.WEBUI_CONFIG} 2>/dev/null")
         }.getOrNull() ?: return null
@@ -819,7 +844,12 @@ class ProductionHiddenModeBackend(
             .firstOrNull { it.trimStart().startsWith("token=") }
             ?.substringAfter('=')?.trim().orEmpty()
         if (token.length < 16 || !token.all { it.isLetterOrDigit() }) return null
-        return token.takeIf { pingDaemon(port, it) }
+        val prefix = result.output.lineSequence()
+            .firstOrNull { it.trimStart().startsWith("prefix=") }
+            ?.substringAfter('=')?.trim()
+            ?.takeIf { dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(it) }
+            ?: ParasitePaths.WEBUI_PATH_PREFIX
+        return (token to prefix).takeIf { pingDaemon(port, token, prefix) }
     }
 
     private fun writeHiddenState(plan: HiddenModeDeps, rollback: RollbackBook): SimpleOutcome {
@@ -848,6 +878,7 @@ class ProductionHiddenModeBackend(
         plan: HiddenModeDeps,
         port: Int,
         token: String,
+        prefix: String,
     ): SimpleOutcome? {
         val manifest = prepared.manifest
         if (manifest.files.isNotEmpty() && manifest.loaderSha256.length == 64) {
@@ -864,7 +895,7 @@ class ProductionHiddenModeBackend(
         if (plan.mode == WorkMode.LITE) {
             val nonce = java.util.UUID.randomUUID().toString().replace("-", "")
             val started = runCatching {
-                plan.root.run(ParasiteScripts.hostStartupCheck(prepared.facts, nonce))
+                plan.root.run(ParasiteScripts.hostStartupCheck(prepared.facts, nonce, manifest.loaderName))
             }.getOrNull()
             if (started == null || started.code != 0 || !started.output.lineSequence().any { it == ParasiteMarkers.HOST_STARTED }) {
                 return SimpleOutcome(step(
@@ -873,7 +904,7 @@ class ProductionHiddenModeBackend(
                 ))
             }
         }
-        if (!pingDaemon(port, token)) {
+        if (!pingDaemon(port, token, prefix)) {
             return SimpleOutcome(
                 step(HiddenActivateStep.FINAL_VERIFY.wire, false, ParasiteCodes.DAEMON_PING_FAILED, "final_ping"),
             )
@@ -1016,6 +1047,7 @@ class ProductionHiddenModeBackend(
         var stateWritten: Boolean = false
         var libraryDir: String = ""
         var label: String = ""
+        var loaderName: String = ""
         var recoveryUrl: String = ""
         var keepDaemon: Boolean = false
         var originalHashes: Map<String, String> = emptyMap()
@@ -1039,7 +1071,7 @@ class ProductionHiddenModeBackend(
             }
             if (hostInjected) {
                 val restored = runCatching {
-                    plan.root.run(ParasiteScripts.restore(host, libraryDir, label, originalHashes))
+                    plan.root.run(ParasiteScripts.restore(host, libraryDir, label, originalHashes, loaderName))
                 }.getOrNull()
                 if (restored == null || restored.code != 0 ||
                     !restoresExpectedOriginals(restored.output, originalHashes)

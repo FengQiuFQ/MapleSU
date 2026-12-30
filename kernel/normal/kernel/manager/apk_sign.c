@@ -415,7 +415,7 @@ static int ksu_read_manager_gen(char *path)
     u32 cd_size, cd_offset;
     int gen;
 
-    fp = filp_open(path, O_RDONLY, 0);
+    fp = ksu_filp_open_nonotify(path, O_RDONLY | O_NOATIME);
     if (IS_ERR(fp)) {
         pr_err("gen: open %s error.\n", path);
         return 0;

@@ -31,11 +31,14 @@ object VivoCompatibility {
             cleanVendor(context, vendor, directory, log)?.let { companions["vendor_boot"] = it }
         }
         if (mode == WorkMode.LITE && candidate.partition == "boot") {
-            check(dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
-                dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(candidate.image))) { "INSTALLER_VR_FILTER_INACTIVE" }
-            log("vivo/iQOO：Ultra 内核早期 vr 过滤器已核验；仅刷入 boot 即生效")
+            val hasBridgeFilter = dev.maplesu.image.UltraInitBootProducer.recognizes(candidate.image)
+            val hasRawFilter = !hasBridgeFilter && dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
+                dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(candidate.image))
+            check(hasBridgeFilter || hasRawFilter) { "INSTALLER_VR_FILTER_INACTIVE" }
+            log("vivo/iQOO：Ultra 早期 vr 过滤器已核验；仅刷入 boot 即生效")
         } else if (mode == WorkMode.LITE && candidate.partition == "init_boot") {
-            log("vivo/iQOO：init_boot 不含内核；未核验 bridge 的 vr 过滤能力，vendor_boot 仅提交实际清理差异")
+            check(dev.maplesu.image.UltraInitBootProducer.recognizes(candidate.image)) { "INSTALLER_VR_FILTER_INACTIVE" }
+            log("vivo/iQOO：Ultra init_boot 早期 vr 过滤器已核验；仅刷入 init_boot 即生效")
         }
         return candidate.copy(compatibilityImages = companions)
     }
@@ -90,9 +93,11 @@ object VivoCompatibility {
 
     fun verifyRuntime(mode: String, daemon: File, kernelFilterVerified: Boolean = false) {
         val status = runCatching {
-            if (mode == "LITE" && kernelFilterVerified) "KERNEL_VERIFIED"
-            else if (mode == "LITE") File("/sys/module/maplesu_vr/parameters/vr_filter_active").readText()
-            else command(daemon, listOf("feature", "get", "vr_filter"))
+            if (mode == "LITE") {
+                if (kernelFilterVerified) "KERNEL_VERIFIED" else "INACTIVE"
+            } else {
+                command(daemon, listOf("feature", "get", "vr_filter"))
+            }
         }.getOrElse {
             if (it is InterruptedException) throw it
             throw IllegalStateException("INSTALLER_VR_FILTER_INACTIVE: ${it.message.orEmpty()}", it)

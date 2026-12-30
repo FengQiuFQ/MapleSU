@@ -21,11 +21,11 @@
 
 namespace kernel_module { KModErr icache_invalidate_all_cpus(); }
 
-// 内核地址下界：低于此值一定不是内核线性映射区。
+// 内核地址下界：低于此值一定不是内核线性映射区（兼容 MTE 0xf0..0xfe 标签）。
 constexpr uint64_t kKernelAddressFloor = 0xffff000000000000ull;
 
 // 只做参数判别，不产生副作用。
-constexpr bool is_kernel_address(uint64_t kaddr) { return kaddr >= kKernelAddressFloor; }
+constexpr bool is_kernel_address(uint64_t kaddr) { return maplesu_kernel_read::is_kernel_va(kaddr); }
 
 // 生成并执行“无返回值”的内核汇编函数：
 //   arm64_module_asm_func_start -> body(a) -> arm64_module_asm_func_end
@@ -141,6 +141,7 @@ namespace kernel_module {
 // OUTLINED_FUNCTION_7 = 取页大小后尾调用 maplesu_memory_protection_pages）。
 static KModErr set_memory_ro_protection(uint64_t kaddr, uint64_t size) {
     if (size == 0) return KModErr::ERR_MODULE_PARAM;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
     const uint64_t page_size = get_page_size();
     const uint64_t page_count = maplesu_memory_protection_pages(kaddr, size, page_size);
     if (page_count == 0) return KModErr::ERR_MODULE_PARAM;
@@ -154,6 +155,7 @@ static KModErr set_memory_ro_protection(uint64_t kaddr, uint64_t size) {
 
 static KModErr set_memory_rw_protection(uint64_t kaddr, uint64_t size) {
     if (size == 0) return KModErr::ERR_MODULE_PARAM;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
     const uint64_t page_size = get_page_size();
     const uint64_t page_count = maplesu_memory_protection_pages(kaddr, size, page_size);
     if (page_count == 0) return KModErr::ERR_MODULE_PARAM;
@@ -167,6 +169,7 @@ static KModErr set_memory_rw_protection(uint64_t kaddr, uint64_t size) {
 
 static KModErr set_memory_x_protection(uint64_t kaddr, uint64_t size) {
     if (size == 0) return KModErr::ERR_MODULE_PARAM;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
     const uint64_t page_size = get_page_size();
     const uint64_t page_count = maplesu_memory_protection_pages(kaddr, size, page_size);
     if (page_count == 0) return KModErr::ERR_MODULE_PARAM;
@@ -325,16 +328,17 @@ static KModErr validate_kernel_write_range(uint64_t kaddr, uint32_t size, KernMe
     if (!is_kernel_address(kaddr)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
-    if (size == 0 || size - 1 > std::numeric_limits<uint64_t>::max() - kaddr ||
+    const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(kaddr);
+    if (size == 0 || size - 1 > std::numeric_limits<uint64_t>::max() - untagged ||
         (prot != KernMemProt::KMP_RW && prot != KernMemProt::KMP_RO && prot != KernMemProt::KMP_X) ||
         (maplesu_request_owner_mode() && size > MAPLESU_MANAGEMENT_MAX_BYTES)) {
         return KModErr::ERR_MODULE_PARAM;
     }
     if (prot != KernMemProt::KMP_RW) {
-        if (kaddr & 3) return KModErr::ERR_MODULE_ADDR_NOT_ALGIN4;
+        if (untagged & 3) return KModErr::ERR_MODULE_ADDR_NOT_ALGIN4;
         const uint64_t patch_size = (static_cast<uint64_t>(size) + 3) & ~uint64_t{3};
         if (patch_size > std::numeric_limits<uint32_t>::max() ||
-            patch_size - 1 > std::numeric_limits<uint64_t>::max() - kaddr ||
+            patch_size - 1 > std::numeric_limits<uint64_t>::max() - untagged ||
             (maplesu_request_owner_mode() && patch_size > MAPLESU_MANAGEMENT_MAX_BYTES))
             return KModErr::ERR_MODULE_PARAM;
     }
@@ -388,6 +392,7 @@ KModErr fill00_kernel_mem(uint64_t kaddr, uint32_t size, KernMemProt prot) {
 KModErr read_kernel_mem_atomic32(uint64_t kaddr, uint32_t& out_val) {
     if (kaddr == 0) return KModErr::ERR_MODULE_PARAM;
     if (!is_kernel_address(kaddr)) return KModErr::ERR_MODULE_NOT_KADDR;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
 
     uint64_t raw = 0;
     const KModErr error = get_kernel_shellcode_u64_result(
@@ -407,6 +412,7 @@ KModErr read_kernel_mem_atomic32(uint64_t kaddr, uint32_t& out_val) {
 KModErr read_kernel_mem_atomic64(uint64_t kaddr, uint64_t& out_val) {
     if (kaddr == 0) return KModErr::ERR_MODULE_PARAM;
     if (!is_kernel_address(kaddr)) return KModErr::ERR_MODULE_NOT_KADDR;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
 
     return get_kernel_shellcode_u64_result(
         [kaddr](Assembler* a, GpX& result_reg) {
@@ -421,6 +427,7 @@ KModErr read_kernel_mem_atomic64(uint64_t kaddr, uint64_t& out_val) {
 KModErr write_kernel_rw_mem_atomic32(uint64_t kaddr, uint32_t val) {
     if (kaddr == 0) return KModErr::ERR_MODULE_PARAM;
     if (!is_kernel_address(kaddr)) return KModErr::ERR_MODULE_NOT_KADDR;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
 
     return exec_kernel_shellcode_no_result([kaddr, val](Assembler* a) {
         aarch64_asm_mov_x(a, x10, kaddr);
@@ -442,6 +449,7 @@ KModErr write_kernel_rw_mem_atomic32(uint64_t kaddr, uint32_t val) {
 KModErr write_kernel_rw_mem_atomic64(uint64_t kaddr, uint64_t val) {
     if (kaddr == 0) return KModErr::ERR_MODULE_PARAM;
     if (!is_kernel_address(kaddr)) return KModErr::ERR_MODULE_NOT_KADDR;
+    kaddr = maplesu_kernel_read::untag_kernel_va(kaddr);
 
     return exec_kernel_shellcode_no_result([kaddr, val](Assembler* a) {
         aarch64_asm_mov_x(a, x10, kaddr);

@@ -46,7 +46,7 @@ fi
 # customize.sh can call `sepolicy` / `resetprop` / `ksud` by bare name. Append, never
 # prepend: platform binaries keep priority. Without this the helpers silently report
 # "sepolicy checker is unavailable" even though the tool was published.
-export PATH="${PATH:-/system/bin:/system/xbin}:/data/adb/ksu/bin:/data/adb/maplesu/bin"
+export PATH="${PATH:-/system/bin:/system/xbin}:/data/adb/maplesu/bin:/data/adb/ksu/bin"
 
 # Module policy and filesystem projections are dispatched by separate boot tasks.
 # This runner only executes the selected script; publishing tools alone creates

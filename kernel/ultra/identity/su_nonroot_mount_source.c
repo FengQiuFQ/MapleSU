@@ -26,6 +26,7 @@
 #include "su_nonroot_mount_source.h"
 #include "su_install_registry.h"
 #include "manager_installation_state.h"
+#include "manager_resident_host.h"
 
 /* Native mount types provide field widths; input BTF supplies every offset.
  * namespace_sem protects this read-only walk; no copied layout or clone IDs. */
@@ -770,7 +771,7 @@ int msu_su_nonroot_mount_source_take(struct msu_su_nonroot_mount_source *source,
         __kuid_val(MSU_DYN_FIELD(cred, cred, uid)) != __kuid_val(MSU_DYN_FIELD(cred, cred, euid))) return -EPERM;
     uid = __kuid_val(MSU_DYN_FIELD(cred, cred, uid));
     error = msu_su_registry_non_root_policy(registry,uid,&policy);
-    if (error || policy != MSU_SU_NON_ROOT_UMOUNT_ENABLED) return error;
+    if (error || policy == MSU_SU_NON_ROOT_UMOUNT_DISABLED) return error;
     error = msu_su_registry_non_root_skip_manager(registry,&skip);
     if (error || skip) return error;
     if (!source) return -ENODATA;
@@ -783,6 +784,19 @@ int msu_su_nonroot_mount_source_take(struct msu_su_nonroot_mount_source *source,
     if (!error) { ++source->users; refcount_inc(&snapshot->refs); }
     raw_spin_unlock_irqrestore(&source->lock,irq);
     if (error) return error;
+    if (snapshot->cred) {
+        const struct cred *saved_cred = override_creds(snapshot->cred);
+        u32 manager_appid = ~0U;
+        if (!msu_manager_resident_ksu_appid(&manager_appid) &&
+            manager_appid != ~0U && uid % 100000U == manager_appid) skip = true;
+        revert_creds(saved_cred);
+        if (skip) {
+            snapshot_put(snapshot);
+            raw_spin_lock_irqsave(&source->lock,irq); --source->users;
+            raw_spin_unlock_irqrestore(&source->lock,irq);
+            return 0;
+        }
+    }
     view = kvzalloc(struct_size(view,entries,snapshot->count),GFP_KERNEL);
     if (!view) {
         snapshot_put(snapshot);

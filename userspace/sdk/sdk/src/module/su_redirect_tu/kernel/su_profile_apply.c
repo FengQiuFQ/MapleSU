@@ -104,7 +104,22 @@ int msu_su_profile_apply_held(struct msu_su_lease *lease, u32 *effects)
 #ifdef MSU_BOOT_SDK_NATIVE
     saved = msu_su_lease_saved_profile(lease);
     if (!saved) return -ESTALE;
-    normalized.default_su_root = saved->use_default;
+    if (saved->use_default) {
+        normalized.default_su_root = true;
+    } else if (!normalized.uid && !normalized.gid && !normalized.selinux_domain[0] &&
+               (!normalized.groups_count ||
+                (normalized.groups_count == 1 && !normalized.groups[0]))) {
+#if CAP_LAST_CAP < 63
+        const u64 full_caps = (1ULL << (CAP_LAST_CAP + 1)) - 1ULL;
+#else
+        const u64 full_caps = ~0ULL;
+#endif
+        if (normalized.caps.effective == full_caps) {
+            normalized.groups_count = 1;
+            normalized.groups[0] = 0;
+            normalized.default_su_root = true;
+        }
+    }
 #endif
     execution.lease = lease;
     execution.before = lease->cred;

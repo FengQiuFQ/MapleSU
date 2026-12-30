@@ -18,6 +18,25 @@ object LiteModuleModePolicy {
 
     fun allowsRun(mode: WorkMode?): Boolean = mode == WorkMode.LITE
 
+    /**
+     * Whether Manager should launch [LiteModuleBootService] (foreground notification `24025` +
+     * `/system/bin/id -u` root probe).
+     *
+     * Skip whenever:
+     * - active mode is not [WorkMode.LITE];
+     * - resident Ultra SDK (`boot.sh`) already owns module boot on this boot; or
+     * - zero local Lite script modules exist that could require Manager-driven late-boot replay.
+     */
+    fun shouldLaunchService(
+        mode: WorkMode?,
+        residentSdkOwnsBoot: Boolean,
+        hasLocalLiteScriptModules: Boolean,
+    ): Boolean {
+        if (!allowsRun(mode)) return false
+        if (residentSdkOwnsBoot) return false
+        return hasLocalLiteScriptModules
+    }
+
     /** 拒绝原因（日志/诊断用；允许时返回 null）。 */
     fun rejectionReason(mode: WorkMode?): String? = when (mode) {
         WorkMode.LITE -> null

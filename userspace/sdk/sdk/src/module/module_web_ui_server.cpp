@@ -100,7 +100,7 @@ KModErr unsafe_module_start_web_ui_server(const char* module_private_dir,
     PerfCoreKit::optimize_current_thread();
     g_handler = handler;
     g_server_port = static_cast<uint32_t>(port);
-    std::string port_text = std::to_string(port);
+    std::string port_text = "127.0.0.1:" + std::to_string(port);
     if (handler != nullptr) {
         handler->onPrepareCreate(module_private_dir, static_cast<uint32_t>(port));
     }
@@ -129,6 +129,35 @@ KModErr unsafe_module_start_web_ui_server(const char* module_private_dir,
     callbacks.init_thread = [](const mg_context*, int) -> void* {
         PerfCoreKit::optimize_current_thread();
         return nullptr;
+    };
+    callbacks.begin_request = [](struct mg_connection* conn) -> int {
+        const struct mg_request_info* ri = mg_get_request_info(conn);
+        if (ri == nullptr) return 403;
+        const char* sec_site = mg_get_header(conn, "Sec-Fetch-Site");
+        if (sec_site != nullptr && std::strcmp(sec_site, "cross-site") == 0) {
+            mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return 403;
+        }
+        const char* host = mg_get_header(conn, "Host");
+        if (host != nullptr && *host != '\0') {
+            if (std::strncmp(host, "127.0.0.1", 9) != 0 &&
+                std::strncmp(host, "localhost", 9) != 0) {
+                mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                return 403;
+            }
+            if (host[9] != '\0' && host[9] != ':') {
+                mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                return 403;
+            }
+        }
+        const char* origin = mg_get_header(conn, "Origin");
+        if (origin != nullptr && *origin != '\0' &&
+            std::strncmp(origin, "http://127.0.0.1:", 17) != 0 &&
+            std::strncmp(origin, "http://localhost:", 17) != 0) {
+            mg_printf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return 403;
+        }
+        return 0;
     };
     g_server = new CivetServer(options.data(), &callbacks, nullptr);
     if (handler != nullptr) {

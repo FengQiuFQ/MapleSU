@@ -117,6 +117,7 @@ class DaemonManagerUninstall(
                   [ "${'$'}OLD" = "${'$'}VALUE" ] || [ "${'$'}OLD" = "${'$'}PREPARED" ] || fail
                   STAGE=retained_data
                   [ -d "${'$'}DATA" ] && [ "${'$'}(stat -c '%u' "${'$'}DATA")" = "${'$'}UID_SAVED" ] || fail
+                  rm -rf /data/misc/profiles/cur/*/'$PACKAGE' /data/misc/profiles/ref/'$PACKAGE' 2>/dev/null || :
                   STAGE=absent_receipt
                   save_receipt
                   printf '%s\n' "${'$'}VALUE"
@@ -142,6 +143,7 @@ class DaemonManagerUninstall(
                 if printf '%s\n' "${'$'}PACKAGES" | grep -qx 'package:$PACKAGE'; then fail; fi
                 STAGE=retained_data
                 [ -d "${'$'}DATA" ] && [ "${'$'}(stat -c '%u' "${'$'}DATA")" = "${'$'}UID_SAVED" ] || fail
+                rm -rf /data/misc/profiles/cur/*/'$PACKAGE' /data/misc/profiles/ref/'$PACKAGE' 2>/dev/null || :
                 VALUE='$MARKER ABSENT uid='"${'$'}UID_SAVED"' data=retained'
                 STAGE=absent_receipt
                 save_receipt

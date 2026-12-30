@@ -36,6 +36,7 @@
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
+            android:enabled="false"
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
@@ -43,68 +44,7 @@
             android:name=".ui.MainActivity"
             android:exported="true"
             android:theme="@style/Theme.KernelSU.Starting"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" android:mimeType="application/octet-stream" />
-                <data android:scheme="file" android:mimeType="application/octet-stream" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="application/octet-stream" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="application/x-sukisu-theme" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="application/x-sukisu-theme" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="content" />
-                <data android:mimeType="application/zip" />
-                <data android:mimeType="application/x-zip-compressed" />
-                <data android:mimeType="application/x-zip" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <!-- 2026-09-16：这里原本还有一个 BROWSABLE 分类，让浏览器/其它 App
-                     能通过 ksu://action 唤起本界面（原本用来做「隐身救援」）。
-                     用户要求删掉那个功能，所以去掉了 BROWSABLE —— 外部打不开了。
-                     ⚠️ 模块快捷方式不受影响：它们用的是显式 Intent
-                        (Intent(context, MainActivity::class.java))，不经过清单过滤器。 -->
-
-                <data
-                    android:host="action"
-                    android:scheme="ksu" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data
-                    android:host="webui"
-                    android:scheme="ksu" />
-            </intent-filter>
-        </activity>
+            android:windowSoftInputMode="adjustResize" />
 
         <!--
             桌面入口别名。
@@ -130,6 +70,7 @@
              都会送到本 receiver,再由代码和设置里的数字比对,不匹配就静默忽略。 -->
         <receiver
             android:name=".ui.security.StealthReceiver"
+            android:enabled="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SECRET_CODE" />
@@ -263,6 +204,7 @@
         <service
             android:name="dev.maplesu.manager.runtime.NativeSuBrokerService"
             android:directBootAware="false"
+            android:enabled="false"
             android:exported="true"
             android:process=":root_directory"
             tools:ignore="ExportedService" />

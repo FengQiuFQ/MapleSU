@@ -24,7 +24,6 @@
 // the app's SELinux domain may execute, /data/adb/*/su lives on adb_data_file which
 // untrusted_app cannot execute at all.
 
-#include <android/log.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -41,11 +40,27 @@
 
 namespace {
 
-constexpr const char* kTag = "MapleSUParasite";
-constexpr const char* kRootAccepted = "PARASITE_ROOT_ACCEPTED\n";
-constexpr const char* kScriptCommand =
+template <size_t N>
+struct PackedLiteral {
+    unsigned char data[N]{};
+    constexpr PackedLiteral(const char (&src)[N]) {
+        for (size_t i = 0; i < N; ++i) {
+            data[i] = static_cast<unsigned char>(src[i]) ^ static_cast<unsigned char>(0x5Au + (i * 7u));
+        }
+    }
+    void unpack(char (&out)[N]) const {
+        unsigned char base = 0x5Au;
+        asm volatile("" : "+r"(base));
+        for (size_t i = 0; i < N; ++i) {
+            out[i] = static_cast<char>(data[i] ^ static_cast<unsigned char>(base + (i * 7u)));
+        }
+    }
+};
+
+constexpr const char* kRootAccepted = "_R0_\n";
+constexpr PackedLiteral kPackedScriptCommand(
     "[ \"$(/system/bin/id -u)\" = 0 ] || exit 13; "
-    "printf 'PARASITE_ROOT_ACCEPTED\\n'; "
+    "printf '_R0_\\n'; "
     "[ \"$(cat /data/adb/maplesu/lite_hidden 2>/dev/null)\" = 1 ] || { "
     "T=/data/adb/maplesu/recovery/manager-restore.ticket; "
     "[ -f \"$T\" ] && [ ! -L \"$T\" ] && "
@@ -56,15 +71,13 @@ constexpr const char* kScriptCommand =
     "} || exit 0; "
     "[ ! -f /data/adb/maplesu/recovery/parasite-start.sh ] || "
     "exec /system/bin/sh /data/adb/maplesu/recovery/parasite-start.sh "
-    "--host-start %ld %lu %llu";
+    "--host-start %ld %lu %llu");
 constexpr int kCommandTimeoutMs = 30000;
 
-constexpr const char* kSuCandidates[] = {
-    "/system/bin/su",
-    "/debug_ramdisk/su",
-    "/data/adb/maplesu/bin/su",
-    "/data/adb/ksu/bin/su",
-};
+constexpr PackedLiteral kPackedSu0("/system/bin/su");
+constexpr PackedLiteral kPackedSu1("/debug_ramdisk/su");
+constexpr PackedLiteral kPackedSu2("/data/adb/maplesu/bin/su");
+constexpr PackedLiteral kPackedSu3("/data/adb/ksu/bin/su");
 
 // Runs argv with stdout+stderr captured (bounded), returns the exit status or -1.
 // On execv failure the child reports errno through the pipe so "su failed to start" is
@@ -178,34 +191,48 @@ unsigned long long host_start_ticks() {
     return parsed != field && (*parsed == ' ' || *parsed == '\n') ? ticks : 0;
 }
 
+void wipe_buffer(volatile char* ptr, size_t len) {
+    for (size_t i = 0; i < len; ++i) ptr[i] = 0;
+}
+
 void* start_thread(void*) {
     const unsigned long long ticks = host_start_ticks();
     if (ticks == 0) return nullptr;
+    char fmt[sizeof(kPackedScriptCommand.data)];
+    kPackedScriptCommand.unpack(fmt);
     char command[1024];
-    const int length = snprintf(command, sizeof(command), kScriptCommand,
+    const int length = snprintf(command, sizeof(command), fmt,
         static_cast<long>(getpid()), static_cast<unsigned long>(getuid()), ticks);
-    if (length < 0 || static_cast<size_t>(length) >= sizeof(command)) return nullptr;
-    for (const char* candidate : kSuCandidates) {
+    wipe_buffer(fmt, sizeof(fmt));
+    if (length < 0 || static_cast<size_t>(length) >= sizeof(command)) {
+        wipe_buffer(command, sizeof(command));
+        return nullptr;
+    }
+    char su0[sizeof(kPackedSu0.data)]; kPackedSu0.unpack(su0);
+    char su1[sizeof(kPackedSu1.data)]; kPackedSu1.unpack(su1);
+    char su2[sizeof(kPackedSu2.data)]; kPackedSu2.unpack(su2);
+    char su3[sizeof(kPackedSu3.data)]; kPackedSu3.unpack(su3);
+    const char* const candidates[] = {su0, su1, su2, su3};
+    for (const char* candidate : candidates) {
         char output[256] = {};
         int exec_errno = 0;
         const char* argv[] = {candidate, "-c", command, nullptr};
         int status = run_capture(argv, output, sizeof(output), &exec_errno);
-        if (status == 0) return nullptr;  // success stays silent by design
-        __android_log_print(
-            ANDROID_LOG_WARN, kTag, "PARASITE_SU_FAILED su=%s status=%d exec_errno=%d",
-            candidate, status, exec_errno);
-        // Root already accepted this action. A script failure or timeout belongs to
-        // that action, rather than to entry discovery; another su would replay it.
-        if (strstr(output, kRootAccepted) != nullptr) return nullptr;
+        if (status == 0 || strstr(output, kRootAccepted) != nullptr) break;
     }
+    wipe_buffer(su0, sizeof(su0));
+    wipe_buffer(su1, sizeof(su1));
+    wipe_buffer(su2, sizeof(su2));
+    wipe_buffer(su3, sizeof(su3));
+    wipe_buffer(command, sizeof(command));
     return nullptr;
 }
 
-}  // namespace
-
-__attribute__((constructor)) void maplesu_parasite_ctor() {
+__attribute__((constructor)) void init_entry() {
     pthread_t thread;
     if (pthread_create(&thread, nullptr, start_thread, nullptr) == 0) {
         pthread_detach(thread);
     }
 }
+
+}  // namespace

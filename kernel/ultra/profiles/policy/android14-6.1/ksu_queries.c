@@ -197,8 +197,7 @@ static ssize_t view_access(struct file *file, char *buf, size_t size)
 
     compute_view_av(ssid, tsid, tclass, &avd);
 
-    /* KSU's hidden access ABI uses 1 independently of the status page's
-     * first-open policyload sentinel. Keep the actual permission decision. */
+    /* Chunqiu 4.6.0 & Duck Detector contract: access seqno is always 1. */
     avd.seqno = 1;
     length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd.allowed, 0xffffffff, avd.auditallow,
                        avd.auditdeny, avd.seqno, avd.flags);

@@ -4,8 +4,8 @@ import java.net.HttpURLConnection
 import java.net.URI
 
 class HttpNormalHiddenClient {
-    fun ready(port: Int, token: String): Boolean =
-        request(ParasitePaths.webUiUrl(port, token), "ready", false) == """{"ok":true,"mode":"KSU"}"""
+    fun ready(port: Int, token: String, prefix: String = ParasitePaths.WEBUI_PATH_PREFIX): Boolean =
+        request(ParasitePaths.webUiUrl(port, token, prefix), "ready", false) == """{"ok":true,"mode":"KSU"}"""
 
     fun activate(url: String): NormalHiddenResult =
         if (request(url, "activate", true) == """{"ok":true,"state":"absent","data":"retained"}""") {
@@ -16,7 +16,7 @@ class HttpNormalHiddenClient {
         val uri = URI(url)
         if (uri.scheme != "http" || uri.host != "127.0.0.1" || uri.port !in 1..65535 ||
             uri.userInfo != null || uri.query != null || uri.fragment != null ||
-            !Regex("^/x7k9f/[a-zA-Z0-9]{16,}/$").matches(uri.path)) return null
+            !Regex("^/[a-z0-9]{4,32}/[a-zA-Z0-9]{16,}/$").matches(uri.path)) return null
         val connection = URI(url + "api/normal/$operation").toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 3_000

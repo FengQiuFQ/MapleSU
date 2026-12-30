@@ -527,6 +527,15 @@ u64 msu_management_capabilities(void)
     return capabilities;
 }
 
+#ifdef MODULE
+#define MSU_GATE_POOL_SLOTS 32U
+static struct {
+    void *pages[MSU_GATE_POOL_SLOTS];
+    bool used[MSU_GATE_POOL_SLOTS];
+    u32 count;
+} msu_gate_pool;
+#endif
+
 static void *msu_management_code_alloc(size_t bytes)
 {
     if (!msu_management_code_available()) return NULL;
@@ -541,17 +550,80 @@ static void *msu_management_code_alloc(size_t bytes)
 #endif
 }
 
+static void msu_management_code_free_raw(void *address)
+{
+    if (!address) return;
+#ifdef MSU_MANAGEMENT_EXECMEM
+    execmem_free(address);
+#else
+    module_memfree(address);
+#endif
+}
+
+#ifdef MODULE
+static void msu_gate_pool_prewarm(void)
+{
+    u32 i;
+    if (!msu_management_code_available()) return;
+    for (i = 0; i < MSU_GATE_POOL_SLOTS; ++i) {
+        void *page = msu_management_code_alloc(PAGE_SIZE);
+        if (!page) break;
+        msu_gate_pool.pages[msu_gate_pool.count++] = page;
+    }
+}
+
+static void *msu_gate_pool_acquire(u64 anchor)
+{
+    unsigned long flags;
+    void *chosen = NULL;
+    u32 i;
+    raw_spin_lock_irqsave(&msu_management_lock, flags);
+    for (i = 0; i < msu_gate_pool.count; ++i) {
+        unsigned long addr;
+        if (msu_gate_pool.used[i] || !msu_gate_pool.pages[i]) continue;
+        addr = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)msu_gate_pool.pages[i]);
+        if (anchor &&
+            (!msu_management_branch(anchor, addr, NULL) ||
+             !msu_management_branch(anchor, addr + PAGE_SIZE - 4, NULL)))
+            continue;
+        msu_gate_pool.used[i] = true;
+        chosen = msu_gate_pool.pages[i];
+        break;
+    }
+    raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+    return chosen;
+}
+
+static bool msu_gate_pool_release(void *address)
+{
+    unsigned long flags;
+    u32 i;
+    bool matched = false;
+    if (!address) return false;
+    raw_spin_lock_irqsave(&msu_management_lock, flags);
+    for (i = 0; i < msu_gate_pool.count; ++i) {
+        if (msu_gate_pool.pages[i] == address) {
+            msu_gate_pool.used[i] = false;
+            matched = true;
+            break;
+        }
+    }
+    raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+    return matched;
+}
+#endif
+
 static void msu_management_resource_free(struct msu_management_resource *resource)
 {
     if (resource->backend == MSU_MANAGEMENT_VMALLOC) {
         vfree(resource->address);
         return;
     }
-#ifdef MSU_MANAGEMENT_EXECMEM
-    execmem_free(resource->address);
-#else
-    module_memfree(resource->address);
+#ifdef MODULE
+    if (msu_gate_pool_release(resource->address))
+        return;
 #endif
+    msu_management_code_free_raw(resource->address);
 }
 
 static bool msu_management_branch(u64 entry, u64 target, u32 *instruction)
@@ -1819,10 +1891,11 @@ static int msu_management_release(struct msu_management_resource *resource,
     u32 *effects)
 {
     unsigned long flags;
+    unsigned long untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)resource->address);
     int error;
     resource->consumed = true;
-    error = set_memory_nx((unsigned long)resource->address, resource->pages);
-    if (!error) error = set_memory_rw((unsigned long)resource->address, resource->pages);
+    error = set_memory_nx(untagged, resource->pages);
+    if (!error) error = set_memory_rw(untagged, resource->pages);
     if (!error) {
         msu_management_resource_free(resource);
         raw_spin_lock_irqsave(&msu_management_lock, flags);
@@ -2051,6 +2124,9 @@ int msu_management_init(struct msu_manager_owner *owner,
 #endif
     error = msu_legacy_hook_init();
     if (error) goto fail;
+#ifdef MODULE
+    msu_gate_pool_prewarm();
+#endif
     WRITE_ONCE(management.ready, true);
     return 0;
 fail:
@@ -2273,6 +2349,21 @@ static int msu_management_alloc_domain(struct msu_management_session *session,
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
     address = code ? msu_management_code_alloc(PAGE_ALIGN(bytes)) :
         vmalloc(PAGE_ALIGN(bytes));
+#ifdef MODULE
+    if (code && operation->address && PAGE_ALIGN(bytes) == PAGE_SIZE) {
+        unsigned long candidate_addr = address ?
+            (unsigned long)msu_untag_kernel_va((u64)(unsigned long)address) : 0;
+        if (!address ||
+            !msu_management_branch(operation->address, candidate_addr, NULL) ||
+            !msu_management_branch(operation->address, candidate_addr + PAGE_SIZE - 4, NULL)) {
+            void *pooled = msu_gate_pool_acquire(operation->address);
+            if (pooled) {
+                if (address) msu_management_code_free_raw(address);
+                address = pooled;
+            }
+        }
+    }
+#endif
     if (!address) {
         raw_spin_lock_irqsave(&msu_management_lock, flags);
         msu_management_clear_resource(resource);
@@ -2283,19 +2374,22 @@ static int msu_management_alloc_domain(struct msu_management_session *session,
     resource->address = address;
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
     response->metadata_length |= MAPLESU_EFFECT_ALLOCATED;
-    error = set_memory_nx((unsigned long)resource->address, resource->pages);
-    if (!error && code) error = set_memory_rw((unsigned long)resource->address, resource->pages);
-    if (!error && code && operation->address &&
-        (!msu_management_branch(operation->address, (unsigned long)resource->address, NULL) ||
-         !msu_management_branch(operation->address, (unsigned long)resource->address +
-             ((u64)resource->pages << PAGE_SHIFT) - 4, NULL))) error = -ERANGE;
-    if (error) {
-        int release_error = msu_management_release(resource, &response->metadata_length);
-        (void)release_error;
-        return error;
+    {
+        unsigned long untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)resource->address);
+        error = set_memory_nx(untagged, resource->pages);
+        if (!error && code) error = set_memory_rw(untagged, resource->pages);
+        if (!error && code && operation->address &&
+            (!msu_management_branch(operation->address, untagged, NULL) ||
+             !msu_management_branch(operation->address, untagged +
+                 ((u64)resource->pages << PAGE_SHIFT) - 4, NULL))) error = -ERANGE;
+        if (error) {
+            int release_error = msu_management_release(resource, &response->metadata_length);
+            (void)release_error;
+            return error;
+        }
+        if (code) memset(resource->address, 0, PAGE_ALIGN(bytes));
+        response->result = untagged;
     }
-    if (code) memset(resource->address, 0, PAGE_ALIGN(bytes));
-    response->result = (unsigned long)resource->address;
     response->metadata_address = resource->handle;
     return 0;
 }
@@ -2561,10 +2655,12 @@ static int msu_publication_prepare_snapshot(struct msu_management_session *sessi
                 descriptor.gate_entry_offset > resource->bytes - 4) goto out;
         }
         if (members[i].role == MAPLESU_PUBLICATION_PAYLOAD_CODE &&
-            resource->bytes >= 4 &&
-            descriptor.payload_entry >= (unsigned long)resource->address &&
-            descriptor.payload_entry - (unsigned long)resource->address <= resource->bytes - 4)
-            payload_found = true;
+            resource->bytes >= 4) {
+            unsigned long untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)resource->address);
+            if (descriptor.payload_entry >= untagged &&
+                descriptor.payload_entry - untagged <= resource->bytes - 4)
+                payload_found = true;
+        }
     }
     if (gate_count != 1 || !payload_found) goto out;
     raw_spin_lock_irqsave(&msu_management_lock, flags);
@@ -2631,7 +2727,8 @@ static int msu_publication_prepare_snapshot(struct msu_management_session *sessi
         publication->members[i].resource = resource;
         resource->publication = publication;
         if (members[i].role == MAPLESU_PUBLICATION_GATE_CODE)
-            publication->gate = (unsigned long)resource->address + descriptor.gate_entry_offset;
+            publication->gate = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)resource->address) +
+                descriptor.gate_entry_offset;
     }
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
     mutex_unlock(&text_mutex);
@@ -2865,20 +2962,22 @@ static int msu_publication_publish(struct msu_management_session *session,
     }
     for (i = 0; i < publication->count; ++i) {
         struct msu_management_resource *resource = publication->members[i].resource;
+        unsigned long untagged;
         if (publication->members[i].role == MAPLESU_PUBLICATION_SHARED_BOOL) continue;
+        untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)resource->address);
         if (msu_publication_code(publication->members[i].role)) {
-            error = set_memory_ro((unsigned long)resource->address, resource->pages);
-            if (!error) error = set_memory_x((unsigned long)resource->address, resource->pages);
+            error = set_memory_ro(untagged, resource->pages);
+            if (!error) error = set_memory_x(untagged, resource->pages);
             if (!error) {
                 sync_icache_aliases(
                     __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
-                        resource->address, (unsigned long)resource->address),
+                        (void *)untagged, untagged),
                     __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
-                        (unsigned long)resource->bytes, (unsigned long)resource->address + resource->bytes));
+                        (unsigned long)resource->bytes, untagged + resource->bytes));
             }
         } else {
-            error = set_memory_nx((unsigned long)resource->address, resource->pages);
-            if (!error) error = set_memory_rw((unsigned long)resource->address, resource->pages);
+            error = set_memory_nx(untagged, resource->pages);
+            if (!error) error = set_memory_rw(untagged, resource->pages);
         }
         if (error) goto unexposed;
     }
@@ -3602,19 +3701,22 @@ static int msu_management_exec(struct msu_management_session *session,
         error = -EINVAL;
         goto release;
     }
-    error = set_memory_ro((unsigned long)resource->address, resource->pages);
-    if (!error && !maplesu_standard_frame_valid(resource->address, resource->bytes)) error = -EINVAL;
-    if (!error) error = set_memory_x((unsigned long)resource->address, resource->pages);
-    if (!error) {
-        sync_icache_aliases(
-            __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
-                resource->address, (unsigned long)resource->address),
-            __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
-                (unsigned long)resource->bytes, (unsigned long)resource->address + resource->bytes));
-        error = msu_management_check(session);
+    {
+        unsigned long untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)resource->address);
+        error = set_memory_ro(untagged, resource->pages);
+        if (!error && !maplesu_standard_frame_valid((void *)untagged, resource->bytes)) error = -EINVAL;
+        if (!error) error = set_memory_x(untagged, resource->pages);
         if (!error) {
-            response->result = msu_management_call(resource->address);
-            response->metadata_length |= MAPLESU_EFFECT_EXECUTED;
+            sync_icache_aliases(
+                __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
+                    (void *)untagged, untagged),
+                __builtin_choose_expr(MSU_ICACHE_ADDRESS_LENGTH,
+                    (unsigned long)resource->bytes, untagged + resource->bytes));
+            error = msu_management_check(session);
+            if (!error) {
+                response->result = msu_management_call((void *)untagged);
+                response->metadata_length |= MAPLESU_EFFECT_EXECUTED;
+            }
         }
     }
 release:
@@ -4040,6 +4142,8 @@ static int msu_management_deployment(const maplesu_management_v3 *operation,
     return 0;
 }
 
+extern bool msu_boot_events_check_safemode(void);
+
 static int msu_management_su_runtime(const maplesu_management_v3 *operation,
     maplesu_response_owner_v3 *response)
 {
@@ -4063,6 +4167,9 @@ static int msu_management_su_runtime(const maplesu_management_v3 *operation,
     if (error > 0 || error < -4095 || native.status != error ||
         native.schema != MAPLESU_SU_RUNTIME_STATUS_SCHEMA || native.bytes != sizeof(output)) return -EIO;
     memcpy(&output, &native, sizeof(output));
+    if (operation->address == MAPLESU_SU_RUNTIME_QUERY_BOOT_SAFEMODE &&
+        msu_boot_events_check_safemode())
+        output.flags |= MAPLESU_SU_RUNTIME_BOOT_SAFEMODE;
     if (copy_to_user_nofault(msu_management_user_pointer(operation->data_user),
             &output, sizeof(output))) return error ? error : -EFAULT;
     response->result = sizeof(output);
@@ -4293,7 +4400,8 @@ static bool msu_management_shape(u32 command, const maplesu_management_v3 *value
             value->length == sizeof(maplesu_deployment_namespace_v3) &&
             msu_management_user_range(value->data_user, value->length);
     case MAPLESU_REQUEST_SU_RUNTIME_READ:
-        return value->session && !value->handle && !value->address &&
+        return value->session && !value->handle &&
+            (value->address == 0 || value->address == MAPLESU_SU_RUNTIME_QUERY_BOOT_SAFEMODE) &&
             value->length == sizeof(maplesu_su_runtime_status_v3) &&
             msu_management_user_range(value->data_user, value->length);
     case MAPLESU_REQUEST_LEGACY_MODULE_CREDENTIAL:

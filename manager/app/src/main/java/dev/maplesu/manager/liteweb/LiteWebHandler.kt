@@ -31,12 +31,12 @@ class LiteWebRequestHandler(
 ) : LiteWebHandler {
 
     override fun handle(request: LiteWebHttpRequest): LiteWebHttpResponse {
+        val token = tokenProvider() ?: return LiteWebHttpResponse.drop(503)
+        val authorization = LiteWebAuth.authorize(request, token, prefix)
+        if (authorization is LiteWebAuthorization.Rejected) return authorization.response
         if (request.body.size > LiteWebConstants.MAX_BODY_BYTES) {
             return LiteWebHttpResponse.error(413, "BODY_TOO_LARGE", "limit=${LiteWebConstants.MAX_BODY_BYTES}")
         }
-        val token = tokenProvider() ?: return LiteWebHttpResponse.error(503, "TOKEN_UNAVAILABLE", "server not started")
-        val authorization = LiteWebAuth.authorize(request, token, prefix)
-        if (authorization is LiteWebAuthorization.Rejected) return authorization.response
         val route = (authorization as LiteWebAuthorization.Allowed).route
         if (route.isEmpty() && request.method == "GET") {
             val query = request.target.substringAfter('?', "").substringBefore('#')

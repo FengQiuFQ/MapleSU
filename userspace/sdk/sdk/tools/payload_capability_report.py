@@ -181,11 +181,11 @@ KIT_USERLAND_EXTRAS = {
 # unless it is a documented gap for the duty, which is listed as a device item.
 DUTY_SYSCALLS = {
     "su.bin": {
-        "execve", "getuid", "geteuid", "getgid", "getegid", "getresuid",
+        "execve", "getpid", "getuid", "geteuid", "getgid", "getegid", "getresuid",
         "getresgid", "setresuid", "setresgid", "setuid", "setgid", "setgroups",
         "openat", "read", "write", "close", "newfstatat", "readlinkat", "setns",
         "chdir", "setsid", "setpgid", "rt_sigaction", "rt_sigprocmask",
-        "exit", "exit_group", "getcwd", "prctl", "uname",
+        "exit", "exit_group", "getcwd", "prctl", "umask", "uname",
     },
     "resetprop_file.bin": {
         "openat", "read", "write", "close", "newfstatat", "faccessat",
@@ -216,15 +216,15 @@ DUTY_GAPS = {
 # the duty) rather than a gap of this program.
 DUTY_IMPORTS = {
     "su.bin": {
-        "execve", "syscall", "getuid", "geteuid", "getgid", "getegid", "getresuid",
+        "execve", "syscall", "getpid", "getuid", "geteuid", "getgid", "getegid", "getresuid",
         "getresgid", "setresuid", "setresgid", "setuid", "setgid", "setgroups",
         "getcwd", "chdir", "setenv", "getpwnam", "getpwuid", "setns", "setsid",
         "setpgid", "signal", "sigaction", "open", "read", "write", "close",
-        "access", "stat", "lstat", "setxattr", "chmod", "fopen", "fclose", "fgets",
-        "printf", "fprintf", "puts", "fputc", "putchar", "exit", "_exit", "malloc",
+        "access", "stat", "lstat", "setxattr", "chmod", "umask", "fopen", "fclose", "fgets",
+        "printf", "fprintf", "snprintf", "puts", "fputc", "putchar", "exit", "_exit", "malloc",
         "free", "realloc", "calloc", "memcpy", "memmove", "memset", "memcmp",
         "strlen", "strcmp", "strncmp", "strncpy", "strcpy", "strerror", "__errno",
-        "__stack_chk_fail", "__cxa_atexit", "__libc_init",
+        "__system_property_get", "__stack_chk_fail", "__cxa_atexit", "__libc_init",
     },
     "resetprop_file.bin": {
         "dlopen", "dlsym", "dlclose", "dlerror", "__system_property_get",

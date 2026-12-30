@@ -171,4 +171,43 @@ class HostSoPatchEngineTest {
         badLoader[badLoader.indexOf("--loader-name") + 1] = "../evil.so"
         assertEquals("BAD_ARGS", engine(harness).run(badLoader.toTypedArray()).code)
     }
+
+    // 8
+    @Test
+    fun randomizedLoaderNameRewritesEmbeddedSonameWithoutMaplesuFingerprint() {
+        val harness = harness()
+        val randomLoaderName = ParasitePaths.generateLoaderName()
+        assertTrue(randomLoaderName.matches(Regex("^lib[0-9a-f]{16}\\.so$")))
+        assertFalse(randomLoaderName.contains("maplesu", ignoreCase = true))
+        val prefixBytes = ByteArray(64) { 0x11 }
+        val sonameBytes = (ParasitePaths.LOADER_NAME + "\u0000").toByteArray(Charsets.US_ASCII)
+        val suffixBytes = ByteArray(64) { 0x22 }
+        harness.loaderSource.writeBytes(prefixBytes + sonameBytes + suffixBytes)
+
+        val customArgs = arrayOf(
+            "--libdir", harness.libraryDir.absolutePath,
+            "--backup", harness.backupDir.absolutePath,
+            "--loader-src", harness.loaderSource.absolutePath,
+            "--loader-name", randomLoaderName,
+            "--label", "u:object_r:apk_data_file:s0",
+            "--manifest", harness.manifest.absolutePath,
+            "--package", "dev.maplesu.t2host",
+            "--files", "libt2host.so",
+        )
+        val report = engine(harness).run(customArgs)
+        assertTrue(harness.output.joinToString("\n"), report.ok)
+
+        val installedLoader = File(harness.libraryDir, randomLoaderName)
+        assertTrue(installedLoader.isFile)
+        assertFalse(File(harness.libraryDir, ParasitePaths.LOADER_NAME).exists())
+        val text = installedLoader.readBytes().toString(Charsets.ISO_8859_1)
+        assertFalse("installed loader must not retain libmaplesu_parasite.so SONAME", text.contains("maplesu", ignoreCase = true))
+        assertTrue(text.contains(randomLoaderName))
+
+        val hostInstalled = File(harness.libraryDir, "libt2host.so")
+        assertTrue(HiddenElf.inspect(hostInstalled.readBytes())!!.needed.contains(randomLoaderName))
+        val manifest = HostManifestCodec.decode(harness.manifest.readText())!!
+        assertEquals(randomLoaderName, manifest.loaderName)
+        assertEquals(Hashes.sha256(installedLoader.readBytes()), manifest.loaderSha256)
+    }
 }

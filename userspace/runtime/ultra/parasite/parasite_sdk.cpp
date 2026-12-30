@@ -306,11 +306,26 @@ ParasiteError implant(const char* cmdline, const char* original, const char* su_
     const auto filename = path.substr(slash + 1);
     Fd dir(open(directory.c_str(), O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
     if (dir.value < 0) return PARASITE_IO;
-    Fd lock(openat(dir.value, ".maplesu-parasite.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600));
+    (void)mkdir("/data/adb/maplesu", 0700);
+    (void)mkdir("/data/adb/maplesu/recovery", 0700);
+    Fd recovery_dir(open("/data/adb/maplesu/recovery", O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    const int state_dir = recovery_dir.value >= 0 ? recovery_dir.value : dir.value;
+    std::string safe_tag(cmdline);
+    for (char& c : safe_tag) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.')) c = '_';
+    }
+    const std::string lock_name = recovery_dir.value >= 0 ? ("sdk-" + safe_tag + ".lock") : ".lck";
+    Fd lock(openat(state_dir, lock_name.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600));
     struct stat lock_st{};
     if (lock.value < 0 || fstat(lock.value, &lock_st) != 0 || !S_ISREG(lock_st.st_mode) ||
         lock_st.st_uid != 0 || (lock_st.st_mode & 0077) || flock(lock.value, LOCK_EX | LOCK_NB) != 0)
         return PARASITE_CONFLICT;
+    struct LockCleanup {
+        int dir_fd;
+        std::string name;
+        bool remove_on_exit;
+        ~LockCleanup() { if (remove_on_exit) unlinkat(dir_fd, name.c_str(), 0); }
+    } lock_cleanup{state_dir, lock_name, recovery_dir.value < 0};
     Fd source(openat(dir.value, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
     struct stat st{};
     if (source.value < 0 || fstat(source.value, &st) != 0 || !S_ISREG(st.st_mode) || !elf64(source.value))
@@ -340,9 +355,11 @@ ParasiteError implant(const char* cmdline, const char* original, const char* su_
     }
     int linked = patch(path, loader, false);
     if (linked != 0 && linked != 2) return PARASITE_VERIFY;
-    const std::string backup = filename + ".maplesu-parasite.orig";
+    const std::string backup = recovery_dir.value >= 0
+        ? ("sdk-orig-" + safe_tag + "-" + filename)
+        : ("." + filename + ".bak");
     {
-        Fd saved(openat(dir.value, backup.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+        Fd saved(openat(state_dir, backup.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
         if (saved.value >= 0) {
             struct stat bs{};
             if (fstat(saved.value, &bs) != 0 || !S_ISREG(bs.st_mode) || bs.st_uid != st.st_uid || !elf64(saved.value))
@@ -353,18 +370,18 @@ ParasiteError implant(const char* cmdline, const char* original, const char* su_
                 !same_files(source.value, saved.value)) return PARASITE_CONFLICT;
         } else {
             if (errno != ENOENT || linked == 0) return PARASITE_CONFLICT;
-            Fd created(openat(dir.value, backup.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+            Fd created(openat(state_dir, backup.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
             if (created.value < 0) return PARASITE_CONFLICT;
             if (!copy_file(source.value, created.value) || !metadata(source.value, created.value, st) ||
-                !same_files(source.value, created.value) || fsync(created.value) != 0 || fsync(dir.value) != 0) {
-                unlinkat(dir.value, backup.c_str(), 0);
+                !same_files(source.value, created.value) || fsync(created.value) != 0 || fsync(state_dir) != 0) {
+                unlinkat(state_dir, backup.c_str(), 0);
                 return PARASITE_IO;
             }
         }
     }
     if (linked == 0) return loader_present ? PARASITE_OK : PARASITE_PAYLOAD;
-    const std::string temp = filename + ".maplesu-" + std::to_string(getpid()) + ".tmp";
-    const std::string loader_temp = std::string(loader) + "." + std::to_string(getpid()) + ".tmp";
+    const std::string temp = "." + filename + "." + std::to_string(getpid()) + ".tmp";
+    const std::string loader_temp = "." + std::string(loader) + "." + std::to_string(getpid()) + ".tmp";
     struct Cleanup {
         int dir;
         const std::string& temp;

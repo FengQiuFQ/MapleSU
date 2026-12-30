@@ -388,9 +388,9 @@ fn sync_candidates(
     let preinit_dir = ksu_dir.join(defs::PREINIT_SUBDIR);
 
     // ksud runs with umask 0, tighten what was created by earlier versions
-    secure(ksu_dir, 0o755, con)?;
+    secure(ksu_dir, 0o700, con)?;
     ensure_dir_exists(&preinit_dir)?;
-    secure(&preinit_dir, 0o755, con)?;
+    secure(&preinit_dir, 0o700, con)?;
 
     let manifest_path = preinit_dir.join(defs::PREINIT_MANIFEST_FILE);
     let old_manifest = read_manifest(&manifest_path);

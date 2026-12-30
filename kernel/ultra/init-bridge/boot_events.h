@@ -27,4 +27,5 @@ int msu_boot_events_start(const struct msu_deployment_namespace_record *deployme
  * or branch-before-enter reader. After close, call again from a pinned caller.
  * A zero return is cleanup completion, never an init-event success receipt. */
 int msu_boot_events_stop(void);
+bool msu_boot_events_check_safemode(void);
 #endif

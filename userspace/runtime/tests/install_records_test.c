@@ -12,6 +12,10 @@ static int fake_sha256(void *ctx, const void *data, size_t len, msu_rec_u8 out[3
     return 0;
 }
 
+static int fake_sha256_noctx(const void *data, size_t len, msu_rec_u8 out[32]) {
+    return fake_sha256(NULL, data, len, out);
+}
+
 static void assert_eq(int actual, int expected, const char *msg) {
     if (actual != expected) {
         fprintf(stderr, "FAIL %s: expected %d, got %d\n", msg, expected, actual);
@@ -320,6 +324,28 @@ int main(void) {
     assert_eq(msu_manager_apk_identity(&src, &big_pin, &gen), 1,
         "V2+V3+AGP+Alignment APK with 1600-byte RSA-4096 cert passes direct pin check");
     assert_eq((int)gen, 7, "APK generation extracted");
+
+    /* Test msu_read_observed_record_identity with non-ASCII UTF-8 OEM packages & negative <shared-user> userId */
+    const char *obs_xml =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\r\n"
+        "<packages>\r\n"
+        "  <package name=\"com.vivo.\xE6\xA9\x98\xE5\xAD\x90\" codePath=\"/system/app/VivoOem\" userId=\"10055\" it=\"100\" />\r\n"
+        "  <shared-user name=\"com.vivo.shared.\xE7\xB3\xBB\xE7\xBB\x9F\" userId=\"-1\" />\r\n"
+        "  <package name=\"bin.mt.plus\" codePath=\"/data/app/~~mt==/bin.mt.plus-1==\" userId=\"10321\" it=\"189abcdef01\">\r\n"
+        "    <sigs count=\"1\" schemeVersion=\"3\">\r\n"
+        "      <cert index=\"0\" key=\"3082010a02820101\" />\r\n"
+        "    </sigs>\r\n"
+        "  </package>\r\n"
+        "</packages>\r\n";
+    struct msu_observed_identity_workspace *obs_ws = calloc(1, sizeof(*obs_ws));
+    if (!obs_ws) return 2;
+    struct msu_record_bytes b_obs_xml = { (const msu_rec_u8 *)obs_xml, strlen(obs_xml) };
+    struct msu_observed_record_identity obs_id = {0};
+    rc = msu_read_observed_record_identity(b_obs_xml, b_no_user, 10321, "bin.mt.plus",
+        obs_ws, fake_sha256_noctx, &obs_id);
+    assert_eq(rc, 0, "observed_record_identity tolerates non-ASCII OEM packages & negative shared-user userId");
+    assert_eq((int)obs_id.signer_count, 1, "observed_record_identity extracted MT signer");
+    free(obs_ws);
 
     free(apk_buf);
     free(ws);

@@ -49,6 +49,7 @@ class InstallerPartitionService : RootService() {
         super.onCreate()
         check(Process.myUid() == 0) { "INSTALLER_ROOT_REQUIRED" }
         callerVerifier = ManagerCallerVerifier(this)
+        InstallerDeviceLock.retireLegacyRecoveryIfRoot()
     }
 
     override fun onDestroy() {

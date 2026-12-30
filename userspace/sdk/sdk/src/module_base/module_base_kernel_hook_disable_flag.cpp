@@ -2,6 +2,7 @@
 //
 #include "kernel_module_kit_umbrella.h"
 #include "allocation_history_private.h"
+#include "boot_retained_kernel_mem.h"
 #include "maplesu_storage_private.h"
 #include "maplesu_request_private.h"
 
@@ -170,7 +171,7 @@ KModErr acquire_kernel_hook_disable_flag(unsigned long& out_flag) {
         return failure;
     };
     if (start == 0 && next == 0 && end == 0) {
-        KModErr err = alloc_kernel_mem(history_size, start);
+        KModErr err = alloc_boot_retained_kernel_mem(history_size, start);
         if (err != KModErr::OK) {
             return err;
         }

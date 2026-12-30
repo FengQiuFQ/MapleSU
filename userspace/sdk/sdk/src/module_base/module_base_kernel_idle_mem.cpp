@@ -6,6 +6,7 @@
 #undef SymbolLookupSilentGuard_8dfccc5cf454087c7314725d3487e703
 
 #include "allocation_history_private.h"
+#include "boot_retained_kernel_mem.h"
 #include "maplesu_request_private.h"
 #include "module_base_kernel_request.h"
 #include "maplesu_storage_private.h"
@@ -51,7 +52,7 @@ static bool file_exists(const std::filesystem::path& path) {
 
 static bool set_file_selinux_access_mode(const char* file_path,
                                          SelinuxFileFlag /*flag*/) {
-    if (::chmod(file_path, 0777) != 0) {
+    if (::chmod(file_path, 0600) != 0) {
         return false;
     }
     return ::setxattr(file_path, "security.selinux", "u:object_r:kernel:s0", 21,
@@ -314,10 +315,9 @@ static KModErr remap_kernel_exec_range(uint64_t kaddr, uint64_t size,
                   save_code_kaddr, restore_code_kaddr, map_size};
 
     // The remapped alias survives this management session for the boot.
-    // Its Legacy backing must not be a session-owned staging allocation.
-    err = kernel_module::maplesu_request_owner_mode()
-        ? kernel_module::alloc_kernel_mem(static_cast<uint32_t>(map_size), trampoline_kaddr)
-        : kernel_module::request_kernel_alloc_mem(static_cast<uint32_t>(map_size), trampoline_kaddr);
+    // Its backing must NEVER be a session-owned staging allocation.
+    err = kernel_module::alloc_boot_retained_kernel_mem(
+        static_cast<uint32_t>(map_size), trampoline_kaddr);
     if (err != KModErr::OK) {
         return err;
     }

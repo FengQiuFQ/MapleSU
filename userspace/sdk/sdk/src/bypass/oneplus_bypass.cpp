@@ -426,30 +426,34 @@ static KModErr resolve_oplus_guard_boot_state_targets(std::set<uint64_t>& target
     return KModErr::OK;
 }
 
-// 把 g_boot_state 首字节改成 true（先放开写保护，写完恢复只读）。
+// 把 g_boot_state 首字节改成 true（仅在本身可写时通过 copy_to_kernel_nofault 写入；
+// 严禁调用 set_memory_rw/set_memory_ro，否则会把相邻可写全局变量所在 4KB 页锁成只读导致崩溃）。
 __attribute__((always_inline)) inline KModErr patch_oplus_guard_boot_state() {
     bool boot_state = true;
     std::set<uint64_t> targets;
     RETURN_IF_ERROR(resolve_oplus_guard_boot_state_targets(targets));
+    if (targets.empty()) {
+        return KModErr::ERR_MODULE_SYMBOL_NOT_EXIST;
+    }
 
     KModErr patch_err = KModErr::OK;
     for (uint64_t kaddr : targets) {
-        patch_err = kernel_module::set_kernel_mem_protection(
-            kaddr, sizeof(boot_state), kernel_module::KernMemProt::KMP_RW);
-        if (patch_err != KModErr::OK) {
+        uint8_t current_value = 0;
+        const KModErr read_err = kernel_module::read_kernel_mem(
+            kaddr, &current_value, sizeof(current_value));
+        if (is_failed(read_err)) {
+            patch_err = read_err;
             break;
         }
-        patch_err = kernel_module::write_kernel_mem(
+        if (current_value == static_cast<uint8_t>(boot_state)) {
+            continue;
+        }
+        const KModErr write_err = kernel_module::write_kernel_mem(
             kaddr, &boot_state, sizeof(boot_state), kernel_module::KernMemProt::KMP_RW);
-        const auto restored = kernel_module::set_kernel_mem_protection(
-            kaddr, sizeof(boot_state), kernel_module::KernMemProt::KMP_RO);
-        if (is_ok(patch_err)) patch_err = restored;
-        if (patch_err != KModErr::OK) {
+        if (is_failed(write_err) && write_err != KModErr::ERR_MODULE_NOT_KADDR) {
+            patch_err = write_err;
             break;
         }
-    }
-    if (targets.empty()) {
-        patch_err = KModErr::ERR_MODULE_SYMBOL_NOT_EXIST;
     }
     return patch_err;
 }

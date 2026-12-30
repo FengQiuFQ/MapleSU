@@ -97,7 +97,7 @@ data class LiteHiddenPageUi(
     val checkingState: Boolean = false,
     val statusRes: Int = R.string.ui_polish_hidden_reading,
     val phase: HiddenCardPhase = HiddenCardPhase.UNHIDDEN,
-    val portText: String = "18427",
+    val portText: String = dev.maplesu.manager.litehidden.PortInput.DEFAULT.toString(),
     val portValid: Boolean = true,
     /** 隐藏后将使用的 WebUI 链接（只读预览；不可用显示 "—"）。 */
     val webUiLink: String = "—",

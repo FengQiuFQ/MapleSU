@@ -125,6 +125,27 @@ bool ksu_preinit_handle_execve(const char __user **filename_user, const char __u
     if (!file)
         return false;
 
+    {
+        static const char *const manifests[] = {
+            "/metadata/vold/ksu/preinit/.manifest",
+            "/metadata/watchdog/ksu/preinit/.manifest",
+            "/metadata/ksu/preinit/.manifest",
+        };
+        unsigned int i;
+        bool has_preinit = false;
+        for (i = 0; i < ARRAY_SIZE(manifests); ++i) {
+            if (!kern_path(manifests[i], LOOKUP_FOLLOW, &p)) {
+                path_put(&p);
+                has_preinit = true;
+                break;
+            }
+        }
+        if (!has_preinit) {
+            fput(file);
+            return false;
+        }
+    }
+
     fd = get_unused_fd_flags(O_CLOEXEC);
     if (fd < 0) {
         pr_err("preinit: get fd failed: %d\n", fd);

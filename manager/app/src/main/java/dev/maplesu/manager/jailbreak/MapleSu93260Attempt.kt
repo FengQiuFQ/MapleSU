@@ -58,7 +58,7 @@ internal object MapleSu93260Attempt {
                     .getOrDefault(profile.models.firstOrNull() ?: "未知") +
                     " 内核=" + resolution.release.raw + " " + resolution.describe())
         }
-        ShizukuAccess.requireReady()
+        ShizukuAccess.requireReady(context)
         DirtyfragAttempt.requireUnusedKernelWindow(context)
         val directory = DirtyfragAttempt.attemptDirectory(context)
         val consumed = File(directory, "maplesu-93260-boot")

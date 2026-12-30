@@ -751,7 +751,7 @@ class SettingsViewModel(
     }
 
     private fun reportSettingFailure(operation: String, detail: String) {
-        val safe = detail.replace(Regex("(/x7k9f/)[0-9a-fA-F]{16,}"), "$1<REDACTED-TOKEN>")
+        val safe = detail.replace(Regex("(/[a-z0-9]{4,32}/)[0-9a-fA-F]{16,}"), "$1<REDACTED-TOKEN>")
         OperationErrors.report(settingOperationLabel(operation), dev.maplesu.manager.runtime.ultra.UltraSdkLogging.redact(safe))
     }
 

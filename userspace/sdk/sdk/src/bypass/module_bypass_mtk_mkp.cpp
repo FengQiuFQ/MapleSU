@@ -120,19 +120,23 @@ static KModErr patch_kernel_handler() {
                reinterpret_cast<void*>(handle_mkp_err_action));
     }
 
-    if (!(pkvm_mkp_handle_mkp_err_action || mkp_handle_mkp_err_action ||
-          handle_mkp_err_action)) {
+    // pkvm_mkp.ko / mkp.ko 由 EL2 hypervisor (pKVM / GenieZone MKP_POLICY_MKP_CODE)
+    // 将模块自身 .text 物理页设为 Stage-2 只读；在 stop_machine 内通过 FIX_TEXT_POKE0
+    // 改写会直接触发无法捕获的 EL2 Stage-2 Data Abort 导致整机卡死看门狗重启。
+    if (pkvm_mkp_handle_mkp_err_action != 0 || mkp_handle_mkp_err_action != 0) {
         return KModErr::OK;
     }
 
-    // 去重：不同内核版本上三个符号可能指向同一个函数，避免重复 patch。
+    if (!handle_mkp_err_action) {
+        return KModErr::OK;
+    }
+
+    // 去重：仅处理非 EL2 模块态的内置符号。
     std::set<uint64_t> targets;
     auto collect_target = [&targets](uint64_t kaddr) {
         if (kaddr == 0) return;
         targets.insert(kaddr);
     };
-    collect_target(pkvm_mkp_handle_mkp_err_action);
-    collect_target(mkp_handle_mkp_err_action);
     collect_target(handle_mkp_err_action);
 
     for (uint64_t target : targets) {

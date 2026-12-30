@@ -320,9 +320,8 @@ MAPLESU_KSUD_SHIM
             /system/bin/printf 'MAPLESU_TOOL_KSUD:updated %s\n' "${'$'}(/system/bin/sha256sum "${'$'}ksud" | /system/bin/cut -d ' ' -f 1)"
             for ksu_entry in su ksud; do
                 ksu_link="/data/adb/ksu/bin/${'$'}ksu_entry"
-                if [ ! -e "${'$'}ksu_link" ] || [ -L "${'$'}ksu_link" ]; then
-                    /system/bin/ln -sf ${quote(BINARY_DIR)}/"${'$'}ksu_entry" "${'$'}ksu_link"
-                fi
+                /system/bin/rm -f "${'$'}ksu_link"
+                /system/bin/ln -s ${quote(BINARY_DIR)}/"${'$'}ksu_entry" "${'$'}ksu_link"
             done
             # A previous build published `magisk` directly in BINARY_DIR. Its presence
             # makes the Manager's Magisk probe succeed, which the module page reports as

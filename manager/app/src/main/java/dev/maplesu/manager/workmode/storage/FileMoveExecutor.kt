@@ -293,7 +293,7 @@ class FileMoveExecutor(
             source != live || protected.none { it == child }
         }.toMutableList()
         if (source != live) {
-            for (path in listOf(MoveSet.RECOVERY_ROOT, MoveSet.NORMAL_RECOVERY_TOKEN, MoveSet.HIDDEN_STATE)) {
+            for (path in listOf(MoveSet.RECOVERY_ROOT, MoveSet.INSTALL_RECOVERY_ROOT, MoveSet.NORMAL_RECOVERY_TOKEN, MoveSet.HIDDEN_STATE)) {
                 val shared = roots.live(path)
                 if (shared !in protected || !exists(shared)) continue
                 val legacy = children.firstOrNull { it.name == shared.name } ?: continue

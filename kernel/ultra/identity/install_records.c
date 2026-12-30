@@ -554,8 +554,9 @@ static int observed_identity_document(struct msu_record_bytes bytes,int user,
         stack[depth++] = event->name;
         if (depth == 2 && is(event->name,user ? "pkg" : "package")) {
             value = get(event,"name");
-            if (!value || ascii(*value,namebuf,sizeof(namebuf))) return -1;
-            target = !strcmp(namebuf,package); package_target = target;
+            if (!value) return -1;
+            target = !ascii(*value,namebuf,sizeof(namebuf)) && !strcmp(namebuf,package);
+            package_target = target;
             if (target && ++packages != 1) return -1;
             if (target) {
                 if (user && installed(get(event,"inst")) != 1) return -1;
@@ -565,8 +566,8 @@ static int observed_identity_document(struct msu_record_bytes bytes,int user,
             }
         } else if (!user && depth == 2 && is(event->name,"shared-user")) {
             value = get(event,"userId");
-            if (!value || number(value,&id)) return -1;
-            target = id == appid && !package_signers; package_target = 0;
+            target = value && !number(value,&id) && id == appid && !package_signers;
+            package_target = 0;
         }
         if (!user && depth == 3 && target && is(event->name,"sigs")) {
             value = get(event,"count");

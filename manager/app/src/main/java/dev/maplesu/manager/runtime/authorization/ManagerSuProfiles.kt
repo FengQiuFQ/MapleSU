@@ -22,9 +22,14 @@ internal object ManagerSuProfiles {
         check(!snapshot.corrupt) { "PROFILE_AUTHORITY_UNREADABLE" }
         val record = snapshot.profileOf(identity.uid)
         check((identity.uid in snapshot.profileRev) == (record != null)) { "AUTH_STORE_PROFILE_MISSING" }
-        if (record == null) return Natives.Profile(name, currentUid = identity.uid,
-            allowSu = !snapshot.revoked(identity.uid) && snapshot.grantOf(identity.uid)?.matches(identity) == true)
-        check(record.identity.matches(identity)) { "PROFILE_IDENTITY_CHANGED" }
+        if (record == null || !record.identity.matches(identity)) {
+            return Natives.Profile(
+                name,
+                currentUid = identity.uid,
+                allowSu = !snapshot.revoked(identity.uid) &&
+                    snapshot.grantOf(identity.uid)?.matches(identity) == true,
+            )
+        }
         return toNative(record.profile.copy(name = name, allowSu = record.profile.allowSu && !snapshot.revoked(identity.uid)))
     }
 }

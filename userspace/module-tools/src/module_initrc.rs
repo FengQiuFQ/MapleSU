@@ -172,6 +172,25 @@ fn label_like(file: &File, parent: &File) -> io::Result<()> {
 #[cfg(not(target_os = "android"))]
 fn label_like(_: &File, _: &File) -> io::Result<()> { Ok(()) }
 fn publish(adb: &File, metadata: &File) -> io::Result<()> {
+    let selected = selected_modules(adb)?;
+    let content = contents(adb, &selected)?;
+    let mut any_preinit = false;
+    for module in selected.values() {
+        if optional(module, "preinit", true)?.is_some() {
+            any_preinit = true;
+        }
+    }
+    if content.is_empty() && !any_preinit {
+        for candidate in ["/metadata/vold/maplesu", "/metadata/watchdog/maplesu", "/metadata/maplesu"] {
+            if let Ok(meta) = fs::symlink_metadata(candidate) {
+                if meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0 {
+                    let _ = fs::remove_dir_all(candidate);
+                }
+            }
+        }
+        let _ = fs::remove_file("/data/adb/maplesu/preinit_status");
+        return Ok(());
+    }
     let base = if let Some(vold) = optional(metadata, "vold", true)? { vold }
         else if let Some(watchdog) = optional(metadata, "watchdog", true)? { watchdog }
         else { metadata.try_clone()? };

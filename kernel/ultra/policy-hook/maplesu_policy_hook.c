@@ -185,6 +185,7 @@ int msu_policy_pre(struct kprobe *probe, struct pt_regs *regs)
         if (i != 9 && !(i == 7 && __atomic_load_n(&transitioning,__ATOMIC_ACQUIRE)) &&
             !__atomic_load_n(gate, __ATOMIC_ACQUIRE)) return 0;
         frame[MSU_PH_REGS_PC / sizeof(uptr)] = (uptr)wrappers[i];
+        frame[(MSU_PH_REGS_PC / sizeof(uptr)) + 1] &= ~(uptr)0x00000c00ULL;
         return 1;
     }
     return 0;

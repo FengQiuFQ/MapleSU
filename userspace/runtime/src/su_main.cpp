@@ -20,9 +20,10 @@
 #include <sys/wait.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <sys/prctl.h>
 #include <termios.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 extern char** environ;
 extern "C" pid_t setsid(void) { return 0; }
@@ -387,7 +388,7 @@ std::string own_library_directory() {
         if (!name.empty()) break;
         char stat_path[64] = {0};
         snprintf(stat_path, sizeof(stat_path), "/proc/%d/stat", static_cast<int>(ancestor));
-        FILE* stat_file = fopen(stat_path, "r");
+        FILE* stat_file = fopen(stat_path, "re");
         if (stat_file == nullptr) break;
         char stat_line[512] = {0};
         const bool has_line = fgets(stat_line, sizeof(stat_line), stat_file) != nullptr;
@@ -464,7 +465,7 @@ int run_interactive(const std::string& executable, std::vector<char*>& arguments
     winsize size{};
     ioctl(STDIN_FILENO, TIOCGWINSZ, &size);
 
-    const int master = posix_openpt(O_RDWR | O_NOCTTY);
+    const int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0) return -1;
     if (grantpt(master) != 0 || unlockpt(master) != 0) { close(master); return -1; }
     const char* slave_name = ptsname(master);
@@ -615,8 +616,7 @@ enum class AppSuAdmission { NotAnApplication, Refused, Granted };
 
 inline AppSuAdmission request_kernel_direct_root(unsigned real_uid,
                                                  unsigned effective_uid) {
-    if (real_uid < L3_APP_UID_MIN || real_uid >= L3_APP_UID_MAX ||
-        effective_uid != real_uid)
+    if (!is_l3_app_uid(real_uid) || effective_uid != real_uid)
         return AppSuAdmission::NotAnApplication;
     (void)prctl(L3_PRCTL_OPTION, static_cast<unsigned long>(L3_OP_APP_SU),
                 static_cast<unsigned long>(L3_APP_SU_TAG_LO),
@@ -645,7 +645,7 @@ inline bool claim_kernel_escape_origin(unsigned& origin) {
                 static_cast<unsigned long>(L3_ORIGIN_TAG_LO),
                 static_cast<unsigned long>(L3_ORIGIN_TAG_HI),
                 static_cast<L3PrctlWord>(reinterpret_cast<std::uintptr_t>(&value)));
-    if (value < L3_APP_UID_MIN || value >= L3_APP_UID_MAX) return false;
+    if (!is_l3_app_uid(value)) return false;
     origin = value;
     return true;
 }
@@ -675,6 +675,47 @@ namespace {
 /** Recorded for the invocation log only; never used for decisions. */
 int g_argc = 0;
 bool g_short_command = false;
+
+void switch_one_cgroup(const char* directory, pid_t pid) noexcept {
+    char path[128];
+    const int n = std::snprintf(path, sizeof(path), "%s/cgroup.procs", directory);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) return;
+    const int fd = ::open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (fd < 0) return;
+    char pid_buf[32];
+    const int len = std::snprintf(pid_buf, sizeof(pid_buf), "%d", static_cast<int>(pid));
+    if (len > 0 && static_cast<size_t>(len) < sizeof(pid_buf)) {
+        (void)::write(fd, pid_buf, static_cast<size_t>(len));
+    }
+    ::close(fd);
+}
+
+bool per_app_memcg_enabled() noexcept {
+#ifdef __ANDROID__
+    char value[PROP_VALUE_MAX] = {};
+    const int len = ::__system_property_get("ro.config.per_app_memcg", value);
+    return len <= 0 || std::strcmp(value, "false") != 0;
+#else
+    return true;
+#endif
+}
+
+void switch_cgroups() noexcept {
+    const int saved_errno = errno;
+    const pid_t pid = ::getpid();
+    switch_one_cgroup("/acct", pid);
+    switch_one_cgroup("/dev/cg2_bpf", pid);
+    switch_one_cgroup("/sys/fs/cgroup", pid);
+    switch_one_cgroup("/dev/memcg", pid);
+    if (per_app_memcg_enabled()) {
+        switch_one_cgroup("/dev/memcg/apps", pid);
+    }
+    switch_one_cgroup("/dev/freezer", pid);
+    switch_one_cgroup("/sys/fs/cgroup/freezer", pid);
+    switch_one_cgroup("/sys/fs/cgroup/cpuacct", pid);
+    switch_one_cgroup("/sys/fs/cgroup/memory", pid);
+    errno = saved_errno;
+}
 }
 
 /**
@@ -690,6 +731,8 @@ bool g_short_command = false;
  */
 int run_with_root_credentials(const maplesu::SuRequest& request, bool has_command,
                               uid_t caller_uid) {
+    switch_cgroups();
+    umask(0022);
     if (request.global_mount) {
         const int namespace_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
         if (namespace_fd < 0 || setns(namespace_fd, CLONE_NEWNS) != 0) return fail("global namespace unavailable", 71);
@@ -920,7 +963,7 @@ int main(int argc, char** argv) {
     // exact installation by the real Binder caller UID, and shell/system callers
     // can never hold a grant.
     const uint32_t caller = getuid();
-    if (caller < 10000 || caller != geteuid()) return fail("an application identity is required");
+    if (!maplesu::is_l3_app_uid(caller) || caller != geteuid()) return fail("an application identity is required");
     std::string apk, library;
     // A kernel-escaped client already holds the kernel's per-UID authorization for this
     // exact exec (the list entry that produced the redirect). If the endpoint transport

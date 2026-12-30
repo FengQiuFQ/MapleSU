@@ -51,7 +51,12 @@ import java.util.concurrent.CountDownLatch
  * 旧式 `?token=` / `x-maplesu-token` 仍接受（兼容既有测试与手工调用），但**不再生成**。
  * token 常量时间比较、绝不打印。
  */
-data class LiteWebDaemonConfig(val port: Int, val token: String, val workMode: String? = null) {
+data class LiteWebDaemonConfig(
+    val port: Int,
+    val token: String,
+    val workMode: String? = null,
+    val prefix: String = PATH_PREFIX,
+) {
     companion object {
         const val PATH_PREFIX = LiteWebConstants.PATH_PREFIX
         fun parse(text: String): LiteWebDaemonConfig? {
@@ -67,7 +72,9 @@ data class LiteWebDaemonConfig(val port: Int, val token: String, val workMode: S
             if (token.length < 16 || !token.all { it.isLetterOrDigit() }) return null
             val mode = values["workMode"]
             if (mode != null && mode !in setOf("LITE", "KSU")) return null
-            return LiteWebDaemonConfig(port, token, mode)
+            val prefix = values["prefix"] ?: PATH_PREFIX
+            if (!dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(prefix)) return null
+            return LiteWebDaemonConfig(port, token, mode, prefix)
         }
 
         fun load(path: String = RecoveryPaths.WEBUI_CONFIG): LiteWebDaemonConfig? =
@@ -221,6 +228,7 @@ data class DaemonResponse(
     val binary: ByteArray? = null,
     val afterResponse: (() -> Unit)? = null,
     val headers: Map<String, String> = emptyMap(),
+    val dropConnection: Boolean = false,
 )
 
 /**
@@ -259,21 +267,21 @@ class LiteWebDaemonCore(
         body: String,
         remoteLoopback: Boolean = true,
     ): DaemonResponse {
-        if (!remoteLoopback) return json(403, "LOOPBACK_ONLY")
+        if (!remoteLoopback) return drop(403)
         // Host 头存在就必须合法；缺失由 wire 层（DaemonRequestHandler）强制拒绝。
         val hostHeader = headers.entries.firstOrNull { it.key.equals("Host", ignoreCase = true) }?.value
-        if (hostHeader != null && !LiteWebAuth.hostAllowed(hostHeader)) return json(403, "HOST_FORBIDDEN")
-        if (!rawPath.startsWith("/") || rawPath.contains("..")) return json(400, "BAD_PATH")
+        if (hostHeader != null && !LiteWebAuth.hostAllowed(hostHeader)) return drop(403)
+        if (!rawPath.startsWith("/") || rawPath.contains("..")) return drop(400)
         val path = rawPath.substringBefore('?')
-        if (!path.startsWith("/")) return json(400, "BAD_PATH")
+        if (!path.startsWith("/")) return drop(400)
         val query = rawPath.substringAfter('?', "")
         val segments = path.trim('/').split('/').filter { it.isNotEmpty() }
-        if (segments.isEmpty() || segments[0] != LiteWebDaemonConfig.PATH_PREFIX) {
-            return json(404, "NOT_FOUND")
+        if (segments.isEmpty() || segments[0] != config.prefix) {
+            return drop(404)
         }
         val pathToken = segments.getOrNull(1)?.takeIf(::looksLikeToken)
         val routeSegments = if (pathToken != null) segments.drop(2) else segments.drop(1)
-        if (!authorized(pathToken, query, headers)) return json(401, "LITEWEB_UNAUTHORIZED")
+        if (!authorized(pathToken, query, headers)) return drop(404)
         if (method == "GET" && pathToken != null && routeSegments.isEmpty() && !path.endsWith("/")) {
             val suffix = if (query.isEmpty()) "" else "?$query"
             return DaemonResponse(
@@ -338,7 +346,7 @@ class LiteWebDaemonCore(
     /** 转发给 App 侧同一套路由；token 由本层已经校验过，这里换成 [bridgeToken] 形状。 */
     private fun delegate(method: String, relative: String, originalHeaders: Map<String, String>, body: String): DaemonResponse {
         val delegate = handler ?: return json(404, "NOT_FOUND")
-        val target = "/${LiteWebConstants.PATH_PREFIX}/$bridgeToken$relative"
+        val target = "/${config.prefix}/$bridgeToken$relative"
         val headers = buildMap {
             put("Host", originalHeaders.entries.firstOrNull { it.key.equals("Host", true) }?.value
                 ?: "${LiteWebConstants.LOOPBACK}:${currentPort()}")
@@ -395,6 +403,9 @@ class LiteWebDaemonCore(
         return match.groupValues[1]
     }
 
+    private fun drop(status: Int): DaemonResponse =
+        DaemonResponse(status, "", LiteWebHttpResponse.TEXT_PLAIN, ByteArray(0), dropConnection = true)
+
     private fun json(status: Int, code: String?, extra: String = ""): DaemonResponse {
         val parts = buildList {
             add("\"ok\":${status == 200}")
@@ -440,7 +451,7 @@ internal object DaemonBridgeToken {
 class DaemonRequestHandler(private val core: LiteWebDaemonCore) : LiteWebHandler {
     override fun handle(request: LiteWebHttpRequest): LiteWebHttpResponse {
         if (!LiteWebAuth.hostAllowed(request.header("Host"))) {
-            return LiteWebHttpResponse.error(403, "HOST_FORBIDDEN", "only 127.0.0.1/localhost")
+            return LiteWebHttpResponse.drop(403)
         }
         val response = core.handle(
             method = request.method,
@@ -455,6 +466,7 @@ class DaemonRequestHandler(private val core: LiteWebDaemonCore) : LiteWebHandler
             body = response.binary ?: response.body.toByteArray(Charsets.UTF_8),
             afterResponse = response.afterResponse,
             headers = response.headers,
+            dropConnection = response.dropConnection,
         )
     }
 }
@@ -715,7 +727,7 @@ object LiteWebDaemonMain {
             val config = LiteWebDaemonConfig.load() ?: kotlin.system.exitProcess(2)
             val probe = dev.maplesu.manager.litehidden.HttpHiddenDaemonProbe(connectTimeoutMs = 200, readTimeoutMs = 200)
             repeat(20) {
-                if (probe.ping(config.port, config.token)) return
+                if (probe.ping(config.port, config.token, config.prefix)) return
                 Thread.sleep(200)
             }
             kotlin.system.exitProcess(5)
@@ -824,6 +836,7 @@ object LiteWebDaemonMain {
         val requestHandler = LiteWebRequestHandler(
             tokenProvider = { handlerToken },
             backend = backend,
+            prefix = config.prefix,
             documentTokenProvider = { currentConfig.get().token },
         )
         val core = LiteWebDaemonCore(

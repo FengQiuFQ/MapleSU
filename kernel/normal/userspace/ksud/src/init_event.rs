@@ -49,9 +49,12 @@ pub fn on_post_fs_data() -> Result<()> {
     if let Err(e) = crate::module_config::clear_all_temp_configs() {
         warn!("clear temp configs failed: {e}");
     }
+    let _ = std::fs::remove_dir_all("/data/local/maplesu-recovery");
 
-    let _ = catch_bootlog("logcat", &["logcat", "-b", "all"]);
-    let _ = catch_bootlog("dmesg", &["dmesg", "-w", "-r"]);
+    if std::path::Path::new("/data/adb/ksu/.enable_bootlog").exists() {
+        let _ = catch_bootlog("logcat", &["logcat", "-b", "all"]);
+        let _ = catch_bootlog("dmesg", &["dmesg", "-w", "-r"]);
+    }
 
     if utils::has_magisk() {
         warn!("Magisk detected, skip post-fs-data!");

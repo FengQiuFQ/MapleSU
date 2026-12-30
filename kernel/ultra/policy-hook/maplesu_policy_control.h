@@ -83,6 +83,7 @@ int maplesu_policy_control_pre(struct kprobe *probe, struct pt_regs *regs)
          * here and no userspace address survives the synchronous syscall. */
         if (msu_policy_embedded_retain()) return 0;
         frame->pc = (uptr)maplesu_policy_control;
+        frame->pstate &= ~(uptr)0x00000c00ULL;
         return 1;
     }
     return 0;

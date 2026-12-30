@@ -17,7 +17,7 @@ internal object NativeSuDaemonPolicy {
     fun check(context: Context): String = execute(context, apply = false)
 
     @Synchronized
-    fun ensure(context: Context): String = applied ?: execute(context, apply = true).also { applied = it }
+    fun ensure(context: Context): String = applied ?: execute(context, apply = true)
 
     private fun execute(context: Context, apply: Boolean): String {
         kotlin.check(Looper.myLooper() != Looper.getMainLooper()) { "SU_POLICY_BACKGROUND_THREAD_REQUIRED" }
@@ -38,7 +38,29 @@ internal object NativeSuDaemonPolicy {
         }
         // Freeze the asset in a root-owned directory before the loader reads it.
         // Neither this entry point nor its CLI accepts external module rules.
-        val applyCommand = if (apply) "${quote(executable.absolutePath)} apply --rules \"${'$'}rules\"" else ""
+        // Never mutate live SELinux policy when zero modules are active or when
+        // policy_view Hide isolation is not active, preventing maplesu_su_socket leaks.
+        val applyCommand = if (apply) """
+            active_modules=0
+            for mdir in /data/adb/modules/*; do
+                [ -d "${'$'}mdir" ] || continue
+                [ ! -L "${'$'}mdir" ] || continue
+                [ ! -e "${'$'}mdir/disable" ] || continue
+                [ ! -e "${'$'}mdir/remove" ] || continue
+                active_modules=1
+                break
+            done
+            cfg_json=${'$'}(${quote(executable.absolutePath)} config 2>/dev/null || true)
+            hide_active=0
+            case "${'$'}cfg_json" in
+                *'"effective":3'*'"capabilities":3'*'"hideFailed":false'*) hide_active=1 ;;
+            esac
+            if [ "${'$'}active_modules" -eq 1 ] && [ "${'$'}hide_active" -eq 1 ]; then
+                ${quote(executable.absolutePath)} apply --require-boot-policy --rules "${'$'}rules"
+            else
+                /system/bin/printf '{"schemaVersion":1,"event":"result","action":"apply","status":"skipped","committed":false}\n'
+            fi
+        """.trimIndent() else ""
         val script = """
             (
             set -eu
@@ -85,8 +107,16 @@ internal object NativeSuDaemonPolicy {
         val report = result.out.lastOrNull { line ->
             runCatching { JSONObject(line).optString("event") == "result" }.getOrDefault(false)
         }?.let(::JSONObject) ?: error("SU_POLICY_RESULT_MISSING")
-        kotlin.check(report.getString("status") == if (apply) "applied" else "checked") { "SU_POLICY_RESULT_INVALID: $report" }
-        kotlin.check(report.getBoolean("committed") == apply) { "SU_POLICY_COMMIT_STATE_INVALID: $report" }
+        if (apply) {
+            val status = report.getString("status")
+            kotlin.check(status == "applied" || status == "skipped") { "SU_POLICY_RESULT_INVALID: $report" }
+            val committed = report.getBoolean("committed")
+            kotlin.check(committed == (status == "applied")) { "SU_POLICY_COMMIT_STATE_INVALID: $report" }
+            if (committed) applied = output
+        } else {
+            kotlin.check(report.getString("status") == "checked") { "SU_POLICY_RESULT_INVALID: $report" }
+            kotlin.check(!report.getBoolean("committed")) { "SU_POLICY_COMMIT_STATE_INVALID: $report" }
+        }
         return output
     }
 

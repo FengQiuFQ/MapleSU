@@ -72,7 +72,7 @@ class ModeSwitchRoundTripAndroidTest {
                     for f in /data/adb/maplesu-workmode/tx/*/state.json; do
                       [ ! -f "${'$'}f" ] || { echo STATE; cat "${'$'}f"; echo; }
                     done
-                    for d in /data/local/maplesu-recovery/environment-archives/*; do
+                    for d in /data/adb/maplesu/install-recovery/environment-archives/*; do
                       [ ! -d "${'$'}d" ] || ls -l "${'$'}d"
                     done
                 """.trimIndent())
@@ -105,7 +105,7 @@ class ModeSwitchRoundTripAndroidTest {
                         for f in /data/adb/maplesu/installer/*/record.json; do
                           [ ! -f "${'$'}f" ] || { stat -c 'RECORD %Y %n' "${'$'}f"; cat "${'$'}f"; echo; }
                         done
-                        for f in /data/adb/maplesu/installer/mode-switch-lease.properties /data/local/maplesu-recovery/mode-switch-lease.properties /data/adb/maplesu-workmode/switch.json; do
+                        for f in /data/adb/maplesu/installer/mode-switch-lease.properties /data/adb/maplesu/install-recovery/mode-switch-lease.properties /data/adb/maplesu-workmode/switch.json; do
                           [ ! -f "${'$'}f" ] || { echo "CONTROL ${'$'}f"; cat "${'$'}f"; echo; }
                         done
                     """.trimIndent())

@@ -195,13 +195,6 @@ static inline void ensure_driver_fd() {
 
     // 本进程没有 fd（启动那一刻内核还没认出管理器）—— 主动申请一次
     fd = install_driver_fd();
-    if (fd >= 0) {
-        __android_log_print(ANDROID_LOG_INFO, "7kkernel-ksu",
-                            "late install driver fd ok: %d", fd);
-    } else {
-        __android_log_print(ANDROID_LOG_WARN, "7kkernel-ksu",
-                            "no driver fd and late install failed (errno=%d)", errno);
-    }
 }
 
 template<typename... Args>

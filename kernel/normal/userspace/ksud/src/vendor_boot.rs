@@ -59,9 +59,13 @@ fn normalized_cpio_path(path: &str) -> &str {
     normalized
 }
 
-fn is_target_module_path(path: &str, targets: &BTreeSet<String>) -> bool {
+fn is_modules_tree_path(path: &str) -> bool {
     let path = normalized_cpio_path(path);
-    path.starts_with("lib/modules/")
+    path.starts_with("lib/modules/") || path.starts_with("first_stage_ramdisk/lib/modules/")
+}
+
+fn is_target_module_path(path: &str, targets: &BTreeSet<String>) -> bool {
+    is_modules_tree_path(path)
         && normalize_module_stem(path, true).is_some_and(|stem| targets.contains(&stem))
 }
 
@@ -193,10 +197,10 @@ fn rewrite_module_index(
 }
 
 fn is_supported_module_index(path: &str) -> bool {
-    let path = normalized_cpio_path(path);
-    if !path.starts_with("lib/modules/") {
+    if !is_modules_tree_path(path) {
         return false;
     }
+    let path = normalized_cpio_path(path);
     let name = path.rsplit('/').next().unwrap_or(path);
     matches!(
         name,

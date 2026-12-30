@@ -43,15 +43,24 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Re
 
     let write = (|| -> std::io::Result<()> {
         use std::io::Write as _;
-        let mut f = std::fs::File::create(&tmp)?;
         #[cfg(unix)]
-        if let Some(m) = mode {
-            use std::os::unix::fs::PermissionsExt;
-            // 权限在写内容**之前**就位：内容一旦落盘就已经是收紧后的权限
-            f.set_permissions(std::fs::Permissions::from_mode(m))?;
-        }
+        let mut f = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let initial_mode = mode.unwrap_or(0o600);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(initial_mode)
+                .open(&tmp)?;
+            file.set_permissions(std::fs::Permissions::from_mode(initial_mode))?;
+            file
+        };
         #[cfg(not(unix))]
-        let _ = mode;
+        let mut f = {
+            let _ = mode;
+            std::fs::File::create(&tmp)?
+        };
         f.write_all(bytes)?;
         f.sync_all()?;
         Ok(())

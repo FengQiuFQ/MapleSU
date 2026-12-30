@@ -32,7 +32,7 @@ data class PortInput(
     val errorKey: String? = null,
 ) {
     companion object {
-        const val DEFAULT = 18427
+        val DEFAULT: Int = dev.maplesu.manager.liteweb.LiteWebPortPolicy.DEFAULT_PORT
         const val MIN = 1024
         const val MAX = 65535
     }
@@ -101,11 +101,17 @@ object HiddenModePolicy {
      * 隐藏后将使用的 WebUI 链接（只读预览；token 缺失显示 "—"，不伪造）。
      * 端口变化时链接随之更新；token 只来自内存缓存（不启动 daemon/不写盘）。
      */
-    fun webUiLinkPreview(portText: String, token: String?): String {
+    fun webUiLinkPreview(
+        portText: String,
+        token: String?,
+        prefix: String = ParasitePaths.WEBUI_PATH_PREFIX,
+    ): String {
         val input = validatePort(portText)
         val port = if (input.valid) input.value ?: PortInput.DEFAULT else PortInput.DEFAULT
         val t = token?.trim()?.takeIf { it.isNotEmpty() } ?: return "—"
-        return "http://127.0.0.1:$port/x7k9f/$t/"
+        val p = prefix.takeIf { dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(it) }
+            ?: ParasitePaths.WEBUI_PATH_PREFIX
+        return "http://127.0.0.1:$port/$p/$t/"
     }
 
     /** 端口输入校验（默认 18427；范围 1024–65535；不合法返回错误键）。 */

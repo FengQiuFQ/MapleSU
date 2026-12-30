@@ -1472,8 +1472,10 @@ static MSU_PH_NOCFI int msu_su_compat_redirect_execveat(const void *args, uptr f
  * bank, out-of-range bank count) answers "no", never a grant. */
 int msu_su_compat_uid_authorized(u32 uid)
 {
-    u32 active, count, n;
-    if (uid < 10000u || uid >= 100000u) return 0;
+    u32 active, count, n, app;
+    if (uid > 0x7fffffffu) return 0;
+    app = uid % 100000u;
+    if (app < 10000u || app > 19999u) return 0;
     if (!__atomic_load_n(&msu_su_enabled, __ATOMIC_ACQUIRE)) return 0;
     active = __atomic_load_n(&msu_su_active, __ATOMIC_ACQUIRE) & 1u;
     count = __atomic_load_n(&msu_su_banks[active].count, __ATOMIC_ACQUIRE);
@@ -1572,7 +1574,7 @@ static void msu_su_compat_retire(void)
  * reference them (the initial namespace keeps the module projection). */
 #define MSU_UMOUNT_MNT_DETACH 2
 #define MSU_UMOUNT_UID_APP_MIN 10000u
-#define MSU_UMOUNT_UID_APP_MAX 19999u
+#define MSU_UMOUNT_UID_APP_MAX 29999u
 #define MSU_UMOUNT_UID_ISOLATED_MIN 99000u
 #define MSU_UMOUNT_UID_ISOLATED_MAX 99999u
 /* KernelSU also hides the module mounts from webview_zygote (uid 1053). */
@@ -1628,7 +1630,7 @@ static struct msu_umount_bank msu_umount_banks[2];
 static volatile u32 msu_umount_active;   /* 0 = nothing published, else bank + 1 */
 static volatile u32 msu_umount_enabled;  /* fast path: a published list is non-empty */
 static volatile u32 msu_umount_ready;    /* setresuid probe and every symbol resident */
-static volatile u32 msu_umount_worker;   /* one worker per task at a time */
+static volatile u32 msu_umount_bank_readers[2];
 static u32 msu_umount_building;          /* writer-owned bank index */
 static u32 msu_umount_building_count;
 
@@ -1678,9 +1680,13 @@ static int msu_module_umount_control(const struct msu_boot_sdk_module_umount *re
     count = request->count;
     if (count > MSU_UMOUNT_MAX_BATCH) return -22;
     if (request->action == MSU_UMOUNT_ACTION_RESET) {
+        u32 next_building;
         if (count) return -22;
         active = __atomic_load_n(&msu_umount_active, __ATOMIC_ACQUIRE);
-        msu_umount_building = active ? (active - 1u) ^ 1u : 0u;
+        next_building = active ? (active - 1u) ^ 1u : 0u;
+        if (__atomic_load_n(&msu_umount_bank_readers[next_building], __ATOMIC_ACQUIRE))
+            return -16;
+        msu_umount_building = next_building;
         zero(&msu_umount_banks[msu_umount_building], sizeof msu_umount_banks[0]);
         msu_umount_building_count = 0;
         return 0;
@@ -1733,12 +1739,15 @@ static MSU_PH_NOCFI u32 msu_umount_current_uid(void)
     return uid;
 }
 
-/* KernelSU's application-uid test (plus webview_zygote). */
+/* KernelSU's application-uid test across multi-user profiles, app_zygote,
+ * isolated_app, and webview_zygote. */
 static MSU_PH_NOCFI int msu_umount_application_uid(u32 uid)
 {
-    return (uid >= MSU_UMOUNT_UID_APP_MIN && uid <= MSU_UMOUNT_UID_APP_MAX) ||
-        (uid >= MSU_UMOUNT_UID_ISOLATED_MIN && uid <= MSU_UMOUNT_UID_ISOLATED_MAX) ||
-        uid == MSU_UMOUNT_UID_WEBVIEW_ZYGOTE;
+    u32 app = uid % 100000u;
+    return uid <= 0x7ffffffful &&
+        ((app >= MSU_UMOUNT_UID_APP_MIN && app <= MSU_UMOUNT_UID_APP_MAX) ||
+         (app >= 90000u && app <= MSU_UMOUNT_UID_ISOLATED_MAX) ||
+         app == MSU_UMOUNT_UID_WEBVIEW_ZYGOTE);
 }
 
 /*
@@ -1795,44 +1804,52 @@ static MSU_PH_NOCFI int msu_umount_parent_uid(u32 uid)
  */
 static MSU_PH_NOCFI __attribute__((unused)) void msu_module_umount_after_setresuid(u32 old_uid)
 {
-    u32 active, count, n, uid;
+    u32 active, bank, count, n, uid;
     uptr saved = 0;
     if (!MSU_MODULE_UMOUNT_WORK) return;
     if (!__atomic_load_n(&msu_umount_enabled, __ATOMIC_ACQUIRE)) return;
     if (__atomic_load_n(&msu_umount_ready, __ATOMIC_ACQUIRE) != 1u) return;
-    if (__atomic_exchange_n(&msu_umount_worker, 1u, __ATOMIC_ACQ_REL)) return;
     uid = msu_umount_current_uid();
-    if (!msu_umount_application_uid(uid)) goto out;
-    if (!msu_umount_parent_uid(old_uid)) goto out;
+    if (uid == old_uid) return;
+    if (!msu_umount_application_uid(uid)) return;
+    if (!msu_umount_parent_uid(old_uid)) return;
+#if MSU_SU_COMPAT
+    if (msu_su_compat_uid_authorized(uid)) return;
+#endif
     if (!msu_umount_private_namespace()) {
         MSU_UMOUNT_TRACE("maplesu_l3: umount decision old=%u uid=%u private=0 done=0\n",
             (unsigned)old_uid, (unsigned)uid);
-        goto out;
+        return;
     }
     active = __atomic_load_n(&msu_umount_active, __ATOMIC_ACQUIRE);
-    if (!active) goto out;
-    count = __atomic_load_n(&msu_umount_banks[(active - 1u) & 1u].count,
-        __ATOMIC_ACQUIRE);
+    if (!active) return;
+    bank = (active - 1u) & 1u;
+    __atomic_fetch_add(&msu_umount_bank_readers[bank], 1u, __ATOMIC_ACQ_REL);
+    if (__atomic_load_n(&msu_umount_ready, __ATOMIC_ACQUIRE) != 1u ||
+        __atomic_load_n(&msu_umount_active, __ATOMIC_ACQUIRE) != active)
+        goto out;
+    count = __atomic_load_n(&msu_umount_banks[bank].count, __ATOMIC_ACQUIRE);
     if (!count || count > MSU_UMOUNT_MAX_ENTRIES) goto out;
     if (!msu_umount_ops.kern_path || !msu_umount_ops.path_put) goto out;
     if (msu_umount_ops.take_root_creds && msu_umount_ops.root_cred)
         saved = msu_umount_ops.take_root_creds(msu_umount_ops.root_cred);
     for (n = 0; n < count; ++n) {
         struct msu_umount_path path;
-        const char *target = msu_umount_banks[(active - 1u) & 1u].paths[n];
+        const char *target = msu_umount_banks[bank].paths[n];
         path.mnt = 0;
         path.dentry = 0;
         if (msu_umount_ops.kern_path(target, 0u, &path)) continue;
         if (msu_umount_ops.path_umount)
             (void)msu_umount_ops.path_umount(&path, MSU_UMOUNT_MNT_DETACH);
-        msu_umount_ops.path_put(&path);
+        else
+            msu_umount_ops.path_put(&path);
     }
     if (saved && msu_umount_ops.restore_creds)
         msu_umount_ops.restore_creds(saved);
     MSU_UMOUNT_TRACE("maplesu_l3: umount decision old=%u uid=%u private=1 entries=%u done=1\n",
         (unsigned)old_uid, (unsigned)uid, (unsigned)count);
 out:
-    __atomic_store_n(&msu_umount_worker, 0u, __ATOMIC_RELEASE);
+    __atomic_fetch_sub(&msu_umount_bank_readers[bank], 1u, __ATOMIC_ACQ_REL);
 }
 
 /* Bootstrap injection point: the resident module resolves the kernel boundary
@@ -1856,7 +1873,8 @@ static void msu_module_umount_configure(msu_umount_kern_path_fn kern_path,
     msu_umount_building_count = 0;
     __atomic_store_n(&msu_umount_active, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&msu_umount_enabled, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&msu_umount_worker, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_bank_readers[0], 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&msu_umount_bank_readers[1], 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&msu_umount_ready,
         MSU_MODULE_UMOUNT_WORK && kern_path && path_put && init_mnt_ns &&
             root_cred && take_root_creds && restore_creds ? 1u : 0u,
@@ -1937,23 +1955,38 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     /* Current-task v3 only; short native names do not
      * require an 86-byte readable user mapping. */
     if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY) {
-        unsigned int length;
-        for (length = 0; length < sizeof(owner_name); ++length) {
-            if (copy_in(owner_name + length, (const void *)(filename + length), 1)) break;
-            if (!owner_name[length]) {
+        unsigned int length = 0, copied = 0;
+        while (copied < sizeof(owner_name)) {
+            unsigned int chunk = (unsigned int)sizeof(owner_name) - copied;
+            unsigned int page_rem = 4096u - ((unsigned int)(filename + copied) & 4095u);
+            unsigned int idx;
+            int found_nul = 0;
+            if (chunk > page_rem) chunk = page_rem;
+            if (copy_in(owner_name + copied, (const void *)(filename + copied), chunk)) break;
+            for (idx = 0; idx < chunk; ++idx) {
+                if (!owner_name[copied + idx]) {
+                    length = copied + idx;
+                    found_nul = 1;
+                    break;
+                }
+            }
+            copied += chunk;
+            if (found_nul) {
                 int owner_request = length == 84 &&
                     !memcmp(owner_name, MAPLESU_OWNER_ENVELOPE_PREFIX, MAPLESU_OWNER_ENVELOPE_PREFIX_BYTES);
                 if (owner_request) {
                     int result = msu_manager_resident_dispatch(owner_name);
                     zero(owner_name, sizeof owner_name);
-                    return result;
+                    if (result) return result;
+                    break;
                 }
                 if (length == 84 && !legacy_credential_error) {
                     int matched = msu_sdk_decode((unsigned char *)owner_name, root_key);
-                    if (matched) {
-                        long result = matched == 1 ? native_legacy_request((unsigned char *)owner_name) : -EINVAL;
+                    if (matched == 1) {
+                        long result = native_legacy_request((unsigned char *)owner_name);
                         zero(owner_name, sizeof owner_name);
-                        return result;
+                        if (result) return result;
+                        break;
                     }
                 }
                 break;
@@ -1974,9 +2007,15 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     if (!bound_difference) packet_key = root_key;
     else if (!original_difference) packet_key = original_root_key;
     else return msu_sdk_call_original(native_execve, args);
-    if (copy_in(packet + 48, (const void *)(filename + 48), sizeof packet - 48)) return -14;
+    if (copy_in(packet + 48, (const void *)(filename + 48), sizeof packet - 48)) {
+        zero(packet, sizeof packet);
+        return msu_sdk_call_original(native_execve, args);
+    }
     matched = msu_sdk_decode(packet, packet_key);
-    if (matched != 1) return -22;
+    if (matched != 1) {
+        zero(packet, sizeof packet);
+        return msu_sdk_call_original(native_execve, args);
+    }
     if (packet[66] == MAPLESU_REQUEST_SELECTOR_FLAG && packet[67] == MAPLESU_REQUEST_SELECTOR_SUB) {
         uptr request_user = (uptr)msu_sdk_le(packet + 76, 8);
         zero(packet, sizeof packet);

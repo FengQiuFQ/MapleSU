@@ -8,9 +8,13 @@ import java.net.URI
 
 /** The only destructive request is fixed to the manager-only authenticated daemon endpoint. */
 class HttpHiddenManagerRemoval : HiddenManagerRemoval {
-    override fun supported(port: Int, token: String): Boolean = runCatching {
+    override fun supported(port: Int, token: String): Boolean =
+        supported(port, token, ParasitePaths.WEBUI_PATH_PREFIX)
+
+    override fun supported(port: Int, token: String, prefix: String): Boolean = runCatching {
         if (port !in 1..65535 || token.length < 16 || !token.all(Char::isLetterOrDigit)) return false
-        val connection = URI(ParasitePaths.webUiUrl(port, token) + "api/manager/capabilities")
+        if (!dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(prefix)) return false
+        val connection = URI(ParasitePaths.webUiUrl(port, token, prefix) + "api/manager/capabilities")
             .toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 1_000
@@ -24,10 +28,14 @@ class HttpHiddenManagerRemoval : HiddenManagerRemoval {
         }
     }.getOrDefault(false)
 
-    override fun uninstall(port: Int, token: String): HiddenManagerRemovalResult = runCatching {
+    override fun uninstall(port: Int, token: String): HiddenManagerRemovalResult =
+        uninstall(port, token, ParasitePaths.WEBUI_PATH_PREFIX)
+
+    override fun uninstall(port: Int, token: String, prefix: String): HiddenManagerRemovalResult = runCatching {
         val unconfirmed = HiddenManagerRemovalResult(false, HiddenFailure.MANAGER_REMOVAL_FAILED.wire)
         if (port !in 1..65535 || token.length < 16 || !token.all(Char::isLetterOrDigit)) return unconfirmed
-        val connection = URI(ParasitePaths.webUiUrl(port, token) + "api/manager/uninstall")
+        if (!dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(prefix)) return unconfirmed
+        val connection = URI(ParasitePaths.webUiUrl(port, token, prefix) + "api/manager/uninstall")
             .toURL().openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"

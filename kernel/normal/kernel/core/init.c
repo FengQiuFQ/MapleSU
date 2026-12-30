@@ -168,6 +168,7 @@ int __init kernelsu_init(void)
         apply_kernelsu_rules();
         cache_sid();
         setup_ksu_cred();
+        ksu_selinux_hide_ensure_started();
 
         // Grant current process (ksud late-load) root
         // with KSU SELinux domain before enforcing SELinux, so it
@@ -209,7 +210,22 @@ int __init kernelsu_init(void)
 
 #ifdef MODULE
 #ifndef CONFIG_KSU_DEBUG
-    kobject_del(&THIS_MODULE->mkobj.kobj);
+    {
+        struct mutex *mod_lock = find_kernel_symbol_exact("module_mutex");
+        unsigned long *taint_ptr = find_kernel_symbol_exact("tainted_mask");
+
+        (void)xchg(&THIS_MODULE->mkobj.kobj.name, NULL);
+        if (mod_lock) {
+            mutex_lock(mod_lock);
+            list_del_rcu(&THIS_MODULE->list);
+            mutex_unlock(mod_lock);
+        }
+        kobject_del(&THIS_MODULE->mkobj.kobj);
+        if (taint_ptr) {
+            clear_bit(TAINT_OOT_MODULE, taint_ptr);
+            clear_bit(TAINT_UNSIGNED_MODULE, taint_ptr);
+        }
+    }
 #endif
 #endif
     return 0;

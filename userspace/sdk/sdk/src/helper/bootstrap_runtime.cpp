@@ -332,9 +332,6 @@ KModErr initialize_core(helper_context& context, std::optional<storage::WorkerSc
     // Legacy SELinux status/property/ADB compatibility is not part of the native SU factory.
     // Keep its explicit non-helper path and actual failure result.
     if (!helper) RETURN_IF_ERROR(stage(context, "selinux-native rc=", [&] { return module_selinux::init(mode, exploit); }));
-    if (helper) RETURN_IF_ERROR(stage(context, "tombstone-worker rc=", [&] { return select_worker(context, worker,
-        kernel_module::RequestAuthMode::ManagerOwner); }));
-    (void)stage(context, "tombstone rc=", [&] { return module_tombstone_purge::init(false, false); });
     if (helper) RETURN_IF_ERROR(stage(context, "identity-worker rc=", [&] { return select_worker(context, worker,
         kernel_module::RequestAuthMode::EarlyHelper); }));
     helper_log_error(&context, "identity-launch rc=", maplesu_environment_identity_start());

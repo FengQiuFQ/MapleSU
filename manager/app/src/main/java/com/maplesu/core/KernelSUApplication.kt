@@ -429,6 +429,7 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
     }
     private val ultraStartupTriggeredAt = java.util.concurrent.atomic.AtomicLong(0L)
     private val ultraRecoveryRequestedAt = java.util.concurrent.atomic.AtomicLong(0L)
+    private val legacyRecoveryRetired = java.util.concurrent.atomic.AtomicBoolean(false)
     private var unlockedInitializationStarted = false
 
     /** Startup, foreground and explicit refreshes share one event-driven recovery path. */
@@ -580,6 +581,11 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
             val sessionCurrent = dev.maplesu.manager.runtime.ultra.UltraSdkSession.captureOwnerMarker(this@KernelSUApplication)
             val owner = dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.currentSnapshot(this@KernelSUApplication).managerOwnerIdentity
             val client = dev.maplesu.manager.runtime.ultra.UltraSdkCredentials.client(this@KernelSUApplication)
+            if (legacyRecoveryRetired.compareAndSet(false, true)) {
+                runCatching {
+                    client.runRootCommand(dev.maplesu.manager.installer.InstallerPending.retireLegacyRecoveryScript())
+                }.onFailure { legacyRecoveryRetired.set(false) }
+            }
             val modules = client.moduleList()
             val version = client.installedEnvironmentVersion()
             val authorization = client.suUidProfiles()
@@ -773,6 +779,30 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         if (!webroot.exists()) {
             webroot.mkdir()
         }
+
+        // Invalidate SuperUserViewModel's in-memory package cache whenever any package is
+        // installed, uninstalled, or replaced while Manager is alive, so uninstalled UIDs
+        // never linger and reinstalled apps immediately resolve their new UID.
+        runCatching {
+            val filter = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_PACKAGE_ADDED)
+                addAction(android.content.Intent.ACTION_PACKAGE_REMOVED)
+                addAction(android.content.Intent.ACTION_PACKAGE_FULLY_REMOVED)
+                addAction(android.content.Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: android.content.Intent?) {
+                    com.maplesu.core.ui.viewmodel.SuperUserViewModel.invalidatePackageCache()
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, filter)
+            }
+        }.onFailure { Log.w(TAG, "注册包变更广播监听失败(忽略): ", it) }
 
         // Provide working env for rust's temp_dir()
         // ⚠️ 2026-09-19 修:`Os.setenv` 会抛 ErrnoException(例如受限 ROM 不给改环境变量),

@@ -18,7 +18,8 @@ import java.security.SecureRandom
  */
 object LiteWebConstants {
     const val LOOPBACK = "127.0.0.1"
-    val PORT_CANDIDATES: List<Int> = listOf(18427, 18437, 18447, 18457)
+    val PORT_CANDIDATES: List<Int>
+        get() = LiteWebPortPolicy.randomCandidates()
     const val PATH_PREFIX = "x7k9f"
     const val TOKEN_HEX_LENGTH = 64
     /** 旧版 token 配置（迁移只读兼容）。 */
@@ -68,22 +69,45 @@ object LiteWebToken {
     internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 }
 
-/** `webadmin.conf`（root 进程 0600 原子写）：token + 绑定端口 + 启用标记。 */
+/** Per-daemon randomized path prefix (replaces fixed `/x7k9f/` on newly created configs). */
+object LiteWebPrefix {
+    private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+    private val RESERVED = setOf("api", "modweb", "x7k9f")
+
+    fun generate(random: SecureRandom = SecureRandom(), length: Int = 10): String {
+        require(length in 4..32)
+        while (true) {
+            val candidate = buildString(length) {
+                repeat(length) { append(ALPHABET[random.nextInt(ALPHABET.length)]) }
+            }
+            if (candidate !in RESERVED && candidate.any { it in 'a'..'z' }) return candidate
+        }
+    }
+
+    fun isValid(prefix: String?): Boolean =
+        prefix != null && prefix.length in 4..32 &&
+            prefix.all { it in 'a'..'z' || it in '0'..'9' }
+}
+
+/** `webadmin.conf`（root 进程 0600 原子写）：token + 绑定端口 + 随机路径前缀 + 启用标记。 */
 data class LiteWebConfig(
     val token: String,
-    val port: Int = LiteWebConstants.PORT_CANDIDATES.first(),
+    val port: Int = LiteWebPortPolicy.randomHighPort(),
     val enabled: Boolean = false,
     val startedAt: Long = 0L,
+    val prefix: String = LiteWebConstants.PATH_PREFIX,
 ) {
     init {
         require(LiteWebToken.isValid(token)) { "LITEWEB_TOKEN_INVALID" }
         require(port > 0 && port <= 65535) { "LITEWEB_PORT_INVALID" }
+        require(LiteWebPrefix.isValid(prefix)) { "LITEWEB_PREFIX_INVALID" }
     }
 
     fun render(): String = buildString {
         append("schema=1\n")
         append("token=").append(token).append('\n')
         append("port=").append(port).append('\n')
+        append("prefix=").append(prefix).append('\n')
         append("enabled=").append(if (enabled) "true" else "false").append('\n')
         append("startedAt=").append(startedAt).append('\n')
     }
@@ -105,13 +129,16 @@ data class LiteWebConfig(
             val token = values["token"] ?: return null
             if (!LiteWebToken.isValid(token)) return null
             val port = (values["port"] ?: values["webuiPort"])?.toIntOrNull()
-                ?: LiteWebConstants.PORT_CANDIDATES.first()
+                ?: LiteWebPortPolicy.randomHighPort()
             if (port !in 1..65535) return null
+            val prefix = values["prefix"] ?: LiteWebConstants.PATH_PREFIX
+            if (!LiteWebPrefix.isValid(prefix)) return null
             return LiteWebConfig(
                 token = token,
                 port = port,
                 enabled = values["enabled"] == "true",
                 startedAt = values["startedAt"]?.toLongOrNull() ?: 0L,
+                prefix = prefix,
             )
         }
     }
@@ -140,6 +167,8 @@ data class LiteWebHttpResponse(
     val headers: Map<String, String> = emptyMap(),
     /** Called only after the complete response has been written and flushed. */
     val afterResponse: (() -> Unit)? = null,
+    /** Pre-auth rejection: socket layer aborts immediately via `SO_LINGER(true, 0)` with 0 HTTP bytes. */
+    val dropConnection: Boolean = false,
 ) {
     fun text(): String = body.toString(StandardCharsets.UTF_8)
 
@@ -155,6 +184,9 @@ data class LiteWebHttpResponse(
 
         fun empty(status: Int): LiteWebHttpResponse =
             LiteWebHttpResponse(status, TEXT_PLAIN, ByteArray(0))
+
+        fun drop(status: Int): LiteWebHttpResponse =
+            LiteWebHttpResponse(status, TEXT_PLAIN, ByteArray(0), dropConnection = true)
 
         fun error(status: Int, code: String, reason: String): LiteWebHttpResponse =
             json(status, "{\"ok\":false,\"error\":${LiteWebJson.quote(code)},\"reason\":${LiteWebJson.quote(reason)}}")
@@ -183,36 +215,28 @@ object LiteWebAuth {
         prefix: String = LiteWebConstants.PATH_PREFIX,
     ): LiteWebAuthorization {
         if (!request.remoteLoopback) {
-            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.empty(403))
+            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.drop(403))
         }
         if (request.method !in LiteWebConstants.ALLOWED_METHODS) {
-            return LiteWebAuthorization.Rejected(
-                LiteWebHttpResponse.error(405, "METHOD_NOT_ALLOWED", "only GET/POST"),
-            )
+            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.drop(405))
         }
         if (!hostAllowed(request.header("Host"))) {
-            return LiteWebAuthorization.Rejected(
-                LiteWebHttpResponse.error(403, "HOST_FORBIDDEN", "only 127.0.0.1/localhost"),
-            )
+            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.drop(403))
         }
         val rawPath = request.target.substringBefore('?').substringBefore('#')
         val decoded = LiteWebPaths.decode(rawPath)
-            ?: return LiteWebAuthorization.Rejected(LiteWebHttpResponse.empty(400))
+            ?: return LiteWebAuthorization.Rejected(LiteWebHttpResponse.drop(400))
         val base = "/$prefix/"
         if (!decoded.startsWith(base)) {
-            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.empty(404))
+            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.drop(404))
         }
         val remainder = decoded.substring(base.length)
         val slash = remainder.indexOf('/')
         val provided = if (slash < 0) remainder else remainder.substring(0, slash)
         val route = if (slash < 0) "" else remainder.substring(slash)
-        // 与 ksud `authed_rel` 对齐的强校验：token 段必须**恰好**是 64 位小写十六进制，
-        // 再走常量时间比较。长度/字符集不对与「值不对」返回同一个 401 ——
-        // 不让攻击者从响应里区分「结构猜对了一半」还是「值猜错」。
+        // 未通过 token 常量时间校验的请求直接断开连接（0 字节响应），不暴露任何 HTTP 状态码或服务指纹。
         if (!LiteWebToken.isValid(provided) || !LiteWebToken.matches(expectedToken, provided)) {
-            return LiteWebAuthorization.Rejected(
-                LiteWebHttpResponse.error(401, "TOKEN_INVALID", "missing or invalid token"),
-            )
+            return LiteWebAuthorization.Rejected(LiteWebHttpResponse.drop(404))
         }
         return LiteWebAuthorization.Allowed(route)
     }
@@ -699,48 +723,32 @@ object LiteWebHttpParser {
                 val line = try {
                     readLine(input, limit = maxHeaderBytes - headerBytes)
                 } catch (_: HeaderTooLarge) {
-                    return LiteWebParseResult.Rejected(
-                        LiteWebHttpResponse.error(431, "HEADER_TOO_LARGE", "header line limit"),
-                    )
-                } ?: return LiteWebParseResult.Rejected(
-                    LiteWebHttpResponse.error(400, "REQUEST_INVALID", "truncated request head"),
-                )
+                    return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(431))
+                } ?: return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
                 headerBytes += line.length + 2
                 if (headerBytes > maxHeaderBytes) {
-                    return LiteWebParseResult.Rejected(
-                        LiteWebHttpResponse.error(431, "HEADER_TOO_LARGE", "header limit"),
-                    )
+                    return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(431))
                 }
                 if (line.isEmpty()) break
                 head.add(line)
                 if (head.size > maxHeaderCount + 1) {
-                    return LiteWebParseResult.Rejected(
-                        LiteWebHttpResponse.error(431, "HEADER_TOO_LARGE", "header count"),
-                    )
+                    return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(431))
                 }
             }
         } catch (_: IOException) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "REQUEST_INVALID", "unreadable request"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
         }
         if (head.isEmpty()) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "REQUEST_INVALID", "empty request"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
         }
         val requestLine = head.first().split(' ')
         if (requestLine.size != 3 || !requestLine[2].startsWith("HTTP/1.")) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "REQUEST_INVALID", "request line"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
         }
         val method = requestLine[0]
         val target = requestLine[1]
         if (target.length > 4096 || !target.startsWith("/")) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "REQUEST_INVALID", "target"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
         }
         val headers = LinkedHashMap<String, String>()
         var hostSeen = false
@@ -748,50 +756,38 @@ object LiteWebHttpParser {
         for (line in head.drop(1)) {
             val colon = line.indexOf(':')
             if (colon <= 0) {
-                return LiteWebParseResult.Rejected(
-                    LiteWebHttpResponse.error(400, "REQUEST_INVALID", "header line"),
-                )
+                return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
             }
             val name = line.substring(0, colon).trim()
             val value = line.substring(colon + 1).trim()
             if (name.equals("Content-Length", ignoreCase = true)) {
                 if (contentLengthText != null) {
-                    return LiteWebParseResult.Rejected(
-                        LiteWebHttpResponse.error(400, "REQUEST_INVALID", "duplicate content length"),
-                    )
+                    return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
                 }
                 contentLengthText = value
             } else if (name.equals("Host", ignoreCase = true)) {
                 if (hostSeen) {
-                    return LiteWebParseResult.Rejected(
-                        LiteWebHttpResponse.error(400, "REQUEST_INVALID", "duplicate host"),
-                    )
+                    return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
                 }
                 hostSeen = true
             }
             headers[name] = value
         }
         if (headers.entries.any { it.key.equals("Transfer-Encoding", ignoreCase = true) }) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "TRANSFER_ENCODING_UNSUPPORTED", "Content-Length only"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
         }
         val length = if (contentLengthText == null) {
             0L
         } else {
             if (contentLengthText.isEmpty() || !contentLengthText.all { it in '0'..'9' }) {
-                return LiteWebParseResult.Rejected(
-                    LiteWebHttpResponse.error(400, "REQUEST_INVALID", "content length"),
-                )
+                return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
             }
             contentLengthText.toLongOrNull() ?: return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(413, "BODY_TOO_LARGE", "limit=$maxBodyBytes"),
+                LiteWebHttpResponse.drop(413),
             )
         }
         if (length > maxBodyBytes) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(413, "BODY_TOO_LARGE", "limit=$maxBodyBytes"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(413))
         }
         val body = ByteArray(length.toInt())
         var read = 0
@@ -799,16 +795,12 @@ object LiteWebHttpParser {
             while (read < body.size) {
                 val count = input.read(body, read, body.size - read)
                 if (count < 0) {
-                    return LiteWebParseResult.Rejected(
-                        LiteWebHttpResponse.error(400, "REQUEST_INVALID", "truncated body"),
-                    )
+                    return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
                 }
                 read += count
             }
         } catch (_: IOException) {
-            return LiteWebParseResult.Rejected(
-                LiteWebHttpResponse.error(400, "REQUEST_INVALID", "unreadable body"),
-            )
+            return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
         }
         return LiteWebParseResult.Parsed(
             LiteWebHttpRequest(method, target, headers, body, remoteLoopback),
@@ -850,16 +842,25 @@ object LiteWebResponses {
             503 -> "Service Unavailable"
             else -> "Error"
         }
-        val headers = buildString {
-            append("HTTP/1.1 ").append(response.status).append(' ').append(reason).append("\r\n")
-            append("Content-Type: ").append(response.contentType).append("\r\n")
-            append("Content-Length: ").append(response.body.size).append("\r\n")
-            append("Cache-Control: no-store\r\n")
-            append("X-Content-Type-Options: nosniff\r\n")
-            append("Connection: close\r\n")
-            for ((name, value) in response.headers) append(name).append(": ").append(value).append("\r\n")
-            append("\r\n")
-        }.toByteArray(StandardCharsets.US_ASCII)
+        val headers = if (response.body.isEmpty() && response.status >= 400 && response.headers.isEmpty()) {
+            buildString {
+                append("HTTP/1.1 ").append(response.status).append(' ').append(reason).append("\r\n")
+                append("Content-Length: 0\r\n")
+                append("Connection: close\r\n")
+                append("\r\n")
+            }.toByteArray(StandardCharsets.US_ASCII)
+        } else {
+            buildString {
+                append("HTTP/1.1 ").append(response.status).append(' ').append(reason).append("\r\n")
+                append("Content-Type: ").append(response.contentType).append("\r\n")
+                append("Content-Length: ").append(response.body.size).append("\r\n")
+                append("Cache-Control: no-store\r\n")
+                append("X-Content-Type-Options: nosniff\r\n")
+                append("Connection: close\r\n")
+                for ((name, value) in response.headers) append(name).append(": ").append(value).append("\r\n")
+                append("\r\n")
+            }.toByteArray(StandardCharsets.US_ASCII)
+        }
         if (!includeBody) return headers
         return headers + response.body
     }

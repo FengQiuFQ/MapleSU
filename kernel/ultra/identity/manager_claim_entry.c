@@ -93,6 +93,10 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
     *appid = ~0U;
     epoch = msu_manager_owner_epoch(owner);
     if (!epoch) return -ESTALE;
+    if (smp_load_acquire(&msu_discovered_appid_epoch) == epoch) {
+        *appid = READ_ONCE(msu_discovered_appid_value);
+        return 0;
+    }
     mutex_lock(&msu_discovered_appid_lock);
     if (msu_discovered_appid_epoch == epoch) {
         *appid = msu_discovered_appid_value;
@@ -108,8 +112,8 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
         }
     }
     if (!error && msu_manager_owner_epoch(owner) == epoch) {
-        msu_discovered_appid_epoch = epoch;
-        msu_discovered_appid_value = candidate;
+        WRITE_ONCE(msu_discovered_appid_value, candidate);
+        smp_store_release(&msu_discovered_appid_epoch, epoch);
         *appid = candidate;
     }
     mutex_unlock(&msu_discovered_appid_lock);

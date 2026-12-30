@@ -70,7 +70,7 @@ data class HostPickerUiState(
     val selected: String? = null,
     val searchQuery: String = "",
     /** 打开时快照的端口文本（确认页与实际激活都用它，避免中途改端口产生不一致）。 */
-    val portText: String = "18427",
+    val portText: String = dev.maplesu.manager.litehidden.PortInput.DEFAULT.toString(),
     val portValid: Boolean = true,
     val failureCode: String = "",
     val failureRes: Int? = null,

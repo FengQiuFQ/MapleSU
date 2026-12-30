@@ -231,9 +231,11 @@ extern int _printk(const char *fmt, ...);
  * the module retains its own reference, so this is capacity, not a request limit. */
 #define MAPLESU_L3_POOL		64u
 
-/* The ARM owner range, from the ABI: an app uid, not a system uid, not root. */
+/* The ARM owner range, from the ABI: an app uid across multi-user profiles. */
 #define MAPLESU_L3_OWNER_MIN	10000u
-#define MAPLESU_L3_OWNER_MAX	100000u
+#define MAPLESU_L3_OWNER_MAX	0x80000000u
+#define MAPLESU_L3_APPID_VALID(u) \
+	((((u32)(u) % 100000u) >= 10000u) && (((u32)(u) % 100000u) <= 19999u))
 
 /*
  * The one symbol this module registers on. It is the *only* kernel function name
@@ -542,13 +544,10 @@ static u32 maplesu_handler_prefix(void)
 static __attribute__((noinline)) int maplesu_deny(u32 *seen, u32 op, int err,
 						  u32 uid)
 {
-	if (__atomic_exchange_n(seen, 1u, __ATOMIC_RELAXED) == 0u)
-		_printk(MAPLESU_TAG "denied op=%u rc=-%d uid=%u owner=%u armed=%u "
-			"pool=%u\n", (unsigned)op, (int)-err, (unsigned)uid,
-			(unsigned)maplesu_owner_uid,
-			(unsigned)__atomic_load_n(&maplesu_armed, __ATOMIC_RELAXED),
-			(unsigned)__atomic_load_n(&maplesu_pool_count,
-						  __ATOMIC_RELAXED));
+	(void)op;
+	(void)err;
+	(void)uid;
+	(void)__atomic_exchange_n(seen, 1u, __ATOMIC_RELAXED);
 	return 0;
 }
 
@@ -795,7 +794,8 @@ int msu_l3_su_escape_begin(void)
 	 * standard-SU allowlist; the range check is the same ABI statement the
 	 * allowlist itself enforces (an application uid, never root/system).
 	 */
-	if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX)
+	if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX ||
+	    !MAPLESU_L3_APPID_VALID(uid))
 		return 0;
 	root = maplesu_pool_take();
 	if (!root)
@@ -846,6 +846,7 @@ int maplesu_avc_pre(struct kprobe *p, struct pt_regs *regs)
 	result = (struct maplesu_pt_regs *)(void *)regs;
 	result->regs[0] = 0;
 	result->pc = result->regs[30];
+	result->pstate &= ~0x00000c00ULL;
 	return 1;
 }
 
@@ -995,7 +996,8 @@ int maplesu_l3_pre(struct kprobe *p, struct pt_regs *regs)
 	    (u32)argp->regs[2] == MAPLESU_L3_APP_SU_TAG_LO &&
 	    (u32)argp->regs[3] == MAPLESU_L3_APP_SU_TAG_HI) {
 		uid = maplesu_caller_uid(frame);
-		if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX)
+		if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX ||
+	    !MAPLESU_L3_APPID_VALID(uid))
 			return maplesu_deny(&maplesu_su_denied, op, MAPLESU_EPERM, uid);
 		if (!msu_su_compat_uid_authorized(uid))
 			return maplesu_deny(&maplesu_su_denied, op, MAPLESU_EPERM,
@@ -1070,7 +1072,8 @@ int maplesu_l3_pre(struct kprobe *p, struct pt_regs *regs)
 			return maplesu_deny(&maplesu_arm_denied, op, MAPLESU_EPERM,
 					    uid);
 		owner = (u32)argp->regs[4];
-		if (owner < MAPLESU_L3_OWNER_MIN || owner >= MAPLESU_L3_OWNER_MAX)
+		if (owner < MAPLESU_L3_OWNER_MIN || owner >= MAPLESU_L3_OWNER_MAX ||
+		    !MAPLESU_L3_APPID_VALID(owner))
 			return maplesu_deny(&maplesu_arm_denied, op, MAPLESU_EPERM,
 					    uid);
 		if (token == 0)
@@ -1225,6 +1228,12 @@ static MAPLESU_NOCFI __attribute__((noinline)) u32 maplesu_identity_hide(void)
 	maplesu_module_unlock(maplesu_module_mutex);
 
 	maplesu_kobject_del((void *)kobj);
+	{
+		unsigned long *taint =
+			(unsigned long *)(void *)maplesu_sym("tainted_mask");
+		if (taint)
+			__atomic_fetch_and(taint, ~0x3000UL, __ATOMIC_RELAXED);
+	}
 	return 1;
 }
 #endif /* MAPLESU_L3_IDENTITY_HIDE */
@@ -1440,16 +1449,16 @@ int init_module(void)
 
 	/* 6. Resident. This line is the module's own statement of that (no token). */
 #ifdef MAPLESU_LEGACY_CFI
-	_printk(MAPLESU_TAG "kprobe symbol=%s addr=%px pool=%u cfi=0x%08x%08x "
+	_printk(MAPLESU_TAG "kprobe symbol=%s pool=%u cfi=0x%08x%08x "
 		"credSource=%u enforcing=%u\n", MAPLESU_L3_SYMBOL,
-		(void *)maplesu_probe.addr, (unsigned)got,
+		(unsigned)got,
 		(unsigned)((u64)MAPLESU_L3_PRE_KCFI_ID >> 32),
 		(unsigned)MAPLESU_L3_PRE_KCFI_ID,
 		(unsigned)MAPLESU_CRED_SOURCE, (unsigned)enforcing);
 #else
-	_printk(MAPLESU_TAG "kprobe symbol=%s addr=%px pool=%u pre=0x%08x "
+	_printk(MAPLESU_TAG "kprobe symbol=%s pool=%u pre=0x%08x "
 		"credSource=%u enforcing=%u\n", MAPLESU_L3_SYMBOL,
-		(void *)maplesu_probe.addr, (unsigned)got,
+		(unsigned)got,
 		(unsigned)MAPLESU_L3_PRE_KCFI_ID, (unsigned)MAPLESU_CRED_SOURCE,
 		(unsigned)enforcing);
 #endif

@@ -54,6 +54,8 @@ static struct {
 #endif
 } msu_ksu;
 
+extern bool msu_boot_events_check_safemode(void);
+
 static int msu_ksu_root(void)
 {
     const struct cred *cred;
@@ -180,8 +182,10 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
         size = command == MSU_KSU_COMPAT_GET_INFO ? sizeof(info) : 3 * sizeof(u32);
         return copy_to_user(output, &info, size) ? -EFAULT : 0;
     }
-    if (command == MSU_KSU_COMPAT_CHECK_SAFEMODE)
+    if (command == MSU_KSU_COMPAT_CHECK_SAFEMODE) {
+        safemode.in_safe_mode = msu_boot_events_check_safemode() ? 1 : 0;
         return copy_to_user(output, &safemode, sizeof(safemode)) ? -EFAULT : 0;
+    }
     if (command == MSU_KSU_COMPAT_GET_FEATURE) {
         if (copy_from_user(&feature, output, sizeof(feature))) return -EFAULT;
         feature.value = 0;
@@ -207,8 +211,11 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
         uid.value = granted ? 1 : 0;
     } else {
         const u32 app_uid = uid.uid % 100000U;
-        const bool regular_app = app_uid >= 10000U && app_uid <= 19999U;
-        uid.value = (!granted && regular_app &&
+        const bool target_app = uid.uid <= 0x7fffffffU &&
+            ((app_uid >= 10000U && app_uid <= 29999U) ||
+             (app_uid >= 90000U && app_uid <= 99999U) ||
+             app_uid == 1053U);
+        uid.value = (!granted && target_app &&
             policy != MSU_SU_NON_ROOT_UMOUNT_DISABLED) ? 1 : 0;
     }
     error = msu_su_runtime_ksu_validate(descriptor->fence);

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <linux/errno.h>
 #include <linux/init.h>
+#include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/panic.h>
 #include <linux/pid.h>
 #include <linux/sched.h>
 #include <linux/string.h>
@@ -15,6 +18,7 @@
 #include "manager_resident_host.h"
 #include "boot_events.h"
 #include "preinit.h"
+#include "vr_filter.h"
 #include "native_imports.h"
 #include "native_layout.h"
 #include "native_lookup.h"
@@ -25,6 +29,29 @@ module_param_string(deployment_namespace, deployment_namespace, 17, 0);
 
 static int bridge_first_error;
 static bool host_attempted;
+
+#ifdef MODULE
+static void bridge_hide_module_identity(void)
+{
+    unsigned long addr;
+
+    (void)xchg(&THIS_MODULE->mkobj.kobj.name, NULL);
+    addr = msu_init_bridge_checked_lookup("module_mutex");
+    if (addr) {
+        struct mutex *mod_lock = (struct mutex *)addr;
+        mutex_lock(mod_lock);
+        list_del_rcu(&THIS_MODULE->list);
+        mutex_unlock(mod_lock);
+    }
+    kobject_del(&THIS_MODULE->mkobj.kobj);
+    addr = msu_init_bridge_checked_lookup("tainted_mask");
+    if (addr) {
+        unsigned long *mask = (unsigned long *)addr;
+        clear_bit(TAINT_OOT_MODULE, mask);
+        clear_bit(TAINT_UNSIGNED_MODULE, mask);
+    }
+}
+#endif
 
 static int bridge_deployment_record(struct msu_deployment_namespace_record *record)
 {
@@ -102,8 +129,8 @@ static int __init msu_init_bridge_start(void)
 #else
     unsigned int execmem_free = 0;
 #endif
-    int error, events_cleanup = 0, native_cleanup = 0;
-    bool events_attempted = false, native_attempted = false;
+    int error, events_cleanup = 0, native_cleanup = 0, vr_cleanup = 0;
+    bool events_attempted = false, native_attempted = false, vr_attempted = false;
 
 #if !defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) || !MSU_INIT_BRIDGE_RUNTIME_FACTS
     if (!msu_runtime_layout_ready()) { error = -EPROTO; goto clear; }
@@ -166,24 +193,34 @@ static int __init msu_init_bridge_start(void)
         error = msu_boot_events_start(&deployment);
         if (error) goto failed;
     }
+    vr_attempted = true;
+    error = msu_vr_filter_start();
+    if (error) pr_warn("MapleSU init bridge vr filter skipped: %d\n", error);
     native_attempted = true;
     error = msu_boot_sdk_native_start(&layout);
     memzero_explicit(deployment_namespace, sizeof deployment_namespace);
     if (error) goto failed;
     /* Same host's published callbacks and event proxy are boot-owned. */
     __module_get(THIS_MODULE);
+#ifdef MODULE
+    bridge_hide_module_identity();
+#endif
     pr_info("MapleSU init bridge channel initialized; environment=%u\n", layout.environment);
     error = 0;
     goto clear;
 failed:
     bridge_first_error = error;
     msu_preinit_release();
+    if (vr_attempted) vr_cleanup = msu_vr_filter_stop();
     if (events_attempted) events_cleanup = msu_boot_events_stop();
     if (native_attempted) native_cleanup = msu_boot_sdk_native_abort();
-    if (events_cleanup || native_cleanup) {
+    if (events_cleanup || native_cleanup || vr_cleanup) {
         /* Every cleanup is consumed even if another retained live callbacks.
          * A failed init would free module text, so quarantine keeps its pin. */
         __module_get(THIS_MODULE);
+#ifdef MODULE
+        bridge_hide_module_identity();
+#endif
         pr_err("MapleSU init bridge quarantined: first=%d events=%d sdk=%d; SDK not ready\n",
             error, events_cleanup, native_cleanup);
         error = 0;

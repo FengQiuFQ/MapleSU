@@ -63,7 +63,7 @@ class LiteWebServer(
         private set
 
     private val factory: ThreadFactory = ThreadFactory { task ->
-        Thread(task, "liteweb-conn").apply { isDaemon = true }
+        Thread(task, "http-conn").apply { isDaemon = true }
     }
 
     @Synchronized
@@ -89,7 +89,7 @@ class LiteWebServer(
             boundPort = socket.localPort
             running.set(true)
             executor = Executors.newFixedThreadPool(connectionThreads, factory)
-            acceptThread = Thread({ acceptLoop(socket) }, "liteweb-accept").apply {
+            acceptThread = Thread({ acceptLoop(socket) }, "http-accept").apply {
                 isDaemon = true
                 start()
             }
@@ -141,7 +141,7 @@ class LiteWebServer(
             val previous = serverSocket
             serverSocket = next
             boundPort = next.localPort
-            acceptThread = Thread({ acceptLoop(next) }, "liteweb-accept").apply { isDaemon = true; start() }
+            acceptThread = Thread({ acceptLoop(next) }, "http-accept").apply { isDaemon = true; start() }
             runCatching { previous?.close() }
         }
         logger("liteweb listening on ${LiteWebConstants.LOOPBACK}:$boundPort")
@@ -202,9 +202,13 @@ class LiteWebServer(
                         if (error is Error) throw error
                         LiteWebHttpResponse.error(500, "INTERNAL_ERROR", "handler failure")
                     }
-                    logRequest(request, handled)
+                    if (!handled.dropConnection) logRequest(request, handled)
                     handled
                 }
+            }
+            if (response.dropConnection) {
+                abortConnection(client)
+                return
             }
             client.getOutputStream().use { output ->
                 output.write(LiteWebResponses.render(response))
@@ -212,12 +216,19 @@ class LiteWebServer(
             }
             response.afterResponse?.let { completed -> runCatching(completed) }
         } catch (_: SocketTimeoutException) {
+            abortConnection(client)
             logger("liteweb slow-client timeout")
         } catch (_: IOException) {
+            abortConnection(client)
             logger("liteweb connection error")
         } finally {
             closeConnection(client)
         }
+    }
+
+    private fun abortConnection(client: Socket) {
+        runCatching { client.setSoLinger(true, 0) }
+        closeConnection(client)
     }
 
     private fun closeConnection(client: Socket) {
@@ -250,11 +261,17 @@ class LiteWebServer(
 object LiteWebUrls {
     fun url(port: Int, token: String, prefix: String = LiteWebConstants.PATH_PREFIX): String {
         require(LiteWebToken.isValid(token)) { "LITEWEB_TOKEN_INVALID" }
+        require(LiteWebPrefix.isValid(prefix)) { "LITEWEB_PREFIX_INVALID" }
         return "http://${LiteWebConstants.LOOPBACK}:$port/$prefix/$token/"
     }
 
-    fun apiUrl(port: Int, token: String, apiPath: String): String {
-        val base = url(port, token)
+    fun apiUrl(
+        port: Int,
+        token: String,
+        apiPath: String,
+        prefix: String = LiteWebConstants.PATH_PREFIX,
+    ): String {
+        val base = url(port, token, prefix)
         return base + apiPath.trimStart('/')
     }
 }

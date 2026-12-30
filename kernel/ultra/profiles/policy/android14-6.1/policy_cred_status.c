@@ -93,7 +93,7 @@ void status_mappings_on_return(struct callback_head *work)
          * in the private PIC image. Native rwsem/VMA write ownership remains. */
         down_write(&PV_FIELD(mm, mm_struct, mmap_lock));
         mapping_write_begin(mm);
-        retarget_status_mappings(mm, pv_current_uid().val >= 10000);
+        retarget_status_mappings(mm, pv_is_app_uid(pv_current_uid().val));
         mapping_write_end(mm);
         mutex_unlock(&mapping_transition_lock);
     }
@@ -176,7 +176,7 @@ static int collect_status_mappings(struct task_struct *leader, void *data)
         reference->duplicate = false;
         reference->index_next = NULL;
         rcu_read_lock();
-        reference->app = PV_FIELD(pv_task_cred(task), cred, uid).val >= 10000;
+        reference->app = pv_is_app_uid(PV_FIELD(pv_task_cred(task), cred, uid).val);
         rcu_read_unlock();
         list_add_tail(&reference->next, &collection->references);
     }

@@ -157,15 +157,15 @@ static int msu_observed_document(const char *const *paths, u32 count, bool optio
     for (i = 0; i < count; ++i) {
         error = msu_kernel_read_protected_document(paths[i],MSU_RECORD_LIMIT,
             &document->file,&document->bytes,&document->length,&document->stat);
-        if (error != -ENOENT) { if (!error) document->path = paths[i]; return error; }
+        if (error != -ENOENT && error != -EFBIG) { if (!error) document->path = paths[i]; return error; }
     }
     return optional && error == -ENOENT ? 0 : error;
 }
 static int msu_observed_member_compare(const void *a, const void *b)
 { return strcmp(((const struct msu_observed_member *)a)->name.package,
     ((const struct msu_observed_member *)b)->name.package); }
-/* Parse exactly the protected packages.list columns KSU uses, with bounded
- * names/UIDs and the complete same-appId member set instead of one package. */
+/* Parse protected packages.list columns, tolerating CRLF, blank lines, and
+ * multi-space/tab column separators while retaining bounded names/UIDs. */
 static int msu_observed_members(struct msu_observed_document *document, u32 uid,
     struct msu_observed_pin *pin)
 {
@@ -175,17 +175,24 @@ static int msu_observed_members(struct msu_observed_document *document, u32 uid,
     while (position < document->length) {
         begin = position;
         while (position < document->length && bytes[position] != '\n') {
-            if (!bytes[position] || bytes[position] == '\r') return -EBADMSG;
+            if (!bytes[position]) return -EBADMSG;
             ++position;
         }
         end = position;
         if (position < document->length) ++position;
+        while (end > begin && (bytes[end - 1] == '\r' || bytes[end - 1] == ' ' || bytes[end - 1] == '\t'))
+            --end;
+        while (begin < end && (bytes[begin] == ' ' || bytes[begin] == '\t'))
+            ++begin;
+        if (begin == end) continue;
         split = begin;
-        while (split < end && bytes[split] != ' ') ++split;
+        while (split < end && bytes[split] != ' ' && bytes[split] != '\t') ++split;
         if (split == begin || split - begin >= 256 || split == end) return -EBADMSG;
-        number = split + 1; id = 0;
-        if (number == end || bytes[number] == ' ') return -EBADMSG;
-        while (number < end && bytes[number] != ' ') {
+        number = split;
+        while (number < end && (bytes[number] == ' ' || bytes[number] == '\t')) ++number;
+        id = 0;
+        if (number == end) return -EBADMSG;
+        while (number < end && bytes[number] != ' ' && bytes[number] != '\t') {
             digit = bytes[number++] - '0';
             if (digit > 9 || id > (0x7fffffffU - digit) / 10) return -EBADMSG;
             id = id * 10 + digit;
@@ -272,8 +279,8 @@ out:
 static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **output)
 {
     static const char *const list_paths[] = {"/data/system/packages.list"};
-    static const char *const global_paths[] = {"/data/system/packages-backup.xml",
-        "/data/system/packages.xml","/data/system/packages.xml.reservecopy"};
+    static const char *const global_paths[] = {"/data/system/packages.xml",
+        "/data/system/packages-backup.xml","/data/system/packages.xml.reservecopy"};
     struct msu_observed_document *docs = NULL;
     struct msu_record_workspace *workspace = NULL;
     struct msu_observed_identity_workspace *identity_workspace = NULL;
@@ -281,7 +288,7 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     struct msu_install_record *record = NULL;
     struct msu_record_bytes data[3];
     char userdir[80],backup[128],main[128],reserve[128];
-    const char *user_paths[] = {backup,main,reserve};
+    const char *user_paths[] = {main,backup,reserve};
     struct kstat after;
     struct file *check = NULL;
     u32 i, kept = 0;
@@ -809,7 +816,7 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
     error = msu_observed_validate(validate,context);
     if (error) goto dirty;
     /* Only a complete stable capture with no members proves this UID absent.
-     * Its old entry is already revoked; do not create an unbound refresh row. */
+     * Release its pinned APK files and clear its row before publishing. */
     if (!absent) {
         stage = "source-refresh-allocation";
         record = kzalloc(sizeof(*record),GFP_KERNEL);
@@ -821,6 +828,9 @@ static int msu_observed_scan_one(struct msu_su_observed_provider *provider,u32 u
             detail->refreshed = *record;
         }
         kfree(record);
+    } else {
+        stage = "source-clear-absent";
+        error = msu_su_registry_clear_absent(provider->registry,uid);
     }
     if (error) goto dirty;
     mutex_lock(&provider->operation); provider->uids[i].dirty = false;

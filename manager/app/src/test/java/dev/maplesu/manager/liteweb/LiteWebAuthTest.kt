@@ -39,17 +39,23 @@ class LiteWebAuthTest {
     }
 
     @Test
-    fun missingTokenIsRejected() {
+    fun missingTokenIsRejectedWithZeroByteDrop() {
         val request = LiteWebTestFixtures.request(target = "/${LiteWebTestFixtures.PREFIX}/")
-        assertEquals(401, response(authorize(request)).status)
+        val rejected = response(authorize(request))
+        assertEquals(404, rejected.status)
+        assertEquals(0, rejected.body.size)
+        assertTrue(rejected.dropConnection)
     }
 
     @Test
-    fun wrongTokenIsRejected() {
+    fun wrongTokenIsRejectedWithZeroByteDrop() {
         val request = LiteWebTestFixtures.request(
             target = "/${LiteWebTestFixtures.PREFIX}/${LiteWebTestFixtures.OTHER_TOKEN}/api/ping",
         )
-        assertEquals(401, response(authorize(request)).status)
+        val rejected = response(authorize(request))
+        assertEquals(404, rejected.status)
+        assertEquals(0, rejected.body.size)
+        assertTrue(rejected.dropConnection)
     }
 
     @Test
@@ -61,29 +67,39 @@ class LiteWebAuthTest {
     }
 
     @Test
-    fun wrongPrefixIsHiddenAs404() {
+    fun wrongPrefixIsDroppedWithoutHttpFingerprint() {
         val request = LiteWebTestFixtures.request(target = "/other/$token/api/ping")
-        assertEquals(404, response(authorize(request)).status)
+        val rejected = response(authorize(request))
+        assertEquals(404, rejected.status)
+        assertEquals(0, rejected.body.size)
+        assertTrue(rejected.dropConnection)
     }
 
     @Test
     fun nonLoopbackIsRejected() {
         val request = LiteWebTestFixtures.request(remoteLoopback = false)
-        assertEquals(403, response(authorize(request)).status)
+        val rejected = response(authorize(request))
+        assertEquals(403, rejected.status)
+        assertTrue(rejected.dropConnection)
     }
 
     @Test
     fun methodOtherThanGetPostIsRejected() {
-        assertEquals(405, response(authorize(LiteWebTestFixtures.request(method = "PUT"))).status)
-        assertEquals(405, response(authorize(LiteWebTestFixtures.request(method = "DELETE"))).status)
+        val put = response(authorize(LiteWebTestFixtures.request(method = "PUT")))
+        assertEquals(405, put.status)
+        assertTrue(put.dropConnection)
+        val delete = response(authorize(LiteWebTestFixtures.request(method = "DELETE")))
+        assertEquals(405, delete.status)
+        assertTrue(delete.dropConnection)
     }
 
     @Test
     fun hostHeaderMustBeLoopback() {
-        assertEquals(403, response(authorize(LiteWebTestFixtures.request(host = "evil.example"))).status)
-        assertEquals(403, response(authorize(LiteWebTestFixtures.request(host = "127.0.0.1.evil"))).status)
-        assertEquals(403, response(authorize(LiteWebTestFixtures.request(host = null))).status)
-        assertEquals(403, response(authorize(LiteWebTestFixtures.request(host = "user@127.0.0.1"))).status)
+        for (badHost in listOf("evil.example", "127.0.0.1.evil", null, "user@127.0.0.1")) {
+            val rejected = response(authorize(LiteWebTestFixtures.request(host = badHost)))
+            assertEquals(403, rejected.status)
+            assertTrue(rejected.dropConnection)
+        }
     }
 
     @Test
@@ -117,6 +133,12 @@ class LiteWebAuthTest {
     fun configRoundTrips() {
         val config = LiteWebConfig(token = token, port = 18437, enabled = true, startedAt = 42L)
         assertEquals(config, LiteWebConfig.parse(config.render()))
+        val customPrefix = LiteWebPrefix.generate()
+        assertFalse(customPrefix == LiteWebConstants.PATH_PREFIX)
+        val custom = LiteWebConfig(token = token, port = 34921, enabled = true, startedAt = 99L, prefix = customPrefix)
+        assertEquals(custom, LiteWebConfig.parse(custom.render()))
+        val req = LiteWebTestFixtures.request(target = "/$customPrefix/$token/api/ping")
+        assertTrue(LiteWebAuth.authorize(req, token, customPrefix) is LiteWebAuthorization.Allowed)
     }
 
     @Test

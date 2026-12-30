@@ -12,8 +12,32 @@ import java.util.Properties
  */
 internal object InstallerPending {
     const val MODE_SWITCH_LEASE_FILE = "mode-switch-lease.properties"
-    const val MODE_SWITCH_RECOVERY_ROOT = "/data/local/maplesu-recovery"
+    const val MODE_SWITCH_RECOVERY_ROOT = "/data/adb/maplesu/install-recovery"
+    const val LEGACY_MODE_SWITCH_RECOVERY_ROOT = "/data/local/maplesu-recovery"
     fun signedInstallRoot(recoveryRoot: File = File(MODE_SWITCH_RECOVERY_ROOT)) = File(recoveryRoot, "signed-installs")
+
+    /**
+     * Root-shell migration & removal of legacy `/data/local/maplesu-recovery` during
+     * normal startup root warmup (without waiting for a new partition write).
+     */
+    fun retireLegacyRecoveryScript(
+        targetRoot: String = MODE_SWITCH_RECOVERY_ROOT,
+        legacyRoot: String = LEGACY_MODE_SWITCH_RECOVERY_ROOT,
+    ): String {
+        fun q(v: String) = "'" + v.replace("'", "'\\''") + "'"
+        val t = q(targetRoot)
+        val l = q(legacyRoot)
+        return "if [ -e $l ] || [ -L $l ]; then " +
+            "if [ -L $l ] || [ ! -d $l ]; then rm -rf $l 2>/dev/null || :; " +
+            "else " +
+            "if [ ! -L '/data/adb' ] && [ -d '/data/adb' ]; then " +
+            "mkdir -p $t && chmod 700 $t && " +
+            "for lp in $l/*; do [ -e \"\$lp\" ] || [ -L \"\$lp\" ] || continue; " +
+            "ln=\${lp##*/}; [ \"\$ln\" != 'writer-lock' ] || continue; [ ! -L \"\$lp\" ] || continue; " +
+            "if [ ! -e $t/\"\$ln\" ] && [ ! -L $t/\"\$ln\" ]; then " +
+            "mv \"\$lp\" $t/\"\$ln\" 2>/dev/null || cp -a \"\$lp\" $t/\"\$ln\" 2>/dev/null || :; fi; done; fi; " +
+            "rm -rf $l 2>/dev/null || :; fi; fi"
+    }
     /** Boot-install states eligible for recovery reconciliation. */
     val installActiveStates = setOf("PREPARING", "PREPARED", "WRITING", "RESTORING", "RECOVERY_REQUIRED")
 

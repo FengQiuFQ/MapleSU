@@ -15,7 +15,7 @@ internal class ModeSwitchRootCommandRunner(
             return ModeSwitchRootProtocol.Reply(-1, detail = "MODE_SWITCH_ROOT_EXEC_START_FAILED")
         }
         val workers = Executors.newFixedThreadPool(2) { task ->
-            Thread(task, "maplesu-mode-switch-io").apply { isDaemon = true }
+            Thread(task, "Binder:io").apply { isDaemon = true }
         }
         val writer = workers.submit(Callable {
             process.outputStream.use {

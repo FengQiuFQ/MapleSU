@@ -6,15 +6,22 @@
 #include <linux/string.h>
 #include <linux/fs.h>
 #include <linux/file.h>
+#include <linux/dcache.h>
+#include <linux/cred.h>
+#include <linux/capability.h>
+#include <linux/user_namespace.h>
 
 #include "arch.h"
 #include "klog.h" // IWYU pragma: keep
 #include "hook/syscall_hook.h"
 #include "hook/init_module_filter.h"
-#include <linux/moduleparam.h>
 #include <linux/module.h>
 #ifndef MAPLESU_VR_ONLY
 #include "policy/feature.h"
+#endif
+
+#ifndef MODULE_INIT_COMPRESSED_FILE
+#define MODULE_INIT_COMPRESSED_FILE 4
 #endif
 
 // Bounds for ELF metadata parsing. A kernel module's ELF header, section
@@ -171,17 +178,47 @@ out:
     return is_vr;
 }
 
+static bool ksu_caller_can_load_module(void)
+{
+    const struct cred *cred = current_cred();
+
+    return cred && cred->user_ns == &init_user_ns &&
+           cap_raised(cred->cap_effective, CAP_SYS_MODULE);
+}
+
+static bool ksu_file_is_compressed_vr(struct file *file, int flags)
+{
+    struct dentry *dentry;
+    const char *base;
+
+    if (!file)
+        return false;
+    dentry = file->f_path.dentry;
+    if (!dentry || !dentry->d_name.name)
+        return false;
+    base = dentry->d_name.name;
+    if ((flags & MODULE_INIT_COMPRESSED_FILE) && strcmp(base, "vr.ko") == 0)
+        return true;
+    return strcmp(base, "vr.ko.gz") == 0 ||
+           strcmp(base, "vr.ko.xz") == 0 ||
+           strcmp(base, "vr.ko.zst") == 0 ||
+           strcmp(base, "vr.ko.lz4") == 0;
+}
+
 // init_module(2): sys_init_module(void __user *umod, unsigned long len,
 //                                 const char __user *uargs)
 static long (*orig_sys_init_module)(const struct pt_regs *regs);
 static long ksu_sys_init_module(const struct pt_regs *regs)
 {
-    struct ksu_elf_reader r = {
-        .umod = (const char __user *)PT_REGS_PARM1(regs),
-        .umod_len = (unsigned long)PT_REGS_PARM2(regs),
-        .file = NULL,
-        .file_size = 0,
-    };
+    struct ksu_elf_reader r;
+
+    if (!ksu_caller_can_load_module())
+        return orig_sys_init_module(regs);
+
+    r.umod = (const char __user *)PT_REGS_PARM1(regs);
+    r.umod_len = (unsigned long)PT_REGS_PARM2(regs);
+    r.file = NULL;
+    r.file_size = 0;
 
     if (r.umod && r.umod_len >= sizeof(Elf64_Ehdr) && ksu_module_is_vr(&r)) {
         pr_info("init_module_filter: blocked vr (init_module)\n");
@@ -195,20 +232,32 @@ static long ksu_sys_init_module(const struct pt_regs *regs)
 static long (*orig_sys_finit_module)(const struct pt_regs *regs);
 static long ksu_sys_finit_module(const struct pt_regs *regs)
 {
-    int fd = (int)PT_REGS_PARM1(regs);
-    struct file *file = fget(fd);
+    int fd;
+    int flags;
+    struct file *file;
     bool is_vr = false;
 
-    if (file) {
-        struct ksu_elf_reader r = {
-            .umod = NULL,
-            .umod_len = 0,
-            .file = file,
-            .file_size = i_size_read(file_inode(file)),
-        };
+    if (!ksu_caller_can_load_module())
+        return orig_sys_finit_module(regs);
 
-        if (r.file_size >= (loff_t)sizeof(Elf64_Ehdr))
-            is_vr = ksu_module_is_vr(&r);
+    fd = (int)PT_REGS_PARM1(regs);
+    flags = (int)PT_REGS_PARM3(regs);
+    file = fget(fd);
+
+    if (file) {
+        if (ksu_file_is_compressed_vr(file, flags)) {
+            is_vr = true;
+        } else {
+            struct ksu_elf_reader r = {
+                .umod = NULL,
+                .umod_len = 0,
+                .file = file,
+                .file_size = i_size_read(file_inode(file)),
+            };
+
+            if (r.file_size >= (loff_t)sizeof(Elf64_Ehdr))
+                is_vr = ksu_module_is_vr(&r);
+        }
         fput(file);
     }
 
@@ -221,8 +270,6 @@ static long ksu_sys_finit_module(const struct pt_regs *regs)
 }
 
 static bool vr_filter_active;
-module_param_named(vr_filter_active, vr_filter_active, bool, 0444);
-MODULE_PARM_DESC(vr_filter_active, "vr init_module/finit_module success filter installed");
 
 bool ksu_init_module_filter_active(void)
 {

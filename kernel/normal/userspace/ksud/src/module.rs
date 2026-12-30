@@ -602,24 +602,53 @@ fn regenerate_preinit_rc(
     con: &str,
 ) -> Result<()> {
     let preinit_dir = Path::new(preinit_str);
-    std::fs::create_dir_all(preinit_dir)
-        .with_context(|| format!("Failed to create {}", preinit_dir.display()))?;
-
     let tmp_path_buf = preinit_dir.join(defs::MODULES_RC_TMP_FILE);
     let out_path_buf = preinit_dir.join(defs::MODULES_RC_FILE);
     let tmp_path = tmp_path_buf.as_path();
     let out_path = out_path_buf.as_path();
 
+    let mut buf: Vec<u8> = Vec::new();
+    // collect common initrc first
+    collect_rc_files(Path::new(defs::ADB_DIR).join("initrc.d"), None, &mut buf)?;
+    // then modules in alphabetical order, with their effective module path in the next boot
+    for (id, path) in modules {
+        collect_rc_files(path.join(defs::MODULE_INIT_RC_DIR), Some(id), &mut buf)?;
+    }
+
+    if buf.is_empty() {
+        let _ = std::fs::remove_file(tmp_path);
+        let _ = std::fs::remove_file(out_path);
+        let _ = std::fs::remove_dir(preinit_dir);
+        return Ok(());
+    }
+
+    std::fs::create_dir_all(preinit_dir)
+        .with_context(|| format!("Failed to create {}", preinit_dir.display()))?;
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(preinit_dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let _ = crate::restorecon::lsetfilecon(preinit_dir, con);
+
+    {
+        #[cfg(unix)]
+        let mut tmp = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(tmp_path)
+                .with_context(|| format!("Failed to create {}", tmp_path.display()))?;
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+            file
+        };
+        #[cfg(not(unix))]
         let mut tmp = File::create(tmp_path)
             .with_context(|| format!("Failed to create {}", tmp_path.display()))?;
-
-        // collect common initrc first
-        collect_rc_files(Path::new(defs::ADB_DIR).join("initrc.d"), None, &mut tmp)?;
-        // then modules in alphabetical order, with their effective module path in the next boot
-        for (id, path) in modules {
-            collect_rc_files(path.join(defs::MODULE_INIT_RC_DIR), Some(id), &mut tmp)?;
-        }
+        tmp.write_all(&buf)?;
         tmp.sync_all()?;
     }
 

@@ -92,6 +92,15 @@ int maplesu_policy_refresh_snapshot(void);
 int maplesu_policy_hidden_sequence(u32 sequence);
 extern bool maplesu_policy_hot_bound, maplesu_policy_hot_hidden;
 
+static inline bool pv_is_app_uid(u32 uid)
+{
+    u32 app = uid % 100000U;
+    return uid <= 0x7fffffffU &&
+           ((app >= 10000U && app <= 29999U) ||
+            (app >= 90000U && app <= 99999U) ||
+            app == 1053U);
+}
+
 int maplesu_type_is_original(struct policydb *live, u32 generation, u32 type);
 int maplesu_context_parse(struct policydb *pol, struct policydb *live_pol,
                          struct sidtab *sidtab, struct sidtab *live_sidtab,

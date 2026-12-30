@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Ultra early-boot companion. Deliberately has no KSU root/dispatcher entry.
 #include <linux/init.h>
+#include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/panic.h>
 #include "hook/syscall_hook.h"
 #include "hook/patch_memory.h"
 #include "hook/init_module_filter.h"
@@ -35,6 +38,26 @@ void ksu_syscall_table_unhook(int nr)
         pr_err("MapleSU vr: syscall %d rollback failed\n", nr);
 }
 
+#ifdef MODULE
+static void maplesu_vr_hide_identity(void)
+{
+    struct mutex *mod_lock = find_kernel_symbol_exact("module_mutex");
+    unsigned long *taint_ptr = find_kernel_symbol_exact("tainted_mask");
+
+    (void)xchg(&THIS_MODULE->mkobj.kobj.name, NULL);
+    if (mod_lock) {
+        mutex_lock(mod_lock);
+        list_del_rcu(&THIS_MODULE->list);
+        mutex_unlock(mod_lock);
+    }
+    kobject_del(&THIS_MODULE->mkobj.kobj);
+    if (taint_ptr) {
+        clear_bit(TAINT_OOT_MODULE, taint_ptr);
+        clear_bit(TAINT_UNSIGNED_MODULE, taint_ptr);
+    }
+}
+#endif
+
 static int __init maplesu_vr_init(void)
 {
     ksu_init_symbol_resolver();
@@ -42,12 +65,19 @@ static int __init maplesu_vr_init(void)
     if (!ksu_syscall_table)
         return -ENOENT;
     ksu_init_module_filter_init();
-    if (ksu_init_module_filter_active())
+    if (ksu_init_module_filter_active()) {
+#ifdef MODULE
+        maplesu_vr_hide_identity();
+#endif
         return 0;
+    }
     // Never free callback text if a protected table rejected the rollback.
     if ((original[0] && READ_ONCE(ksu_syscall_table[__NR_init_module]) != original[0]) ||
         (original[1] && READ_ONCE(ksu_syscall_table[__NR_finit_module]) != original[1])) {
         pr_err("MapleSU vr: partial installation retained until reboot\n");
+#ifdef MODULE
+        maplesu_vr_hide_identity();
+#endif
         return 0;
     }
     return -EIO;

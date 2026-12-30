@@ -640,6 +640,22 @@ bool msu_task_profile_trace_ready(void)
  * It consumes only the already committed current-task disable-root marker.
  * The existing permanent SU gate retains the actual lease/Profile execution.
  * Generic, compat and unmarked ordinary calls leave all registers unchanged. */
+void msu_task_profile_unmark_ungranted_current(void)
+{
+#if MSU_TASK_PROFILE_NATIVE
+    unsigned long irq;
+    if (!msu_task_profile_target_ready() || !READ_ONCE(msu_task_profile_marker.opened))
+        return;
+    if (test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
+            &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags)))
+        return;
+    raw_spin_lock_irqsave(&msu_task_profile_marker_lock, irq);
+    if (msu_task_profile_marker.opened && msu_task_profile_marker_mode() == 1)
+        clear_bit(msu_task_profile_target.work_bit, msu_task_profile_work(current));
+    raw_spin_unlock_irqrestore(&msu_task_profile_marker_lock, irq);
+#endif
+}
+
 void msu_task_profile_sys_enter(void *data, struct pt_regs *regs, long id)
 {
 #if MSU_TASK_PROFILE_NATIVE
@@ -647,9 +663,15 @@ void msu_task_profile_sys_enter(void *data, struct pt_regs *regs, long id)
     char path[sizeof(su_path)];
     const char __user *filename;
     if (data != &msu_task_profile_trace_registered || !regs ||
-        !msu_task_profile_trace_ready() || is_compat_task() ||
-        !test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
-            &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) return;
+        !msu_task_profile_trace_ready()) return;
+    if (!test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
+            &MSU_DYN_FIELD(msu_dynamic_task_thread_info(current), thread_info, flags))) {
+        if (__kuid_val(msu_dynamic_current_uid()) != 0U &&
+            !msu_su_runtime_trace_mark_task(current))
+            msu_task_profile_unmark_ungranted_current();
+        return;
+    }
+    if (is_compat_task()) return;
     if (id == __NR_execve) filename = (const char __user *)untagged_addr(regs->regs[0]);
     else if (id == __NR_execveat) filename = (const char __user *)untagged_addr(regs->regs[1]);
     else return;

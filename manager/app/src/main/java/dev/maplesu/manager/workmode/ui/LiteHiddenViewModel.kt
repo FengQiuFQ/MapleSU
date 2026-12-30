@@ -131,7 +131,12 @@ class LiteHiddenViewModel : ViewModel() {
                         }
                         HiddenPageSnapshot(
                             state = state,
-                            port = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) LiteHiddenRuntimeProxy.preferredPort() else 18427,
+                            port = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) {
+                                LiteHiddenRuntimeProxy.preferredPort()
+                            } else {
+                                dev.maplesu.manager.litehidden.NormalHiddenEnv.configuredPort()
+                                    ?: LiteHiddenRuntimeProxy.preferredPort()
+                            },
                             cachedUrl = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE && state != LiteHiddenState.UNKNOWN)
                                 LiteHiddenRuntimeProxy.webUiRecoveryLink() else null,
                             activeHost = if (mode == dev.maplesu.manager.workmode.WorkMode.LITE) LiteHiddenRuntimeProxy.activeHostPackage() else "",
@@ -141,7 +146,7 @@ class LiteHiddenViewModel : ViewModel() {
                 }.getOrElse { error ->
                     if (error is CancellationException) throw error
                     readFailure = error
-                    HiddenPageSnapshot(LiteHiddenState.UNKNOWN, 18427, null, "")
+                    HiddenPageSnapshot(LiteHiddenState.UNKNOWN, LiteHiddenRuntimeProxy.preferredPort(), null, "")
                 }
                 if (ModeRuntime.activation !== activation || revision != webUiStatusRevision) return@launch
                 val ui = _uiState.value
@@ -149,7 +154,10 @@ class LiteHiddenViewModel : ViewModel() {
                     ui.stoppingWebUi) return@launch
                 if (mode == dev.maplesu.manager.workmode.WorkMode.LITE)
                     com.maplesu.core.ui.security.LiteHiddenRuntime.update(snapshot.state)
-                if (!ui.webUiLinkAvailable) webUiToken = tokenOf(snapshot.cachedUrl)
+                if (!ui.webUiLinkAvailable) {
+                    webUiToken = tokenOf(snapshot.cachedUrl)
+                    prefixOf(snapshot.cachedUrl)?.let { webUiPrefix = it }
+                }
                 if (reportErrors) {
                     readFailure?.let { reportFailure(R.string.lite_hidden_title, failureDetail("HIDDEN_STATE_READ_FAILED", error = it)) }
                 }
@@ -717,7 +725,7 @@ class LiteHiddenViewModel : ViewModel() {
     }
 
     private fun reportFailure(operationRes: Int, detail: String) {
-        val redacted = detail.replace(Regex("/x7k9f/[^/\\s]+"), "/x7k9f/<REDACTED>")
+        val redacted = detail.replace(Regex("(/[a-z0-9]{4,32}/)[0-9a-fA-F]{16,}"), "$1<REDACTED>")
         OperationErrors.report(ksuApp.getString(operationRes), UltraSdkLogging.redact(redacted))
     }
 
@@ -734,10 +742,16 @@ class LiteHiddenViewModel : ViewModel() {
 
     /** 链接只读预览：token 只在内存；不可用显示 "—"（不启动 daemon）。 */
     private fun previewLinkFor(port: String): String =
-        HiddenModePolicy.webUiLinkPreview(port, webUiToken)
+        HiddenModePolicy.webUiLinkPreview(port, webUiToken, webUiPrefix)
+
+    private var webUiPrefix: String = dev.maplesu.manager.litehidden.ParasitePaths.WEBUI_PATH_PREFIX
+
+    private fun prefixOf(url: String?): String? =
+        Regex("http://127\\.0\\.0\\.1:[0-9]+/([a-z0-9]{4,32})/[0-9a-fA-F]{16,}")
+            .find(url.orEmpty())?.groupValues?.getOrNull(1)
 
     private fun tokenOf(url: String?): String? =
-        Regex("/x7k9f/([0-9a-fA-F]+)").find(url.orEmpty())?.groupValues?.getOrNull(1)
+        Regex("/[a-z0-9]{4,32}/([0-9a-fA-F]{16,})").find(url.orEmpty())?.groupValues?.getOrNull(1)
 
     private fun context(): Context = ksuApp
 }

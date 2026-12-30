@@ -7,7 +7,10 @@ internal data class ModeSwitchRootLaunch(
     val nativeDirectory: String,
     val tokenFile: String,
 ) {
-    val socketName: String get() = "maplesu-mode-switch-" + managerUid + "-v" + ModeSwitchRootProtocol.VERSION
+    val socketPath: String
+        get() = tokenFile.substringBeforeLast('/') + "/.ms-v" + ModeSwitchRootProtocol.VERSION + ".sock"
+
+    val socketName: String get() = socketPath
 
     fun validate() {
         require(managerUid >= 10_000 && managerUid % 100_000 in 10_000..99_999)
@@ -29,8 +32,8 @@ internal data class ModeSwitchRootLaunch(
         validate()
         return "[ \"\$(/system/bin/id -u)\" = 0 ] || exit 1\n" +
             "CLASSPATH=" + quote(apk) + " LD_LIBRARY_PATH=" + quote(nativeDirectory) +
-            " nohup /system/bin/app_process /system/bin --nice-name=maplesu-mode-switch " + MAIN +
-            " " + quote(socketName) + " " + quote(managerUid.toString()) + " " + quote(tokenFile) +
+            " nohup /system/bin/app_process /system/bin --nice-name=app_process " + MAIN +
+            " " + quote(socketPath) + " " + quote(managerUid.toString()) + " " + quote(tokenFile) +
             " " + quote(nativeDirectory) + " </dev/null >/dev/null 2>&1 &\n"
     }
 

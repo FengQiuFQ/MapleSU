@@ -1,4 +1,5 @@
 #include "patch_plan.h"
+#include "analyze/kernel_version_parser.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -68,7 +69,9 @@ PatchPlan make_patch_plan(const std::vector<char>& input, KernelSymbolOffset sym
         throw std::runtime_error("PATCH_STRUCTURE_UNRESOLVED");
     parser_huawei_kti_addr(input, symbols.kti_randomize_init, offsets.huawei_kti_addr);
     std::vector<patch_bytes_data> generated;
-    cfi_bypass(input, symbols, generated);
+    if (KernelVersionParser(input).is_kernel_version_less("6.1.0")) {
+        cfi_bypass(input, symbols, generated);
+    }
     huawei_bypass(input, symbols, generated);
     const auto result = patch_kernel_handler(input, offsets, symbols, generated);
     if (!result.patched || !result.root_key_start || generated.empty())

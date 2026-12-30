@@ -218,4 +218,64 @@ class ModuleModeRouterTest {
         assertEquals(WorkMode.LITE, router({ WorkMode.LITE }).routedMode())
         assertEquals(WorkMode.KSU, router({ WorkMode.KSU }).routedMode())
     }
+
+    @Test
+    fun liteModuleBootServiceSkipsWhenSdkOwnsBootOrZeroLocalScriptModulesExist() {
+        org.junit.Assert.assertFalse(
+            LiteModuleModePolicy.shouldLaunchService(
+                mode = WorkMode.LITE,
+                residentSdkOwnsBoot = true,
+                hasLocalLiteScriptModules = true,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            LiteModuleModePolicy.shouldLaunchService(
+                mode = WorkMode.LITE,
+                residentSdkOwnsBoot = false,
+                hasLocalLiteScriptModules = false,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            LiteModuleModePolicy.shouldLaunchService(
+                mode = WorkMode.KSU,
+                residentSdkOwnsBoot = false,
+                hasLocalLiteScriptModules = true,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            LiteModuleModePolicy.shouldLaunchService(
+                mode = null,
+                residentSdkOwnsBoot = false,
+                hasLocalLiteScriptModules = true,
+            ),
+        )
+        assertTrue(
+            LiteModuleModePolicy.shouldLaunchService(
+                mode = WorkMode.LITE,
+                residentSdkOwnsBoot = false,
+                hasLocalLiteScriptModules = true,
+            ),
+        )
+
+        val temp = java.nio.file.Files.createTempDirectory("maplesu-zero-modules-").toFile()
+        try {
+            val ce = File(temp, "ce").apply { mkdirs() }
+            val de = File(temp, "de").apply { mkdirs() }
+            File(ce, "module-runtime/receipts").apply {
+                mkdirs()
+                File(this, "_common.properties").writeText("stage.service.bootId=abc\n")
+            }
+            org.junit.Assert.assertFalse(
+                "common receipt alone without any module must not trigger LiteModuleBootService",
+                LiteModuleBootService.hasLocalLiteScriptModules(ce, de),
+            )
+            File(ce, "module-catalog/installed").apply {
+                mkdirs()
+                File(this, "m1.record").writeText("id=m1\n")
+            }
+            assertTrue(LiteModuleBootService.hasLocalLiteScriptModules(ce, de))
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
 }

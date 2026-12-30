@@ -221,7 +221,7 @@ internal object NativeStockBaseline {
     private fun mirror(source: File, destination: File): Boolean = runCatching {
         if (source.canonicalFile == destination.canonicalFile) return true
         privateDirectory(destination.parentFile!!)
-        destination.parentFile!!.parentFile?.takeIf { it.name == "maplesu-recovery" }?.let(::privateDirectory)
+        destination.parentFile!!.parentFile?.takeIf { it.name == "install-recovery" }?.let(::privateDirectory)
         if (destination.exists() || Files.isSymbolicLink(destination.toPath())) return sameTree(source, destination)
         val temporary = File(destination.parentFile, ".${destination.name}.${UUID.randomUUID()}.tmp")
         try {

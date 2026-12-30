@@ -407,10 +407,12 @@ internal object NativeInstallTransaction {
                 }
             }
             record.put("candidateSha256", candidateSha256)
-            record.put("vrKernelFilter", record.optBoolean("vivoCompatibility") &&
-                record.getString("targetMode") == "LITE" && target == "boot" &&
-                dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
+            val hasUltraVrFilter = record.getString("targetMode") == "LITE" && (
+                dev.maplesu.image.UltraInitBootProducer.recognizes(file) ||
+                (target == "boot" && dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
                     dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(file)))
+            )
+            record.put("vrKernelFilter", record.optBoolean("vivoCompatibility") && hasUltraVrFilter)
             val signedNames = signingNames(record.optString("signingMode"))
             val activeSignedNames = if (record.optString("signingMode") == "NON_CHAINED") {
                 val present = signedNames.filter { it in snapshot.partitions && it in companionImages.keySet() }.toSet()
@@ -624,10 +626,14 @@ internal object NativeInstallTransaction {
         check(record.getString("bootId") != bootId()) { "INSTALLER_REBOOT_NOT_OBSERVED" }
         verifyImages(record, rebind(record, requirePre = false), target = true)
         if (record.optBoolean("vivoCompatibility")) {
+            val candidateFile = File(directory, "candidate.img")
             val kernelFilter = record.optBoolean("vrKernelFilter") &&
-                digest(File(directory, "candidate.img")) == record.getString("candidateSha256") &&
-                dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
-                    dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(File(directory, "candidate.img")))
+                digest(candidateFile) == record.getString("candidateSha256") && (
+                dev.maplesu.image.UltraInitBootProducer.recognizes(candidateFile) ||
+                (record.getString("partition") == "boot" &&
+                    dev.maplesu.manager.ultrakernel.UltraKernelVivoFilter.present(
+                        dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(candidateFile)))
+            )
             VivoCompatibility.verifyRuntime(record.getString("targetMode"), daemon, kernelFilter)
             record.put("vrVerifiedBootId", bootId())
         }

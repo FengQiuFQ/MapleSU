@@ -50,8 +50,9 @@ uint32_t align_to_page(uint32_t size, uint32_t page_size) {
 
 bool valid_memory_range(uint64_t kaddr, const void* buffer, uint32_t size) {
     const auto user = reinterpret_cast<uintptr_t>(buffer);
+    const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(kaddr);
     return kaddr != 0 && buffer != nullptr && size != 0 &&
-        kaddr <= std::numeric_limits<uint64_t>::max() - (size - 1) &&
+        untagged <= std::numeric_limits<uint64_t>::max() - (size - 1) &&
         user <= std::numeric_limits<uintptr_t>::max() - (size - 1);
 }
 
@@ -809,18 +810,20 @@ KModErr maplesu_request_worker_admission() {
 
 KModErr maplesu_request_owner_read(uint64_t source, void* destination, uint32_t size,
     const RequestOwnerBinding& binding) {
-    if (!valid_memory_range(source, destination, size) ||
-        source < UINT64_C(0xffff000000000000)) return KModErr::ERR_MODULE_PARAM;
+    const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(source);
+    if (!valid_memory_range(untagged, destination, size) ||
+        untagged < UINT64_C(0xffff000000000000)) return KModErr::ERR_MODULE_PARAM;
     const auto identity = binding;
     if (!maplesu_request_owner_binding_matches(identity)) return owner_failed(KModErr::ERR_MODULE_ROOT_KEY, identity.auth_state);
     if (maplesu_request_auth_helper(identity.auth_state) &&
-        (!owner_channel.ready || source != owner_channel.descriptor || size != sizeof(maplesu_metadata_owner_v3))) {
+        (!owner_channel.ready || untagged != maplesu_kernel_read::untag_kernel_va(owner_channel.descriptor) ||
+         size != sizeof(maplesu_metadata_owner_v3))) {
         errno = EPERM;
         return KModErr::ERR_MODULE_TEST_CHANNEL;
     }
     for (uint32_t done = 0; done < size;) {
         const auto count = std::min(MAPLESU_READ_MAX_BYTES, size - done);
-        const auto error = owner_read_batch(source + done, static_cast<uint8_t*>(destination) + done, count, identity);
+        const auto error = owner_read_batch(untagged + done, static_cast<uint8_t*>(destination) + done, count, identity);
         if (is_failed(error)) return owner_failed(error, identity.auth_state);
         done += count;
     }
@@ -874,8 +877,9 @@ bool management_error_shape(uint32_t command, const maplesu_management_v3& opera
     const bool same_handle = response.metadata_address == operation.handle;
     const auto only = [effects](uint32_t mask) { return !(effects & ~mask); };
     const auto kernel_range = [](uint64_t address, uint32_t size) {
-        return size && address >= UINT64_C(0xffff000000000000) &&
-            size - 1 <= std::numeric_limits<uint64_t>::max() - address;
+        const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(address);
+        return size && untagged >= UINT64_C(0xffff000000000000) &&
+            size - 1 <= std::numeric_limits<uint64_t>::max() - untagged;
     };
     // END or delivery cleanup can close the whole Key session after this
     // command completed. Its cleanup effects describe every owned resource,
@@ -1744,6 +1748,9 @@ KModErr maplesu_request_owner_legacy_module_credential(
     return KModErr::OK;
 }
 KModErr maplesu_request_owner_su_runtime(RequestSuRuntimeStatus& output) {
+    const bool query_boot_safemode =
+        output.record.schema == MAPLESU_SU_RUNTIME_SAFEMODE_INPUT_MAGIC;
+    if (query_boot_safemode) output.record.schema = 0;
     management_reset_after_fork();
     management_reply = {};
     if (!maplesu_request_auth_authenticated(maplesu_request_auth_state())) {
@@ -1751,9 +1758,16 @@ KModErr maplesu_request_owner_su_runtime(RequestSuRuntimeStatus& output) {
         return KModErr::ERR_MODULE_ROOT_KEY;
     }
     RequestSuRuntimeStatus candidate{};
-    const auto error = owner_manage(MAPLESU_REQUEST_SU_RUNTIME_READ, 0, 0,
+    const auto error = owner_manage(MAPLESU_REQUEST_SU_RUNTIME_READ, 0,
+        query_boot_safemode ? MAPLESU_SU_RUNTIME_QUERY_BOOT_SAFEMODE : 0,
         &candidate.record, sizeof(candidate.record));
     const auto reply = management_reply;
+    if (query_boot_safemode && reply.completed &&
+        (reply.status == MAPLESU_REQUEST_STATUS_INVALID ||
+         reply.status == MAPLESU_REQUEST_STATUS_UNSUPPORTED) && !reply.effects) {
+        output = {};
+        return KModErr::OK;
+    }
     if (reply.completed && reply.status < 0) errno = -reply.status;
     if (!reply.completed || reply.result != sizeof(candidate.record)) return error;
     candidate.binding = owner_management.binding;
@@ -1776,7 +1790,8 @@ KModErr maplesu_request_owner_su_runtime(RequestSuRuntimeStatus& output) {
     for (const auto byte : record.runtime_generation) absent = absent && byte == 0;
     const uint32_t known_flags = MAPLESU_SU_RUNTIME_INITIALIZED | MAPLESU_SU_RUNTIME_BOUND |
         MAPLESU_SU_RUNTIME_STARTED | MAPLESU_SU_RUNTIME_PUBLISHED | MAPLESU_SU_RUNTIME_CLOSED |
-        MAPLESU_SU_RUNTIME_INSTALLATION_CLOSED;
+        MAPLESU_SU_RUNTIME_INSTALLATION_CLOSED |
+        (query_boot_safemode ? MAPLESU_SU_RUNTIME_BOOT_SAFEMODE : 0u);
     if (record.schema != MAPLESU_SU_RUNTIME_STATUS_SCHEMA || record.bytes != sizeof(record) ||
         (record.flags & ~known_flags) || record.hook_count > MAPLESU_SU_RUNTIME_MAX_HOOKS ||
         record.target_qualified > 1 || (record.installation_flags & ~MAPLESU_INSTALLATION_PENDING) ||
@@ -2598,8 +2613,9 @@ KModErr maplesu_request_v2_channel(maplesu_response_v2& response, bool& supporte
 KModErr maplesu_request_v2_read(uint64_t source, void* destination, uint32_t size) {
     if (maplesu_request_owner_mode()) return KModErr::ERR_MODULE_TEST_CHANNEL;
     const auto user = reinterpret_cast<uintptr_t>(destination);
-    if (!destination || !size || source < UINT64_C(0xffff000000000000) ||
-        source > std::numeric_limits<uint64_t>::max() - (size - 1) ||
+    const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(source);
+    if (!destination || !size || untagged < UINT64_C(0xffff000000000000) ||
+        untagged > std::numeric_limits<uint64_t>::max() - (size - 1) ||
         user > std::numeric_limits<uintptr_t>::max() - (size - 1))
         return KModErr::ERR_MODULE_PARAM;
     RequestIdentity identity;

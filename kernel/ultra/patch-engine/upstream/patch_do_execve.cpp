@@ -78,6 +78,7 @@ size_t PatchDoExecve::patch_do_execve(const SymbolRegion& hook_func_start_region
 		a->embed((const uint8_t*)empty_root_key_buf, sizeof(empty_root_key_buf));
 		restore_insn_offset = a->offset();
 		a->mov(x0, x0);
+		a->cbz(a64::x(m_doexecve_reg_param.do_execve_filename_reg), label_end);
 		a->mov(x11, Imm(uint64_t(-MAX_ERRNO)));
 		a->cmp(a64::x(m_doexecve_reg_param.do_execve_filename_reg), x11);
 		a->b(CondCode::kCS, label_end);
@@ -86,6 +87,10 @@ size_t PatchDoExecve::patch_do_execve(const SymbolRegion& hook_func_start_region
 			a->mov(x11, a64::x(m_doexecve_reg_param.do_execve_filename_reg));
 		} else {
 			a->ldr(x11, ptr(a64::x(m_doexecve_reg_param.do_execve_filename_reg)));
+			a->cbz(x11, label_end);
+			a->mov(x12, Imm(uint64_t(-MAX_ERRNO)));
+			a->cmp(x11, x12);
+			a->b(CondCode::kCS, label_end);
 		}
 
 		int key_offset = key_start - a->offset();

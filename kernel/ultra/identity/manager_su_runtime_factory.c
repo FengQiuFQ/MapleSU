@@ -38,6 +38,7 @@
 #include "manager_dynamic_layout.h"
 #include "manager_task_state.h"
 #include "manager_ksu_compat.h"
+#include "manager_resident_host.h"
 
 struct msu_su_runtime_entry {
     struct msu_su_runtime_hook target;
@@ -85,6 +86,10 @@ static void msu_su_runtime_start_work(struct work_struct *work)
             msleep(20);
     }
     error = msu_su_runtime_start(true);
+    {
+        u32 warm_appid = ~0U;
+        (void)msu_manager_resident_ksu_appid(&warm_appid);
+    }
     if (error && error != -EAGAIN && error != -EINPROGRESS)
         pr_warn("MapleSU native SU post-fs-data failed: %d\n", error);
 }
@@ -632,8 +637,10 @@ int msu_su_runtime_nonroot_complete(u32 old_uid, long syscall_result,
     if (!registry) return receipt->error = receipt->validation_error = -ESHUTDOWN;
     error = msu_su_registry_non_root_policy(registry, uid, &policy);
     if (!error) {
+        if (msu_su_read_current(registry) != 1)
+            msu_task_profile_unmark_ungranted_current();
         receipt->policy = policy;
-        if (policy == MSU_SU_NON_ROOT_UMOUNT_ENABLED) {
+        if (policy != MSU_SU_NON_ROOT_UMOUNT_DISABLED) {
             error = runtime.mount_source ?
                 msu_su_nonroot_mount_source_take(runtime.mount_source, registry, &mounts) :
                 (runtime.mount_source_error ? runtime.mount_source_error : -ENODATA);
@@ -669,6 +676,30 @@ static u64 msu_su_runtime_before(struct msu_su_gate_frame *frame, const void *co
     u64 skip = 0;
     if (!msu_runtime_layout_ready() || !frame || entry < runtime.entries || entry >= runtime.entries + runtime.count) return 0;
     uid = __kuid_val(msu_dynamic_current_uid());
+    if (entry->target.kind == MSU_SU_KSU_REBOOT ||
+        entry->target.kind == MSU_SU_SETRESUID ||
+        entry->target.kind == MSU_SU_SETRESUID16) {
+        if (uid != 0) return 0;
+    } else if (entry->target.kind == MSU_SU_EXEC) {
+        if (!msu_su_uid_may_be_granted(uid)) return 0;
+        filename = frame->x[entry->target.argument_register];
+        if (IS_ERR_OR_NULL((void *)(unsigned long)filename) ||
+            copy_from_kernel_nofault(&kernel_path,
+                (void *)(unsigned long)(filename + entry->target.filename_member), sizeof(kernel_path)) ||
+            !kernel_path || copy_from_kernel_nofault(name, kernel_path, sizeof(name))) return 0;
+        original_bytes = strnlen(name, sizeof(name));
+        if (original_bytes == sizeof(name) || original_bytes < 3 ||
+            memcmp(name + original_bytes - 3, "/su", 4)) return 0;
+    } else if (entry->target.kind == MSU_SU_ACCESS || entry->target.kind == MSU_SU_STAT) {
+        if (!msu_su_uid_may_be_granted(uid)) return 0;
+        if (!entry->target.syscall_frame ||
+            copy_from_kernel_nofault(&regs, (void *)(unsigned long)frame->x[0], sizeof(regs))) return 0;
+        filename = regs.regs[entry->target.argument_register];
+        if (is_compat_task()) filename = (u32)filename;
+        if (!user_su((const char __user *)(unsigned long)filename)) return 0;
+    } else {
+        return 0;
+    }
     registry = acquire();
     if (!registry) return 0;
     if (entry->target.kind == MSU_SU_KSU_REBOOT) {
@@ -686,14 +717,6 @@ static u64 msu_su_runtime_before(struct msu_su_gate_frame *frame, const void *co
     }
     if (msu_su_read_current(registry) != 1) goto out;
     if (entry->target.kind == MSU_SU_EXEC) {
-        filename = frame->x[entry->target.argument_register];
-        if (IS_ERR_OR_NULL((void *)(unsigned long)filename) ||
-            copy_from_kernel_nofault(&kernel_path,
-                (void *)(unsigned long)(filename + entry->target.filename_member), sizeof(kernel_path)) ||
-            !kernel_path || copy_from_kernel_nofault(name, kernel_path, sizeof(name))) goto out;
-        original_bytes = strnlen(name, sizeof(name));
-        if (original_bytes == sizeof(name) || original_bytes < 3 ||
-            memcmp(name + original_bytes - 3, "/su", 4)) goto out;
         uid_path(replacement, 0);
         /* Resolve the protected deployment from PID1's root before applying
          * the Profile. The actual exec uses this held file through AT_EMPTY_PATH
@@ -735,11 +758,6 @@ exec_error:
         skip = 1; /* retain the original error and any already committed effects */
         goto out;
     }
-    if (!entry->target.syscall_frame ||
-        copy_from_kernel_nofault(&regs, (void *)(unsigned long)frame->x[0], sizeof(regs))) goto out;
-    filename = regs.regs[entry->target.argument_register];
-    if (is_compat_task()) filename = (u32)filename;
-    if (!user_su((const char __user *)(unsigned long)filename)) goto out;
     if (entry->target.kind == MSU_SU_ACCESS) {
         frame->x[0] = 0;
         skip = 1; /* existing m086/m087 successful SU discovery semantics */

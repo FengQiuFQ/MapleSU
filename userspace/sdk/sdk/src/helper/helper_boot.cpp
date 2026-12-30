@@ -246,6 +246,44 @@ bool os_safemode_requested() {
     return false;
 }
 
+void disable_script_modules_in_dir(const char* root) {
+    DIR* dir = opendir(root);
+    if (!dir) return;
+    const int dfd = dirfd(dir);
+    while (struct dirent* entry = readdir(dir)) {
+        if (!entry->d_name[0] || entry->d_name[0] == '.') continue;
+        struct stat st{};
+        if (fstatat(dfd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
+            continue;
+        char marker[HELPER_PATH_MAX];
+        const int n = snprintf(marker, sizeof(marker), "%s/%s/disable", root, entry->d_name);
+        if (n <= 0 || static_cast<size_t>(n) >= sizeof(marker)) continue;
+        const int fd = open(marker, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0) close(fd);
+    }
+    closedir(dir);
+}
+
+void disable_all_script_modules() {
+    disable_script_modules_in_dir("/data/adb/modules");
+    disable_script_modules_in_dir("/data/adb/modules_update");
+}
+
+bool kernel_safemode_requested(helper_context& context,
+                               std::optional<maplesu::storage::WorkerScope>& worker) {
+    if (!worker || !worker->owner_mode()) return false;
+    try {
+        const KModErr rooted = acquire_worker_root(context, *worker);
+        if (is_failed(rooted)) return false;
+        kernel_module::RequestSuRuntimeStatus status{};
+        status.record.schema = MAPLESU_SU_RUNTIME_SAFEMODE_INPUT_MAGIC;
+        if (is_ok(kernel_module::maplesu_request_owner_su_runtime(status)))
+            return (status.record.flags & MAPLESU_SU_RUNTIME_BOOT_SAFEMODE) != 0;
+    } catch (...) {
+    }
+    return false;
+}
+
 bool directory_has_enabled_script_modules(const char* root) {
     DIR* dir = opendir(root);
     if (!dir) return false;
@@ -471,9 +509,16 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
         return fail_initialization(context, HELPER_E_UNKNOWN);
     }
 
+    // Always consume and disarm the early boot volume-down kprobe once core is up,
+    // matching KernelSU's first-screen 3x Volume-Down Safe Mode contract.
+    if (kernel_safemode_requested(context, worker) && action != HELPER_SESSION_PROTECTED) {
+        helper_log(&context, "kernel volume-key safemode detected; skipping user modules");
+        action = HELPER_SESSION_PROTECTED;
+    }
+
     if (action == HELPER_SESSION_PROTECTED) {
         if (out_safemode) *out_safemode = 1;
-        helper_log(&context, "boot-session safemode: core initialized, skipping user modules");
+        helper_log(&context, "boot-session safemode: core initialized, disabling and skipping user modules");
         if (worker) {
             try {
                 const KModErr rooted = acquire_worker_root(context, *worker);
@@ -486,6 +531,7 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
                 return HELPER_EXIT_ENVIRONMENT;
             }
         }
+        disable_all_script_modules();
         context.capability_stage = 'C';
         context.capability_error = 0;
         result = helper_session_finish_protected(&context);

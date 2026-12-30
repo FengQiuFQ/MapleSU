@@ -12,6 +12,9 @@ struct ksu_uid_policy;
 #define WEBVIEW_ZYGOTE_UID 1053
 #define FIRST_APPLICATION_UID 10000
 #define LAST_APPLICATION_UID 19999
+#define FIRST_SDK_SANDBOX_UID 20000
+#define LAST_SDK_SANDBOX_UID 29999
+#define FIRST_APP_ZYGOTE_ISOLATED_UID 90000
 #define FIRST_ISOLATED_UID 99000
 #define LAST_ISOLATED_UID 99999
 
@@ -58,9 +61,22 @@ static inline bool is_appuid(uid_t uid)
     return appid >= FIRST_APPLICATION_UID && appid <= LAST_APPLICATION_UID;
 }
 
+static inline bool is_sdk_sandbox_uid(uid_t uid)
+{
+    uid_t appid = uid % PER_USER_RANGE;
+    return appid >= FIRST_SDK_SANDBOX_UID && appid <= LAST_SDK_SANDBOX_UID;
+}
+
 static inline bool is_isolated_process(uid_t uid)
 {
     uid_t appid = uid % PER_USER_RANGE;
-    return appid >= FIRST_ISOLATED_UID && appid <= LAST_ISOLATED_UID;
+    return appid >= FIRST_APP_ZYGOTE_ISOLATED_UID && appid <= LAST_ISOLATED_UID;
+}
+
+static inline bool is_untrusted_process_uid(uid_t uid)
+{
+    uid_t appid = uid % PER_USER_RANGE;
+    return is_appuid(uid) || is_sdk_sandbox_uid(uid) || is_isolated_process(uid) ||
+           appid == WEBVIEW_ZYGOTE_UID;
 }
 #endif

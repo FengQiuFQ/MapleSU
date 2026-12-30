@@ -466,21 +466,15 @@ object UltraInstalledIdentityProbe {
 }
 
 /**
- * Compares the live kernel's `/sys/module/maplesu_ultra_bridge/notes/.note.gnu.build-id`
- * against the packaged `bridge.ko` for the current KMI so outdated `init_boot` bridge modules
- * are detected immediately without reading block partitions.
+ * `maplesu_ultra_bridge` unregisters its `/sys/module/maplesu_ultra_bridge` kobject
+ * during module init so no unprivileged or sysfs side channel exists in `/sys/module/`.
+ * Manager never probes `/sys/module/maplesu_ultra_bridge` and never treats its expected
+ * absence as an outdated bridge.
  */
 internal object UltraBridgeBuildIdProbe {
-    private const val LIVE_NOTE_PATH = "/sys/module/maplesu_ultra_bridge/notes/.note.gnu.build-id"
-
-    @Volatile private var cachedBootId: String? = null
-    @Volatile private var cachedLiveBuildId: String? = null
-    @Volatile private var cachedLiveRead: Boolean = false
 
     fun invalidate() {
-        cachedBootId = null
-        cachedLiveBuildId = null
-        cachedLiveRead = false
+        // Retained for upgrade-flow callers; no sysfs state is cached.
     }
 
     fun extractGnuBuildId(bytes: ByteArray): String? {
@@ -503,63 +497,18 @@ internal object UltraBridgeBuildIdProbe {
         return null
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun isLoadedBridgeOutdated(context: Context, client: UltraRuntimeClient): Boolean {
+        val live = readLoadedBuildId(client) ?: return false
         val artifact = runCatching {
             dev.maplesu.manager.ultrakernel.UltraKernelFlow.initBootArtifact(context)
         }.getOrNull() ?: return false
         val bundled = extractGnuBuildId(artifact.bridgeBytes()) ?: return false
-        val live = readLoadedBuildId(client) ?: return false
         return !live.equals(bundled, ignoreCase = true)
     }
 
-    private fun readLoadedBuildId(client: UltraRuntimeClient): String? {
-        val bootId = UltraEnvironmentAutoSetup.currentBootId()
-        if (bootId != null && cachedLiveRead && cachedBootId == bootId) {
-            return cachedLiveBuildId
-        }
-        val direct = runCatching {
-            val file = java.io.File(LIVE_NOTE_PATH)
-            if (file.isFile && file.canRead()) extractGnuBuildId(file.readBytes()) else null
-        }.getOrNull()
-        if (direct != null) {
-            if (bootId != null) {
-                cachedBootId = bootId
-                cachedLiveBuildId = direct
-                cachedLiveRead = true
-            }
-            return direct
-        }
-        val receipt = runCatching {
-            client.runRootCommand(
-                "if [ -r '$LIVE_NOTE_PATH' ]; then /system/bin/od -An -tx1 '$LIVE_NOTE_PATH'; " +
-                    "elif [ ! -e /sys/module/maplesu_ultra_bridge ]; then echo ABSENT; fi",
-            )
-        }.getOrNull() ?: return null
-        if (!receipt.succeeded) return null
-        val rawOutput = if (receipt.string("encoding") == "url") {
-            runCatching { java.net.URLDecoder.decode(receipt.string("result").orEmpty(), "UTF-8") }.getOrNull()
-        } else {
-            receipt.string("result")
-        }?.trim().orEmpty()
-        if (rawOutput == "ABSENT") {
-            if (bootId != null) {
-                cachedBootId = bootId
-                cachedLiveBuildId = null
-                cachedLiveRead = true
-            }
-            return null
-        }
-        val hexTokens = rawOutput.split(Regex("\\s+")).filter { it.matches(Regex("[0-9a-fA-F]{2}")) }
-        if (hexTokens.size < 20) return null
-        val bytes = ByteArray(hexTokens.size) { index -> hexTokens[index].toInt(16).toByte() }
-        val parsed = extractGnuBuildId(bytes)
-        if (parsed != null && bootId != null) {
-            cachedBootId = bootId
-            cachedLiveBuildId = parsed
-            cachedLiveRead = true
-        }
-        return parsed
-    }
+    @Suppress("UNUSED_PARAMETER")
+    internal fun readLoadedBuildId(client: UltraRuntimeClient): String? = null
 
     private fun littleEndianInt(bytes: ByteArray, at: Int): Int =
         (bytes[at].toInt() and 0xff) or

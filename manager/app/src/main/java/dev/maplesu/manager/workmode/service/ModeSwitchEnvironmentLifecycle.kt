@@ -88,10 +88,21 @@ class RootModeSwitchEnvironmentLifecycle(
         paths.forEachIndexed { i, entry ->
             append("L=").append(q(entry.livePath)).append("\nS=\"\$A/$i\"\n")
             append("if [ -e \"\$L\" ] || [ -L \"\$L\" ]; then\n")
-            append(" cp -a \"\$L\" \"\$S\" || exit 63\n")
-            MoveSet.preservedPathsUnder(entry.livePath).forEach { protected ->
-                val relative = protected.removePrefix(entry.livePath + "/")
-                append(" rm -rf \"\$S\"/").append(q(relative)).append(" || exit 63\n")
+            val preserved = MoveSet.preservedPathsUnder(entry.livePath)
+            if (preserved.isEmpty()) {
+                append(" cp -a \"\$L\" \"\$S\" || exit 63\n")
+            } else {
+                append(" if [ -d \"\$L\" ] && [ ! -L \"\$L\" ]; then\n")
+                append("  mkdir -p \"\$S\" || exit 63\n")
+                append("  chown \"\$(stat -c '%u:%g' \"\$L\")\" \"\$S\" && chmod \"\$(stat -c '%a' \"\$L\")\" \"\$S\" || exit 63\n")
+                append("  for p in \"\$L\"/* \"\$L\"/.[!.]* \"\$L\"/..?*; do\n")
+                append("   [ -e \"\$p\" ] || [ -L \"\$p\" ] || continue\n")
+                append("   skip \"\$p\" && continue\n")
+                append("   cp -a \"\$p\" \"\$S/\" || exit 63\n")
+                append("  done\n")
+                append(" else\n")
+                append("  cp -a \"\$L\" \"\$S\" || exit 63\n")
+                append(" fi\n")
             }
             append(" same \"\$L\" \"\$S\" || exit 64\n")
             append(" digest \"\$S\" > \"\$A/inventory\" || exit 64\n")
@@ -152,13 +163,29 @@ class RootModeSwitchEnvironmentLifecycle(
         return "umask 077\nA=${q("$archiveRoot/${request.switchId}")}\n" +
             "R=${q(archiveRoot)}\nO=${q(originalsRoot)}\nB=${q(BASELINE_ROOT)}\n" + COMPARE +
             (if (archiveRoot.startsWith("$RECOVERY_ROOT/") || originalsRoot.startsWith("$RECOVERY_ROOT/")) {
-                "private_root ${q(RECOVERY_ROOT)} || exit 62\n"
+                "private_root ${q(RECOVERY_ROOT)} || exit 62\n" +
+                    "if [ -d ${q(InstallerPending.LEGACY_MODE_SWITCH_RECOVERY_ROOT)} ] && [ ! -L ${q(InstallerPending.LEGACY_MODE_SWITCH_RECOVERY_ROOT)} ]; then\n" +
+                    " for lp in ${q(InstallerPending.LEGACY_MODE_SWITCH_RECOVERY_ROOT)}/*; do\n" +
+                    "  [ -e \"\$lp\" ] || [ -L \"\$lp\" ] || continue\n" +
+                    "  ln=\${lp##*/}\n" +
+                    "  if [ ! -e ${q(RECOVERY_ROOT)}/\"\$ln\" ] && [ ! -L ${q(RECOVERY_ROOT)}/\"\$ln\" ]; then\n" +
+                    "   mv \"\$lp\" ${q(RECOVERY_ROOT)}/\"\$ln\" 2>/dev/null || cp -a \"\$lp\" ${q(RECOVERY_ROOT)}/\"\$ln\" 2>/dev/null || true\n" +
+                    "  fi\n" +
+                    " done\n" +
+                    " rm -rf ${q(InstallerPending.LEGACY_MODE_SWITCH_RECOVERY_ROOT)} 2>/dev/null || true\n" +
+                    "fi\n"
             } else "") + "private_root \"\$R\" && private_root \"\$O\" || exit 62\n"
     }
 
     private fun protectedIdentities(paths: List<MoveEntry>): List<String> {
         val protected = paths.flatMap { MoveSet.preservedPathsUnder(it.livePath) }.distinct()
-            .sortedBy { it == MoveSet.NORMAL_RECOVERY_TOKEN }
+            .sortedBy {
+                when (it) {
+                    MoveSet.NORMAL_RECOVERY_TOKEN -> 1
+                    MoveSet.INSTALL_RECOVERY_ROOT -> 2
+                    else -> 0
+                }
+            }
         // Append the shared token last to preserve identity indices in existing archives.
         return protected.flatMap { path ->
             if (path == MoveSet.INSTALLER_ROOT) listOf(path, "$path/install.lock") else listOf(path)

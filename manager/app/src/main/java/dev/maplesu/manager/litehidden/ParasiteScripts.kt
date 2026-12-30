@@ -28,6 +28,7 @@ object ParasitePaths {
     const val HOST_CHALLENGE = "$RECOVERY/host-start.challenge"
     const val HOST_PROOF = "$RECOVERY/host-start.proof"
     const val LOADER_NAME = "libmaplesu_parasite.so"
+    const val LOADER_FILE = "loader.txt"
     const val MANIFEST_NAME = "host.manifest"
 
     /**
@@ -51,7 +52,16 @@ object ParasitePaths {
     const val DAEMON_CLASS = "dev.maplesu.manager.liteweb.daemon.LiteWebDaemonMain"
     const val PATCH_MAIN = "dev.maplesu.manager.litehidden.HostSoPatchMain"
     const val WEBUI_PATH_PREFIX = "x7k9f"
-    const val DAEMON_NICE_NAME = "maplesu-liteweb"
+    const val DAEMON_NICE_NAME = "app_process64"
+    const val LEGACY_DAEMON_NICE_NAME = "maplesu-liteweb"
+
+    /** Generate a 22-byte randomized loader filename (`lib<16hex>.so`, matching [LOADER_NAME] length). */
+    fun generateLoaderName(random: java.security.SecureRandom = java.security.SecureRandom()): String {
+        val bytes = ByteArray(8)
+        random.nextBytes(bytes)
+        val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        return "lib$hex.so"
+    }
 
     /** 备份目录：`/data/adb/maplesu/recovery/host/<包名>/`（包名已通过白名单正则）。 */
     fun hostBackupDir(packageName: String): String = "$HOST_BACKUP_ROOT/$packageName"
@@ -64,11 +74,13 @@ object ParasitePaths {
 
     fun labelFile(packageName: String): String = "${hostBackupDir(packageName)}/$LABEL_FILE"
 
-    fun loaderPath(libraryDir: String): String = "$libraryDir/$LOADER_NAME"
+    fun loaderFile(packageName: String): String = "${hostBackupDir(packageName)}/$LOADER_FILE"
+
+    fun loaderPath(libraryDir: String, loaderName: String = LOADER_NAME): String = "$libraryDir/$loaderName"
 
     /** 恢复链接（token 只在内存；URL 形状与 `HiddenModePolicy.webUiLinkPreview` 一致）。 */
-    fun webUiUrl(port: Int, token: String): String =
-        "http://127.0.0.1:$port/$WEBUI_PATH_PREFIX/$token/"
+    fun webUiUrl(port: Int, token: String, prefix: String = WEBUI_PATH_PREFIX): String =
+        "http://127.0.0.1:$port/$prefix/$token/"
 }
 
 /** 后端结构化失败码（沿用既有 wire 语义；新增码只加在后面，不改旧码）。 */
@@ -410,7 +422,12 @@ object ParasiteScripts {
      * 先写 `libdir.txt`/`label.txt`（回滚只需要这两个 + `*.orig`，不依赖 App 内存/JSON），
      * 再逐文件 `cp -p`（保留 mode/uid/gid）并双向 sha 校验。label 取**目录自身**。
      */
-    fun backup(facts: HostFacts, targets: List<String>, complete: Boolean = true): String {
+    fun backup(
+        facts: HostFacts,
+        targets: List<String>,
+        complete: Boolean = true,
+        loaderName: String = "",
+    ): String {
         val dir = ParasitePaths.hostBackupDir(facts.packageName)
         val lib = facts.nativeLibraryDir
         return buildString {
@@ -425,6 +442,9 @@ object ParasiteScripts {
             appendLine("mkdir -p \"\$D\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_MKDIR; exit 20; }")
             appendLine("chmod 700 \"\$D\" 2>/dev/null")
             appendLine("printf '%s' \"\$L\" > \"\$D/${ParasitePaths.LIBDIR_FILE}\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_LIBDIR; exit 21; }")
+            if (loaderName.isNotEmpty() && ParasitePolicy.isSafeLibName(loaderName)) {
+                appendLine("printf '%s' ${quote(loaderName)} > \"\$D/${ParasitePaths.LOADER_FILE}\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_LIBDIR; exit 21; }")
+            }
             appendLine("LBL=\$(ls -Zd \"\$L\" 2>/dev/null | awk '{print \$1}')")
             appendLine("case \"\$LBL\" in *:*:*) : ;; *) LBL=\"\" ;; esac")
             appendLine("printf '%s' \"\$LBL\" > \"\$D/${ParasitePaths.LABEL_FILE}\" 2>/dev/null")
@@ -468,7 +488,9 @@ object ParasiteScripts {
         managerApkPath: String,
         loaderSourcePath: String,
         label: String,
+        loaderName: String = ParasitePaths.LOADER_NAME,
     ): String {
+        require(ParasitePolicy.isSafeLibName(loaderName)) { "INVALID_LOADER_NAME" }
         val dir = ParasitePaths.hostBackupDir(facts.packageName)
         return buildString {
             appendLine("set -u")
@@ -476,12 +498,13 @@ object ParasiteScripts {
             appendLine("SRC=${quote(loaderSourcePath)}")
             appendLine("[ -f \"\$APK\" ] || { echo ${ParasiteMarkers.FAIL} code=PATCH_APK_MISSING; exit 30; }")
             appendLine("[ -f \"\$SRC\" ] || { echo ${ParasiteMarkers.FAIL} code=PATCH_LOADER_MISSING; exit 31; }")
+            appendLine("printf '%s' ${quote(loaderName)} > ${quote(ParasitePaths.loaderFile(facts.packageName))} 2>/dev/null || true")
             append("CLASSPATH=\"\$APK\" exec /system/bin/app_process /system/bin ")
             append(ParasitePaths.PATCH_MAIN)
             append(" --libdir ").append(quote(facts.nativeLibraryDir))
             append(" --backup ").append(quote(dir))
             append(" --loader-src \"\$SRC\"")
-            append(" --loader-name ").append(quote(ParasitePaths.LOADER_NAME))
+            append(" --loader-name ").append(quote(loaderName))
             append(" --label ").append(quote(label))
             append(" --manifest ").append(quote(ParasitePaths.manifestPath(facts.packageName)))
             append(" --package ").append(quote(facts.packageName))
@@ -492,19 +515,31 @@ object ParasiteScripts {
 
     /**
      * 回滚/解除：按备份目录里的 `*.orig` 逐个复原（**不依赖清单**，清单缺失也能复原），
-     * 每个文件恢复后立即 sha 复核；最后删掉 loader。
+     * 每个文件恢复后立即 sha 复核；最后删掉当前记录的随机 loader 与历史固定名 loader。
      */
     fun restore(packageName: String, libraryDir: String, label: String): String =
-        restore(packageName, libraryDir, label, emptyMap())
+        restore(packageName, libraryDir, label, emptyMap(), "")
 
-    fun restore(packageName: String, libraryDir: String, label: String, expectedOriginals: Map<String, String>): String {
+    fun restore(
+        packageName: String,
+        libraryDir: String,
+        label: String,
+        expectedOriginals: Map<String, String>,
+        loaderName: String = "",
+    ): String {
         val dir = ParasitePaths.hostBackupDir(packageName)
+        val safeExplicitLoader = loaderName.takeIf { ParasitePolicy.isSafeLibName(it) }.orEmpty()
         return buildString {
             appendLine("set -u")
             appendLine("D=${quote(dir)}")
             appendLine("L=${quote(libraryDir)}")
             appendLine("LBL=${quote(label)}")
             appendLine("PKG=${quote(packageName)}")
+            appendLine("REC_LDR=${quote(safeExplicitLoader)}")
+            appendLine("if [ -z \"\$REC_LDR\" ] && [ -f \"\$D/${ParasitePaths.LOADER_FILE}\" ]; then REC_LDR=\$(tr -d '\\r\\n ' < \"\$D/${ParasitePaths.LOADER_FILE}\" 2>/dev/null); fi")
+            appendLine("if [ -z \"\$REC_LDR\" ] && [ -f \"\$D/${ParasitePaths.MANIFEST_NAME}\" ]; then REC_LDR=\$(sed -n 's/^loader=//p' \"\$D/${ParasitePaths.MANIFEST_NAME}\" 2>/dev/null | head -n 1 | tr -d '\\r\\n '); fi")
+            appendLine("case \"\$REC_LDR\" in *.so) case \"\$REC_LDR\" in */*|*..*|*[!A-Za-z0-9._-]*) REC_LDR=\"\" ;; esac ;; *) REC_LDR=\"\" ;; esac")
+            appendLine("if [ -n \"\$REC_LDR\" ] && [ -f \"\$D/\$REC_LDR.orig\" ]; then REC_LDR=\"\"; fi")
             appendLine("CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | grep '/base\\.apk\$' | head -n 1)")
             appendLine("if [ -z \"\$CUR_APK\" ]; then CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | head -n 1); fi")
             appendLine("CUR_L=\"\"")
@@ -517,8 +552,10 @@ object ParasiteScripts {
                 appendLine("TARGET_L=\"\"")
                 appendLine("if [ -n \"\$L\" ] && [ -d \"\$L\" ]; then")
                 appendLine("  TARGET_L=\"\$L\"")
-                appendLine("elif [ -n \"\$CUR_L\" ] && [ -d \"\$CUR_L\" ] && [ -e \"\$CUR_L/${ParasitePaths.LOADER_NAME}\" ]; then")
-                appendLine("  TARGET_L=\"\$CUR_L\"")
+                appendLine("elif [ -n \"\$CUR_L\" ] && [ -d \"\$CUR_L\" ]; then")
+                appendLine("  if [ -e \"\$CUR_L/${ParasitePaths.LOADER_NAME}\" ] || { [ -n \"\$REC_LDR\" ] && [ -e \"\$CUR_L/\$REC_LDR\" ]; }; then")
+                appendLine("    TARGET_L=\"\$CUR_L\"")
+                appendLine("  fi")
                 appendLine("fi")
             }
             appendLine("RESTORED=0")
@@ -531,6 +568,7 @@ object ParasiteScripts {
             appendLine("    [ -f \"\$S\" ] || continue")
             appendLine("    F=\${S##*/}; F=\${F%.orig}")
             appendLine("    T=\"\$TARGET_L/\$F\"")
+            appendLine("    TMP=\"\$TARGET_L/.\$F.tmp\"")
             appendLine("    WANT=\$(${hashLine("\"\$S\"")})")
             if (expectedOriginals.isNotEmpty()) {
                 appendLine("    [ -n \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_BACKUP_UNREADABLE detail=\"\$F\"; exit 41; }")
@@ -545,14 +583,14 @@ object ParasiteScripts {
             appendLine("    OG=\$(stat -c '%g' \"\$T\" 2>/dev/null || stat -c '%g' \"\$TARGET_L\" 2>/dev/null || true)")
             appendLine("    case \"\$OU\" in ''|*[!0-9]*) OU=0 ;; esac")
             appendLine("    case \"\$OG\" in ''|*[!0-9]*) OG=0 ;; esac")
-            appendLine("    rm -f \"\$T.maplesu.new\" 2>/dev/null || true")
-            appendLine("    cp -f \"\$S\" \"\$T.maplesu.new\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_COPY detail=\"\$F\"; exit 42; }")
-            appendLine("    chmod \"\$M\" \"\$T.maplesu.new\" || chmod 755 \"\$T.maplesu.new\" || exit")
-            appendLine("    chown \"\$OU:\$OG\" \"\$T.maplesu.new\" || chown 0:0 \"\$T.maplesu.new\" || exit")
-            appendLine("    if [ -n \"\$LBL\" ]; then chcon \"\$LBL\" \"\$T.maplesu.new\" || restorecon \"\$T.maplesu.new\" || exit; else restorecon \"\$T.maplesu.new\" || exit; fi")
-            appendLine("    GOT=\$(${hashLine("\"\$T.maplesu.new\"")})")
+            appendLine("    rm -f \"\$TMP\" \"\$T.maplesu.new\" 2>/dev/null || true")
+            appendLine("    cp -f \"\$S\" \"\$TMP\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_COPY detail=\"\$F\"; exit 42; }")
+            appendLine("    chmod \"\$M\" \"\$TMP\" || chmod 755 \"\$TMP\" || exit")
+            appendLine("    chown \"\$OU:\$OG\" \"\$TMP\" || chown 0:0 \"\$TMP\" || exit")
+            appendLine("    if [ -n \"\$LBL\" ]; then chcon \"\$LBL\" \"\$TMP\" || restorecon \"\$TMP\" || exit; else restorecon \"\$TMP\" || exit; fi")
+            appendLine("    GOT=\$(${hashLine("\"\$TMP\"")})")
             appendLine("    [ \"\$GOT\" = \"\$WANT\" ] || { echo ${ParasiteMarkers.FAIL} code=RESTORE_TEMP_SHA detail=\"\$F\"; exit 44; }")
-            appendLine("    mv -f \"\$T.maplesu.new\" \"\$T\" 2>/dev/null || cp -f \"\$S\" \"\$T\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_RENAME detail=\"\$F\"; exit 45; }")
+            appendLine("    mv -f \"\$TMP\" \"\$T\" 2>/dev/null || cp -f \"\$S\" \"\$T\" || { echo ${ParasiteMarkers.FAIL} code=RESTORE_RENAME detail=\"\$F\"; exit 45; }")
             appendLine("    chmod \"\$M\" \"\$T\" || exit")
             appendLine("    chown \"\$OU:\$OG\" \"\$T\" || exit")
             appendLine("    if [ -n \"\$LBL\" ]; then chcon \"\$LBL\" \"\$T\" || restorecon \"\$T\" || exit; fi")
@@ -564,7 +602,8 @@ object ParasiteScripts {
             appendLine("fi")
             appendLine("for CLEAN_DIR in \"\$L\" \"\$CUR_L\"; do")
             appendLine("  [ -n \"\$CLEAN_DIR\" ] && [ -d \"\$CLEAN_DIR\" ] || continue")
-            appendLine("  rm -f \"\$CLEAN_DIR/${ParasitePaths.LOADER_NAME}\" \"\$CLEAN_DIR\"/*.maplesu.new 2>/dev/null || true")
+            appendLine("  rm -f \"\$CLEAN_DIR/${ParasitePaths.LOADER_NAME}\" \"\$CLEAN_DIR\"/*.maplesu.new \"\$CLEAN_DIR\"/.*.so.tmp 2>/dev/null || true")
+            appendLine("  if [ -n \"\$REC_LDR\" ]; then rm -f \"\$CLEAN_DIR/\$REC_LDR\" 2>/dev/null || true; fi")
             appendLine("done")
             appendLine("echo \"${ParasiteMarkers.RESTORE_OK} count=\$RESTORED\"")
         }
@@ -725,8 +764,13 @@ object ParasiteScripts {
     """.trimIndent()
 
     /** Stop the manager-started daemon, then require the patched host to bring it back. */
-    fun hostStartupCheck(facts: HostFacts, nonce: String): String {
+    fun hostStartupCheck(
+        facts: HostFacts,
+        nonce: String,
+        loaderName: String = ParasitePaths.LOADER_NAME,
+    ): String {
         require(facts.uid >= 10000 && Regex("^[a-f0-9]{32}$").matches(nonce))
+        require(ParasitePolicy.isSafeLibName(loaderName))
         require(Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$").matches(facts.packageName))
         return buildString {
             appendLine("# MAPLESU_HOST_START_CHECK")
@@ -741,7 +785,7 @@ object ParasiteScripts {
             appendLine("umask 077")
             appendLine("trap 'rm -f \"\$R/host-start.challenge\" \"\$R/host-start.proof\" \"\$R/host-start.proof.tmp\"' EXIT")
             appendLine("printf '%s\\n' ${quote("nonce=$nonce")} ${quote("uid=${facts.uid}")} \"boot=\$BOOT\" " +
-                quote("package=${facts.packageName}") + " " + quote("loader=${ParasitePaths.loaderPath(facts.nativeLibraryDir)}") +
+                quote("package=${facts.packageName}") + " " + quote("loader=${ParasitePaths.loaderPath(facts.nativeLibraryDir, loaderName)}") +
                 " > \"\$R/host-start.challenge\"")
             appendLine("chmod 600 \"\$R/host-start.challenge\"")
             appendLine("ENTRY=\$(cmd package resolve-activity --brief --user ${facts.uid / 100000} -a android.intent.action.MAIN " +
@@ -762,6 +806,7 @@ object ParasiteScripts {
 
     private fun daemonIdentity(): String = """
         NAME='${ParasitePaths.DAEMON_NICE_NAME}'
+        LEGACY_NAME='${ParasitePaths.LEGACY_DAEMON_NICE_NAME}'
         is_daemon() {
           P=${'$'}1
           case "${'$'}P" in ''|*[!0-9]*) return 1;; esac
@@ -770,8 +815,11 @@ object ParasiteScripts {
           CMD=${'$'}(tr '\000' ' ' < "/proc/${'$'}P/cmdline" 2>/dev/null)
           A0=${'$'}{CMD%% *}
           if [ "${'$'}A0" = "/system/bin/app_process" ] || [ "${'$'}A0" = "/system/bin/app_process64" ]; then
-            case "${'$'}CMD" in *"--nice-name=${'$'}NAME "*"${ParasitePaths.DAEMON_CLASS}"*) ;; *) return 1;; esac
-          elif [ "${'$'}A0" = "${'$'}NAME" ]; then
+            case "${'$'}CMD" in
+              *"--nice-name=${'$'}NAME "*"${ParasitePaths.DAEMON_CLASS}"*|*"--nice-name=${'$'}LEGACY_NAME "*"${ParasitePaths.DAEMON_CLASS}"*) ;;
+              *) return 1;;
+            esac
+          elif [ "${'$'}A0" = "${'$'}NAME" ] || [ "${'$'}A0" = "${'$'}LEGACY_NAME" ]; then
             :
           else return 1
           fi
@@ -858,22 +906,41 @@ object ParasiteScripts {
      *
      * 判定必须来自文件事实（`test ! -e`），不靠日志文案。
      */
-    fun removeLoader(libraryDir: String, packageName: String = ""): String = buildString {
-        appendLine("set -u")
-        appendLine("L=" + quote(libraryDir))
-        appendLine("PKG=" + quote(packageName))
-        appendLine("CUR_L=\"\"")
-        appendLine("if [ -n \"\$PKG\" ]; then")
-        appendLine("  CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | grep '/base\\.apk\$' | head -n 1)")
-        appendLine("  if [ -z \"\$CUR_APK\" ]; then CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | head -n 1); fi")
-        appendLine("  if [ -n \"\$CUR_APK\" ]; then CUR_L=\"\${CUR_APK%/*.apk}/lib/arm64\"; fi")
-        appendLine("fi")
-        appendLine("for D in \"\$L\" \"\$CUR_L\"; do")
-        appendLine("  [ -n \"\$D\" ] && [ -d \"\$D\" ] || continue")
-        appendLine("  rm -f \"\$D/${ParasitePaths.LOADER_NAME}\" \"\$D\"/*.maplesu.new 2>/dev/null || true")
-        appendLine("  [ ! -e \"\$D/${ParasitePaths.LOADER_NAME}\" ] || { echo \"${ParasiteMarkers.FAIL} code=LOADER_DELETE_FAILED\"; exit 60; }")
-        appendLine("done")
-        appendLine("echo ${ParasiteMarkers.LOADER_GONE}")
+    fun removeLoader(
+        libraryDir: String,
+        packageName: String = "",
+        loaderName: String = "",
+    ): String {
+        val safeExplicitLoader = loaderName.takeIf { ParasitePolicy.isSafeLibName(it) }.orEmpty()
+        return buildString {
+            appendLine("set -u")
+            appendLine("L=" + quote(libraryDir))
+            appendLine("PKG=" + quote(packageName))
+            appendLine("REC_LDR=" + quote(safeExplicitLoader))
+            appendLine("if [ -n \"\$PKG\" ]; then")
+            appendLine("  BK=" + quote(ParasitePaths.HOST_BACKUP_ROOT) + "/\"\$PKG\"")
+            appendLine("  if [ -z \"\$REC_LDR\" ] && [ -f \"\$BK/${ParasitePaths.LOADER_FILE}\" ]; then REC_LDR=\$(tr -d '\\r\\n ' < \"\$BK/${ParasitePaths.LOADER_FILE}\" 2>/dev/null); fi")
+            appendLine("  if [ -z \"\$REC_LDR\" ] && [ -f \"\$BK/${ParasitePaths.MANIFEST_NAME}\" ]; then REC_LDR=\$(sed -n 's/^loader=//p' \"\$BK/${ParasitePaths.MANIFEST_NAME}\" 2>/dev/null | head -n 1 | tr -d '\\r\\n '); fi")
+            appendLine("  case \"\$REC_LDR\" in *.so) case \"\$REC_LDR\" in */*|*..*|*[!A-Za-z0-9._-]*) REC_LDR=\"\" ;; esac ;; *) REC_LDR=\"\" ;; esac")
+            appendLine("  if [ -n \"\$REC_LDR\" ] && [ -f \"\$BK/\$REC_LDR.orig\" ]; then REC_LDR=\"\"; fi")
+            appendLine("fi")
+            appendLine("CUR_L=\"\"")
+            appendLine("if [ -n \"\$PKG\" ]; then")
+            appendLine("  CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | grep '/base\\.apk\$' | head -n 1)")
+            appendLine("  if [ -z \"\$CUR_APK\" ]; then CUR_APK=\$(pm path \"\$PKG\" 2>/dev/null | sed -n 's/^package://p' | head -n 1); fi")
+            appendLine("  if [ -n \"\$CUR_APK\" ]; then CUR_L=\"\${CUR_APK%/*.apk}/lib/arm64\"; fi")
+            appendLine("fi")
+            appendLine("for D in \"\$L\" \"\$CUR_L\"; do")
+            appendLine("  [ -n \"\$D\" ] && [ -d \"\$D\" ] || continue")
+            appendLine("  rm -f \"\$D/${ParasitePaths.LOADER_NAME}\" \"\$D\"/*.maplesu.new \"\$D\"/.*.so.tmp 2>/dev/null || true")
+            appendLine("  [ ! -e \"\$D/${ParasitePaths.LOADER_NAME}\" ] || { echo \"${ParasiteMarkers.FAIL} code=LOADER_DELETE_FAILED\"; exit 60; }")
+            appendLine("  if [ -n \"\$REC_LDR\" ]; then")
+            appendLine("    rm -f \"\$D/\$REC_LDR\" 2>/dev/null || true")
+            appendLine("    [ ! -e \"\$D/\$REC_LDR\" ] || { echo \"${ParasiteMarkers.FAIL} code=LOADER_DELETE_FAILED\"; exit 60; }")
+            appendLine("  fi")
+            appendLine("done")
+            appendLine("echo ${ParasiteMarkers.LOADER_GONE}")
+        }
     }
 
     /**
@@ -957,6 +1024,8 @@ object ParasiteScripts {
     fun readLibDir(packageName: String): String = readText(ParasitePaths.libDirFile(packageName))
 
     fun readLabel(packageName: String): String = readText(ParasitePaths.labelFile(packageName))
+
+    fun readLoaderName(packageName: String): String = readText(ParasitePaths.loaderFile(packageName))
 
     /**
      * 是否存在可复原的备份目录：有完成标记、清单或 `*.orig` 文件即视为存在。

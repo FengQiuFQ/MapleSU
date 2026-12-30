@@ -27,7 +27,7 @@ internal class ModeSwitchRootBridge(
         isHeld = lease::isHeld,
     )
     private val worker = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "maplesu-mode-switch-binder").apply { isDaemon = true }
+        Thread(task, "Binder:bridge").apply { isDaemon = true }
     }
     private var managerLifetime: IBinder? = null
 

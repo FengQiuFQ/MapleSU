@@ -172,6 +172,9 @@ int msu_su_registry_update_finish(struct msu_su_update **update, int commit_erro
  * Repeating revoke is idempotent; refresh is the explicit post-commit action. */
 int msu_su_registry_revoke(struct msu_su_registry *registry, u32 full_uid,
     struct msu_su_revoke_receipt *receipt);
+/* Releases a revoked uninstalled UID's pinned APK file references once all
+ * in-flight leases have drained so msu_su_registry_rows exports no stale row. */
+int msu_su_registry_clear_absent(struct msu_su_registry *registry, u32 full_uid);
 /* The protected observer supplies the actual affected fullUID/member on change.
  * Any member change revokes that shared UID's one Linux credential authority.
  * The name only selects within the pinned trusted member list for update or
@@ -222,6 +225,7 @@ struct msu_su_lease {
  * This result grants no credentials: actual SU execution must still acquire
  * and validate the full lease/Profile in session_prepare before any mutation. */
 u64 msu_su_read_current(const void *context);
+bool msu_su_uid_may_be_granted(u32 full_uid);
 int msu_su_lease_begin(const void *context, struct msu_su_lease *lease);
 /* Checks only this fullUID's current row, preserving leases across unrelated
  * publications. Any observed loss is sticky for that lease; an ABA table or

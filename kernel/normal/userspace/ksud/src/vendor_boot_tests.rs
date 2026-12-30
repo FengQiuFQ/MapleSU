@@ -286,3 +286,23 @@ fn crc_index_updates_checksum_and_concatenated_archives_are_cleaned() {
     concat.extend_from_slice(&cpio(&[("lib/modules/vklp.ko",b"remove")]));
     assert_eq!(clean_cpio(&concat).unwrap().1.removed_modules,2);
 }
+
+#[test]
+fn first_stage_ramdisk_modules_tree_is_also_cleaned() {
+    let (output, report) = clean_cpio(&cpio(&[
+        ("first_stage_ramdisk/lib/modules/vr.ko.zst", b"remove"),
+        ("first_stage_ramdisk/lib/modules/vklp.ko", b"remove"),
+        ("first_stage_ramdisk/lib/modules/keep.ko", b"keep"),
+        ("first_stage_ramdisk/lib/modules/modules.load", b"vr.ko.zst\nkeep.ko\n"),
+    ])).unwrap();
+    assert_eq!(report.removed_modules, 2);
+    assert_eq!(report.updated_indexes, 1);
+    let cp = Cpio::load_from_data(&output).unwrap();
+    assert!(!cp.exists("first_stage_ramdisk/lib/modules/vr.ko.zst"));
+    assert!(!cp.exists("first_stage_ramdisk/lib/modules/vklp.ko"));
+    assert!(cp.exists("first_stage_ramdisk/lib/modules/keep.ko"));
+    assert_eq!(
+        cp.entry_by_name("first_stage_ramdisk/lib/modules/modules.load").unwrap().data(),
+        Some(b"keep.ko\n".as_slice()),
+    );
+}

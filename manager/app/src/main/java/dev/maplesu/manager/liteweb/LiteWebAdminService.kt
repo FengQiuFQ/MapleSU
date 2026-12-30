@@ -89,6 +89,7 @@ class LiteWebAdminService : RootService() {
         val requestHandler = LiteWebRequestHandler(
             tokenProvider = { config?.token },
             backend = webBackend,
+            prefix = current.prefix,
         )
         val candidate = LiteWebServer(
             handler = requestHandler,
@@ -155,7 +156,10 @@ class LiteWebAdminService : RootService() {
         stopServer(persistEnabled = false, releaseLease = false)
         return try {
             val rotated = loadConfigOrCreate().copy(
-                token = LiteWebToken.generate(SecureRandom()), enabled = wasRunning, startedAt = 0L,
+                token = LiteWebToken.generate(SecureRandom()),
+                prefix = LiteWebPrefix.generate(SecureRandom()),
+                enabled = wasRunning,
+                startedAt = 0L,
             )
             saveConfig(rotated)
             config = rotated
@@ -193,7 +197,7 @@ class LiteWebAdminService : RootService() {
             running = running,
             port = port,
             url = if (running && port != null && current != null) {
-                LiteWebUrls.url(port, current.token)
+                LiteWebUrls.url(port, current.token, current.prefix)
             } else "",
             enabled = current?.enabled == true,
             error = lastError,
@@ -206,11 +210,13 @@ class LiteWebAdminService : RootService() {
             saveConfig(it)
             return it
         }
+        val random = SecureRandom()
         val created = LiteWebConfig(
-            token = LiteWebToken.generate(SecureRandom()),
-            port = LiteWebConstants.PORT_CANDIDATES.first(),
+            token = LiteWebToken.generate(random),
+            port = LiteWebPortPolicy.randomHighPort(random),
             enabled = false,
             startedAt = 0L,
+            prefix = LiteWebPrefix.generate(random),
         )
         saveConfig(created)
         return created

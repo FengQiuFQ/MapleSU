@@ -11,8 +11,12 @@
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <cstring>
 #include <sys/stat.h>
 #include <termios.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 namespace maplesu {
 namespace {
@@ -33,6 +37,43 @@ constexpr int NOT_COMMITTED = 125;
 constexpr size_t MAX_CHILDREN_SNAPSHOT = 1024 * 1024;
 
 enum class ChildrenRead { Ok, Retry, Unavailable };
+
+void switch_one_cgroup(const char* directory, pid_t pid) noexcept {
+    char path[128];
+    const int n = std::snprintf(path, sizeof(path), "%s/cgroup.procs", directory);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) return;
+    const int fd = ::open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (fd < 0) return;
+    char pid_buf[32];
+    const int len = std::snprintf(pid_buf, sizeof(pid_buf), "%d", static_cast<int>(pid));
+    if (len > 0 && static_cast<size_t>(len) < sizeof(pid_buf)) {
+        (void)::write(fd, pid_buf, static_cast<size_t>(len));
+    }
+    ::close(fd);
+}
+
+void switch_cgroups() noexcept {
+    const int saved_errno = errno;
+    const pid_t pid = ::getpid();
+    switch_one_cgroup("/acct", pid);
+    switch_one_cgroup("/dev/cg2_bpf", pid);
+    switch_one_cgroup("/sys/fs/cgroup", pid);
+    switch_one_cgroup("/dev/memcg", pid);
+#ifdef __ANDROID__
+    char value[PROP_VALUE_MAX] = {};
+    const int len = ::__system_property_get("ro.config.per_app_memcg", value);
+    if (len <= 0 || std::strcmp(value, "false") != 0) {
+        switch_one_cgroup("/dev/memcg/apps", pid);
+    }
+#else
+    switch_one_cgroup("/dev/memcg/apps", pid);
+#endif
+    switch_one_cgroup("/dev/freezer", pid);
+    switch_one_cgroup("/sys/fs/cgroup/freezer", pid);
+    switch_one_cgroup("/sys/fs/cgroup/cpuacct", pid);
+    switch_one_cgroup("/sys/fs/cgroup/memory", pid);
+    errno = saved_errno;
+}
 
 ChildrenRead read_children(std::vector<pid_t>& children) {
     char path[96];
@@ -228,6 +269,7 @@ int su_session(int control, bool gated) {
         if (slave >= 0) {
             if (setsid() < 0 || ioctl(slave, TIOCSCTTY, 0) < 0) _exit(71);
         } else if (setpgid(0, 0) != 0) _exit(71);
+        switch_cgroups();
         for (size_t i = 0; i < descriptors.size(); ++i) {
             const int source = request.terminals & (1U << i) ? slave : descriptors[i];
             if (dup2(source, static_cast<int>(i)) < 0) _exit(71);

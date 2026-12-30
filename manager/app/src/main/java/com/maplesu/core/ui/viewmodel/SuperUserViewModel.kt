@@ -120,6 +120,22 @@ class SuperUserViewModel(
         private val groupedAppsLock = Any()
         private var cachedGroupedApps: List<GroupedApps> = emptyList()
         private var cachedGroupedAppsActivation: ModeActivation? = null
+        @Volatile private var packageCacheDirty = false
+        private val packageChangeEpoch = AtomicLong()
+
+        @JvmStatic
+        fun invalidatePackageCache() {
+            packageCacheDirty = true
+            packageChangeEpoch.incrementAndGet()
+            synchronized(appsLock) {
+                cachedApps = emptyList()
+                cachedAppsActivation = null
+            }
+            synchronized(groupedAppsLock) {
+                cachedGroupedApps = emptyList()
+                cachedGroupedAppsActivation = null
+            }
+        }
 
         val apps: List<AppInfo>
             get() = synchronized(appsLock) {
@@ -730,8 +746,17 @@ class SuperUserViewModel(
                         visible
                     } else {
                         val byUid = visible.associateBy { it.uid }
-                        _uiState.value.groupedApps.map { group ->
-                            byUid[group.uid] ?: group.copy(shouldUmount = Natives.uidShouldUmount(group.uid))
+                        val keptUids = HashSet<Int>(_uiState.value.groupedApps.size)
+                        buildList {
+                            for (group in _uiState.value.groupedApps) {
+                                byUid[group.uid]?.let {
+                                    keptUids += group.uid
+                                    add(it)
+                                }
+                            }
+                            for (group in visible) {
+                                if (group.uid !in keptUids) add(group)
+                            }
                         }
                     }
                     cached to withSuStates(result, delivery)
@@ -772,8 +797,17 @@ class SuperUserViewModel(
         if (read != null && !read.isCurrent()) withoutDeliveryConfirmation().copy(
             suEnabled = if (suEnablePending()) suEnabled else null, error = deliveryFailure(read)) else this
 
+    private var observedPackageEpoch = packageChangeEpoch.get()
+
     fun loadAppList(force: Boolean = false, resort: Boolean = true): Job {
-        if (force) {
+        val currentPackageEpoch = packageChangeEpoch.get()
+        val dirtyPackages = packageCacheDirty || observedPackageEpoch != currentPackageEpoch
+        if (dirtyPackages) {
+            packageCacheDirty = false
+            observedPackageEpoch = currentPackageEpoch
+        }
+        val effectiveForce = force || dirtyPackages
+        if (effectiveForce) {
             forceRequestRevision.set(appListRevision.incrementAndGet())
             isNeedRefresh = true
         }
@@ -782,7 +816,7 @@ class SuperUserViewModel(
         _uiState.update { it.copy(isRefreshing = true, error = null, blockedReason = null) }
         // Local package/label work follows page cancellation; SDK reads own their bounded budget.
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            var forcePass = force
+            var forcePass = effectiveForce
             do {
                 val revision = appListRevision.get()
                 var requestedMode: WorkMode? = null

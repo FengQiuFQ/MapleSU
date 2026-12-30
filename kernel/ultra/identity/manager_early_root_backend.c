@@ -149,6 +149,7 @@ static u64 root_before(struct msu_su_gate_frame *frame, const void *context)
     if (entry->target != MSU_EARLY_ROOT_TARGET_FILLDIR &&
         entry->target != MSU_EARLY_ROOT_TARGET_COMPAT &&
         entry->target != MSU_EARLY_ROOT_TARGET_HBT) return 0;
+    if ((u32)frame->x[5] != 0U && (u32)frame->x[5] != 4U) return 0;
     length = (u32)frame->x[2];
     if (!length || length >= sizeof(name)) return 0;
     for (i = 0; i < root_native.hide_count; ++i) {

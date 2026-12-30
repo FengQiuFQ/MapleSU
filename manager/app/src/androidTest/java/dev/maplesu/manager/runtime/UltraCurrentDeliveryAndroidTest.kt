@@ -209,8 +209,8 @@ class UltraCurrentDeliveryAndroidTest {
             /system/bin/id
             id_status=${'$'}?
             printf 'MAPLESU_PROBE_END id status=%s\n' "${'$'}id_status"
-            printf 'MAPLESU_RECORD_BEGIN /data/local/maplesu-recovery/signed-installs/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json\n'
-            cat '/data/local/maplesu-recovery/signed-installs/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json'
+            printf 'MAPLESU_RECORD_BEGIN /data/adb/maplesu/install-recovery/signed-installs/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json\n'
+            cat '/data/adb/maplesu/install-recovery/signed-installs/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json'
             first=${'$'}?
             printf '\nMAPLESU_RECORD_END status=%s\n' "${'$'}first"
             printf 'MAPLESU_RECORD_BEGIN /data/adb/maplesu/installer/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json\n'
@@ -246,7 +246,7 @@ class UltraCurrentDeliveryAndroidTest {
                 uidRead.groupValues[2].toIntOrNull() == 0)
             val reads = JSONObject()
             for ((label, path) in listOf(
-                "signed" to "/data/local/maplesu-recovery/signed-installs/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json",
+                "signed" to "/data/adb/maplesu/install-recovery/signed-installs/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json",
                 "legacy" to "/data/adb/maplesu/installer/a59e6e6f-3d9e-498c-87f1-99e1c396e0f3/record.json",
             )) {
                 val segment = Regex("(?s)MAPLESU_RECORD_BEGIN ${Regex.escape(path)}\n(.*?)\nMAPLESU_RECORD_END status=(-?[0-9]+)")

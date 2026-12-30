@@ -30,7 +30,10 @@ internal object NativeSuAdmission {
                     })
             }
         }
+        runCatching { NativeSuBrokerService.syncComponentState(context) }
     }
+
+    fun hasExternalGrants(managerUid: Int): Boolean = candidates.any { it != managerUid }
 
     /** Every unlisted caller takes the same in-memory path, with no Root/PM/file I/O. */
     fun eligible(caller: Int): Boolean = caller in candidates

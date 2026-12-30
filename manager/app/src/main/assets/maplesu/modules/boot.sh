@@ -185,6 +185,7 @@ pending_prepare() (
   rm -f "$t/new/.maplesu-ultra"
   write_owner "$t/new" "$next"
   chown 0:0 "$t/new"; chmod 0755 "$t/new"
+  /system/bin/chcon -R u:object_r:system_file:s0 "$t/new" 2>/dev/null || :
   (
   "$busybox" flock 9 || exit 73
   [ "$(cat "$t/layout")" = pending-v2 ] && [ "$(cat "$t/next")" = "$next" ]
@@ -694,39 +695,88 @@ resume_hidden_recovery() {
   /system/bin/sh "$recovery/parasite-start.sh" 9>&- || code=$?
   record "$code" recovery-start
 }
+repair_module_contexts() {
+  local directory entry label
+  for directory in "$modules"/*; do
+    active "$directory" || continue
+    "$busybox" find "$directory" 2>/dev/null | while IFS= read -r entry; do
+      [ -e "$entry" ] && [ ! -L "$entry" ] || continue
+      label=$(stat -c '%C' "$entry" 2>/dev/null || :)
+      case "$label" in
+        *:app_data_file:*|*:privapp_data_file:*|*:unlabeled:*)
+          /system/bin/chcon u:object_r:system_file:s0 "$entry" 2>/dev/null || :
+          ;;
+      esac
+    done
+  done
+}
 policies() {
-  local directory compatibility= zygisk=0 code=0
+  local directory domain_rules= compatibility= active_modules=0 zygisk=0 code=0 domain_tmp=
+  rm -f -- "$state/module-domain"
   set --
   for directory in "$modules"/*; do
     active "$directory" || continue
+    active_modules=1
     if [ -f "$directory/sepolicy.rule" ] && [ ! -L "$directory/sepolicy.rule" ]; then
       set -- "$@" --rules "$directory/sepolicy.rule"
     fi
     case "${directory##*/}" in zygisksu|rezygisk) zygisk=1 ;; esac
   done
+  [ "$active_modules" = 1 ] || return 0
+  domain_rules=$(umask 077; mktemp "$state/.module-domain.XXXXXX")
+  code=$?
+  if [ "$code" = 0 ]; then
+    cat > "$domain_rules" <<'MAPLESU_MODULE_DOMAIN_RULES'
+type su domain
+permissive su
+typeattribute su mlstrustedsubject
+typeattribute su netdomain
+typeattribute su bluetoothdomain
+allow su * * *
+allowxperm su * { blk_file fifo_file chr_file file } ioctl *
+allow init init process setexec
+allow init su * *
+allow servicemanager su dir { search read }
+allow servicemanager su file { open read }
+allow servicemanager su process getattr
+allow hwservicemanager su dir search
+allow hwservicemanager su file { open read }
+allow hwservicemanager su process getattr
+allow logd su dir search
+allow logd su file { read open getattr }
+allow domain su process { sigchld transition }
+allow domain su fd use
+allow domain su fifo_file { write read open getattr }
+allow domain su unix_stream_socket { read write connectto getopt getattr setopt }
+allow domain su unix_dgram_socket { read write sendto getopt getattr setopt }
+allow domain su memfd_file { execute getattr map read write }
+allow domain su binder *
+allow system_server su process { getpgid sigkill }
+MAPLESU_MODULE_DOMAIN_RULES
+    code=$?
+    [ "$code" != 0 ] || set -- --rules "$domain_rules" "$@"
+  fi
   # Next, NyaZygisk and NeoZygisk use zygisksu; ReZygisk uses rezygisk.
   # Their init-child tracers need this across zygote exec. Only active,
   # SDK-owned providers opt in, never modules that merely consume Zygisk.
-  if [ "$zygisk" = 1 ]; then
+  if [ "$code" = 0 ] && [ "$zygisk" = 1 ]; then
     compatibility=$(umask 077; mktemp "$state/.next-policy.XXXXXX")
     code=$?
     if [ "$code" = 0 ]; then
       cat > "$compatibility" <<'MAPLESU_ZYGISK_COMPAT_RULES'
 allow init domain process ptrace
+allow init domain file { getattr open read write }
 allow init init process execmem
 allow init adb_data_file dir { getattr open read search }
 allow init adb_data_file file { execute execute_no_trans getattr map open read }
 allow init adb_data_file lnk_file { getattr read }
-allow zygote init fd use
-allow zygote init unix_stream_socket { connectto getattr getopt read setopt write }
-allow webview_zygote init fd use
-allow webview_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
-allow app_zygote init fd use
-allow app_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
-allow system_server init fd use
-allow system_server init unix_stream_socket { connectto getattr getopt read setopt write }
-allow appdomain init fd use
-allow appdomain init unix_stream_socket { connectto getattr getopt read setopt write }
+allow zygote init dir search
+allow zygote init lnk_file read
+allow zygote init file { getattr open read }
+allow { zygote webview_zygote app_zygote system_server appdomain } init fd use
+allow { zygote webview_zygote app_zygote system_server appdomain } init unix_stream_socket { connectto getattr getopt read setopt write }
+allow { zygote webview_zygote app_zygote system_server appdomain } init memfd_file { execute getattr map read write }
+allow { zygote webview_zygote app_zygote system_server appdomain } init fifo_file { getattr open read write }
 allow zygote adb_data_file dir search
 MAPLESU_ZYGISK_COMPAT_RULES
       code=$?
@@ -734,11 +784,23 @@ MAPLESU_ZYGISK_COMPAT_RULES
     fi
   fi
   if [ "$code" = 0 ]; then
-    [ "$#" -gt 0 ] || return 0
     "$bin/maplesu-policy" module-apply --require-boot-policy "$@" 9>&-
     code=$?
+    if [ "$code" = 0 ]; then
+      domain_tmp=$(umask 077; mktemp "$state/.domain.XXXXXX") &&
+        printf '%s u:r:su:s0\n' "$boot" > "$domain_tmp" &&
+        chmod 0600 "$domain_tmp" && mv -f "$domain_tmp" "$state/module-domain" || {
+          rm -f -- "$domain_tmp"
+          code=73
+        }
+    fi
   fi
   record "$code" policy
+  if [ -n "$domain_rules" ]; then
+    rm -f -- "$domain_rules"
+    code=$?
+    [ "$code" = 0 ] || record "$code" policy-domain-cleanup
+  fi
   if [ -n "$compatibility" ]; then
     rm -f -- "$compatibility"
     code=$?
@@ -746,7 +808,7 @@ MAPLESU_ZYGISK_COMPAT_RULES
   fi
 }
 properties_and_mount() {
-  local directory meta mount_code
+  local directory meta mount_code mount_state=/data/adb/maplesu/module-mounts before_mounts=
   for directory in "$modules"/*; do
     active "$directory" && [ -f "$directory/system.prop" ] && [ ! -L "$directory/system.prop" ] || continue
     "$bin/resetprop" -n -f "$directory/system.prop" 9>&-
@@ -765,10 +827,58 @@ properties_and_mount() {
   # Reuse the existing module-requested mount implementation and exact ledger.
   mount_code=0
   "$busybox" sh "$bin/module-mount.sh" "$@" 9>&- || mount_code=$?
+  if [ -f "$mount_state/boot" ] && [ ! -L "$mount_state/boot" ]; then
+    chmod 0600 "$mount_state/boot" 2>/dev/null || :
+  fi
   record "$mount_code" mount
   # Do not overwrite a failed reset/unknown predecessor with a metamount success.
   [ "$mount_code" = 0 ] || return "$mount_code"
-  if [ -n "$meta" ] && [ -f "$meta/metamount.sh" ]; then launch "$meta" metamount 0; fi
+  if [ -n "$meta" ] && [ -f "$meta/metamount.sh" ] && [ ! -L "$mount_state" ]; then
+    mkdir -p "$mount_state" && chmod 0700 "$mount_state" || return 73
+    before_mounts=$(umask 077; mktemp "$mount_state/.meta-before.XXXXXX") || before_mounts=
+    if [ -n "$before_mounts" ]; then
+      "$busybox" awk '{print $1}' /proc/1/mountinfo > "$before_mounts" 2>/dev/null || :
+    fi
+    launch "$meta" metamount 0
+    if [ -n "$before_mounts" ] && [ -f "$before_mounts" ] &&
+       [ ! -L "$mount_state/ledger" ] && [ ! -L "$mount_state/umount.lst" ] && [ ! -L "$mount_state/boot" ]; then
+      touch "$mount_state/ledger" "$mount_state/umount.lst" &&
+        chmod 0600 "$mount_state/ledger" "$mount_state/umount.lst" &&
+        "$busybox" awk '
+          NR == FNR { old[$1] = 1; next }
+          !old[$1] && ($5 ~ /^\/(system|vendor|product|system_ext|odm|oem)(\/|$)/) {
+            print $1, $5
+          }
+        ' "$before_mounts" /proc/1/mountinfo >> "$mount_state/ledger"
+      if [ -s "$mount_state/ledger" ]; then
+        "$busybox" awk '{print $2}' "$mount_state/ledger" | while IFS= read -r target; do
+          [ -n "$target" ] || continue
+          "$busybox" grep -Fxq "$target" "$mount_state/umount.lst" 2>/dev/null ||
+            printf '%s\n' "$target" >> "$mount_state/umount.lst"
+        done
+        chmod 0600 "$mount_state/ledger" "$mount_state/umount.lst" 2>/dev/null || :
+        printf '%s\n' "$boot" > "$mount_state/boot" && chmod 0600 "$mount_state/boot"
+      elif [ -f "$mount_state/boot" ]; then
+        chmod 0600 "$mount_state/boot" 2>/dev/null || :
+      fi
+    fi
+    [ -z "$before_mounts" ] || rm -f -- "$before_mounts"
+  fi
+}
+retire_legacy_install_recovery() {
+  local legacy=/data/local/maplesu-recovery dest=$working/install-recovery item name
+  [ -e "$legacy" ] || [ -L "$legacy" ] || return 0
+  if [ -d "$legacy" ] && [ ! -L "$legacy" ] && [ "$(stat -c '%u' "$legacy" 2>/dev/null)" = 0 ] && [ ! -L "$dest" ]; then
+    mkdir -p "$dest" && chmod 0700 "$dest" && chown 0:0 "$dest" || return 0
+    for item in "$legacy"/*; do
+      [ -e "$item" ] || continue
+      [ ! -L "$item" ] || continue
+      name=${item##*/}
+      [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ] || continue
+      cp -a "$item" "$dest/$name" 2>/dev/null || :
+    done
+  fi
+  rm -rf -- "$legacy" 2>/dev/null || :
 }
 case "$event" in
   prepare-pending)
@@ -799,10 +909,12 @@ esac
   deadline=$(( $(now) + 35000 ))
   case "$event" in
     post-fs-data)
+      retire_legacy_install_recovery
       common post-fs-data
       merge_updates
       clean_hot_trash; record "$?" hot-trash
       prune
+      repair_module_contexts
       policies
       meta=$(meta_path)
       if [ -n "$meta" ] && [ -f "$meta/post-fs-data.sh" ]; then launch "$meta" post-fs-data "$deadline"; fi

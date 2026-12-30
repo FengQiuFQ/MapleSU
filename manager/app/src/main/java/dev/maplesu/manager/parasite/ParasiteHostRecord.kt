@@ -25,6 +25,8 @@ data class ParasiteHostRecord(
     val targetPidCmdline: String,
     /** 被植入的 so 绝对路径（原库路径）。 */
     val originalSoPath: String,
+    /** 落入宿主 `lib/arm64/` 的随机化 loader 文件名（如 `liba1b2c3d4e5f60718.so`）。 */
+    val implantedLoaderName: String = "",
     /** su 环境目录（`parasite_implant_su_env` 的 su_dir_path）。 */
     val suDirPath: String = "",
     /** 当前状态 wire 值（[ParasiteState]）。 */

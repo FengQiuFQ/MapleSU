@@ -159,7 +159,10 @@ private fun readHidden(root: (String) -> RecoveryCommandResult): Boolean? {
 }
 
 private fun uninstallViaPm(root: (String) -> RecoveryCommandResult): BackendStepResult {
-    val result = root("pm uninstall -k dev.maplesu.manager")
+    val result = root(
+        "pm uninstall -k dev.maplesu.manager && " +
+            "{ rm -rf /data/misc/profiles/cur/*/dev.maplesu.manager /data/misc/profiles/ref/dev.maplesu.manager 2>/dev/null || :; }",
+    )
     return if (result.code == 0 && result.output.contains("Success")) {
         BackendStepResult.Ok("uninstallManager")
     } else {

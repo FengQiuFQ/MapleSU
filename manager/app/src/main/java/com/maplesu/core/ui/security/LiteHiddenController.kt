@@ -358,10 +358,19 @@ object LiteHiddenController {
 
     // ── 最终形态：一个按钮（开启隐藏模式）────────────────────────────────
 
-    /** 恢复端口（默认 18427；仅保存，开启时应用）。 */
+    /** 恢复端口（首次读取生成并保存随机高端口；开启时应用）。 */
     fun preferredPort(): Int = runCatching {
-        litPrefs().getInt(LiteHiddenPaths.PREF_PORT, dev.maplesu.manager.litehidden.PortInput.DEFAULT)
-    }.getOrDefault(dev.maplesu.manager.litehidden.PortInput.DEFAULT)
+        val prefs = litPrefs()
+        if (prefs.contains(LiteHiddenPaths.PREF_PORT)) {
+            val saved = prefs.getInt(LiteHiddenPaths.PREF_PORT, -1)
+            if (saved in dev.maplesu.manager.litehidden.PortInput.MIN..dev.maplesu.manager.litehidden.PortInput.MAX) {
+                return@runCatching saved
+            }
+        }
+        val randomized = dev.maplesu.manager.liteweb.LiteWebPortPolicy.randomHighPort()
+        prefs.edit().putInt(LiteHiddenPaths.PREF_PORT, randomized).apply()
+        randomized
+    }.getOrDefault(dev.maplesu.manager.liteweb.LiteWebPortPolicy.randomHighPort())
 
     fun setPreferredPort(port: Int): Boolean {
         val min = dev.maplesu.manager.litehidden.PortInput.MIN

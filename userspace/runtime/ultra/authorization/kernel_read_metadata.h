@@ -2,6 +2,16 @@
 #include <stdint.h>
 
 namespace maplesu_kernel_read {
+// Canonicalize MTE/KASAN HW-tagged kernel VAs (0xf0ff..0xfeff with bit 55 == 1)
+// to 0xff in [63:56] (ARM64 Linux TCR_EL1.TCMA1 = 1 Match-All Tag). User pointers
+// always have bit 55 == 0 even under Scudo TBI, so they never satisfy is_kernel_va.
+inline constexpr uint64_t untag_kernel_va(uint64_t addr) noexcept {
+    return (addr & (UINT64_C(1) << 55)) ? (addr | (UINT64_C(0xff) << 56)) : addr;
+}
+inline constexpr bool is_kernel_va(uint64_t addr) noexcept {
+    return untag_kernel_va(addr) >= UINT64_C(0xffff000000000000);
+}
+
 // Fixed append-package descriptors used by the cold symbol resolver: data and
 // kallsyms offsets, then avc_denied's six-byte record and filldir64's offset.
 // The path string, intervening fields and all derived pointers stay excluded.
@@ -29,13 +39,15 @@ inline bool metadata_address(uint64_t descriptor, int64_t displacement,
                              uint32_t length, uint64_t& address) {
     address = 0;
     if (!length) return false;
-    uint64_t result = descriptor;
+    const uint64_t base = untag_kernel_va(descriptor);
+    if (base < UINT64_C(0xffff000000000000)) return false;
+    uint64_t result = base;
     if (displacement < 0) {
         const auto magnitude = static_cast<uint64_t>(-(displacement + 1)) + 1;
-        if (magnitude > descriptor) return false;
+        if (magnitude > base) return false;
         result -= magnitude;
     } else {
-        if (static_cast<uint64_t>(displacement) > std::numeric_limits<uint64_t>::max() - descriptor)
+        if (static_cast<uint64_t>(displacement) > std::numeric_limits<uint64_t>::max() - base)
             return false;
         result += static_cast<uint64_t>(displacement);
     }

@@ -153,9 +153,11 @@ internal object ManagerAuthorizations {
             // No stored decision keeps the original editable default; absence is no delivery proof.
             return Natives.ProfileReadResult(Natives.Profile(name, currentUid = uid))
         }
-        if (row.packageName !in members)
+        if (row.packageName !in members) {
+            if (!row.allow) return Natives.ProfileReadResult(Natives.Profile(name, currentUid = uid))
             return Natives.ProfileReadResult(null, deliveryConfirmed = false,
                 code = "PROFILE_CURRENT_DELIVERY_MISMATCH", detail = current.detail)
+        }
         val profile = Natives.Profile(name, currentUid = uid, allowSu = row.allow)
         val confirmed = current.confirms(uid, members, row.allow)
         val code = current.code
@@ -190,12 +192,14 @@ internal object ManagerAuthorizations {
         val currentDetail = current?.detail
         val stillCurrent = current?.isCurrent() != false
         val uidRead = current?.uidProfiles
-        // A new identity has no delivery to confirm; retain its editable default without claiming SU.
-        val newDefault = !profile.allowSu && identity.uid !in snapshot.grants &&
-            identity.uid !in snapshot.profiles && identity.uid !in snapshot.profileRev &&
-            identity.uid !in snapshot.uidRev && snapshot.tombs.none { it.uid == identity.uid } &&
+        // A new or reinstalled identity has no matching grant/profile to confirm; retain its editable default without claiming SU.
+        val matchingGrant = snapshot.grantOf(identity.uid)?.matches(identity) == true
+        val matchingProfile = snapshot.profileOf(identity.uid)?.identity?.matches(identity) == true
+        val newDefault = !profile.allowSu && !matchingGrant && !matchingProfile &&
             snapshot.unresolved.none { it.uid == identity.uid || (it.uid == null && it.packageName in identity.members) }
-        if (newDefault && uidRead?.ok == true && uidRead.profiles.none { it.uid == identity.uid } && stillCurrent)
+        val kernelDeniedOrAbsent = uidRead?.ok == true &&
+            uidRead.profiles.filter { it.uid == identity.uid }.all { !it.allow }
+        if (newDefault && kernelDeniedOrAbsent && stillCurrent)
             return Natives.ProfileReadResult(profile, detail = listOfNotNull(currentDetail,
                 current.entryDetail.takeIf { it.isNotEmpty() }).joinToString("\n"), authorityEnabled = snapshot.enabled)
         val confirmed = applied && runtimeConfirmed && stillCurrent
@@ -203,7 +207,8 @@ internal object ManagerAuthorizations {
         val code = currentCode ?: when {
             !stillCurrent -> "SU_AUTH_SCOPE_CHANGED"
             current?.entryCode != null -> current.entryCode
-            uidRead?.ok == true && (targetRows.size > 1 || targetRows.any { it.packageName !in identity.members }) ->
+            uidRead?.ok == true && (targetRows.size > 1 ||
+                targetRows.any { it.packageName !in identity.members && (it.allow || profile.allowSu) }) ->
                 "PROFILE_CURRENT_DELIVERY_MISMATCH"
             !applied -> SuCodes.SU_AUTH_APPLY_PENDING
             !runtimeConfirmed -> "PROFILE_CURRENT_DELIVERY_UNCONFIRMED"
@@ -256,7 +261,16 @@ internal object ManagerAuthorizations {
             else -> null
         } else null
         val identity = AndroidApplicationIdentities(context, scope).read(profile.currentUid)
-            ?: return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_UNAVAILABLE")
+        if (identity == null) {
+            if (!profile.allowSu && ApplicationIdentity.validTargetUid(profile.currentUid)) {
+                val revoked = SuperuserControl.revoke(context, profile.currentUid)
+                return Natives.ProfileWriteResult(revoked.ok, revoked.pendingApply,
+                    commitUnknown = !revoked.ok && !revoked.rejectedBeforeSubmission, code = revoked.code,
+                    detail = revoked.detail, authorityRevision = revoked.rev.takeIf { revoked.ok },
+                    sessionDrainPending = revoked.sessionDrainPending)
+            }
+            return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_UNAVAILABLE")
+        }
         if (profile.name !in identity.members.keys) return Natives.ProfileWriteResult(false, code = "PROFILE_IDENTITY_MISMATCH")
         val stored = try { ManagerSuProfiles.fromNative(profile) }
         catch (error: IllegalArgumentException) {

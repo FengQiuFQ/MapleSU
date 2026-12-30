@@ -8,6 +8,7 @@ internal class UltraKernelSpecGenerator(
     private val vivoVrFilter: Boolean = false,
     private val managerClaimAssets: UltraKernelAssetSource? = null,
     private val deploymentNamespace: UltraKernelDeploymentNamespace? = null,
+    private val bestEffortVivoVrFilter: Boolean = false,
 ) {
 
     /** Recipe identity, for receipts and diagnostics. */
@@ -86,7 +87,13 @@ internal class UltraKernelSpecGenerator(
                 shiftedFrom = item.shiftedFrom?.toLong(),
             )
         }
-        val filteredRecords = if (vivoVrFilter) records + UltraKernelVivoFilter.records(kernel, records) else records
+        val filteredRecords = when {
+            vivoVrFilter -> records + UltraKernelVivoFilter.records(kernel, records)
+            bestEffortVivoVrFilter -> records + runCatching {
+                UltraKernelVivoFilter.records(kernel, records)
+            }.getOrDefault(emptyList())
+            else -> records
+        }
         val allRecords = managerClaimAssets?.let { source ->
             val payload = UltraKernelManagerClaimPayload.load(source, release, kernel, symbols)
             UltraKernelManagerClaimCarrier.connect(kernel, symbols, filteredRecords, payload,

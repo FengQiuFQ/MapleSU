@@ -121,7 +121,7 @@ internal class UltraAllowlistMirror(
             return MirrorOutcome.failure("SDK_UID_TARGET_UNRESOLVED:$targetUid")
         var last: UltraAuthorizationAttempt? = null
         for ((uid, profile) in desired.entries.filter { targetUid == null || it.key == targetUid }.sortedBy { it.value.allow }) {
-            if (targetUid == null && !profile.allow && before[uid] == profile) continue
+            if (!profile.allow && before[uid]?.allow != true && (targetUid == null || port.identity(uid) == null)) continue
             val attempt = port.setAllowed(uid, profile.packageName, profile.allow)
             last = attempt
             // The environment was never installed on this boot: no durable su_auth blob
@@ -149,7 +149,7 @@ internal class UltraAllowlistMirror(
         val wanted = desired.values.filter { it.allow }.mapTo(hashSetOf()) { it.uid }
         val observed = after.values.filter { it.allow && it.uid !in protectedUids }.mapTo(hashSetOf()) { it.uid }
         fun matches(profile: SuUidProfile): Boolean = after[profile.uid] == profile ||
-            (!profile.allow && afterRead.receipt?.succeeded == true && profile.uid !in after)
+            (!profile.allow && afterRead.receipt?.succeeded == true && after[profile.uid]?.allow != true)
         val globalApplied = wanted == observed && desired.values.all(::matches)
         val applied = if (targetUid == null) globalApplied else desired[targetUid]?.let(::matches) == true
         return if (applied) MirrorOutcome(true, last?.diagnosticSummary.orEmpty(), globalApplied = globalApplied)
