@@ -4,7 +4,7 @@
       "architecture": "arm64",
       "cfiMode": "legacy-lto-cfi",
       "kmi": "android12-5.10",
-      "manifestSha256": "9528eb263aafd68367b609f1b91af1d0e9d62cd912dbaa08aaaa02cc8db3921e",
+      "manifestSha256": "09194af686ac1ff596ec53656e6f1810e83f84ffd0ebf8457df6005e2583e8a6",
       "pageSize": 4096,
       "prefix": "components/android12-5.10/"
     },
@@ -12,7 +12,7 @@
       "architecture": "arm64",
       "cfiMode": "legacy-lto-cfi",
       "kmi": "android13-5.15",
-      "manifestSha256": "b11764a846cb98c9c3da4bab05979cdad41cd9290ad34d52ffcb68f2f25180fc",
+      "manifestSha256": "634f7664a4245dfff19b49ae4950470822c99d5f701559aec971831c2c26f48c",
       "pageSize": 4096,
       "prefix": "components/android13-5.15/"
     },
@@ -20,7 +20,7 @@
       "architecture": "arm64",
       "cfiMode": "kcfi",
       "kmi": "android14-6.1",
-      "manifestSha256": "484cc3ca893a354eec60a2d67ef0fc5d9664d83dcba67dc0f159e357acf8dc19",
+      "manifestSha256": "e8287f333107e8d03ea3f47858d01e06a3343301ea14a59c0ac754557216d955",
       "pageSize": 4096,
       "prefix": "components/android14-6.1/"
     },
@@ -28,7 +28,7 @@
       "architecture": "arm64",
       "cfiMode": "kcfi",
       "kmi": "android15-6.6",
-      "manifestSha256": "16751c1ab437acb0e99202eb5815cad668236ef2952b7af349e360328329f6da",
+      "manifestSha256": "7ca2f946ffa27bc41aef23bbd21dcdbeb7c7230e95d2daf3a2f4dc46361ffdca",
       "pageSize": 4096,
       "prefix": "components/android15-6.6/"
     },
@@ -36,7 +36,7 @@
       "architecture": "arm64",
       "cfiMode": "kcfi",
       "kmi": "android16-6.12",
-      "manifestSha256": "f41d04eda6b1d87e7a8831b1eec9f806925f2319de1a64e133be18fa3b9cd0e4",
+      "manifestSha256": "0fbfb275c05d94d75df0ed849b446c732b44ade0dd36a53dc1395e2bf2d5ea1f",
       "pageSize": 4096,
       "prefix": "components/android16-6.12/"
     },
@@ -44,7 +44,7 @@
       "architecture": "arm64",
       "cfiMode": "kcfi",
       "kmi": "android17-6.18",
-      "manifestSha256": "e81b6df83e229b71e2487d895dad681e2122af40908aea4bbec91b0bfa88878c",
+      "manifestSha256": "cffefc8d0821658c8123b78db8308940e24dc164551ef71560a8581de7eee70e",
       "pageSize": 4096,
       "prefix": "components/android17-6.18/"
     }
