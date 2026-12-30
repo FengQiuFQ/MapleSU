@@ -315,17 +315,6 @@ KModErr init() {
                                         item.raw = item.name + "=enforcing";
                                         changed = true;
                                     }
-                                } else if (key_lower == "androidboot.vbmeta.device_state") {
-                                    if (value_lower == "unlocked") {
-                                        item.raw = item.name + "=locked";
-                                        changed = true;
-                                    }
-                                } else if (key_lower == "androidboot.verifiedbootstate") {
-                                    if (value_lower == "orange" || value_lower == "yellow" ||
-                                        value_lower == "red") {
-                                        item.raw = item.name + "=green";
-                                        changed = true;
-                                    }
                                 }
                                 // 过滤 3：value 里内嵌 androidboot.<x>=…
                                 //   p = value_lower.find("androidboot.");

@@ -363,11 +363,32 @@ ParasiteError implant(const char* cmdline, const char* original, const char* su_
     char dir_hash[17]{};
     std::snprintf(dir_hash, sizeof(dir_hash), "%016llx",
                   static_cast<unsigned long long>(dir_fnv));
+    const std::string legacy_backup = "." + filename + ".bak";
     const std::string backup = recovery_dir.value >= 0
         ? ("sdk-orig-" + safe_tag + "-" + dir_hash + "-" + filename)
-        : ("." + filename + ".bak");
+        : legacy_backup;
     {
         Fd saved(openat(state_dir, backup.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+        if (saved.value < 0 && errno == ENOENT && recovery_dir.value >= 0) {
+            Fd legacy(openat(dir.value, legacy_backup.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+            if (legacy.value >= 0) {
+                struct stat lbs{};
+                if (fstat(legacy.value, &lbs) != 0 || !S_ISREG(lbs.st_mode) || lbs.st_uid != st.st_uid || !elf64(legacy.value))
+                    return PARASITE_CONFLICT;
+                Fd migrated(openat(state_dir, backup.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+                if (migrated.value < 0) return PARASITE_CONFLICT;
+                if (!copy_file(legacy.value, migrated.value) || !metadata(legacy.value, migrated.value, lbs) ||
+                    !same_files(legacy.value, migrated.value) || fsync(migrated.value) != 0 || fsync(state_dir) != 0) {
+                    unlinkat(state_dir, backup.c_str(), 0);
+                    return PARASITE_IO;
+                }
+                (void)unlinkat(dir.value, legacy_backup.c_str(), 0);
+                (void)fsync(dir.value);
+                saved.value = openat(state_dir, backup.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+            } else {
+                errno = ENOENT;
+            }
+        }
         if (saved.value >= 0) {
             struct stat bs{};
             if (fstat(saved.value, &bs) != 0 || !S_ISREG(bs.st_mode) || bs.st_uid != st.st_uid || !elf64(saved.value))

@@ -711,76 +711,38 @@ repair_module_contexts() {
   done
 }
 policies() {
-  local directory domain_rules= compatibility= active_modules=0 zygisk=0 code=0 domain_tmp=
-  rm -f -- "$state/module-domain"
+  local directory compatibility= zygisk=0 code=0
   set --
   for directory in "$modules"/*; do
     active "$directory" || continue
-    active_modules=1
     if [ -f "$directory/sepolicy.rule" ] && [ ! -L "$directory/sepolicy.rule" ]; then
       set -- "$@" --rules "$directory/sepolicy.rule"
     fi
     case "${directory##*/}" in zygisksu|rezygisk) zygisk=1 ;; esac
   done
-  [ "$active_modules" = 1 ] || return 0
-  domain_rules=$(umask 077; mktemp "$state/.module-domain.XXXXXX")
-  code=$?
-  if [ "$code" = 0 ]; then
-    cat > "$domain_rules" <<'MAPLESU_MODULE_DOMAIN_RULES'
-type su domain
-permissive su
-typeattribute su mlstrustedsubject
-typeattribute su netdomain
-typeattribute su bluetoothdomain
-allow su * * *
-allowxperm su * { blk_file fifo_file chr_file file } ioctl *
-allow init init process setexec
-allow init su * *
-allow shell shell process setexec
-allow shell su process { transition dyntransition sigchld }
-allow kernel kernel process setexec
-allow kernel su process { transition dyntransition sigchld }
-allow servicemanager su dir { search read }
-allow servicemanager su file { open read }
-allow servicemanager su process getattr
-allow hwservicemanager su dir search
-allow hwservicemanager su file { open read }
-allow hwservicemanager su process getattr
-allow logd su dir search
-allow logd su file { read open getattr }
-allow domain su process { sigchld transition }
-allow domain su fd use
-allow domain su fifo_file { write read open getattr }
-allow domain su unix_stream_socket { read write connectto getopt getattr setopt }
-allow domain su unix_dgram_socket { read write sendto getopt getattr setopt }
-allow domain su memfd_file { execute getattr map read write }
-allow domain su binder *
-allow system_server su process { getpgid sigkill }
-MAPLESU_MODULE_DOMAIN_RULES
-    code=$?
-    [ "$code" != 0 ] || set -- --rules "$domain_rules" "$@"
-  fi
   # Next, NyaZygisk and NeoZygisk use zygisksu; ReZygisk uses rezygisk.
   # Their init-child tracers need this across zygote exec. Only active,
   # SDK-owned providers opt in, never modules that merely consume Zygisk.
-  if [ "$code" = 0 ] && [ "$zygisk" = 1 ]; then
+  if [ "$zygisk" = 1 ]; then
     compatibility=$(umask 077; mktemp "$state/.next-policy.XXXXXX")
     code=$?
     if [ "$code" = 0 ]; then
       cat > "$compatibility" <<'MAPLESU_ZYGISK_COMPAT_RULES'
 allow init domain process ptrace
-allow init domain file { getattr open read write }
 allow init init process execmem
 allow init adb_data_file dir { getattr open read search }
 allow init adb_data_file file { execute execute_no_trans getattr map open read }
 allow init adb_data_file lnk_file { getattr read }
-allow zygote init dir search
-allow zygote init lnk_file read
-allow zygote init file { getattr open read }
-allow { zygote webview_zygote app_zygote system_server appdomain } init fd use
-allow { zygote webview_zygote app_zygote system_server appdomain } init unix_stream_socket { connectto getattr getopt read setopt write }
-allow { zygote webview_zygote app_zygote system_server appdomain } init memfd_file { execute getattr map read write }
-allow { zygote webview_zygote app_zygote system_server appdomain } init fifo_file { getattr open read write }
+allow zygote init fd use
+allow zygote init unix_stream_socket { connectto getattr getopt read setopt write }
+allow webview_zygote init fd use
+allow webview_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
+allow app_zygote init fd use
+allow app_zygote init unix_stream_socket { connectto getattr getopt read setopt write }
+allow system_server init fd use
+allow system_server init unix_stream_socket { connectto getattr getopt read setopt write }
+allow appdomain init fd use
+allow appdomain init unix_stream_socket { connectto getattr getopt read setopt write }
 allow zygote adb_data_file dir search
 MAPLESU_ZYGISK_COMPAT_RULES
       code=$?
@@ -788,23 +750,11 @@ MAPLESU_ZYGISK_COMPAT_RULES
     fi
   fi
   if [ "$code" = 0 ]; then
+    [ "$#" -gt 0 ] || return 0
     "$bin/maplesu-policy" module-apply --require-boot-policy "$@" 9>&-
     code=$?
-    if [ "$code" = 0 ]; then
-      domain_tmp=$(umask 077; mktemp "$state/.domain.XXXXXX") &&
-        printf '%s u:r:su:s0\n' "$boot" > "$domain_tmp" &&
-        chmod 0600 "$domain_tmp" && mv -f "$domain_tmp" "$state/module-domain" || {
-          rm -f -- "$domain_tmp"
-          code=73
-        }
-    fi
   fi
   record "$code" policy
-  if [ -n "$domain_rules" ]; then
-    rm -f -- "$domain_rules"
-    code=$?
-    [ "$code" = 0 ] || record "$code" policy-domain-cleanup
-  fi
   if [ -n "$compatibility" ]; then
     rm -f -- "$compatibility"
     code=$?
@@ -838,6 +788,7 @@ properties_and_mount() {
   # Do not overwrite a failed reset/unknown predecessor with a metamount success.
   [ "$mount_code" = 0 ] || return "$mount_code"
   if [ -n "$meta" ] && [ -f "$meta/metamount.sh" ] && [ ! -L "$mount_state" ]; then
+    local ledger_in= ledger_tmp= umount_in= umount_tmp= boot_tmp=
     mkdir -p "$mount_state" && chmod 0700 "$mount_state" || return 73
     before_mounts=$(umask 077; mktemp "$mount_state/.meta-before.XXXXXX") || before_mounts=
     if [ -n "$before_mounts" ]; then
@@ -846,24 +797,69 @@ properties_and_mount() {
     launch "$meta" metamount 0
     if [ -n "$before_mounts" ] && [ -f "$before_mounts" ] &&
        [ ! -L "$mount_state/ledger" ] && [ ! -L "$mount_state/umount.lst" ] && [ ! -L "$mount_state/boot" ]; then
-      touch "$mount_state/ledger" "$mount_state/umount.lst" &&
-        chmod 0600 "$mount_state/ledger" "$mount_state/umount.lst" &&
-        "$busybox" awk '
-          NR == FNR { old[$1] = 1; next }
-          !old[$1] && ($5 ~ /^\/(system|vendor|product|system_ext|odm|oem)(\/|$)/) {
-            print $1, $5
-          }
-        ' "$before_mounts" /proc/1/mountinfo >> "$mount_state/ledger"
-      if [ -s "$mount_state/ledger" ]; then
-        "$busybox" awk '{print $2}' "$mount_state/ledger" | while IFS= read -r target; do
-          [ -n "$target" ] || continue
-          "$busybox" grep -Fxq "$target" "$mount_state/umount.lst" 2>/dev/null ||
-            printf '%s\n' "$target" >> "$mount_state/umount.lst"
-        done
-        chmod 0600 "$mount_state/ledger" "$mount_state/umount.lst" 2>/dev/null || :
-        printf '%s\n' "$boot" > "$mount_state/boot" && chmod 0600 "$mount_state/boot"
-      elif [ -f "$mount_state/boot" ]; then
-        chmod 0600 "$mount_state/boot" 2>/dev/null || :
+      if [ ! -f "$mount_state/ledger" ] ||
+         ! "$busybox" awk 'NF == 2 && $1 == "0" { found = 1 } END { exit(found ? 0 : 1) }' "$mount_state/ledger" 2>/dev/null; then
+        ledger_in=/dev/null
+        [ ! -f "$mount_state/ledger" ] || ledger_in="$mount_state/ledger"
+        ledger_tmp=$(umask 077; mktemp "$mount_state/.meta-ledger.XXXXXX") || ledger_tmp=
+        if [ -n "$ledger_tmp" ]; then
+          if "$busybox" awk '
+            FILENAME == ARGV[1] { old[$1] = 1; next }
+            FILENAME == ARGV[2] {
+              if (NF == 2 && !seen[$1]++) print $1, $2
+              next
+            }
+            !old[$1] && !seen[$1] && ($5 ~ /^\/(system|vendor|product|system_ext|odm|oem)(\/|$)/) {
+              seen[$1] = 1
+              print $1, $5
+            }
+          ' "$before_mounts" "$ledger_in" /proc/1/mountinfo > "$ledger_tmp" 2>/dev/null; then
+            if [ -s "$ledger_tmp" ]; then
+              if [ ! -f "$mount_state/ledger" ] || ! "$busybox" cmp -s "$ledger_tmp" "$mount_state/ledger" 2>/dev/null; then
+                chown 0:0 "$ledger_tmp" && chmod 0600 "$ledger_tmp" && mv -f "$ledger_tmp" "$mount_state/ledger" || rm -f -- "$ledger_tmp"
+              else
+                rm -f -- "$ledger_tmp"
+              fi
+            else
+              rm -f -- "$ledger_tmp"
+            fi
+          else
+            rm -f -- "$ledger_tmp"
+          fi
+        fi
+        if [ -s "$mount_state/ledger" ]; then
+          umount_in=/dev/null
+          [ ! -f "$mount_state/umount.lst" ] || umount_in="$mount_state/umount.lst"
+          umount_tmp=$(umask 077; mktemp "$mount_state/.meta-umount.XXXXXX") || umount_tmp=
+          if [ -n "$umount_tmp" ]; then
+            if "$busybox" awk '
+              FILENAME == ARGV[1] {
+                if (NF >= 1 && $1 != "" && !seen[$1]++) print $1
+                next
+              }
+              NF == 2 && $2 != "" && $2 != "/" && !seen[$2]++ { print $2 }
+            ' "$umount_in" "$mount_state/ledger" > "$umount_tmp" 2>/dev/null; then
+              if [ ! -f "$mount_state/umount.lst" ] || ! "$busybox" cmp -s "$umount_tmp" "$mount_state/umount.lst" 2>/dev/null; then
+                chown 0:0 "$umount_tmp" && chmod 0600 "$umount_tmp" && mv -f "$umount_tmp" "$mount_state/umount.lst" || rm -f -- "$umount_tmp"
+              else
+                rm -f -- "$umount_tmp"
+              fi
+            else
+              rm -f -- "$umount_tmp"
+            fi
+          fi
+          if [ -f "$mount_state/boot" ] && [ "$(cat "$mount_state/boot" 2>/dev/null)" = "$boot" ]; then
+            chmod 0600 "$mount_state/boot" 2>/dev/null || :
+          else
+            boot_tmp=$(umask 077; mktemp "$mount_state/.meta-boot.XXXXXX") || boot_tmp=
+            if [ -n "$boot_tmp" ]; then
+              printf '%s\n' "$boot" > "$boot_tmp" && chown 0:0 "$boot_tmp" && chmod 0600 "$boot_tmp" &&
+                mv -f "$boot_tmp" "$mount_state/boot" || rm -f -- "$boot_tmp"
+            fi
+          fi
+        elif [ -f "$mount_state/boot" ]; then
+          chmod 0600 "$mount_state/boot" 2>/dev/null || :
+        fi
       fi
     fi
     [ -z "$before_mounts" ] || rm -f -- "$before_mounts"
@@ -878,8 +874,9 @@ retire_legacy_install_recovery() {
       [ -e "$item" ] || continue
       [ ! -L "$item" ] || continue
       name=${item##*/}
+      [ "$name" != writer-lock ] || continue
       [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ] || continue
-      cp -a "$item" "$dest/$name" 2>/dev/null || :
+      mv "$item" "$dest/$name" 2>/dev/null || cp -a "$item" "$dest/$name" 2>/dev/null || :
     done
   fi
   rm -rf -- "$legacy" 2>/dev/null || :

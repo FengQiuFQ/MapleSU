@@ -31,6 +31,103 @@ fn request_fastbootd_reboot() -> bool {
     true
 }
 
+fn copy_recovery_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                dst,
+                std::fs::Permissions::from_mode(meta.permissions().mode() & 0o777),
+            );
+        }
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recovery_tree(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else if meta.is_file() {
+        std::fs::copy(src, dst)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                dst,
+                std::fs::Permissions::from_mode(meta.permissions().mode() & 0o777),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn retire_legacy_install_recovery() {
+    let legacy = Path::new("/data/local/maplesu-recovery");
+    let Ok(legacy_meta) = std::fs::symlink_metadata(legacy) else {
+        return;
+    };
+    if legacy_meta.file_type().is_symlink() || !legacy_meta.is_dir() {
+        let _ = std::fs::remove_file(legacy);
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if legacy_meta.uid() != 0 {
+            let _ = std::fs::remove_dir_all(legacy);
+            return;
+        }
+    }
+    let adb = Path::new("/data/adb");
+    let maplesu_root = Path::new("/data/adb/maplesu");
+    let dest = Path::new("/data/adb/maplesu/install-recovery");
+    let adb_valid = std::fs::symlink_metadata(adb)
+        .map(|m| !m.file_type().is_symlink() && m.is_dir())
+        .unwrap_or(false);
+    let root_not_link = std::fs::symlink_metadata(maplesu_root)
+        .map(|m| !m.file_type().is_symlink() && m.is_dir())
+        .unwrap_or(true);
+    let dest_not_link = std::fs::symlink_metadata(dest)
+        .map(|m| !m.file_type().is_symlink() && m.is_dir())
+        .unwrap_or(true);
+    if adb_valid && root_not_link && dest_not_link && std::fs::create_dir_all(dest).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, lchown};
+            let _ = std::fs::set_permissions(maplesu_root, std::fs::Permissions::from_mode(0o700));
+            let _ = lchown(maplesu_root, Some(0), Some(0));
+            let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o700));
+            let _ = lchown(dest, Some(0), Some(0));
+        }
+        if let Ok(entries) = std::fs::read_dir(legacy) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name == "writer-lock" {
+                    continue;
+                }
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let dst_item = dest.join(&name);
+                if std::fs::symlink_metadata(&dst_item).is_ok() {
+                    continue;
+                }
+                let src_item = entry.path();
+                if std::fs::rename(&src_item, &dst_item).is_err() {
+                    let _ = copy_recovery_tree(&src_item, &dst_item);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(legacy);
+}
+
 pub fn on_post_fs_data() -> Result<()> {
     if let Err(e) = ksucalls::ensure_uapi_version_matched() {
         error!("{e:#}, skip on_post_fs_data");
@@ -49,7 +146,7 @@ pub fn on_post_fs_data() -> Result<()> {
     if let Err(e) = crate::module_config::clear_all_temp_configs() {
         warn!("clear temp configs failed: {e}");
     }
-    let _ = std::fs::remove_dir_all("/data/local/maplesu-recovery");
+    retire_legacy_install_recovery();
 
     if std::path::Path::new("/data/adb/ksu/.enable_bootlog").exists() {
         let _ = catch_bootlog("logcat", &["logcat", "-b", "all"]);
