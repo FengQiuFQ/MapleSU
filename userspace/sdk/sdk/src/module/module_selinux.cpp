@@ -846,12 +846,38 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
 
     //   "/data/<dir>/adb_forced_disabled" 不存在时：立刻 close_adbd()，
     //   再 fork 子进程 sleep(10) 后 close_adbd() 一次（_exit(127)）。
+    {
+        char adb_marker_dir_buf[1024] = {0};
+        std::string dir_name;
+        RETURN_IF_ERROR(maplesu::sdk::get_kernel_file_dir_name(dir_name));
+        snprintf(adb_marker_dir_buf, sizeof(adb_marker_dir_buf), kDataDirFormat,
+                 dir_name.c_str());
+        std::filesystem::path adb_marker_path =
+            std::filesystem::path(std::string(adb_marker_dir_buf)) / kAdbForcedDisabledMarker;
+        // inline，实测编译成对 path 内部 basic_string 的拷贝构造），随后
+        // path(basic_string const&) 的 inline 定义）。
+        const std::string adb_marker_path_text = adb_marker_path;
+        std::error_code exists_ec;
+        const bool marker_exists = std::filesystem::exists(
+            std::filesystem::path(adb_marker_path_text), exists_ec);
+        if (!marker_exists) {
+            close_adbd();
+            const pid_t pid = fork();
+            if (pid < 0) {
+                printf(kForkFailFormat, strerror(errno));
+            } else if (pid == 0) {
+                sleep(10);
+                close_adbd();
+                _exit(127);
+            }
+        }
+    }
+
+    // native module's normalization is required even when enforcing was already correct.
+    // Leave policyload and the live access-decision generation untouched.
     selinux_kernel_status status{};
     RETURN_IF_ERROR(read_selinux_kernel_status(status));
-    const uint32_t sequence = status.policyload == 0u ? 0u :
-        (status.policyload == 1u ? 4u :
-            ((status.sequence >= status.policyload * 2u && (status.sequence & 1u) == 0u)
-                ? status.sequence : (status.policyload * 2u + 2u)));
+    const uint32_t sequence = status.policyload == 1 ? 4 : 0;
     if (status.sequence != sequence)
         RETURN_IF_ERROR(write_selinux_kernel_status_sequence(sequence));
     RETURN_IF_ERROR(read_selinux_kernel_status(status));

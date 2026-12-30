@@ -30,7 +30,7 @@ static int policyload_message(const struct sock *sk, const struct sk_buff *skb)
 int maplesu_policy_filter_selected(const struct sock *sk,
                                        const struct sk_buff *skb)
 {
-    return pv_is_app_uid(READ_ONCE(PV_FIELD(sk, sock, sk_uid).val)) && policyload_message(sk, skb);
+    return READ_ONCE(PV_FIELD(sk, sock, sk_uid).val) >= 10000 && policyload_message(sk, skb);
 }
 
 int maplesu_policy_view_filter(struct sock *sk, struct sk_buff *skb, unsigned int cap)

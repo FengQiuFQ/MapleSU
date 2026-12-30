@@ -37,47 +37,17 @@ static u32 view_ptrace_parent_sid(void)
     return sid;
 }
 
-static int view_av_check(u32 ssid, u32 tsid, u16 tclass, u32 requested)
-{
-    struct selinux_policy *policy = smp_load_acquire(&maplesu_view.policy);
-    struct policydb *policydb;
-    struct sidtab *sidtab;
-    struct context *scontext, *tcontext;
-    struct av_decision avd;
-
-    if (!policy)
-        return maplesu_avc_has_perm(ssid, tsid, tclass, requested, NULL);
-
-    policydb = &PV_FIELD(policy, selinux_policy, policydb);
-    sidtab = PV_FIELD(policy, selinux_policy, sidtab);
-    scontext = sidtab_search(sidtab, ssid);
-    tcontext = sidtab_search(sidtab, tsid);
-    if (!scontext || !tcontext)
-        return maplesu_avc_has_perm(ssid, tsid, tclass, requested, NULL);
-
-    memset(&avd, 0, sizeof(avd));
-    avd.auditdeny = 0xffffffff;
-    if (ebitmap_get_bit(&PV_FIELD(policydb, policydb, permissive_map),
-                        PV_FIELD(scontext, context, type)))
-        avd.flags |= AVD_FLAGS_PERMISSIVE;
-    maplesu_compute_policy_av(policydb, scontext, tcontext, tclass, &avd, NULL);
-    if ((avd.allowed & requested) == requested || (avd.flags & AVD_FLAGS_PERMISSIVE))
-        return 0;
-    return -EACCES;
-}
-
 typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
 static int view_setprocattr(const char *name, void *value, size_t size)
 {
     struct maplesu_cred_security *tsec;
     struct cred *new;
     u32 mysid = pv_current_sid(), sid = 0, ptsid;
-    size_t orig_size = size;
     int error;
     char *str = value;
     (void)name; // The SDK bridge applies the operation/UID predicate first.
 
-    error = view_av_check(mysid, mysid, SECCLASS_PROCESS, PROCESS__SETCURRENT);
+    error = maplesu_avc_has_perm(mysid, mysid, SECCLASS_PROCESS, PROCESS__SETCURRENT, NULL);
     if (error)
         return error;
 
@@ -113,8 +83,8 @@ static int view_setprocattr(const char *name, void *value, size_t size)
             goto abort_change;
     }
 
-    /* Check permissions for the transition against the clean snapshot view. */
-    error = view_av_check(PV_FIELD(tsec, maplesu_cred_security, sid), sid, SECCLASS_PROCESS, PROCESS__DYNTRANSITION);
+    /* Check permissions for the transition. */
+    error = maplesu_avc_has_perm(PV_FIELD(tsec, maplesu_cred_security, sid), sid, SECCLASS_PROCESS, PROCESS__DYNTRANSITION, NULL);
     if (error)
         goto abort_change;
 
@@ -122,7 +92,7 @@ static int view_setprocattr(const char *name, void *value, size_t size)
         Otherwise, leave SID unchanged and fail. */
     ptsid = view_ptrace_parent_sid();
     if (ptsid != 0) {
-        error = view_av_check(ptsid, sid, SECCLASS_PROCESS, PROCESS__PTRACE);
+        error = maplesu_avc_has_perm(ptsid, sid, SECCLASS_PROCESS, PROCESS__PTRACE, NULL);
         if (error)
             goto abort_change;
     }
@@ -130,7 +100,7 @@ static int view_setprocattr(const char *name, void *value, size_t size)
     PV_FIELD(tsec, maplesu_cred_security, sid) = sid;
 
     commit_creds(new);
-    return (int)orig_size;
+    return size;
 
 abort_change:
     abort_creds(new);

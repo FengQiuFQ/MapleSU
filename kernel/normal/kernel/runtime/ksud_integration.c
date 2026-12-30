@@ -169,7 +169,6 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
             cache_sid();
             setup_ksu_cred();
             // after apply_kernelsu_rules, so that selinux_hide has its sepolicy backup
-            ksu_selinux_hide_ensure_started();
             ksu_feature_apply_forced();
             init_second_stage_executed = true;
         }

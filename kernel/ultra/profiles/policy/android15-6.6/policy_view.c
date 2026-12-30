@@ -161,7 +161,7 @@ static int capture_view(bool replace)
     if (!replace) {
         /* Both environment loaders run after platform policy initialization.
          * Match KSU late-load status semantics only in the independent app
-         * page (Chunqiu 4.6.0 & Duck Detector contract). */
+         * page. These values describe that view, not a universal stock state. */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
         baseline.sequence = 4;
         baseline.policyload = 1;
@@ -239,9 +239,9 @@ int maplesu_policy_view_handles(unsigned int operation, const void *first,
         const struct cred *next = first;
 
         return next && PV_FIELD(current, task_struct, mm) &&
-            pv_is_app_uid(pv_current_uid().val) != pv_is_app_uid(PV_FIELD(next, cred, uid).val);
+            (pv_current_uid().val >= 10000) != (PV_FIELD(next, cred, uid).val >= 10000);
     }
-    if (!pv_is_app_uid(pv_current_uid().val))
+    if (pv_current_uid().val < 10000)
         return 0;
     if (operation == MAPLESU_POLICY_NOTIFY_RECEIVE) {
         const struct sock *sk = first;
