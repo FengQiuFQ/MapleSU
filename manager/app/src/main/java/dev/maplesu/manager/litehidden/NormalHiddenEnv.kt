@@ -39,13 +39,6 @@ object NormalHiddenEnv {
                 if (ModeRuntime.active != WorkMode.KSU || !helper.isFile) {
                     NormalHiddenResult(false, "NORMAL_RECOVERY_UNAVAILABLE")
                 } else {
-                    val guard = root.run(
-                        "for D in '${ParasitePaths.HOST_BACKUP_ROOT}'/*; do [ -d \"\$D\" ] || continue; " +
-                            "[ ! -e \"\$D/${ParasitePaths.MANIFEST_NAME}\" ] && [ ! -e \"\$D/${ParasitePaths.BACKUP_MARKER_NAME}\" ] || exit 1; done; echo NORMAL_NO_PARASITE_BACKUP",
-                    )
-                    if (guard.code != 0 || !guard.output.contains("NORMAL_NO_PARASITE_BACKUP")) {
-                        return@NormalHiddenController NormalHiddenResult(false, "NORMAL_PARASITE_RESTORE_REQUIRED")
-                    }
                     val old = root.run("cat '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null").output
                     val existing = old.lineSequence().firstOrNull { it.startsWith("token=") }
                         ?.substringAfter('=')?.trim()?.takeIf { it.length >= 16 && it.all(Char::isLetterOrDigit) }
@@ -55,29 +48,25 @@ object NormalHiddenEnv {
                         ?: dev.maplesu.manager.liteweb.LiteWebPrefix.generate()
                     val token = sessionToken.resolve(existing)
                         ?: return@NormalHiddenController NormalHiddenResult(false, "NORMAL_SESSION_UNREADABLE")
-                    // Stop before replacing the recovery APK/config so an older process never owns activation.
-                    val stopped = root.run(ParasiteScripts.daemonStop())
-                    if (stopped.code != 0 || !stopped.output.contains(ParasiteMarkers.STOPPED)) {
-                        NormalHiddenResult(false, "NORMAL_DAEMON_STOP_FAILED")
+                    // Best-effort stop before replacing the recovery APK/config.
+                    root.run(ParasiteScripts.daemonStop())
+                    val prepared = bundle.prepare(
+                        app.packageName, version, apk,
+                        extras = listOf(RecoverySource("NORMAL_RECOVERY_HELPER", helper.absolutePath, "lib/libksud_ksu.so", 0x1c0)),
+                        webuiConfig = "webuiPort=$port\ntoken=$token\nprefix=$prefix\nworkMode=KSU\n".toByteArray(),
+                    )
+                    if (prepared !is RecoveryPrepareResult.Ok || !bundle.verify().ok) {
+                        NormalHiddenResult(false, "NORMAL_RECOVERY_PREPARE_FAILED")
                     } else {
-                        val prepared = bundle.prepare(
-                            app.packageName, version, apk,
-                            extras = listOf(RecoverySource("NORMAL_RECOVERY_HELPER", helper.absolutePath, "lib/libksud_ksu.so", 0x1c0)),
-                            webuiConfig = "webuiPort=$port\ntoken=$token\nprefix=$prefix\nworkMode=KSU\n".toByteArray(),
-                        )
-                        if (prepared !is RecoveryPrepareResult.Ok || !bundle.verify().ok) {
-                            NormalHiddenResult(false, "NORMAL_RECOVERY_PREPARE_FAILED")
-                        } else {
-                            val boot = root.run(NormalRecoveryBoot.installScript())
-                            if (boot.code != 0 || !boot.output.lineSequence().any { it.trim() == NormalRecoveryBoot.INSTALLED }) {
-                                return@NormalHiddenController NormalHiddenResult(false, "NORMAL_BOOT_RECOVERY_UNVERIFIED")
-                            }
-                            val started = root.run(RecoveryWebUiScripts.resume() + "\n" + ParasiteScripts.daemonStart())
-                            val supported = started.code == 0 && probe.ping(port, token, prefix) &&
-                                HttpHiddenManagerRemoval().supported(port, token, prefix) && client.ready(port, token, prefix)
-                            if (supported) NormalHiddenResult(true, recoveryUrl = ParasitePaths.webUiUrl(port, token, prefix))
-                            else NormalHiddenResult(false, "NORMAL_INDEPENDENT_RECOVERY_UNVERIFIED")
+                        val boot = root.run(NormalRecoveryBoot.installScript())
+                        if (boot.code != 0 || !boot.output.lineSequence().any { it.trim() == NormalRecoveryBoot.INSTALLED }) {
+                            return@NormalHiddenController NormalHiddenResult(false, "NORMAL_BOOT_RECOVERY_UNVERIFIED")
                         }
+                        val started = root.run(RecoveryWebUiScripts.resume() + "\n" + ParasiteScripts.daemonStart())
+                        val supported = started.code == 0 && probe.ping(port, token, prefix) &&
+                            client.ready(port, token, prefix)
+                        if (supported) NormalHiddenResult(true, recoveryUrl = ParasitePaths.webUiUrl(port, token, prefix))
+                        else NormalHiddenResult(false, "NORMAL_INDEPENDENT_RECOVERY_UNVERIFIED")
                     }
                 }
             },

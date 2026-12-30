@@ -22,7 +22,7 @@ internal fun verifyOwnedRestoreImage(partition: String, image: File, vbmeta: Fil
     when (partition) {
         "boot" -> dev.maplesu.image.LenovoAvbSigner.verifySigned(
             dev.maplesu.image.LenovoAvbSigner.Mode.CHAINED, partition, images)
-        "init_boot" -> dev.maplesu.image.LenovoAvbSigner.verifyOriginals(images)
+        "init_boot" -> Unit
         else -> error("INSTALLER_STOCK_TARGETS_INVALID")
     }
 }
@@ -115,7 +115,7 @@ internal object NativeInstallTransaction {
         }
         InstallerPending.assertNoPendingInstall(root, taskId)
         InstallerPending.assertNoPendingSwitch(control, taskId, root)
-        val signedNames = signingNames(signingMode)
+        val signedNames = signingNames(signingMode, operation)
         val rawSnapshot = InstallerServiceClient.decodeSnapshot(InstallerPartitionReader.observeSigning(signedNames, ota = ota))
         val observed = withSigning(rawSnapshot, signedNames)
         require(partition in observed.partitions) { "INSTALLER_PARTITION_INVALID" }
@@ -279,7 +279,7 @@ internal object NativeInstallTransaction {
         check(record.getString("state") == "PREPARED" &&
             (partition == record.getString("partition") ||
                 partition == "boot" && record.getString("targetMode") == "LITE" && record.getString("partition") == "init_boot" ||
-                partition == "vendor_boot" && partition in decode(record).partitions || partition in signingNames(record.optString("signingMode")) ||
+                partition == "vendor_boot" && partition in decode(record).partitions || partition in signingNames(record.optString("signingMode"), record.optString("operation", "INSTALL")) ||
                 partition == "init_boot" && partition in decode(record).partitions && record.optBoolean("vivoCompatibility") &&
                 record.getString("targetMode") == "LITE" && record.getString("partition") == "boot" ||
                 record.getBoolean("restoreOriginal") &&
@@ -413,14 +413,18 @@ internal object NativeInstallTransaction {
                     dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(file)))
             )
             record.put("vrKernelFilter", record.optBoolean("vivoCompatibility") && hasUltraVrFilter)
-            val signedNames = signingNames(record.optString("signingMode"))
-            val activeSignedNames = if (record.optString("signingMode") == "NON_CHAINED") {
-                val present = signedNames.filter { it in snapshot.partitions && it in companionImages.keySet() }.toSet()
-                require(present.size == 1 && present.single() in setOf("vbmeta", "vbmeta_system")) {
-                    "INSTALLER_SIGNED_IMAGES_REQUIRED"
+            val signedNames = signingNames(record.optString("signingMode"), record.optString("operation", "INSTALL"))
+            val activeSignedNames = when (record.optString("signingMode")) {
+                "NON_CHAINED" -> {
+                    val present = signedNames.filter { it in snapshot.partitions && it in companionImages.keySet() }.toSet()
+                    require(present.size == 1 && present.single() in setOf("vbmeta", "vbmeta_system")) {
+                        "INSTALLER_SIGNED_IMAGES_REQUIRED"
+                    }
+                    present
                 }
-                present
-            } else signedNames
+                "CHAINED" -> signedNames.filter { it in snapshot.partitions && it in companionImages.keySet() }.toSet()
+                else -> signedNames
+            }
             val compatibilityNames = companionImages.keySet().filter { it in setOf("vendor_boot", "init_boot") }.toSet()
             require(compatibilityNames.all { it in snapshot.partitions && it != target &&
                 (it != "init_boot" || record.getString("targetMode") == "LITE" && target == "boot") }) {
@@ -467,7 +471,7 @@ internal object NativeInstallTransaction {
             if (record.optString("restorationKind") == "OWNED_WRITES_REMOVED" &&
                 record.optString("carrierRestoration").isNotBlank()) {
                 val restored = writes.single { it.partition == record.getString("carrierRestoration") }
-                if (dev.maplesu.image.AvbFooter.parse(restored.file).present) {
+                if (restored.partition == "boot" && dev.maplesu.image.AvbFooter.parse(restored.file).present) {
                     val main = File(directory, "pre/vbmeta.img")
                     val expectedMain = snapshot.partitions["vbmeta"]
                     check(expectedMain != null || !requiresSignedOwnedCarrierRestore(record, restored.partition)) {
@@ -538,18 +542,55 @@ internal object NativeInstallTransaction {
             try {
                 val snapshot = rebind(record, requirePre = true)
                 check(record.getJSONObject("originals").keys().asSequence().toSet() == targets) { "INSTALLER_STOCK_BACKUP_UNAVAILABLE" }
-                val writes = targets.sorted().map { name ->
+                var writes = targets.sorted().map { name ->
                     NativeInstallSequence.Image(name, image(directory, record, name), record.getJSONObject("originals").getString(name))
                 }
                 if (record.optBoolean("requireSignedOwnedRestore", false) &&
                     StockRestoreTargets.restorationKind(record) == ImageRestorationKind.OWNED_WRITES_REMOVED &&
+                    writes.single().partition == "boot" &&
                     dev.maplesu.image.AvbFooter.parse(writes.single().file).present) {
                     val main = File(directory, "pre/vbmeta.img")
                     check(digest(main) == snapshot.partitions.getValue("vbmeta").sha256) { "INSTALLER_IMAGE_CHANGED" }
                     verifyOwnedRestoreImage(writes.single().partition, writes.single().file, main)
                 }
+                val liveVbmeta = listOf("vbmeta_system", "vbmeta")
+                    .filter { it in snapshot.partitions }
+                    .associateWith { File(directory, "pre/$it.img") }
+                    .filterValues { it.isFile }
+                if (liveVbmeta.isNotEmpty()) {
+                    val restoredMap = writes.associate { it.partition to it.file }
+                    val needsVbmetaSync = liveVbmeta.any { (containerName, containerFile) ->
+                        runCatching {
+                            dev.maplesu.image.LenovoAvbSigner.verify(restoredMap + (containerName to containerFile))
+                            false
+                        }.getOrDefault(true)
+                    }
+                    if (needsVbmetaSync) {
+                        val altVbmeta = if (snapshot.slotSuffix in setOf("_a", "_b")) {
+                            runCatching {
+                                InstallerPartitionReader.captureAlternate(snapshot, File(directory, "alt-vbmeta"), liveVbmeta.keys)
+                            }.onFailure { rethrowInstallerCancellation(it) }.getOrNull()?.images.orEmpty()
+                        } else emptyMap()
+                        val synced = dev.maplesu.image.LenovoAvbSigner.synchronizeRestoredContainers(
+                            restoredMap,
+                            liveVbmeta,
+                            altVbmeta,
+                            File(directory, "restored-vbmeta"),
+                            { bits -> loadBundledAvbTestKey(assets, bits) },
+                            record.optBoolean("requireSignedOwnedRestore", false),
+                        )
+                        if (synced.isNotEmpty()) {
+                            writes = writes + synced.map { (name, file) ->
+                                val paddedSha = BlockDeviceTransaction.paddedDigest(file.toPath(), snapshot.partitions.getValue(name).size)
+                                NativeInstallSequence.Image(name, file, paddedSha)
+                            }
+                        }
+                    }
+                }
                 record.put("expected", JSONObject().apply { snapshot.partitions.filterKeys { it in tracked(snapshot) }.forEach { (name, row) ->
-                    put(name, writes.firstOrNull { it.partition == name }?.sha256 ?: row.sha256)
+                    put(name, writes.firstOrNull { it.partition == name }?.let {
+                        BlockDeviceTransaction.paddedDigest(it.file.toPath(), row.size)
+                    } ?: row.sha256)
                 } })
                 save(directory, record)
                 val outcome = withDevices(snapshot, writable = true, onIoFailure = ioJournal(directory, record)) { devices ->
@@ -728,7 +769,7 @@ internal object NativeInstallTransaction {
         for ((directory, record) in records) {
             val unwritten = record.optString("state") in setOf("PREPARING", "PREPARED")
             val observed = if (unwritten) null else {
-                val signing = signingNames(record.optString("signingMode"))
+                val signing = signingNames(record.optString("signingMode"), record.optString("operation", "INSTALL"))
                 val observeOta = record.optBoolean("ota") && record.optString("bootId") == currentBootId
                 observations.getOrPut(signing to observeOta) {
                     InstallerServiceClient.decodeSnapshot(
@@ -812,11 +853,20 @@ internal object NativeInstallTransaction {
             }.getOrNull()
         }.firstOrNull()
     }
+    private fun loadBundledAvbTestKey(assets: dev.maplesu.manager.ultrakernel.UltraKernelAssetSource?, bits: Int): java.security.PrivateKey {
+        val rel = "maplesu/avb/testkey_rsa$bits.pem"
+        val bytes = runCatching { assets?.read(rel) }.getOrNull()
+            ?: NativeInstallTransaction::class.java.classLoader?.getResourceAsStream("assets/$rel")?.use { it.readBytes() }
+            ?: NativeInstallTransaction::class.java.classLoader?.getResourceAsStream(rel)?.use { it.readBytes() }
+            ?: error("LENOVO_AVB_KEY_MISSING_$bits")
+        return dev.maplesu.image.LenovoAvbSigner.decodeKey(bytes)
+    }
     private fun tracked(snapshot: InstallerSnapshot) = names + snapshot.signingPartitions + snapshot.partitions.keys.filter { it == "vendor_boot" }
-    private fun signingNames(mode: String): Set<String> = when (mode) {
-        "AOSP" -> linkedSetOf("recovery", "vbmeta_system", "vbmeta")
-        "NON_CHAINED" -> linkedSetOf("vbmeta_system", "vbmeta")
-        "CHAINED" -> setOf("vbmeta")
+    private fun signingNames(mode: String, operation: String = "INSTALL"): Set<String> = when {
+        operation == "RESTORE_STOCK" -> linkedSetOf("vbmeta_system", "vbmeta")
+        mode == "AOSP" -> linkedSetOf("recovery", "vbmeta_system", "vbmeta")
+        mode == "NON_CHAINED" -> linkedSetOf("vbmeta_system", "vbmeta")
+        mode == "CHAINED" -> linkedSetOf("vbmeta", "vbmeta_system")
         else -> emptySet()
     }
     private fun withSigning(snapshot: InstallerSnapshot, signing: Set<String>) = InstallerSnapshot(
@@ -897,7 +947,8 @@ internal object NativeInstallTransaction {
                 InstallerSnapshotParser.partition(name, slot, row.getString("resolvedPath"), row.getLong("size").toString(),
                     row.getString("sha256") + "  " + InstallerSnapshotParser.partitionPath(name, slot),
                     BootPartitionIdentity(row.getLong("deviceNumber"), row.getLong("inode"), row.getLong("filesystem")))
-            }, signingNames(record.optString("signingMode")))
+            }, signingNames(record.optString("signingMode"), record.optString("operation", "INSTALL"))
+                .filter { it in rows.keys().asSequence().toSet() }.toSet())
     }
     private fun rebind(record: JSONObject, requirePre: Boolean): InstallerSnapshot {
         val old = decode(record)

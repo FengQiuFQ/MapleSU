@@ -244,7 +244,7 @@ KModErr get_block_device_bd_part_offset(uint32_t& offset) {
         const uint64_t disk_slot = *reinterpret_cast<const uint64_t*>(disk_bytes.data() + i);
         const uint64_t part0_slot = *reinterpret_cast<const uint64_t*>(part0_bytes.data() + i);
         const uint64_t part1_slot = *reinterpret_cast<const uint64_t*>(part1_bytes.data() + i);
-        if (disk_slot < kKernelPointerMin) {
+        if (!offset_probe_is_kernel_va(disk_slot)) {
             continue;
         }
         if (disk_slot == part0_slot || part0_slot == part1_slot || disk_slot == part1_slot) {
@@ -387,7 +387,7 @@ KModErr get_block_device_bd_disk_offset(uint32_t& offset) {
         const uint64_t disk_slot = *reinterpret_cast<const uint64_t*>(disk_bytes.data() + i);
         const uint64_t part0_slot = *reinterpret_cast<const uint64_t*>(part0_bytes.data() + i);
         const uint64_t other_slot = *reinterpret_cast<const uint64_t*>(other_bytes.data() + i);
-        if (disk_slot < kKernelPointerMin) {
+        if (!offset_probe_is_kernel_va(disk_slot)) {
             continue;
         }
         if (disk_slot != part0_slot) {

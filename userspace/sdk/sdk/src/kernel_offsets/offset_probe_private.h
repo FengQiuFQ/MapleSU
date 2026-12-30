@@ -24,6 +24,16 @@
 // Kernel routine execution
 // --------------------------------------------------------------------------
 
+[[maybe_unused]] static constexpr uint64_t offset_probe_untag_kernel_va(uint64_t addr) noexcept {
+    return ((addr & (1ULL << 55)) && (addr >> 56) >= 0xf0ULL)
+        ? (addr | (0xffULL << 56))
+        : addr;
+}
+
+[[maybe_unused]] static constexpr bool offset_probe_is_kernel_va(uint64_t addr) noexcept {
+    return offset_probe_untag_kernel_va(addr) >= 0xffff000000000000ULL;
+}
+
 // Runs one emitted AArch64 routine in the kernel and drops its X0 result.
 // An emitter failure returns before the routine epilogue is emitted, so an
 // unbalanced prologue is never executed.
@@ -77,6 +87,7 @@
     if (out_buf == nullptr) {
         return KModErr::ERR_MODULE_PARAM;
     }
+    kaddr = offset_probe_untag_kernel_va(kaddr);
 
     uint64_t page_kaddr = 0;
     KModErr err = kernel_module::alloc_kernel_mem(static_cast<uint32_t>(size), page_kaddr);

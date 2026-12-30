@@ -154,7 +154,7 @@ static u64 root_before(struct msu_su_gate_frame *frame, const void *context)
     if (!length || length >= sizeof(name)) return 0;
     for (i = 0; i < root_native.hide_count; ++i) {
         if (length != root_native.hide_lengths[i]) continue;
-        if (copy_from_kernel_nofault(name, (void *)(unsigned long)frame->x[1], length)) return 0;
+        if (copy_from_kernel_nofault(name, (void *)(unsigned long)msu_untag_kernel_va(frame->x[1]), length)) return 0;
         if (memcmp(name, root_native.hide_names[i], length)) continue;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
         frame->x[0] = 1;

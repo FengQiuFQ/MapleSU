@@ -158,7 +158,7 @@ class RecoveryRestoreService(
         }
         steps += "launcher:ok"
 
-        val oldUid = runCatching { retainedUid() }.getOrNull()?.takeIf { it in 10000..99999 }
+        val oldUid = runCatching { retainedUid() }.getOrNull()?.takeIf { it >= 10000 }
         val dataResult = runner.run(managerDataVerificationScript(packageName, oldUid, 0L))
         if (dataResult.code != 0 || !marker(dataResult.output, "MAPLESU_RESTORE_DATA_OK")) {
             steps += "data:failed"

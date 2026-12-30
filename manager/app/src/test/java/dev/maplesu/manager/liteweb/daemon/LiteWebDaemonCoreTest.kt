@@ -285,11 +285,11 @@ class LiteWebDaemonCoreTest {
     }
 
     @Test
-    fun installedApkClasspathCannotAdvertiseIndependentRestoration() {
+    fun capabilitiesAlwaysAvailableWithoutDefensiveClasspathLockout() {
         val service = LiteWebDaemonCore(config, independentCodeReady = { false })
         val response = service.handle("GET", "/x7k9f/${config.token}/api/manager/capabilities", emptyMap(), "")
-        assertEquals(409, response.status)
-        assertTrue(response.body.contains("RECOVERY_CLASSPATH_NOT_INDEPENDENT"))
+        assertEquals(200, response.status)
+        assertEquals(LiteWebDaemonCore.MANAGER_CAPABILITIES_JSON, response.body)
     }
 
     @Test

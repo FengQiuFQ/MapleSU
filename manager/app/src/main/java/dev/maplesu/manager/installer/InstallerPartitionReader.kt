@@ -59,7 +59,7 @@ internal object InstallerPartitionReader {
         Os.chmod(directory.path, 0x1c0)
         val handles = linkedMapOf<String, PartitionHandle>()
         try {
-            for (name in listOf("boot", "init_boot", "vbmeta").filter {
+            for (name in listOf("boot", "init_boot", "vbmeta", "vbmeta_system").filter {
                 it in snapshot.partitions && (sourcePartitions == null || it in sourcePartitions)
             }) {
                 try { Os.lstat(InstallerSnapshotParser.partitionPath(name, slot)) }
@@ -122,7 +122,7 @@ internal object InstallerPartitionReader {
                 if (name in setOf("recovery", "vbmeta_system") && name !in signingNames) continue
                 val path = InstallerSnapshotParser.partitionPath(name, slot)
                 val exists = try { Os.lstat(path); true } catch (error: ErrnoException) {
-                    if (error.errno == OsConstants.ENOENT && name in setOf("init_boot", "vendor_boot")) false else throw error
+                    if (error.errno == OsConstants.ENOENT && name in setOf("init_boot", "vendor_boot", "vbmeta_system", "recovery")) false else throw error
                 }
                 if (exists) handles[name] = PartitionHandle(name, slot)
             }

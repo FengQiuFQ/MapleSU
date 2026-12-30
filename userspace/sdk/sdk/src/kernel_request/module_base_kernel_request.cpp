@@ -2033,6 +2033,7 @@ KModErr maplesu_request_owner_caps(const maplesu_caps_v3& caps) {
 }
 KModErr maplesu_request_owner_write_text(uint64_t address, const void* data, uint32_t size) {
     management_reply = {};
+    address = maplesu_kernel_read::untag_kernel_va(address);
     if (!valid_memory_range(address, data, size) ||
         address < UINT64_C(0xffff000000000000) || (address & 3) ||
         size > MAPLESU_MANAGEMENT_MAX_BYTES) return KModErr::ERR_MODULE_PARAM;
@@ -2637,7 +2638,7 @@ KModErr maplesu_request_v2_read(uint64_t source, void* destination, uint32_t siz
         read.length = count;
         maplesu_response_v2 response{};
         if (!identity.matches()) return KModErr::ERR_MODULE_ROOT_KEY;
-        const auto result = maplesu_request_v2_exchange(MAPLESU_REQUEST_READ, source + done,
+        const auto result = maplesu_request_v2_exchange(MAPLESU_REQUEST_READ, untagged + done,
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&read)), response);
         if (is_failed(result)) return result;
         if (!identity.matches()) return KModErr::ERR_MODULE_ROOT_KEY;
@@ -2674,15 +2675,16 @@ static KModErr legacy_alloc(uint32_t size, uint64_t& out_kaddr, const char* key_
     if (candidate == 0) {
         return KModErr::ERR_MODULE_ALLOC_MEM;
     }
-    if (candidate < UINT64_C(0xffff000000000000) || (candidate & (page_size - 1)) ||
-        candidate > std::numeric_limits<uint64_t>::max() - (aligned_size - 1))
+    const uint64_t untagged_candidate = maplesu_kernel_read::untag_kernel_va(candidate);
+    if (!maplesu_kernel_read::is_kernel_va(candidate) || (untagged_candidate & (page_size - 1)) ||
+        untagged_candidate > std::numeric_limits<uint64_t>::max() - (aligned_size - 1))
         return KModErr::ERR_MODULE_TEST_CHANNEL;
-    try { legacy_address_ranges.push_back({candidate, candidate + aligned_size - 1}); }
+    try { legacy_address_ranges.push_back({untagged_candidate, untagged_candidate + aligned_size - 1}); }
     catch (const std::bad_alloc&) {
         (void)send_kernel_request(KernelCmdFlag::RELEASE_STAGING, 0, candidate, 0, 0, nullptr, key_snapshot);
         return KModErr::ERR_NO_MEM;
     }
-    out_kaddr = candidate;
+    out_kaddr = untagged_candidate;
     return KModErr::OK;
 }
 

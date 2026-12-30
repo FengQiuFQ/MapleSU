@@ -193,7 +193,7 @@ KModErr get_address_space_i_mmap_offset(uint32_t &offset) {
     uint64_t mapping_ptr = 0;
     RETURN_IF_ERROR(
         read_kernel_mem(file_ptr + f_mapping_offset, &mapping_ptr, sizeof(mapping_ptr)));
-    if (mapping_ptr < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(mapping_ptr)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -216,7 +216,7 @@ KModErr get_address_space_i_mmap_offset(uint32_t &offset) {
         if (before_map[slot] != 0 || before_map[slot + 1] != 0) {
             continue;
         }
-        if (after_map[slot] < kKernelAddrMin) {
+        if (!offset_probe_is_kernel_va(after_map[slot])) {
             continue;
         }
         if (after_map[slot] == after_map[slot + 1]) {

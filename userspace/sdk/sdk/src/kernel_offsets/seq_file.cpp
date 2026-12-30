@@ -81,7 +81,7 @@ KModErr get_seq_file_buf_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (seq_file < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(seq_file)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -109,7 +109,7 @@ KModErr get_seq_file_buf_offset(uint32_t& offset) {
             continue;
         }
         const uint64_t buffer_ptr = after_read[i];
-        if (buffer_ptr < kKernelAddrMin) {
+        if (!offset_probe_is_kernel_va(buffer_ptr)) {
             continue;
         }
 
@@ -172,7 +172,7 @@ KModErr get_seq_file_size_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (seq_file < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(seq_file)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -273,7 +273,7 @@ KModErr get_seq_file_count_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (seq_file < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(seq_file)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -295,7 +295,7 @@ KModErr get_seq_file_count_offset(uint32_t& offset) {
     }
 
     const size_t buf_index = buf_offset / 8;
-    if (before_read[buf_index] != 0 || after_read[buf_index] < kKernelAddrMin) {
+    if (before_read[buf_index] != 0 || !offset_probe_is_kernel_va(after_read[buf_index])) {
         return KModErr::ERR_MODULE_OFFSET_NOT_FOUND;
     }
     const size_t size_index = size_offset / 8;

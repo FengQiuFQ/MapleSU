@@ -27,53 +27,112 @@ internal class LenovoSigningSession(
         try {
             check(directory.mkdirs()) { "LENOVO_AVB_WORKSPACE_EXISTS" }
             val mode = options.mode(candidate.partition)
-            val names = if (fromFile) {
-                if (mode == LenovoAvbSigner.Mode.NON_CHAINED) listOf(options.nonChainedContainer())
-                else options.requiredImages(candidate.partition)
-            } else when {
-                mode == LenovoAvbSigner.Mode.NON_CHAINED && options.useVbmetaSystem -> listOf("vbmeta_system")
-                mode == LenovoAvbSigner.Mode.NON_CHAINED -> listOf("vbmeta")
-                else -> (options.requiredImages(candidate.partition) + "vbmeta").distinct()
+            val keyProvider = LenovoAvbSigner.Keys { bits ->
+                keys.getOrPut(bits) {
+                    context.assets.open("maplesu/avb/testkey_rsa$bits.pem").use { LenovoAvbSigner.decodeKey(it.readBytes()) }
+                }
             }
-            fun acquire(name: String): File {
+            val status = if (fromFile) null else {
+                InstallerServiceClient.withService(context, persistent = true, rootTarget = target) { it.getBootInstall(taskId) }
+            }
+            @Suppress("DEPRECATION")
+            val presentPartitions = status?.getParcelableArrayList<Bundle>("partitionRows")
+                .orEmpty().mapNotNull { it.getString("name") }.toSet()
+            fun acquireDevice(name: String): File {
                 val image = File(directory, "$name.img")
-                if (fromFile) {
-                    val uri = requireNotNull(options.uri(name)) { "LENOVO_AVB_IMAGE_REQUIRED_$name" }
-                    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
-                        image.outputStream().use { output -> copyBounded(input, output) }
-                    }
-                } else {
-                    val metadata = Bundle()
-                    val descriptor = InstallerServiceClient.withService(context, persistent = true, rootTarget = target) {
-                        it.openNativeInstallImage(taskId, name, metadata)
-                    }
-                    ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                        image.outputStream().use { output -> copyBounded(input, output) }
-                    }
-                    check(image.length() == metadata.getLong("size") && Hashes.sha256(image) == metadata.getString("sha256")) {
-                        "LENOVO_AVB_SOURCE_CHANGED_$name"
-                    }
-                    log("AVB 提取当前槽分区：$name，${image.length()} bytes")
+                val metadata = Bundle()
+                val descriptor = InstallerServiceClient.withService(context, persistent = true, rootTarget = target) {
+                    it.openNativeInstallImage(taskId, name, metadata)
+                }
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                    image.outputStream().use { output -> copyBounded(input, output) }
+                }
+                check(image.length() == metadata.getLong("size") && Hashes.sha256(image) == metadata.getString("sha256")) {
+                    "LENOVO_AVB_SOURCE_CHANGED_$name"
+                }
+                log("AVB 提取当前槽分区：$name，${image.length()} bytes")
+                return image
+            }
+            fun acquireFile(uri: android.net.Uri, targetName: String): File {
+                val image = File(directory, "$targetName.img")
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    image.outputStream().use { output -> copyBounded(input, output) }
                 }
                 return image
             }
             val companions = LinkedHashMap<String, File>().apply {
-                names.forEach { put(it, acquire(it)) }
-                if (!fromFile && mode == LenovoAvbSigner.Mode.NON_CHAINED && !options.useVbmetaSystem) {
-                    runCatching { acquire("vbmeta_system") }.getOrNull()?.let { put("vbmeta_system", it) }
+                if (fromFile) {
+                    if (mode == LenovoAvbSigner.Mode.NON_CHAINED) {
+                        val preferred = options.nonChainedContainer()
+                        val uri = options.uri(preferred) ?: options.vbmetaSystem ?: options.vbmeta
+                            ?: error("LENOVO_AVB_IMAGE_REQUIRED_$preferred")
+                        val temp = acquireFile(uri, "nonchained-input")
+                        val displayName = runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            }
+                        }.getOrNull().orEmpty()
+                        val hint = buildString {
+                            if (options.useVbmetaSystem || (options.vbmeta == null && options.vbmetaSystem != null)) append("vbmeta_system ")
+                            if (displayName.isNotBlank()) append(displayName).append(' ')
+                            append(uri.lastPathSegment.orEmpty()).append(' ').append(uri.toString())
+                        }
+                        val resolvedName = LenovoAvbSigner.detectNonChainedCompanionName(candidate.partition, temp, hint, keyProvider)
+                        val dest = File(directory, "$resolvedName.img")
+                        if (temp != dest) {
+                            temp.copyTo(dest, overwrite = true)
+                            temp.delete()
+                        }
+                        put(resolvedName, dest)
+                    } else {
+                        options.requiredImages(candidate.partition).forEach { name ->
+                            val uri = requireNotNull(options.uri(name)) { "LENOVO_AVB_IMAGE_REQUIRED_$name" }
+                            put(name, acquireFile(uri, name))
+                        }
+                    }
+                } else if (mode == LenovoAvbSigner.Mode.NON_CHAINED) {
+                    val candidates = listOf("vbmeta", "vbmeta_system").filter {
+                        presentPartitions.isEmpty() || it in presentPartitions
+                    }
+                    candidates.forEach { name ->
+                        if (presentPartitions.isNotEmpty()) {
+                            put(name, acquireDevice(name))
+                        } else {
+                            runCatching { acquireDevice(name) }.getOrNull()?.let { put(name, it) }
+                        }
+                    }
+                    check(isNotEmpty()) { "LENOVO_AVB_IMAGE_REQUIRED_${options.nonChainedContainer()}" }
+                } else {
+                    val companionCandidates = if (mode == LenovoAvbSigner.Mode.CHAINED) {
+                        (options.requiredImages(candidate.partition) + listOf("vbmeta", "vbmeta_system")).distinct()
+                    } else {
+                        (options.requiredImages(candidate.partition) + "vbmeta").distinct()
+                    }
+                    companionCandidates.forEach { name ->
+                        if (name == "vbmeta_system" && mode == LenovoAvbSigner.Mode.CHAINED) {
+                            if (presentPartitions.isNotEmpty()) {
+                                if (name in presentPartitions) put(name, acquireDevice(name))
+                            } else {
+                                runCatching { acquireDevice(name) }.getOrNull()?.let { put(name, it) }
+                            }
+                        } else if (presentPartitions.isEmpty() || name in presentPartitions || name in options.requiredImages(candidate.partition)) {
+                            put(name, acquireDevice(name))
+                        }
+                    }
                 }
             }
             val restored = if (fromFile) emptyMap() else {
-                val status = InstallerServiceClient.withService(context, persistent = true, rootTarget = target) { it.getBootInstall(taskId) }
-                status.getStringArrayList("originalPartitions").orEmpty().associateWith(::acquire)
+                status?.getStringArrayList("originalPartitions").orEmpty().associateWith(::acquireDevice)
             }
             log("联想 AVB 签名开始：${options.mode(candidate.partition)}，目标分区：${candidate.partition}")
             outputs = LenovoAvbSigner.sign(options.mode(candidate.partition), candidate.partition, candidate.image, source,
-                companions, restored + candidate.compatibilityImages.mapValues { it.value.image }, File(directory, "signed"), { bits ->
-                    keys.getOrPut(bits) {
-                        context.assets.open("maplesu/avb/testkey_rsa$bits.pem").use { LenovoAvbSigner.decodeKey(it.readBytes()) }
-                    }
-                }, log)
+                companions, restored + candidate.compatibilityImages.mapValues { it.value.image }, File(directory, "signed"), keyProvider, log)
             val image = outputs.getValue(candidate.partition)
             val hash = Hashes.sha256(image)
             // FlashScreen offers exporting the verified boot after installation. Its candidate

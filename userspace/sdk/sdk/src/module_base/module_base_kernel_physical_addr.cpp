@@ -132,9 +132,16 @@ KModErr get_current_pgd_phys(uint64_t& out) {
 // reported as 0 without executing anything.  A faulted translation is reported
 // as 0 as well; a successful one is masked with the dynamic TTBR0 page mask so
 // only the physical frame number survives.
+static constexpr uint64_t untag_phys_probe_va(uint64_t addr) noexcept {
+    return ((addr & (1ULL << 55)) && (addr >> 56) >= 0xf0ULL)
+        ? (addr | (0xffULL << 56))
+        : addr;
+}
+
 KModErr hardware_virt_to_phys(uint64_t virt_kaddr, uint64_t& result) {
     using namespace asmjit::a64;
 
+    virt_kaddr = untag_phys_probe_va(virt_kaddr);
     if (virt_kaddr < 0xFF00000000000000ULL) {
         result = 0;
         return KModErr::OK;
@@ -200,6 +207,7 @@ KModErr __get_PAGE_OFFSET(uint64_t& result) {
     if (is_failed(err)) {
         return err;
     }
+    task_kaddr = untag_phys_probe_va(task_kaddr);
 
     uint64_t task_phys = 0;
     RETURN_IF_ERROR(export_symbol::virt_to_phys(task_kaddr, task_phys));

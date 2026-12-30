@@ -48,12 +48,19 @@
 // filled by a nofault copy executed in the kernel itself, so an unreadable
 // source never faults the caller.  out_ok reports whether the copy succeeded;
 // the returned status reports the setup/read/free failure, if any.
+[[maybe_unused]] static constexpr uint64_t mm_probe_untag_va(uint64_t addr) noexcept {
+    return ((addr & (1ULL << 55)) && (addr >> 56) >= 0xf0ULL)
+        ? (addr | (0xffULL << 56))
+        : addr;
+}
+
 [[maybe_unused]] static KModErr safe_read_kaddr(uint64_t kaddr, bool& out_ok,
                                                 void* out_buf, size_t size) {
     out_ok = false;
     if (out_buf == nullptr) {
         return KModErr::ERR_MODULE_PARAM;
     }
+    kaddr = mm_probe_untag_va(kaddr);
 
     uint64_t page_kaddr = 0;
     KModErr err = kernel_module::alloc_kernel_mem(static_cast<uint32_t>(size), page_kaddr);
@@ -200,10 +207,10 @@ KModErr get_mm_struct_mm_mt_offset(uint32_t& offset) {
         if (old_value == new_value) {
             continue;
         }
-        if (old_value != 0 && old_value < 0xFFFF000000000000ULL) {
+        if (old_value != 0 && mm_probe_untag_va(old_value) < 0xFFFF000000000000ULL) {
             continue;
         }
-        if (new_value < 0xFFFF000000000000ULL) {
+        if (mm_probe_untag_va(new_value) < 0xFFFF000000000000ULL) {
             continue;
         }
         if ((new_value & 7) == 0) {
@@ -280,7 +287,8 @@ KModErr get_mm_struct_mmap_offset(uint32_t& offset) {
         if (old_value == changed_value) {
             continue;
         }
-        if (old_value < 0xFFFF000000000000ULL || changed_value < 0xFFFF000000000000ULL) {
+        if (mm_probe_untag_va(old_value) < 0xFFFF000000000000ULL ||
+            mm_probe_untag_va(changed_value) < 0xFFFF000000000000ULL) {
             continue;
         }
         uint64_t vma_start = 0;
@@ -800,11 +808,12 @@ static KModErr find_pgd_offset_via_at_instruction(uint64_t pgd_phys, uint32_t& o
         if (is_failed(err)) {
             return err;
         }
-        if (slot_value < 0xFFFFFF0000000000ULL) {
+        const uint64_t untagged_slot = mm_probe_untag_va(slot_value);
+        if (untagged_slot < 0xFFFF000000000000ULL) {
             continue;
         }
         uint64_t phys_kaddr = 0;
-        err = hardware_virt_to_phys(slot_value, phys_kaddr);
+        err = hardware_virt_to_phys(untagged_slot, phys_kaddr);
         if (is_failed(err)) {
             return err;
         }

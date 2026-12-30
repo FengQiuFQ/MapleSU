@@ -456,6 +456,8 @@ KModErr read_brk_4_kprobe_original_insn(uint64_t kaddr, uint32_t& out_insn) {
         RETURN_IF_ERROR(call_err);
         a->cbz(x0, unlock);
         a->mov(x21, x0);
+        aarch64_asm_mov_x(a, x10, UINT64_C(0xff00000000000000));
+        a->orr(x21, x21, x10);
 
         aarch64_asm_mov_x(a, x10, addr_field.offset_bytes);
         a->add(x10, x21, x10);

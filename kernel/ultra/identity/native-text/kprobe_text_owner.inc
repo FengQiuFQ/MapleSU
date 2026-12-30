@@ -56,10 +56,12 @@ static int maplesu_legacy_uid_mutation_context(void)
 int maplesu_legacy_uid_index_prepare(unsigned long table, u32 count)
 {
 	struct maplesu_legacy_uid_index *index, *existing;
+	u64 utable;
 	u32 i, uid, previous = 0, bucket;
 	int error = maplesu_legacy_uid_mutation_context();
 	if (error) return error;
-	u64 utable = ((u64)table & (1ULL << 55)) ? ((u64)table | (0xffULL << 56)) : (u64)table;
+	utable = (((u64)table & (1ULL << 55)) && (((u64)table >> 56) >= 0xf0ULL))
+		? ((u64)table | (0xffULL << 56)) : (u64)table;
 	if (!((u64)table & (1ULL << 55)) || utable < 0xffff000000000000ULL || (table & 3U) ||
 	    !count || count > MAPLESU_UID_MAX ||
 	    utable > ~0ULL - (count + 1ULL) * sizeof(u32)) return -EINVAL;
@@ -68,7 +70,7 @@ int maplesu_legacy_uid_index_prepare(unsigned long table, u32 count)
 	index->table = table;
 	index->count = count;
 	for (i = 0; i < count; ++i) {
-		if (copy_from_kernel_nofault(&uid, (u32 *)table + i, sizeof(uid))) {
+		if (copy_from_kernel_nofault(&uid, (const u32 *)(unsigned long)utable + i, sizeof(uid))) {
 			error = -EFAULT;
 			goto fail;
 		}
@@ -82,7 +84,7 @@ int maplesu_legacy_uid_index_prepare(unsigned long table, u32 count)
 		index->entries[i].next = index->buckets[bucket];
 		index->buckets[bucket] = i + 1;
 	}
-	if (copy_from_kernel_nofault(&uid, (u32 *)table + count, sizeof(uid))) {
+	if (copy_from_kernel_nofault(&uid, (const u32 *)(unsigned long)utable + count, sizeof(uid))) {
 		error = -EFAULT;
 		goto fail;
 	}
@@ -126,13 +128,15 @@ u64 maplesu_legacy_uid_lookup(unsigned long control)
 {
 	const u32 uid = __kuid_val(current_uid());
 	struct maplesu_legacy_uid_index *index;
-	unsigned long table;
+	unsigned long ucontrol, table, utable;
 	u32 i, value;
 	u64 allowed = 0;
 	if (!uid) return 1;
 	if (!control) return 0;
+	ucontrol = (((u64)control & (1ULL << 55)) && (((u64)control >> 56) >= 0xf0ULL))
+		? (unsigned long)((u64)control | (0xffULL << 56)) : control;
 	rcu_read_lock();
-	table = smp_load_acquire((unsigned long *)control);
+	table = smp_load_acquire((unsigned long *)ucontrol);
 	if (!table) goto out;
 	hash_for_each_possible_rcu(maplesu_legacy_uid_indexes, index, node, table) {
 		if (index->table != table) continue;
@@ -146,8 +150,10 @@ u64 maplesu_legacy_uid_lookup(unsigned long control)
 	}
 	/* Old writers/modules may still publish a plain list. No header is read
 	 * before or after that allocation, and its original admission is retained. */
+	utable = (((u64)table & (1ULL << 55)) && (((u64)table >> 56) >= 0xf0ULL))
+		? (unsigned long)((u64)table | (0xffULL << 56)) : table;
 	for (i = 0; i <= MAPLESU_UID_MAX; ++i) {
-		value = READ_ONCE(((u32 *)table)[i]);
+		value = READ_ONCE(((u32 *)utable)[i]);
 		if (!value) break;
 		if (value == uid) { allowed = 1; break; }
 	}

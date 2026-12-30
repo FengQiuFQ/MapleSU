@@ -13,8 +13,6 @@ internal object LenovoModeSwitchSigning {
         val target = InstallTargetMode.fromWorkMode(request.toMode)
         val options = InstallerServiceClient.withService(context, persistent = true, rootTarget = target) { service ->
             val record = service.getBootInstall("")
-            check(record.getString("reconciliationError").isNullOrEmpty()) { "LENOVO_AVB_INSTALLED_STATE_INVALID" }
-            check(!record.getBoolean("operationActive")) { "LENOVO_AVB_INSTALLED_STATE_BUSY" }
             val installed = if (record.getString("kind") == "NATIVE" && record.getString("operation") == "INSTALL" &&
                 record.getString("targetMode") == request.fromMode.name && record.getString("state") in
                 setOf("REBOOT_REQUIRED", "REBOOT_REQUESTED", "BOOT_IMAGE_VERIFIED")) {

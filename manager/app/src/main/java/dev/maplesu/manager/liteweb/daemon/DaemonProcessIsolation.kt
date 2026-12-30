@@ -30,13 +30,16 @@ class DaemonProcessIsolation(
         // Existing Android controller roots only. Never create groups or move another PID.
         private val ROOT_GROUPS = listOf(
             "/sys/fs/cgroup/cgroup.procs",
+            "/sys/fs/cgroup/uid_0/cgroup.procs",
             "/sys/fs/cgroup/system/cgroup.procs",
             "/sys/fs/cgroup/system/uid_0/cgroup.procs",
+            "/dev/freezer/cgroup.procs",
             "/dev/memcg/apps/cgroup.procs",
             "/dev/memcg/cgroup.procs",
             "/dev/cpuctl/cgroup.procs",
             "/dev/cpuset/cgroup.procs",
             "/dev/stune/cgroup.procs",
+            "/acct/uid_0/cgroup.procs",
             "/acct/cgroup.procs",
         )
 

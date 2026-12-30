@@ -118,8 +118,15 @@ internal class NativeSignedSwitchClient(private val context: Context) : SignedSw
         val hash = requireNotNull(prefs.getString("$switchId.sha256", null))
         check(candidate.isFile && Hashes.sha256(candidate) == hash) { "INSTALLER_CANDIDATE_CHANGED" }
         val signingMode = requireNotNull(prefs.getString("$switchId.mode", null))
-        val names = when (signingMode) { "AOSP" -> listOf("recovery", "vbmeta_system", "vbmeta"); "" -> emptyList(); else -> listOf("vbmeta") }
         val signedDirectory = File(context.cacheDir, "lenovo-avb-$switchId/signed")
+        val names = when (signingMode) {
+            "AOSP" -> listOf("recovery", "vbmeta_system", "vbmeta")
+            "NON_CHAINED" -> listOf("vbmeta_system", "vbmeta").filter { File(signedDirectory, "$it.img").isFile }.also {
+                check(it.size == 1) { "INSTALLER_SIGNED_IMAGES_REQUIRED" }
+            }
+            "CHAINED" -> listOf("vbmeta", "vbmeta_system").filter { File(signedDirectory, "$it.img").isFile }
+            else -> emptyList()
+        }
         val descriptors = mutableListOf<ParcelFileDescriptor>()
         try {
             val companions = Bundle()

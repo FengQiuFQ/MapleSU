@@ -43,7 +43,18 @@ static const char *const targets[MSU_POLICY_HOOK_COUNT] = {
 static const char *const allowed_symbols[] = { MSU_PH_ALLOWED_SYMBOLS };
 static uptr resolved[sizeof(allowed_symbols) / sizeof(allowed_symbols[0])];
 static uptr allocation, allocation_size, prepared_entry, active_word, transition_entry;
+static void *raw_allocation;
 static uptr module_write_entry;
+
+static uptr ph_untag_kernel(uptr addr)
+{
+    return ((addr & (1ULL << 55)) && ((addr >> 56) >= 0xf0ULL))
+        ? (addr | (0xffULL << 56)) : addr;
+}
+static uptr ph_untag_user(uptr addr)
+{
+    return (addr & (1ULL << 55)) ? addr : (addr & ~(0xffULL << 56));
+}
 /* One atomic receipt pairs the first runtime error with restoration progress.
  * A reader must never mistake a closed gate for completed VMA restoration. */
 static u64 failure_state;
@@ -329,30 +340,34 @@ static MSU_PH_NOCFI int command(struct msu_policy_hook_request *r)
         if (allocation) return -114;
         if (!r->bytes || r->bytes > MSU_POLICY_HOOK_MAX_IMAGE ||
             (r->bytes & (MSU_PH_PAGE_BYTES-1))) return -22;
-        allocation = (uptr)(alloc_image ? alloc_image(r->bytes) : alloc_execmem(MSU_PH_EXECMEM_MODULE_TEXT,r->bytes));
-        if (!allocation) return -12;
+        raw_allocation = alloc_image ? alloc_image(r->bytes) : alloc_execmem(MSU_PH_EXECMEM_MODULE_TEXT,r->bytes);
+        if (!raw_allocation) return -12;
+        allocation = ph_untag_kernel((uptr)raw_allocation);
         if (memory_nx(allocation, r->bytes / MSU_PH_PAGE_BYTES)) {
-            free_image((void *)allocation); allocation=0; return -5;
+            free_image(raw_allocation); raw_allocation = (void *)0; allocation=0; return -5;
         }
         allocation_size = r->bytes;
         for (i=0; i<allocation_size / MSU_PH_PAGE_BYTES; ++i) writable[i]=1;
         r->result=allocation; return 0;
     case MSU_PH_RELEASE:
-        if (!allocation || r->address != allocation || pinned || installed || prepared) return -16;
+        if (!allocation || ph_untag_kernel((uptr)r->address) != allocation || pinned || installed || prepared) return -16;
         /* No callback has been exposed. Drop every pointer before freeing so
          * response/query readback never dereferences the released gate. */
         prepared_entry=active_word=transition_entry=module_write_entry=0; described=0;
         clear(dispatches,sizeof dispatches);
-        free_image((void *)allocation); allocation=allocation_size=0;
+        free_image(raw_allocation ? raw_allocation : (void *)allocation);
+        raw_allocation = (void *)0; allocation=allocation_size=0;
         clear(writable,sizeof writable); clear(executable,sizeof executable); return 0;
-    case MSU_PH_READ:
+    case MSU_PH_READ: {
+        uptr read_addr = ph_untag_kernel((uptr)r->address);
         if (!r->bytes || r->bytes > MSU_POLICY_HOOK_CHUNK ||
-            (!owned(r->address,r->bytes) && !readable_symbol(r->address,r->bytes))) return -22;
-        return copy_out((void *)(uptr)r->data,(const void *)(uptr)r->address,r->bytes) ? -14 : 0;
+            (!owned(read_addr,r->bytes) && !readable_symbol(read_addr,r->bytes))) return -22;
+        return copy_out((void *)ph_untag_user((uptr)r->data),(const void *)read_addr,r->bytes) ? -14 : 0;
+    }
     case MSU_PH_WRITE:
         if (!r->bytes || r->bytes > MSU_POLICY_HOOK_CHUNK || installed ||
             !pages_have(r->address,r->bytes,writable)) return -22;
-        return copy_in((void *)(uptr)r->address,(const void *)(uptr)r->data,r->bytes) ? -14 : 0;
+        return copy_in((void *)(uptr)r->address,(const void *)ph_untag_user((uptr)r->data),r->bytes) ? -14 : 0;
     case MSU_PH_CALL: return call(r);
     case MSU_PH_BIND: {
         struct msu_policy_hook_dispatch entries[MSU_POLICY_HOOK_COUNT];
@@ -364,7 +379,7 @@ static MSU_PH_NOCFI int command(struct msu_policy_hook_request *r)
             !pages_have(r->predicate,8,executable) ||
             !pages_have(r->activation,4,writable) || (r->activation & 3) ||
             *(const u32 *)(uptr)r->activation) return -22;
-        if (copy_in(entries,(const void *)(uptr)r->data,sizeof entries)) return -14;
+        if (copy_in(entries,(const void *)ph_untag_user((uptr)r->data),sizeof entries)) return -14;
         for (i=0;i<MSU_POLICY_HOOK_COUNT;++i) {
             if (entries[i].operation != i || entries[i].installed ||
                 !entries[i].target || entries[i].target != resolve(targets[i]) ||
@@ -387,7 +402,7 @@ static MSU_PH_NOCFI int command(struct msu_policy_hook_request *r)
             r->bytes > (64u << 20) || r->args[0] > 0x7fffffff) return -22;
         rc = mark(0);
         if (rc) return rc;
-        r->result = (u64)native_write((unsigned int)r->args[0],(const void *)(uptr)r->data,r->bytes);
+        r->result = (u64)native_write((unsigned int)r->args[0],(const void *)ph_untag_user((uptr)r->data),r->bytes);
         rc = mark(1);
         if (rc) msu_policy_backend_note_error(rc);
         msu_policy_backend_reconcile();
@@ -465,6 +480,7 @@ long msu_policy_ioctl(struct file *file, unsigned int request, unsigned long use
     (void)file;
     if (request != MSU_POLICY_HOOK_IOCTL) return -25;
     if (!root()) return -1;
+    user = ph_untag_user(user);
     if (!__atomic_compare_exchange_n(&busy,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) return -16;
     rc = copy_in(&r,(const void *)user,sizeof r) ? -14 : 0;
     if (!rc && (r.version != MSU_POLICY_HOOK_VERSION || r.flags || r.reserved)) rc=-22;
@@ -531,5 +547,8 @@ MSU_PH_NOCFI void cleanup_module(void)
 #endif
     detach();
     /* Once code/snapshot callbacks were exposed, retain() makes unload busy. */
-    if (allocation && !pinned) free_image((void *)allocation);
+    if (allocation && !pinned) {
+        free_image(raw_allocation ? raw_allocation : (void *)allocation);
+        raw_allocation = (void *)0;
+    }
 }

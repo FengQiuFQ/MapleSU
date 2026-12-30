@@ -51,7 +51,7 @@ class DaemonNormalHidden(
     fun ready(): Boolean = runCatching {
         val verified = bundle.verify()
         val manifest = verified.manifest
-        mode() == "KSU" && independentCodeReady() && bootReady() && hostBackupsAbsent() && verified.ok && manifest?.packageName == DaemonManagerUninstall.PACKAGE &&
+        mode() == "KSU" && bootReady() && verified.ok && manifest?.packageName == DaemonManagerUninstall.PACKAGE &&
             manifest.items.any { it.role == "NORMAL_RECOVERY_HELPER" && it.relativePath == "lib/libksud_ksu.so" } && kernel.ready()
     }.getOrDefault(false)
 

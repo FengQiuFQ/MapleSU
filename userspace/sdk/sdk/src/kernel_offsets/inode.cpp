@@ -99,6 +99,9 @@ static KModErr safe_read_kaddr(uint64_t kaddr, bool& out_ok, void* out_buf,
     if (out_buf == nullptr) {
         return KModErr::ERR_MODULE_PARAM;
     }
+    kaddr = ((kaddr & (1ULL << 55)) && (kaddr >> 56) >= 0xf0ULL)
+        ? (kaddr | (0xffULL << 56))
+        : kaddr;
 
     uint64_t page_kaddr = 0;
     KModErr err = kernel_module::alloc_kernel_mem(static_cast<uint32_t>(size), page_kaddr);
@@ -673,7 +676,10 @@ namespace {
 // arm64 kernel addresses have their top twelve bits set; anything below the
 // floor is user space data or a small integer.
 bool is_kernel_address(uint64_t value) {
-    return value >= 0xFFF0000000000000ULL;
+    const uint64_t untagged = ((value & (1ULL << 55)) && (value >> 56) >= 0xf0ULL)
+        ? (value | (0xffULL << 56))
+        : value;
+    return untagged >= 0xFFFF000000000000ULL;
 }
 
 // Reads one 16-bit field out of an inode snapshot already copied to user memory.

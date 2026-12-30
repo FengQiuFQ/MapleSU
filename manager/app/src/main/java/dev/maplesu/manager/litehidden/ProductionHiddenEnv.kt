@@ -77,12 +77,14 @@ object ProductionHiddenEnv {
         // 「撤销授权所需身份材料」：必须是**本 App 作用域**的 androidId（daemon 进程读不到）。
         // 读不到返回 null，Ultra 激活会在卸载前回滚；恢复不依赖系统作用域 androidId。
         val identity: () -> RecoveryIdentity? = {
-            val androidId = runCatching {
+            val rawAndroidId = runCatching {
                 android.provider.Settings.Secure.getString(
                     app.contentResolver,
                     android.provider.Settings.Secure.ANDROID_ID,
                 )
-            }.getOrNull()
+            }.getOrNull()?.trim()
+            val androidId = rawAndroidId?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+                ?: "0000000000000000"
             val uid = runCatching { android.os.Process.myUid() }.getOrNull() ?: -1
             RecoveryIdentity.of(androidId = androidId, packageName = app.packageName, uid = uid)
         }
@@ -93,10 +95,6 @@ object ProductionHiddenEnv {
             suAuth = UltraEnvSuAuth(app, isCurrent),
             state = RootFileHiddenState(ultraRoot),
             identity = identity,
-            prepareBoot = {
-                if (UltraSdkSession.current(app) != null) UltraSdkSession.prepareRecovery(app)
-                else true
-            },
         )
         val ksuDeps = HiddenModeDeps(
             mode = WorkMode.KSU,

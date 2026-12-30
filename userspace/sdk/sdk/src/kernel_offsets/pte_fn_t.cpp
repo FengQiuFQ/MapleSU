@@ -52,6 +52,9 @@ static KModErr get_kernel_shellcode_u64_result(
 // shellcode execution error.
 static KModErr safe_read_kaddr(uint64_t kaddr, bool& ok, void* out_buf, size_t size) {
     ok = false;
+    kaddr = ((kaddr & (1ULL << 55)) && (kaddr >> 56) >= 0xf0ULL)
+        ? (kaddr | (0xffULL << 56))
+        : kaddr;
 
     uint64_t dst_kaddr = 0;
     KModErr err = kernel_module::alloc_kernel_mem(static_cast<uint32_t>(size), dst_kaddr);

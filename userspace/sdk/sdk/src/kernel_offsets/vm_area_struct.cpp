@@ -177,7 +177,7 @@ KModErr get_vm_area_struct_vm_mm_offset(uint32_t &offset) {
             return KModErr::OK;
         },
         mm_addr));
-    if (mm_addr < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(mm_addr)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -213,7 +213,7 @@ KModErr get_vm_area_struct_vm_mm_offset(uint32_t &offset) {
             return KModErr::OK;
         },
         vma_addr));
-    if (vma_addr < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(vma_addr)) {
         return KModErr::ERR_MODULE_OFFSET_NOT_FOUND;
     }
 

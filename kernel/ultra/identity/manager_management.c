@@ -1089,8 +1089,10 @@ static int msu_private_actor_attach(u64 id, u64 allocation, u64 target, u32 kcfi
     unsigned int i;
     u32 observed;
     int error;
-    if (!msu_is_kernel_va(target) || msu_untag_kernel_va(target) < 0xffff000000000004ULL ||
-        msu_untag_kernel_va(target) > ~0ULL - 4 || (target & 3)) return -EINVAL;
+    if (!msu_is_kernel_va(target) || !msu_is_kernel_va(allocation)) return -EINVAL;
+    allocation = msu_untag_kernel_va(allocation);
+    target = msu_untag_kernel_va(target);
+    if (target < 0xffff000000000004ULL || target > ~0ULL - 4 || (target & 3)) return -EINVAL;
     raw_spin_lock_irqsave(&msu_management_lock, flags);
     publication = msu_publication_find(id);
     session = publication ? publication->session : NULL;
@@ -1108,7 +1110,7 @@ static int msu_private_actor_attach(u64 id, u64 allocation, u64 target, u32 kcfi
     for (i = 0; i < publication->count; ++i) {
         struct msu_management_resource *member = publication->members[i].resource;
         if (publication->members[i].role == MAPLESU_PUBLICATION_PAYLOAD_CODE && member &&
-            (unsigned long)member->address == allocation) actor = member;
+            msu_untag_kernel_va((u64)(unsigned long)member->address) == allocation) actor = member;
     }
     if (!actor || actor->bytes < 8 || actor->uploaded != actor->bytes || actor->quarantined) {
         error = -EINVAL;
@@ -1129,7 +1131,9 @@ static int msu_private_actor_attach(u64 id, u64 allocation, u64 target, u32 kcfi
         error = -EFAULT;
         goto put;
     }
-    if (observed != kcfi || memcmp(actor->address, &kcfi, sizeof(kcfi))) {
+    if (observed != kcfi ||
+        memcmp((const void *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)actor->address),
+            &kcfi, sizeof(kcfi))) {
         error = -ESTALE;
         goto put;
     }
@@ -1641,6 +1645,7 @@ static struct msu_shared_bool *msu_shared_bool_find(u64 id)
 static int msu_shared_bool_free(struct msu_shared_bool *shared, u32 *effects)
 {
     unsigned long flags;
+    unsigned long untagged;
     int error;
     if (shared->references) return 0;
     if (!shared->address) {
@@ -1648,8 +1653,9 @@ static int msu_shared_bool_free(struct msu_shared_bool *shared, u32 *effects)
         return shared->quarantined ? -EIO : 0;
     }
     if (shared->quarantined) { *effects |= MAPLESU_EFFECT_QUARANTINED; return -EIO; }
-    error = set_memory_nx((unsigned long)shared->address, 1);
-    if (!error) error = set_memory_rw((unsigned long)shared->address, 1);
+    untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)shared->address);
+    error = set_memory_nx(untagged, 1);
+    if (!error) error = set_memory_rw(untagged, 1);
     if (error) {
         raw_spin_lock_irqsave(&msu_management_lock, flags);
         shared->quarantined = true;
@@ -1790,28 +1796,31 @@ static int msu_shared_bool_create_domain(struct msu_management_session *session,
     mutex_lock(&shared->operation);
     address = vmalloc(PAGE_SIZE);
     if (!address) { error = -ENOMEM; goto out; }
-    raw_spin_lock_irqsave(&msu_management_lock, flags);
-    shared->address = address;
-    shared->published_address = (unsigned long)address;
-    raw_spin_unlock_irqrestore(&msu_management_lock, flags);
-    response->metadata_length |= MAPLESU_EFFECT_ALLOCATED;
-    error = set_memory_nx((unsigned long)address, 1);
-    if (!error) error = set_memory_rw((unsigned long)address, 1);
-    if (!error) error = msu_management_construction_check(session, service);
-    if (error) {
-        int release_error = msu_shared_bool_free(shared, &response->metadata_length);
-        (void)release_error;
-        goto out;
+    {
+        unsigned long untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)address);
+        raw_spin_lock_irqsave(&msu_management_lock, flags);
+        shared->address = address;
+        shared->published_address = untagged;
+        raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+        response->metadata_length |= MAPLESU_EFFECT_ALLOCATED;
+        error = set_memory_nx(untagged, 1);
+        if (!error) error = set_memory_rw(untagged, 1);
+        if (!error) error = msu_management_construction_check(session, service);
+        if (error) {
+            int release_error = msu_shared_bool_free(shared, &response->metadata_length);
+            (void)release_error;
+            goto out;
+        }
+        memset(address, 0, PAGE_SIZE);
+        WRITE_ONCE(*address, value);
+        raw_spin_lock_irqsave(&msu_management_lock, flags);
+        shared->creator = session;
+        shared->creator_reference = true;
+        shared->references = 1;
+        raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+        response->result = untagged;
+        response->metadata_address = shared->id;
     }
-    memset(address, 0, PAGE_SIZE);
-    WRITE_ONCE(*address, value);
-    raw_spin_lock_irqsave(&msu_management_lock, flags);
-    shared->creator = session;
-    shared->creator_reference = true;
-    shared->references = 1;
-    raw_spin_unlock_irqrestore(&msu_management_lock, flags);
-    response->result = (unsigned long)address;
-    response->metadata_address = shared->id;
 out:
     mutex_unlock(&shared->operation);
     return error;
@@ -2442,7 +2451,7 @@ static int msu_management_write_text(struct msu_management_session *session,
     addresses = vmalloc((size_t)count * sizeof(*addresses));
     if (!addresses) return -ENOMEM;
     for (i = 0; i < count; ++i)
-        addresses[i] = (void *)(unsigned long)(operation->address +
+        addresses[i] = (void *)(unsigned long)(msu_untag_kernel_va(operation->address) +
             (u64)i * sizeof(*instructions));
     /* Native kprobe order: CPU hotplug read lock precedes text_mutex. */
     cpus_read_lock();
@@ -2511,11 +2520,14 @@ static int msu_management_write(struct msu_management_session *session,
         error = protected ? -EBUSY : msu_management_check(session);
         if (error) { mutex_unlock(&text_mutex); goto out; }
         /* One-byte nofault writes make a fault's confirmed prefix exact. */
-        for (written = 0; written < operation->length; ++written) {
-            if (copy_to_kernel_nofault((void *)(unsigned long)(operation->address + written),
-                bytes + written, 1)) { error = -EFAULT; break; }
-            response->result = written + 1;
-            response->metadata_length |= MAPLESU_EFFECT_WRITTEN;
+        {
+            u64 untagged_target = msu_untag_kernel_va(operation->address);
+            for (written = 0; written < operation->length; ++written) {
+                if (copy_to_kernel_nofault((void *)(unsigned long)(untagged_target + written),
+                    bytes + written, 1)) { error = -EFAULT; break; }
+                response->result = written + 1;
+                response->metadata_length |= MAPLESU_EFFECT_WRITTEN;
+            }
         }
         mutex_unlock(&text_mutex);
     }
@@ -2532,10 +2544,12 @@ static bool msu_publication_code(u32 role)
 static int msu_publication_release_control(struct msu_publication *publication, u32 *effects)
 {
     unsigned long flags;
+    unsigned long untagged;
     int error;
     if (!publication->control) return 0;
-    error = set_memory_nx((unsigned long)publication->control, 1);
-    if (!error) error = set_memory_rw((unsigned long)publication->control, 1);
+    untagged = (unsigned long)msu_untag_kernel_va((u64)(unsigned long)publication->control);
+    error = set_memory_nx(untagged, 1);
+    if (!error) error = set_memory_rw(untagged, 1);
     if (error) {
         raw_spin_lock_irqsave(&msu_management_lock, flags);
         publication->quarantined = true;
@@ -2776,24 +2790,28 @@ static int msu_publication_prepare_snapshot(struct msu_management_session *sessi
         .actor_attach_function = (unsigned long)msu_private_actor_attach,
         .payload_function = (unsigned long)msu_private_return_payload,
     };
-    error = set_memory_nx((unsigned long)publication->control, 1);
-    if (!error) error = set_memory_ro((unsigned long)publication->control, 1);
-    if (error) goto cancel;
-    error = msu_management_construction_check(session, service);
-    if (error) goto cancel;
-    if (service) {
-        for (i = 0; i < publication->count; ++i) {
-            struct msu_shared_bool *shared = publication->members[i].shared_bool;
-            if (!shared) continue;
-            mutex_lock(&shared->operation);
-            if (shared->creator_reference && !shared->creator)
-                error = msu_shared_bool_drop_creator(shared, NULL, &response->metadata_length);
-            mutex_unlock(&shared->operation);
-            if (error) goto cancel;
+    {
+        unsigned long untagged_control =
+            (unsigned long)msu_untag_kernel_va((u64)(unsigned long)publication->control);
+        error = set_memory_nx(untagged_control, 1);
+        if (!error) error = set_memory_ro(untagged_control, 1);
+        if (error) goto cancel;
+        error = msu_management_construction_check(session, service);
+        if (error) goto cancel;
+        if (service) {
+            for (i = 0; i < publication->count; ++i) {
+                struct msu_shared_bool *shared = publication->members[i].shared_bool;
+                if (!shared) continue;
+                mutex_lock(&shared->operation);
+                if (shared->creator_reference && !shared->creator)
+                    error = msu_shared_bool_drop_creator(shared, NULL, &response->metadata_length);
+                mutex_unlock(&shared->operation);
+                if (error) goto cancel;
+            }
         }
+        response->result = publication->id;
+        response->metadata_address = untagged_control;
     }
-    response->result = publication->id;
-    response->metadata_address = (unsigned long)publication->control;
     response->metadata_length |= MAPLESU_EFFECT_PUBLICATION_PREPARED;
     mutex_unlock(&publication->operation);
     goto out;
@@ -3390,7 +3408,9 @@ int msu_runtime_service_write(const maplesu_host_instance *host, u64 id,
         return response->status = -EINVAL;
     bytes = vmalloc(length);
     if (!bytes) return response->status = -ENOMEM;
-    if (copy_from_kernel_nofault(bytes, source, length)) { error = -EFAULT; goto free_bytes; }
+    if (copy_from_kernel_nofault(bytes,
+            (const void *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)source),
+            length)) { error = -EFAULT; goto free_bytes; }
     error = msu_runtime_construction_lock(host, id, owner, true, &service);
     if (error) goto free_bytes;
     resource = msu_management_resource_domain(NULL, service, handle);
@@ -3458,7 +3478,8 @@ int msu_runtime_service_shared_bool_store(const maplesu_host_instance *host,
     raw_spin_lock_irqsave(&msu_management_lock, flags);
     if (!error && (!msu_runtime_service_live(service) || shared->service != service ||
         !shared->address || !shared->references || shared->quarantined ||
-        shared->published_address != (unsigned long)shared->address)) error = -ESTALE;
+        shared->published_address !=
+            (unsigned long)msu_untag_kernel_va((u64)(unsigned long)shared->address))) error = -ESTALE;
     if (!error) {
         WRITE_ONCE(*shared->address, value);
         response->metadata_length |= MAPLESU_EFFECT_WRITTEN;
@@ -3484,7 +3505,9 @@ int msu_runtime_service_prepare(const maplesu_host_instance *host, u64 id,
     memset(response, 0, sizeof(*response));
     if (!msu_management_sleepable()) return response->status = -EWOULDBLOCK;
     if (!input || !input_members) return response->status = -EINVAL;
-    if (copy_from_kernel_nofault(&descriptor, input, sizeof(descriptor)))
+    if (copy_from_kernel_nofault(&descriptor,
+            (const void *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)input),
+            sizeof(descriptor)))
         return response->status = -EFAULT;
     error = msu_publication_descriptor_check(&descriptor);
     if (error) return response->status = error;
@@ -3493,7 +3516,9 @@ int msu_runtime_service_prepare(const maplesu_host_instance *host, u64 id,
     if (error) return response->status = error;
     members = vmalloc(descriptor.member_count * sizeof(*members));
     if (!members) return response->status = -ENOMEM;
-    if (copy_from_kernel_nofault(members, input_members, descriptor.member_count * sizeof(*members))) {
+    if (copy_from_kernel_nofault(members,
+            (const void *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)input_members),
+            descriptor.member_count * sizeof(*members))) {
         error = -EFAULT;
         goto free_members;
     }

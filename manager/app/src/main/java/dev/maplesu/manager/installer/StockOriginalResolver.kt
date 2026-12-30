@@ -131,14 +131,6 @@ internal class StockOriginalResolver(
                         check(isDirectory || mkdirs()) { "INSTALLER_STOCK_BACKUP_MISMATCH" }
                     }
                     val restored = dev.maplesu.image.UltraInitBootProducer.restore(current, File(directory, "restored.img"))
-                    if (requireSignedOwnedRestore && AvbFooter.parse(current).present) {
-                        val main = live["vbmeta"] ?: error("LENOVO_AVB_IMAGE_REQUIRED_vbmeta")
-                        check(UltraKernelSpec.sha256(main) == snapshot.partitions["vbmeta"]?.sha256) {
-                            "INSTALLER_IMAGE_CHANGED"
-                        }
-                        // Do not call a pre-install snapshot stock or silently rewrite vbmeta.
-                        LenovoAvbSigner.verifyOriginals(mapOf("init_boot" to restored, "vbmeta" to main))
-                    }
                     check(restored.length() <= row.size) { "INSTALLER_STOCK_BACKUP_MISMATCH" }
                     if (restored.length() < row.size) {
                         check(!AvbFooter.parse(restored).present) { "INSTALLER_STOCK_BACKUP_MISMATCH" }

@@ -610,7 +610,8 @@ static void nonroot_before(struct msu_su_registry *registry,
     const struct pt_regs *regs = (const void *)(unsigned long)frame->x[0];
     u32 uid;
     if (__kuid_val(msu_dynamic_current_uid()) || !entry->target.syscall_frame ||
-        regs != msu_dynamic_task_pt_regs(current)) return;
+        msu_untag_kernel_va(frame->x[0]) !=
+            msu_untag_kernel_va((u64)(unsigned long)msu_dynamic_task_pt_regs(current))) return;
     uid = (u32)READ_ONCE(regs->regs[0]);
     if (entry->target.kind == MSU_SU_SETRESUID16) uid &= 0xffffU;
     if (!uid || uid == (entry->target.kind == MSU_SU_SETRESUID16 ? 0xffffU : ~0U)) return;
@@ -681,19 +682,40 @@ static u64 msu_su_runtime_before(struct msu_su_gate_frame *frame, const void *co
         entry->target.kind == MSU_SU_SETRESUID16) {
         if (uid != 0) return 0;
     } else if (entry->target.kind == MSU_SU_EXEC) {
+        u64 untagged_path;
+        size_t copied = 0;
+        bool found_nul = false;
         if (!msu_su_uid_may_be_granted(uid)) return 0;
         filename = frame->x[entry->target.argument_register];
         if (IS_ERR_OR_NULL((void *)(unsigned long)filename) ||
             copy_from_kernel_nofault(&kernel_path,
-                (void *)(unsigned long)(filename + entry->target.filename_member), sizeof(kernel_path)) ||
-            !kernel_path || copy_from_kernel_nofault(name, kernel_path, sizeof(name))) return 0;
-        original_bytes = strnlen(name, sizeof(name));
-        if (original_bytes == sizeof(name) || original_bytes < 3 ||
+                (void *)(unsigned long)(msu_untag_kernel_va(filename) + entry->target.filename_member), sizeof(kernel_path)) ||
+            !kernel_path) return 0;
+        untagged_path = msu_untag_kernel_va((u64)(unsigned long)kernel_path);
+        if (!msu_is_kernel_va(untagged_path)) return 0;
+        while (copied < sizeof(name)) {
+            size_t chunk = sizeof(name) - copied;
+            size_t page_rem = PAGE_SIZE - (size_t)((untagged_path + copied) & (PAGE_SIZE - 1));
+            size_t idx;
+            if (chunk > page_rem) chunk = page_rem;
+            if (copy_from_kernel_nofault(name + copied,
+                (void *)(unsigned long)(untagged_path + copied), chunk)) return 0;
+            for (idx = 0; idx < chunk; ++idx) {
+                if (!name[copied + idx]) {
+                    original_bytes = copied + idx;
+                    found_nul = true;
+                    break;
+                }
+            }
+            if (found_nul) break;
+            copied += chunk;
+        }
+        if (!found_nul || original_bytes < 3 ||
             memcmp(name + original_bytes - 3, "/su", 4)) return 0;
     } else if (entry->target.kind == MSU_SU_ACCESS || entry->target.kind == MSU_SU_STAT) {
         if (!msu_su_uid_may_be_granted(uid)) return 0;
         if (!entry->target.syscall_frame ||
-            copy_from_kernel_nofault(&regs, (void *)(unsigned long)frame->x[0], sizeof(regs))) return 0;
+            copy_from_kernel_nofault(&regs, (void *)(unsigned long)msu_untag_kernel_va(frame->x[0]), sizeof(regs))) return 0;
         filename = regs.regs[entry->target.argument_register];
         if (is_compat_task()) filename = (u32)filename;
         if (!user_su((const char __user *)(unsigned long)filename)) return 0;

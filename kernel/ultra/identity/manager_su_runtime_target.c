@@ -121,9 +121,13 @@ int msu_su_runtime_filename_field(struct msu_runtime_btf_field *output)
      * The bound is the slab's allocation extent, not a claimed struct sizeof. */
     for (offset = 0; offset <= extent - sizeof(void *); offset += sizeof(void *)) {
         for (i = 0; i < ARRAY_SIZE(names); ++i) {
-            if (copy_from_kernel_nofault(&pointer, (const unsigned char *)names[i] + offset,
-                    sizeof(pointer)) || !pointer ||
-                copy_from_kernel_nofault(sample, (const void *)pointer, sizeof(sample)) ||
+            u64 uname = msu_untag_kernel_va((u64)(unsigned long)names[i]);
+            if (copy_from_kernel_nofault(&pointer,
+                    (const void *)(unsigned long)(uname + offset), sizeof(pointer)) ||
+                !msu_is_kernel_va((u64)pointer) ||
+                copy_from_kernel_nofault(sample,
+                    (const void *)(unsigned long)msu_untag_kernel_va((u64)pointer),
+                    sizeof(sample)) ||
                 memcmp(sample, sentinels[i], sizeof(sample))) break;
         }
         if (i != ARRAY_SIZE(names)) continue;

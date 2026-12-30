@@ -106,14 +106,21 @@ internal class DaemonBootSuperuserAuthority(
             val savedIdentity = runCatching { RecoveryIdentity.parse(File(root, "identity.json").readText()) }.getOrNull()
                 ?.takeIf { it.packageName == managerPackage }
             val resolvedUid = savedIdentity?.uid ?: runCatching {
-                val pm = shell.run("/system/bin/pm list packages -U --user 0 '$managerPackage' 2>/dev/null")
+                val pm = shell.run("/system/bin/pm list packages -U --user 0 '$managerPackage' 2>/dev/null || " +
+                    "/system/bin/cmd package list packages -U --user 0 '$managerPackage' 2>/dev/null")
                 if (pm.code == 0) DaemonSuPackageCatalog.parse(pm.output)
                     ?.firstOrNull { it.packageName == managerPackage }?.uid
                 else null
-            }.getOrNull() ?: return null
+            }.getOrNull() ?: DaemonManagerUninstall.retainedUid("$root/manager-uninstall.receipt")
+                ?: return null
             val user = resolvedUid / 100000
-            val authStore = Paths.get("/data/user/$user/$managerPackage/no_backup/authorizations.bin")
-            if (!authStore.parent.toFile().isDirectory) return null
+            val primaryStore = Paths.get("/data/user/$user/$managerPackage/no_backup/authorizations.bin")
+            val mirrorStore = Paths.get("/data_mirror/data_ce/null/$user/$managerPackage/no_backup/authorizations.bin")
+            val authStore = when {
+                primaryStore.parent.toFile().isDirectory -> primaryStore
+                mirrorStore.parent.toFile().isDirectory -> mirrorStore
+                else -> return null
+            }
             val identities = PackageIdentityReader(SystemPackageSnapshotSource(resolvedUid))
             fun execute(op: String, args: List<String>) = SuperuserOps.run(resolvedUid,
                 authStore,

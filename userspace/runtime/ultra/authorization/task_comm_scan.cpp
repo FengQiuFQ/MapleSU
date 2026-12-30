@@ -56,6 +56,8 @@ KModErr get_task_struct_comm_offset(uint32_t& offset) {
     uint64_t task = 0;
     auto error = execute_kernel_asm_func(bytes, task);
     if (is_failed(error)) return error;
+    if ((task & (1ULL << 55)) && (task >> 56) >= 0xf0ULL)
+        task |= (0xffULL << 56);
     if (task < 0xffff000000000000ULL ||
         task > std::numeric_limits<uint64_t>::max() - 8191)
         return KModErr::ERR_MODULE_NOT_KADDR;

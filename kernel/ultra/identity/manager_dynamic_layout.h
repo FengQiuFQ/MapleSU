@@ -17,12 +17,13 @@
 #include <linux/nsproxy.h>
 #include "msu_resolver_build_config.h"
 
-/* ARM64 CONFIG_KASAN_HW_TAGS=y (MTE, e.g. ColorOS 16/17) places 0xf0..0xfe in
- * bits [59:56] of slab/vmalloc/execmem pointers while bit 55 remains 1.
+/* ARM64 CONFIG_KASAN_HW_TAGS=y (MTE, e.g. ColorOS 16/17, SM8750P Oryon) places
+ * 0xf0..0xfe in bits [63:56] of slab/vmalloc/execmem pointers while bit 55 == 1.
  * Canonicalize kernel addresses before arithmetic or range comparisons. */
 static inline u64 msu_untag_kernel_va(u64 addr)
 {
-    return (addr & (1ULL << 55)) ? (addr | (0xffULL << 56)) : addr;
+    return ((addr & (1ULL << 55)) && ((addr >> 56) >= 0xf0ULL))
+        ? (addr | (0xffULL << 56)) : addr;
 }
 static inline bool msu_is_kernel_va(u64 addr)
 {

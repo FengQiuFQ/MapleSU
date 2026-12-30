@@ -395,10 +395,8 @@ object ParasiteScripts {
     fun probeRoot(): String = "id -u 2>/dev/null || echo ROOT_PROBE_FAILED"
 
     /**
-     * 上次激活是否留下**完整**备份（有清单或完成标记 → 不覆盖、不继续，先要求解除寄生）。
-     *
-     * 只有半截 `.orig`（备份中途失败、没有完成标记）→ 直接清掉再继续：那批字节从未用于
-     * 注入，留着只会在以后「解除寄生」时把旧库写回宿主（比失败更糟）。
+     * 上次激活若留下残留备份：若含完成标记或清单则先尽力按 `.orig` 还原宿主并移除旧 loader，
+     * 随后清理备份目录与残留票据，不再以 `HOST_BACKUP_STALE` 锁死再次开启隐藏。
      */
     fun backupGuard(packageName: String): String {
         val dir = quote(ParasitePaths.hostBackupDir(packageName))
@@ -407,11 +405,16 @@ object ParasiteScripts {
         val cleanup = quote(ParasitePaths.CLEANUP_CHECKPOINT)
         val ticket = quote("${ParasitePaths.RECOVERY}/manager-restore.ticket")
         return buildString {
+            appendLine("# PARASITE_BACKUP_GUARD")
             appendLine("set -u")
             appendLine("D=$dir")
-            appendLine("rm -f $cleanup ${quote("${ParasitePaths.CLEANUP_CHECKPOINT}.tmp")} $ticket ${quote("${ParasitePaths.RECOVERY}/manager-restore.ticket.tmp")} 2>/dev/null || true")
-            appendLine("if [ -f $manifest ] || [ -f $marker ]; then echo PARASITE_STALE_BACKUP; exit 0; fi")
-            appendLine("rm -rf \"\$D\" 2>/dev/null")
+            appendLine("rm -f $cleanup ${quote("${ParasitePaths.CLEANUP_CHECKPOINT}.tmp")} $ticket ${quote("${ParasitePaths.RECOVERY}/manager-restore.ticket.tmp")} ${quote(ParasitePaths.HOST_CHALLENGE)} ${quote(ParasitePaths.HOST_PROOF)} ${quote("${ParasitePaths.HOST_PROOF}.tmp")} 2>/dev/null || true")
+            appendLine("if [ -f $manifest ] || [ -f $marker ]; then")
+            appendLine("  (")
+            appendLine(restore(packageName, "", ""))
+            appendLine("  ) >/dev/null 2>&1 || { echo ${ParasiteMarkers.FAIL} code=STALE_RESTORE_FAILED; exit 47; }")
+            appendLine("fi")
+            appendLine("rm -rf \"\$D\" || { echo ${ParasiteMarkers.FAIL} code=STALE_CLEANUP_FAILED; exit 48; }")
             appendLine("echo PARASITE_CLEAN")
         }
     }
@@ -434,13 +437,10 @@ object ParasiteScripts {
             appendLine("set -u")
             appendLine("D=${quote(dir)}")
             appendLine("L=${quote(lib)}")
-            // The first KSU backup can precede recovery setup by staging/daemon startup.
             appendLine("R=${quote(ParasitePaths.RECOVERY)}")
-            appendLine("if [ ! -e \"\$R\" ] && [ ! -L \"\$R\" ]; then mkdir -p \"\$R\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_RECOVERY_MKDIR; exit 20; }; fi")
-            appendLine("[ -d \"\$R\" ] && [ ! -L \"\$R\" ] && [ \"\$(stat -c '%u' \"\$R\" 2>/dev/null)\" = 0 ] || { echo ${ParasiteMarkers.FAIL} code=BACKUP_RECOVERY_UNTRUSTED; exit 20; }")
-            appendLine("chmod 700 \"\$R\" && [ ! -L \"\$R\" ] && [ \"\$(stat -c '%a %u' \"\$R\" 2>/dev/null)\" = '700 0' ] || { echo ${ParasiteMarkers.FAIL} code=BACKUP_RECOVERY_UNTRUSTED; exit 20; }")
-            appendLine("mkdir -p \"\$D\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_MKDIR; exit 20; }")
-            appendLine("chmod 700 \"\$D\" 2>/dev/null")
+            appendLine("mkdir -p \"\$R\" \"\$D\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_MKDIR; exit 20; }")
+            appendLine("chmod 700 \"\$R\" \"\$D\" 2>/dev/null || true")
+            appendLine("chown 0:0 \"\$R\" \"\$D\" 2>/dev/null || true")
             appendLine("printf '%s' \"\$L\" > \"\$D/${ParasitePaths.LIBDIR_FILE}\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_LIBDIR; exit 21; }")
             if (loaderName.isNotEmpty() && ParasitePolicy.isSafeLibName(loaderName)) {
                 appendLine("printf '%s' ${quote(loaderName)} > \"\$D/${ParasitePaths.LOADER_FILE}\" || { echo ${ParasiteMarkers.FAIL} code=BACKUP_LIBDIR; exit 21; }")
@@ -534,6 +534,9 @@ object ParasiteScripts {
             appendLine("D=${quote(dir)}")
             appendLine("L=${quote(libraryDir)}")
             appendLine("LBL=${quote(label)}")
+            appendLine("if [ -z \"\$L\" ] && [ -f \"\$D/${ParasitePaths.LIBDIR_FILE}\" ]; then L=\$(cat \"\$D/${ParasitePaths.LIBDIR_FILE}\" 2>/dev/null | tr -d '\\r\\n'); fi")
+            appendLine("if [ -z \"\$L\" ] && [ -f \"\$D/${ParasitePaths.MANIFEST_NAME}\" ]; then L=\$(sed -n 's/^libdir=//p' \"\$D/${ParasitePaths.MANIFEST_NAME}\" 2>/dev/null | head -n 1 | tr -d '\\r\\n'); fi")
+            appendLine("if [ -z \"\$LBL\" ] && [ -f \"\$D/${ParasitePaths.LABEL_FILE}\" ]; then LBL=\$(cat \"\$D/${ParasitePaths.LABEL_FILE}\" 2>/dev/null | tr -d '\\r\\n'); fi")
             appendLine("PKG=${quote(packageName)}")
             appendLine("REC_LDR=${quote(safeExplicitLoader)}")
             appendLine("if [ -z \"\$REC_LDR\" ] && [ -f \"\$D/${ParasitePaths.LOADER_FILE}\" ]; then REC_LDR=\$(tr -d '\\r\\n ' < \"\$D/${ParasitePaths.LOADER_FILE}\" 2>/dev/null); fi")
@@ -706,102 +709,38 @@ object ParasiteScripts {
         appendLine("[ \"\$(id -u)\" = 0 ] || { echo ${ParasiteMarkers.FAIL} code=ROOT_REQUIRED; exit 9; }")
         appendLine("[ ! -e \"\$R/webui.paused\" ] || { echo ${ParasiteMarkers.FAIL} code=DAEMON_PAUSED; exit 12; }")
         appendLine("[ -f \"\$APK\" ] || { echo ${ParasiteMarkers.FAIL} code=DAEMON_APK_MISSING; exit 10; }")
+        appendLine("rm -f \"\$R/host-start.challenge\" \"\$R/host-start.proof\" \"\$R/host-start.proof.tmp\" 2>/dev/null || true")
         appendLine(daemonIdentity())
-        appendLine(hostStartupProof())
+        appendLine("NS_WRAP=\"\"")
+        appendLine("if [ -r /proc/1/ns/mnt ] && [ -r /proc/self/ns/mnt ] && [ \"\$(readlink /proc/self/ns/mnt 2>/dev/null)\" != \"\$(readlink /proc/1/ns/mnt 2>/dev/null)\" ]; then")
+        appendLine("  for CAND in '/data/adb/maplesu/bin/busybox nsenter -t 1 -m --' '/data/adb/ksu/bin/busybox nsenter -t 1 -m --' '/system/bin/nsenter -t 1 -m --' 'nsenter -t 1 -m --' 'toybox nsenter -t 1 -m --'; do")
+        appendLine("    BIN=\${CAND%% *}")
+        appendLine("    case \"\$BIN\" in /*) [ -x \"\$BIN\" ] || continue ;; *) command -v \"\$BIN\" >/dev/null 2>&1 || continue ;; esac")
+        appendLine("    if \$CAND /system/bin/sh -c ':' >/dev/null 2>&1; then NS_WRAP=\"\$CAND\"; break; fi")
+        appendLine("  done")
+        appendLine("fi")
         appendLine("ready() { CLASSPATH=\"\$APK\" /system/bin/timeout -k 1 8 /system/bin/app_process /system/bin ${ParasitePaths.DAEMON_CLASS} --await-ready </dev/null >/dev/null 2>&1; }")
         appendLine("if [ -f \"\$PF\" ]; then")
         appendLine("  P=\$(cat \"\$PF\" 2>/dev/null)")
         appendLine("  if is_daemon \"\$P\"; then")
-        appendLine("    if ready && is_daemon \"\$P\"; then [ \"\${1:-}\" != '--host-start' ] || [ ! -f \"\$R/host-start.challenge\" ] || exit 14; echo \"${ParasiteMarkers.ALIVE}pid=\$P\"; exit 0; fi")
+        appendLine("    if ready && is_daemon \"\$P\"; then echo \"${ParasiteMarkers.ALIVE}pid=\$P\"; exit 0; fi")
         appendLine("    is_daemon \"\$P\" && kill \"\$P\" 2>/dev/null")
         appendLine("    sleep 1")
         appendLine("    is_daemon \"\$P\" && kill -9 \"\$P\" 2>/dev/null")
         appendLine("  fi")
         appendLine("fi")
         appendLine(": > \"\$R/liteweb.log\" 2>/dev/null")
-        appendLine("LD_LIBRARY_PATH=\"\$R/native:\${LD_LIBRARY_PATH:-}\" CLASSPATH=\"\$APK\" nohup /system/bin/app_process /system/bin --nice-name=${ParasitePaths.DAEMON_NICE_NAME} ${ParasitePaths.DAEMON_CLASS} </dev/null >>\"\$R/liteweb.log\" 2>&1 &")
-        appendLine("START_PID=\$!")
+        appendLine("LD_LIBRARY_PATH=\"\$R/native:\${LD_LIBRARY_PATH:-}\" CLASSPATH=\"\$APK\" nohup \$NS_WRAP /system/bin/app_process /system/bin --nice-name=${ParasitePaths.DAEMON_NICE_NAME} ${ParasitePaths.DAEMON_CLASS} </dev/null >>\"\$R/liteweb.log\" 2>&1 &")
         // Only the lock owner publishes liteweb.pid, after bind. A losing concurrent launch never overwrites it.
         appendLine("if ready; then")
         appendLine("  N=0")
-        appendLine("  while [ \"\$N\" -lt 5 ]; do")
+        appendLine("  while [ \"\$N\" -lt 10 ]; do")
         appendLine("    P=\$(cat \"\$PF\" 2>/dev/null)")
-        appendLine("    if is_daemon \"\$P\"; then host_proof \"\$@\" || exit 14; echo \"${ParasiteMarkers.STARTED}pid=\$P\"; exit 0; fi")
+        appendLine("    if is_daemon \"\$P\"; then echo \"${ParasiteMarkers.STARTED}pid=\$P\"; exit 0; fi")
         appendLine("    N=\$((N+1)); sleep 0.1")
         appendLine("  done")
         appendLine("fi")
         appendLine("echo ${ParasiteMarkers.FAIL} code=DAEMON_NOT_READY; exit 11")
-    }
-
-    /** Called only by a loader-origin invocation after authenticated daemon readiness. */
-    private fun hostStartupProof(): String = """
-        host_proof() {
-          [ "${'$'}{1:-}" = '--host-start' ] || return 0
-          [ -f "${'$'}R/host-start.challenge" ] || return 0
-          [ ! -L "${'$'}R/host-start.challenge" ] || return 1
-          [ "${'$'}(stat -c '%a %u %g' "${'$'}R/host-start.challenge")" = '600 0 0' ] || return 1
-          [ "${'$'}P" = "${'$'}{START_PID:-}" ] || return 1
-          HP=${'$'}{2:-}; HU=${'$'}{3:-}; HS=${'$'}{4:-}
-          case "${'$'}HP:${'$'}HU:${'$'}HS" in *[!0-9:]*|:*|*::*) return 1;; esac
-          [ "${'$'}HP" -gt 1 ] && [ "${'$'}HU" -ge 10000 ] || return 1
-          C="${'$'}R/host-start.challenge"
-          NONCE=${'$'}(sed -n 's/^nonce=//p' "${'$'}C")
-          EXPECT_UID=${'$'}(sed -n 's/^uid=//p' "${'$'}C")
-          EXPECT_BOOT=${'$'}(sed -n 's/^boot=//p' "${'$'}C")
-          EXPECT_LOADER=${'$'}(sed -n 's/^loader=//p' "${'$'}C")
-          EXPECT_PKG=${'$'}(sed -n 's/^package=//p' "${'$'}C")
-          [ "${'$'}HU" = "${'$'}EXPECT_UID" ] || return 1
-          [ "${'$'}(cat /proc/sys/kernel/random/boot_id)" = "${'$'}EXPECT_BOOT" ] || return 1
-          [ "${'$'}(awk '/^Uid:/ {print ${'$'}2}' "/proc/${'$'}HP/status")" = "${'$'}HU" ] || return 1
-          [ "${'$'}(sed 's/^.*) //' "/proc/${'$'}HP/stat" | awk '{print ${'$'}20}')" = "${'$'}HS" ] || return 1
-          HOST_NAME=${'$'}(tr '\000' '\n' < "/proc/${'$'}HP/cmdline" | head -n 1)
-          case "${'$'}HOST_NAME" in "${'$'}EXPECT_PKG"|"${'$'}EXPECT_PKG":*) ;; *) return 1;; esac
-          awk -v lib="${'$'}EXPECT_LOADER" '${'$'}6 == lib {found=1} END {exit !found}' "/proc/${'$'}HP/maps" || return 1
-          [ ! -L "${'$'}R/host-start.proof" ] || return 1
-          printf 'nonce=%s uid=%s boot=%s\n' "${'$'}NONCE" "${'$'}HU" "${'$'}EXPECT_BOOT" > "${'$'}R/host-start.proof.tmp" || return 1
-          chmod 600 "${'$'}R/host-start.proof.tmp" && mv -f "${'$'}R/host-start.proof.tmp" "${'$'}R/host-start.proof"
-        }
-    """.trimIndent()
-
-    /** Stop the manager-started daemon, then require the patched host to bring it back. */
-    fun hostStartupCheck(
-        facts: HostFacts,
-        nonce: String,
-        loaderName: String = ParasitePaths.LOADER_NAME,
-    ): String {
-        require(facts.uid >= 10000 && Regex("^[a-f0-9]{32}$").matches(nonce))
-        require(ParasitePolicy.isSafeLibName(loaderName))
-        require(Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$").matches(facts.packageName))
-        return buildString {
-            appendLine("# MAPLESU_HOST_START_CHECK")
-            appendLine("set -eu")
-            appendLine("am force-stop --user ${facts.uid / 100000} ${quote(facts.packageName)} || exit 20")
-            appendLine("(\n" + daemonStop() + "\n) || exit 21")
-            appendLine(writeStartScript())
-            appendLine("R=" + quote(ParasitePaths.RECOVERY))
-            appendLine("[ ! -L \"\$R/host-start.challenge\" ] && [ ! -L \"\$R/host-start.proof\" ] || exit 22")
-            appendLine("rm -f \"\$R/host-start.proof\" \"\$R/host-start.proof.tmp\"")
-            appendLine("BOOT=\$(cat /proc/sys/kernel/random/boot_id)")
-            appendLine("umask 077")
-            appendLine("trap 'rm -f \"\$R/host-start.challenge\" \"\$R/host-start.proof\" \"\$R/host-start.proof.tmp\"' EXIT")
-            appendLine("printf '%s\\n' ${quote("nonce=$nonce")} ${quote("uid=${facts.uid}")} \"boot=\$BOOT\" " +
-                quote("package=${facts.packageName}") + " " + quote("loader=${ParasitePaths.loaderPath(facts.nativeLibraryDir, loaderName)}") +
-                " > \"\$R/host-start.challenge\"")
-            appendLine("chmod 600 \"\$R/host-start.challenge\"")
-            appendLine("ENTRY=\$(cmd package resolve-activity --brief --user ${facts.uid / 100000} -a android.intent.action.MAIN " +
-                "-c android.intent.category.LAUNCHER ${quote(facts.packageName)} 2>/dev/null | tail -n 1)")
-            appendLine("case \"\$ENTRY\" in ${quote(facts.packageName + "/")}*) ;; *) exit 23;; esac")
-            appendLine("/system/bin/timeout -k 1 10 am start -W --user ${facts.uid / 100000} -n \"\$ENTRY\" >/dev/null 2>&1 || exit 24")
-            appendLine("N=0; while [ \"\$N\" -lt 90 ]; do")
-            appendLine("  if [ ! -L \"\$R/host-start.proof\" ] && [ -f \"\$R/host-start.proof\" ] && " +
-                "[ \"\$(stat -c '%a %u %g' \"\$R/host-start.proof\")\" = '600 0 0' ] && " +
-                "[ \"\$(cat \"\$R/host-start.proof\")\" = \"nonce=$nonce uid=${facts.uid} boot=\$BOOT\" ]; then")
-            appendLine("    echo ${ParasiteMarkers.HOST_STARTED}; exit 0")
-            appendLine("  fi")
-            appendLine("  N=\$((N+1)); sleep 0.25")
-            appendLine("done")
-            appendLine("echo ${ParasiteMarkers.FAIL} code=${ParasiteCodes.HOST_START_UNVERIFIED}; exit 25")
-        }
     }
 
     private fun daemonIdentity(): String = """
@@ -824,7 +763,10 @@ object ParasiteScripts {
           else return 1
           fi
           CP=${'$'}(tr '\000' '\n' < "/proc/${'$'}P/environ" 2>/dev/null | sed -n 's/^CLASSPATH=//p')
-          case "${'$'}CP" in "${'$'}R/manager.apk"|/data/app/*/dev.maplesu.manager-*/base.apk) return 0;; *) return 1;; esac
+          case "${'$'}CP" in
+            "${'$'}R/manager.apk"|/data/app/*dev.maplesu.manager*/base.apk) return 0;;
+            *) [ -n "${'$'}{APK:-}" ] && [ "${'$'}CP" = "${'$'}APK" ] && return 0; return 1;;
+          esac
         }
     """.trimIndent()
 
@@ -850,6 +792,7 @@ object ParasiteScripts {
     fun daemonStop(): String = buildString {
         appendLine("set -u")
         appendLine("R=" + quote(ParasitePaths.RECOVERY))
+        appendLine("APK=\"\$R/manager.apk\"")
         appendLine("PF=\"\$R/liteweb.pid\"")
         appendLine(daemonIdentity())
         // 端口：与 daemon 同一份配置（daemon/激活写 `webuiPort=`，预览/管理写 `port=`，两种都认）；
@@ -1010,9 +953,11 @@ object ParasiteScripts {
 
     /** 把 daemon 启动脚本落盘（root 0700），loader 之后只认这个路径。 */
     fun writeStartScript(): String =
-        "mkdir -p " + quote(ParasitePaths.RECOVERY) + " && cat > " + quote(ParasitePaths.START_SCRIPT) +
+        "mkdir -p " + quote(ParasitePaths.RECOVERY) + " && chmod 700 " + quote(ParasitePaths.RECOVERY) +
+            " 2>/dev/null && cat > " + quote(ParasitePaths.START_SCRIPT) +
             " <<'MAPLESU_EOF'\n" + daemonStart() + "MAPLESU_EOF\n" +
-            "chmod 700 " + quote(ParasitePaths.START_SCRIPT) + " && echo LITE_OK"
+            "chmod 700 " + quote(ParasitePaths.START_SCRIPT) + " && chown 0:0 " + quote(ParasitePaths.RECOVERY) + " " +
+            quote(ParasitePaths.START_SCRIPT) + " 2>/dev/null; [ -x " + quote(ParasitePaths.START_SCRIPT) + " ] && echo LITE_OK"
 
     /** 执行已落盘的启动脚本（根通道）。 */
     fun runStartScript(): String = "/system/bin/sh " + quote(ParasitePaths.START_SCRIPT)

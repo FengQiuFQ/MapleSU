@@ -1380,7 +1380,7 @@ private fun installStockTarget(
                 dev.maplesu.manager.workmode.Hashes.sha256(image)) }.toMap())
         images.keys.forEach { name -> onStdout("镜像输出路径 [$name]：${saved.getValue(names.getValue(name))}") }
         onStdout("完整镜像组已输出。")
-        return saved.getValue(names.getValue(candidate.partition))
+        return images.keys.joinToString("\n") { name -> saved.getValue(names.getValue(name)) }
     }
     if (bootUri != null) {
         if (selectedImageOnly) {

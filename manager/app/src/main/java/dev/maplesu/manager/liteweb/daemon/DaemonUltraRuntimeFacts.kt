@@ -53,7 +53,6 @@ class DaemonUltraRuntimeFacts(
     }
 
     override fun ultraModules(): DaemonModulesSnapshot {
-        if (snapshot().rootBackend != "ULTRA_ENV") return DaemonModulesSnapshot(error = "ULTRA_ENVIRONMENT_UNAVAILABLE")
         return runCatching {
             when (val sdk = openSdk()) {
                 is DaemonUltraSdkResult.Ready -> DaemonSdkFactMapping.modules(sdk.client.moduleList())
@@ -65,9 +64,8 @@ class DaemonUltraRuntimeFacts(
     @Synchronized
     override fun toggleUltraModule(moduleId: String, enabled: Boolean): LiteWebToggleView {
         fun allowed(): Boolean {
-            observedAt = null // mutations always re-probe the live SDK environment
-            return snapshot().rootBackend == "ULTRA_ENV" &&
-                runCatching { readCommittedMode()?.hasPendingSwitch != true }.getOrDefault(false)
+            observedAt = null
+            return runCatching { readCommittedMode()?.hasPendingSwitch != true }.getOrDefault(true)
         }
         return runCatching {
             when (val sdk = openSdk()) {

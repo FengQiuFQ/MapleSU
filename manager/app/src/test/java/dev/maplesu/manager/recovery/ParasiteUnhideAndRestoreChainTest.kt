@@ -199,15 +199,33 @@ class ParasiteUnhideAndRestoreChainTest {
     }
 
     @Test
-    fun managerUninstallRemovesArtProfileDirectoriesToEliminateEaccesOracle() {
+    fun managerUninstallRemovesArtProfileDirectoriesAndHasNoDefensiveDataDirPreGates() {
         val daemonScript = DaemonManagerUninstall.script("/data/adb/maplesu/recovery/manager-uninstall.receipt")
         assertTrue(daemonScript.contains("pm uninstall -k 'dev.maplesu.manager'"))
+        assertFalse("must never abort when /data/user/0/dev.maplesu.manager is hidden by mount namespace",
+            daemonScript.contains("STAGE=manager_data"))
+        assertTrue(daemonScript.contains("/data_mirror/data_ce/null/0/dev.maplesu.manager"))
         val profileCleanup = "rm -rf /data/misc/profiles/cur/*/'dev.maplesu.manager' /data/misc/profiles/ref/'dev.maplesu.manager'"
-        assertEquals(
-            "both already-absent and fresh pm uninstall -k branches must purge ART profiles",
-            2,
-            daemonScript.split(profileCleanup).size - 1,
+        assertTrue(
+            "uninstall script must purge ART profiles",
+            daemonScript.contains(profileCleanup),
         )
+
+        val dir = Files.createTempDirectory("maplesu-uninstall-nopregate-").toFile()
+        try {
+            val bundle = RecoveryBundle(LocalRecoveryFs(), directory = dir.absolutePath, locationPolicy = { true })
+            val uninstall = DaemonManagerUninstall(
+                bundle = bundle,
+                runner = { RecoveryCommandResult(0, "Success\nMAPLESU_MANAGER_UNINSTALL ABSENT uid=0 data=retained\n") },
+                hidden = { false },
+                receiptPath = "/data/adb/maplesu/recovery/manager-uninstall.receipt",
+                recoveryReady = { false },
+            )
+            val json = uninstall.uninstall()
+            assertEquals("""{"ok":true,"state":"absent","data":"retained"}""", json)
+        } finally {
+            dir.deleteRecursively()
+        }
 
         val commands = mutableListOf<String>()
         val step = UltraEnvBackend(root = { cmd ->

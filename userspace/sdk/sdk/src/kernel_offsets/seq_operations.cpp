@@ -77,7 +77,7 @@ KModErr get_seq_operations_show_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (!read_ok || cmdline_seq < kKernelAddrMin) {
+    if (!read_ok || !offset_probe_is_kernel_va(cmdline_seq)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
     uint64_t version_seq = 0;
@@ -85,7 +85,7 @@ KModErr get_seq_operations_show_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (!read_ok || version_seq < kKernelAddrMin) {
+    if (!read_ok || !offset_probe_is_kernel_va(version_seq)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -108,7 +108,7 @@ KModErr get_seq_operations_show_offset(uint32_t& offset) {
         if (!read_ok) {
             return KModErr::ERR_MODULE_OFFSET_NOT_FOUND;
         }
-        if (cmdline_ops < kKernelAddrMin || version_ops < kKernelAddrMin) {
+        if (!offset_probe_is_kernel_va(cmdline_ops) || !offset_probe_is_kernel_va(version_ops)) {
             continue;
         }
         if (cmdline_ops == version_ops) {
@@ -128,7 +128,7 @@ KModErr get_seq_operations_show_offset(uint32_t& offset) {
 
         bool all_callbacks = true;
         for (int i = 0; i < 4; ++i) {
-            if (cmdline_entries[i] < kKernelAddrMin || version_entries[i] < kKernelAddrMin) {
+            if (!offset_probe_is_kernel_va(cmdline_entries[i]) || !offset_probe_is_kernel_va(version_entries[i])) {
                 all_callbacks = false;
                 break;
             }
@@ -207,7 +207,7 @@ KModErr get_seq_operations_show_kcfi_hash(uint32_t& out_hash) {
         if (is_failed(err)) {
             return err;
         }
-        if (!read_ok || ops <= kKernelAddrMin) {
+        if (!read_ok || !offset_probe_is_kernel_va(ops)) {
             continue;
         }
 
@@ -216,7 +216,7 @@ KModErr get_seq_operations_show_kcfi_hash(uint32_t& out_hash) {
         if (is_failed(err)) {
             return err;
         }
-        if (!read_ok || show_func <= kKernelAddrMin) {
+        if (!read_ok || !offset_probe_is_kernel_va(show_func)) {
             continue;
         }
 

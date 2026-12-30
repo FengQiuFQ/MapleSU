@@ -116,7 +116,7 @@ KModErr get_file_operations_llseek_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -182,7 +182,7 @@ KModErr get_file_operations_read_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -248,7 +248,7 @@ KModErr get_file_operations_write_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -315,7 +315,7 @@ KModErr get_file_operations_read_iter_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -382,7 +382,7 @@ KModErr get_file_operations_write_iter_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -448,7 +448,7 @@ KModErr get_file_operations_iterate_shared_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -514,7 +514,7 @@ KModErr get_file_operations_unlocked_ioctl_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -580,7 +580,7 @@ KModErr get_file_operations_poll_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -646,7 +646,7 @@ KModErr get_file_operations_mmap_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -712,7 +712,7 @@ KModErr get_file_operations_open_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -778,7 +778,7 @@ KModErr get_file_operations_release_offset(uint32_t& offset) {
     if (is_failed(err)) {
         return err;
     }
-    if (f_op < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(f_op)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 

@@ -9,10 +9,15 @@
 #include <sys/utsname.h>
 #include <ctime>
 #include <unistd.h>
+#include <unordered_map>
 #include <zlib.h>
 
 namespace maplesu::module_policy {
 namespace {
+constexpr uint64_t untag_kernel_va(uint64_t addr) noexcept {
+    return ((addr & (1ULL << 55)) && (addr >> 56) >= 0xf0ULL)
+        ? (addr | (0xffULL << 56)) : addr;
+}
 uint64_t installed_activation = 0;
 void check(const char* operation, KModErr error) {
     if (is_failed(error)) throw std::runtime_error(std::string("MODULE_POLICY_SDK_") + operation +
@@ -21,6 +26,7 @@ void check(const char* operation, KModErr error) {
 class SdkIo final : public PolicyKernelIo {
     const char* allocation_function = "vmalloc";
     uint64_t native_lookup = 0;
+    std::unordered_map<uint64_t, uint64_t> raw_allocations;
     void select_bundle(const KernelPolicyBundle& bundle) override {
         if (bundle.compatibility) for (const auto& function : bundle.compatibility->functions)
             if (function.name == "vmalloc_noprof") allocation_function = "vmalloc_noprof";
@@ -71,10 +77,18 @@ class SdkIo final : public PolicyKernelIo {
             const char* alt = std::string_view(allocation_function) == "vmalloc_noprof" ? "vmalloc" : "vmalloc_noprof";
             fn = lookup(alt);
         }
-        return call(fn, args);
+        const uint64_t raw = call(fn, args);
+        const uint64_t untagged = untag_kernel_va(raw);
+        if (untagged) raw_allocations[untagged] = raw;
+        return untagged;
     }
     void release(uint64_t address) override {
-        const std::array<uint64_t, 1> args{address};
+        uint64_t raw = address;
+        if (const auto it = raw_allocations.find(address); it != raw_allocations.end()) {
+            raw = it->second;
+            raw_allocations.erase(it);
+        }
+        const std::array<uint64_t, 1> args{raw};
         (void)call(lookup("vfree"), args);
     }
     void read(uint64_t address, std::span<uint8_t> bytes) override {
@@ -107,6 +121,7 @@ public:
     void activate(uint64_t address, bool enabled) override {
         using namespace kernel_module;
         using namespace asmjit::a64;
+        address = untag_kernel_va(address);
         if (address < 0xffff000000000000ULL || (address & 3))
             throw std::runtime_error("MODULE_POLICY_SDK_ACTIVATION_ADDRESS");
         if (enabled) {

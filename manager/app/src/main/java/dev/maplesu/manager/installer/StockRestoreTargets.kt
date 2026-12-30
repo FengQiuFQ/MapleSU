@@ -22,8 +22,7 @@ internal object StockRestoreTargets {
             val rows = record.getJSONObject("snapshot").getJSONObject("partitions")
             val expected = record.getJSONObject("expected")
             val signing = when (record.getString("signingMode")) {
-                "CHAINED" -> setOf("vbmeta")
-                "NON_CHAINED" -> setOf("vbmeta", "vbmeta_system").filter { rows.has(it) }.toSet()
+                "CHAINED", "NON_CHAINED" -> setOf("vbmeta", "vbmeta_system").filter { rows.has(it) }.toSet()
                 "AOSP" -> setOf("vbmeta", "recovery", "vbmeta_system")
                 else -> return@runCatching true
             }
@@ -68,12 +67,12 @@ internal object StockRestoreTargets {
         val rows = before.getJSONObject("partitions")
         val oldNames = rows.keys().asSequence().toSet()
         val signed = record.optString("signingMode").isNotEmpty()
-        check(snapshot.partitions.keys.all { it in oldNames } &&
+        check((snapshot.partitions.keys - oldNames).all { !signed && it == "vbmeta_system" } &&
             (oldNames - snapshot.partitions.keys).all { signed && it in setOf("recovery", "vbmeta_system") })
         val expected = record.getJSONObject("expected")
         val tracked = oldNames.filter { it in carriers || it == "vendor_boot" || signed && it in setOf("vbmeta", "recovery", "vbmeta_system") }.toSet()
         check(expected.keys().asSequence().toSet() == tracked)
-        snapshot.partitions.forEach { (name, now) ->
+        snapshot.partitions.filterKeys { it in oldNames }.forEach { (name, now) ->
             val old = rows.getJSONObject(name)
             val identity = requireNotNull(now.identity)
             check(old.getString("resolvedPath") == now.resolvedPath && old.getLong("size") == now.size &&

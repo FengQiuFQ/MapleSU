@@ -112,19 +112,48 @@ public final class LenovoAvbSigner {
                     writeStandalone(vbmeta, generate(main.algorithm, merged, main, main.location, keys), containerPad);
                     outputs.put(nonChainedContainer, vbmeta);
                 } else if (companions.containsKey(nonChainedContainer)) {
-                    File vbmeta = copy(required(companions, nonChainedContainer), directory, nonChainedContainer);
-                    Info main = read(vbmeta);
-                    Map<String, File> finalImages = new LinkedHashMap<>(restored);
-                    finalImages.put(partition, image);
-                    List<byte[]> descriptors = mode == Mode.NON_CHAINED && "vbmeta_system".equals(nonChainedContainer)
-                            && find(main, 2, partition) == null && find(main, 4, partition) == null
-                            ? restoreDescriptors(merge(main.raw, read(image).raw), restored)
-                            : restoreDescriptors(main.raw, finalImages);
-                    if (!sameDescriptors(main.raw, descriptors)) {
-                        require(main.algorithm != 0, "VBMETA_UNSIGNED");
-                        writeStandalone(vbmeta, generate(main.algorithm, descriptors, main, main.location, keys), vbmeta.length());
+                    Info sourceMain = read(required(companions, nonChainedContainer));
+                    if (mode != Mode.CHAINED || matchesTestKey(sourceMain, keys)) {
+                        File vbmeta = copy(required(companions, nonChainedContainer), directory, nonChainedContainer);
+                        Info main = read(vbmeta);
+                        Map<String, File> finalImages = new LinkedHashMap<>(restored);
+                        finalImages.put(partition, image);
+                        List<byte[]> descriptors = mode == Mode.NON_CHAINED && "vbmeta_system".equals(nonChainedContainer)
+                                && find(main, 2, partition) == null && find(main, 4, partition) == null
+                                ? restoreDescriptors(merge(main.raw, read(image).raw), restored)
+                                : restoreDescriptors(main.raw, finalImages);
+                        if (!sameDescriptors(main.raw, descriptors)) {
+                            require(main.algorithm != 0, "VBMETA_UNSIGNED");
+                            writeStandalone(vbmeta, generate(main.algorithm, descriptors, main, main.location, keys), vbmeta.length());
+                        }
+                        outputs.put(nonChainedContainer, vbmeta);
                     }
-                    outputs.put(nonChainedContainer, vbmeta);
+                }
+                if (mode == Mode.CHAINED && !restored.isEmpty() && companions.containsKey("vbmeta_system")) {
+                    File sysSource = required(companions, "vbmeta_system");
+                    Info sourceSys = read(sysSource);
+                    boolean referencesRestored = false;
+                    for (String restoredName : restored.keySet()) {
+                        if (find(sourceSys, 2, restoredName) != null || find(sourceSys, 4, restoredName) != null) {
+                            referencesRestored = true;
+                            break;
+                        }
+                    }
+                    if (referencesRestored) {
+                        if (matchesTestKey(sourceSys, keys)) {
+                            List<byte[]> sysDescriptors = restoreDescriptors(sourceSys.raw, restored);
+                            if (!sameDescriptors(sourceSys.raw, sysDescriptors)) {
+                                require(sourceSys.algorithm != 0, "VBMETA_UNSIGNED");
+                                File sysOut = copy(sysSource, directory, "vbmeta_system");
+                                Info sysInfo = read(sysOut);
+                                writeStandalone(sysOut, generate(sysInfo.algorithm, sysDescriptors, sysInfo, sysInfo.location, keys), sysOut.length());
+                                outputs.put("vbmeta_system", sysOut);
+                            }
+                        }
+                        Map<String, File> restoredVerify = new LinkedHashMap<>(restored);
+                        restoredVerify.put("vbmeta_system", outputs.getOrDefault("vbmeta_system", sysSource));
+                        verify(restoredVerify);
+                    }
                 }
             }
             Map<String, File> verifyImages = new LinkedHashMap<>(restored);
@@ -248,6 +277,7 @@ public final class LenovoAvbSigner {
             info.algorithm = (int) u32(header, 28); algorithm(info.algorithm);
             info.minor = u32(header, 8); info.rollback = u64(header, 112);
             info.flags = u32(header, 120); info.location = u32(header, 124);
+            info.release = slice(header, 128, 48);
             info.contentSize = footer.present ? footer.originalImageSize : file.length();
             info.key = within(info.blob, HEADER + auth, aux, u64(header, 64), u64(header, 72));
             long start = u64(header, 96), size = u64(header, 104);
@@ -277,6 +307,43 @@ public final class LenovoAvbSigner {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /**
+     * Inspects a user-supplied non-chained companion image (file-patch mode) so selecting
+     * vbmeta_system.img always exports as vbmeta_system even if useVbmetaSystem was left unchecked,
+     * and accidentally selecting an OEM-locked main vbmeta.img that chains vbmeta_system is caught
+     * before producing a bricking vbmeta image.
+     */
+    public static String detectNonChainedCompanionName(String partition, File companion, String hintName, Keys keys)
+            throws Exception {
+        Info info = read(companion);
+        boolean chainsVbmetaSystem = find(info, 4, "vbmeta_system") != null;
+        boolean hasPartitionRef = find(info, 2, partition) != null || find(info, 4, partition) != null;
+        if (chainsVbmetaSystem && !hasPartitionRef && !matchesTestKey(info, keys)) {
+            throw new IOException("LENOVO_AVB_SELECT_VBMETA_SYSTEM: 当前选择的是 OEM 签名的主 vbmeta.img（已链式委托 vbmeta_system），请改选同固件的 vbmeta_system.img");
+        }
+        if (!chainsVbmetaSystem) {
+            if ((hintName != null && hintName.toLowerCase(java.util.Locale.ROOT).contains("vbmeta_system")) ||
+                    companion.getName().toLowerCase(java.util.Locale.ROOT).contains("vbmeta_system") ||
+                    info.location > 0) {
+                return "vbmeta_system";
+            }
+            boolean hasBoot = find(info, 2, "boot") != null || find(info, 4, "boot") != null;
+            for (byte[] raw : info.raw) {
+                long tag = u64(raw, 0);
+                if (tag == 1 || tag == 2) {
+                    String target = name(raw);
+                    if ("system".equals(target) || "system_ext".equals(target) || "product".equals(target)) {
+                        return "vbmeta_system";
+                    }
+                }
+            }
+            if ("init_boot".equals(partition) && !hasBoot && (hasPartitionRef || find(info, 2, "pvmfw") != null)) {
+                return "vbmeta_system";
+            }
+        }
+        return "vbmeta";
     }
 
     /**
@@ -400,6 +467,111 @@ public final class LenovoAvbSigner {
                 footer.vbmetaSize > 0 && footer.reservedZero && footer.valid(length);
     }
 
+    /**
+     * Synchronizes standalone vbmeta_system / vbmeta containers when restoring stock boot / init_boot.
+     * Containers that already verify against restoredPartitions or do not reference them are untouched.
+     */
+    public static Map<String, File> synchronizeRestoredContainers(
+            Map<String, File> restoredPartitions,
+            Map<String, File> liveCompanions,
+            Map<String, File> alternateCompanions,
+            File directory,
+            Keys keys) throws Exception {
+        return synchronizeRestoredContainers(restoredPartitions, liveCompanions, alternateCompanions, directory, keys, true);
+    }
+
+    public static Map<String, File> synchronizeRestoredContainers(
+            Map<String, File> restoredPartitions,
+            Map<String, File> liveCompanions,
+            Map<String, File> alternateCompanions,
+            File directory,
+            Keys keys,
+            boolean requireSigned) throws Exception {
+        Map<String, File> updated = new LinkedHashMap<>();
+        if (restoredPartitions.isEmpty() || liveCompanions.isEmpty()) return updated;
+        for (String containerName : List.of("vbmeta_system", "vbmeta")) {
+            File liveFile = liveCompanions.get(containerName);
+            if (liveFile == null || !liveFile.isFile() || !hasMetadata(liveFile)) continue;
+            Info liveInfo = read(liveFile);
+            if (liveInfo.algorithm == 0 || (liveInfo.flags & 2L) != 0L) continue;
+            Map<String, File> referenced = new LinkedHashMap<>();
+            for (Map.Entry<String, File> entry : restoredPartitions.entrySet()) {
+                if (find(liveInfo, 2, entry.getKey()) != null || find(liveInfo, 4, entry.getKey()) != null) {
+                    referenced.put(entry.getKey(), entry.getValue());
+                }
+            }
+            if (referenced.isEmpty()) continue;
+            Map<String, File> liveCheck = new LinkedHashMap<>(referenced);
+            liveCheck.put(containerName, liveFile);
+            boolean liveMatches = false;
+            try {
+                verify(liveCheck);
+                liveMatches = true;
+            } catch (Exception ignored) {
+            }
+            if (liveMatches) continue;
+
+            File altFile = alternateCompanions != null ? alternateCompanions.get(containerName) : null;
+            if (altFile != null && altFile.isFile() && altFile.length() == liveFile.length() && hasMetadata(altFile)) {
+                boolean altMatches = false;
+                try {
+                    Map<String, File> altCheck = new LinkedHashMap<>(referenced);
+                    altCheck.put(containerName, altFile);
+                    if ("vbmeta_system".equals(containerName)) {
+                        File mainFile = updated.getOrDefault("vbmeta", liveCompanions.get("vbmeta"));
+                        if (mainFile != null && mainFile.isFile() && hasMetadata(mainFile)) {
+                            Info mainInfo = read(mainFile);
+                            if (mainInfo.algorithm != 0 && (mainInfo.flags & 2L) == 0L &&
+                                    find(mainInfo, 4, "vbmeta_system") != null) {
+                                altCheck.put("vbmeta", mainFile);
+                            }
+                        }
+                    }
+                    verify(altCheck);
+                    altMatches = true;
+                } catch (Exception ignored) {
+                }
+                if (altMatches) {
+                    if (!directory.isDirectory()) require(directory.mkdirs(), "OUTPUT_DIRECTORY_EXISTS");
+                    File out = copy(altFile, directory, containerName);
+                    updated.put(containerName, out);
+                    continue;
+                }
+            }
+
+            if (!matchesTestKey(liveInfo, keys)) {
+                if (requireSigned) {
+                    throw new IOException("LENOVO_AVB_HASH_MISMATCH: " + containerName);
+                }
+                continue;
+            }
+            if (!directory.isDirectory()) require(directory.mkdirs(), "OUTPUT_DIRECTORY_EXISTS");
+            File out = copy(liveFile, directory, containerName);
+            Info outInfo = read(out);
+            List<byte[]> descriptors = restoreDescriptors(outInfo.raw, referenced);
+            writeStandalone(out, generate(outInfo.algorithm, descriptors, outInfo, outInfo.location, keys), out.length());
+            Map<String, File> outCheck = new LinkedHashMap<>(referenced);
+            outCheck.put(containerName, out);
+            verify(outCheck);
+            updated.put(containerName, out);
+        }
+        return updated;
+    }
+
+    private static long bootPayloadEnd(File image) {
+        try {
+            BootImageInspector.Report report = BootImageInspector.inspect(image);
+            long end = report.pageSize;
+            long[][] sections = {{report.kernelOffset, report.kernelSize}, {report.ramdiskOffset, report.ramdiskSize},
+                    {report.secondOffset, report.secondSize}, {report.recoveryDtboOffset, report.recoveryDtboSize},
+                    {report.dtbOffset, report.dtbSize}, {report.signatureOffset, report.signatureSize}};
+            for (long[] section : sections) if (section[1] > 0) end = Math.max(end, align(section[0] + section[1], report.pageSize));
+            return end <= image.length() ? end : 0L;
+        } catch (Exception ignored) {
+            return 0L;
+        }
+    }
+
     private static List<byte[]> restoreDescriptors(List<byte[]> descriptors, Map<String, File> restored) throws Exception {
         List<byte[]> result = new ArrayList<>();
         for (byte[] raw : descriptors) {
@@ -408,7 +580,9 @@ public final class LenovoAvbSigner {
             if (image != null && tag == 2) {
                 AvbFooter footer = AvbFooter.parse(image);
                 require(!footer.present || validFooter(footer, image.length()), "FOOTER_INVALID");
-                long content = footer.present ? footer.originalImageSize : u64(raw, 16);
+                long content = footer.present ? footer.originalImageSize
+                        : Math.max(bootPayloadEnd(image), u64(raw, 16) <= image.length() ? u64(raw, 16) : 0L);
+                if (content <= 0) content = image.length();
                 require(content > 0 && content <= image.length(), "HASH_IMAGE_SIZE");
                 String algorithm = ascii(raw, 24, 32);
                 result.add(hash(name(raw), content, algorithm, salt(raw), hashFile(image, content, algorithm, salt(raw)), u32(raw, 68)));
@@ -460,7 +634,12 @@ public final class LenovoAvbSigner {
         put32(header, 28, algorithm); put64(header, 40, spec[0]); put64(header, 48, spec[0]); put64(header, 56, spec[1]);
         put64(header, 64, data.length); put64(header, 72, encoded.length); put64(header, 80, data.length + encoded.length);
         put64(header, 104, data.length); put64(header, 112, info.rollback); put32(header, 120, info.flags); put32(header, 124, location);
-        byte[] release = "avbtool 1.3.0".getBytes(StandardCharsets.US_ASCII); System.arraycopy(release, 0, header, 128, release.length);
+        if (info.release != null && info.release.length == 48 && info.release[0] != 0) {
+            System.arraycopy(info.release, 0, header, 128, 48);
+        } else {
+            byte[] release = "avbtool 1.3.0".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(release, 0, header, 128, release.length);
+        }
         byte[] auxiliary = Arrays.copyOf(concat(data, encoded), aux), authentication = new byte[auth];
         if (key != null) {
             require(((RSAPrivateCrtKey) key).getModulus().bitLength() == spec[1] * 8, "KEY_SIZE");
@@ -532,7 +711,7 @@ public final class LenovoAvbSigner {
         return found;
     }
     private static List<byte[]> merge(List<byte[]> original, List<byte[]> rebuilt) throws IOException {
-        List<byte[]> result = new ArrayList<>(); TreeMap<String, byte[]> named = new TreeMap<>();
+        List<byte[]> result = new ArrayList<>(); Map<String, byte[]> named = new LinkedHashMap<>();
         Set<ByteBuffer> properties = new HashSet<>();
         for (List<byte[]> list : List.of(original, rebuilt)) for (byte[] raw : list) {
             long tag = u64(raw, 0);
@@ -556,8 +735,15 @@ public final class LenovoAvbSigner {
         }
         return digest.digest();
     }
-    private static void writeStandalone(File file, byte[] data, long padding) throws Exception {
-        long size = align(data.length, padding); require(size <= file.length(), "VBMETA_PARTITION_SPACE");
+    private static void writeStandalone(File file, byte[] data, long originalLength) throws Exception {
+        long size;
+        if (originalLength >= BLOCK && originalLength % BLOCK == 0 && data.length <= originalLength) {
+            size = originalLength;
+        } else {
+            size = align(data.length, BLOCK);
+            long capacity = originalLength >= 65536L ? originalLength : 65536L;
+            require(size <= capacity, "VBMETA_PARTITION_SPACE");
+        }
         try (RandomAccessFile output = new RandomAccessFile(file, "rw")) { output.setLength(0); output.write(data); output.setLength(size); output.getFD().sync(); }
     }
     private static File copy(File source, File directory, String name) throws Exception {
@@ -586,6 +772,6 @@ public final class LenovoAvbSigner {
     private static void require(boolean condition, String code) throws IOException { if (!condition) throw new IOException("LENOVO_AVB_" + code); }
     static final class Info {
         int algorithm; long minor, rollback, flags, location, contentSize;
-        byte[] blob, key; final List<byte[]> raw = new ArrayList<>();
+        byte[] blob, key, release; final List<byte[]> raw = new ArrayList<>();
     }
 }

@@ -288,7 +288,7 @@ KModErr get_file_f_op_offset(uint32_t &offset) {
         memcpy(&file1_value, file1_snapshot.data() + probe, sizeof(file1_value));
         memcpy(&socket_value, socket_snapshot.data() + probe, sizeof(socket_value));
         if (file0_value == 0 || file1_value == 0 || socket_value == 0 ||
-            file0_value != file1_value || file0_value < kKernelAddrMin ||
+            file0_value != file1_value || !offset_probe_is_kernel_va(file0_value) ||
             file0_value == socket_value) {
             continue;
         }
@@ -582,7 +582,7 @@ KModErr get_file_private_data_offset(uint32_t &offset) {
         RETURN_IF_ERROR(read_kernel_mem(null_file + field_offset, &null_value, sizeof(null_value)));
         RETURN_IF_ERROR(
             read_kernel_mem(event_file + field_offset, &event_value, sizeof(event_value)));
-        if (null_value != 0 || event_value < kKernelAddrMin) {
+        if (null_value != 0 || !offset_probe_is_kernel_va(event_value)) {
             continue;
         }
         candidates.push_back(static_cast<uint32_t>(field_offset));
@@ -650,7 +650,7 @@ KModErr get_file_f_mapping_offset(uint32_t &offset) {
         uint64_t file1_value = 0;
         RETURN_IF_ERROR(read_kernel_mem(file0_ptr + probe, &file0_value, sizeof(file0_value)));
         RETURN_IF_ERROR(read_kernel_mem(file1_ptr + probe, &file1_value, sizeof(file1_value)));
-        if (file0_value < kKernelAddrMin || file1_value < kKernelAddrMin) {
+        if (!offset_probe_is_kernel_va(file0_value) || !offset_probe_is_kernel_va(file1_value)) {
             continue;
         }
         uint64_t file0_host = 0;

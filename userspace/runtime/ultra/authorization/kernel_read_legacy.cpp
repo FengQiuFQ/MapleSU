@@ -92,8 +92,9 @@ KModErr find_symbol(const char* const (&names)[N], uint64_t& output) {
     for (const auto name : names) {
         SymbolHit hit{};
         const auto error = kallsyms_lookup_name(name, hit, SymbolMatchMode::Exact);
-        if (is_ok(error) && hit.addr >= 0xffff000000000000ULL) {
-            output = hit.addr;
+        const uint64_t untagged = maplesu_kernel_read::untag_kernel_va(hit.addr);
+        if (is_ok(error) && untagged >= 0xffff000000000000ULL) {
+            output = untagged;
             return KModErr::OK;
         }
         if (is_failed(error) && error != KModErr::ERR_MODULE_SYMBOL_NOT_EXIST)
@@ -137,6 +138,7 @@ KModErr resolve_symbols(const RequestIdentity& identity) {
 }
 
 KModErr read_batch(uint64_t source, uint8_t* destination, uint32_t size) {
+    source = maplesu_kernel_read::untag_kernel_va(source);
     auto context = init_aarch64_asm();
     auto a = context.assembler();
     const auto failed = a->newLabel(), restore = a->newLabel();

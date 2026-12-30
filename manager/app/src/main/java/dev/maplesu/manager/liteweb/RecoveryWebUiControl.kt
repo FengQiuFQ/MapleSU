@@ -72,8 +72,8 @@ internal object RecoveryWebUiScripts {
           [ "${'$'}UID_VALUE" = 0 ] || return 2
           CP=${'$'}(tr '\000' '\n' < "/proc/${'$'}P/environ" 2>/dev/null | sed -n 's/^CLASSPATH=//p')
           case "${'$'}CP" in
-            "${'$'}R/manager.apk"|/data/app/*/dev.maplesu.manager-*/base.apk) return 0;;
-            *) return 2;;
+            "${'$'}R/manager.apk"|/data/app/*dev.maplesu.manager*/base.apk) return 0;;
+            *) return 1;;
           esac
         }
         inspect_state() {

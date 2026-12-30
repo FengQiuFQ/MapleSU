@@ -48,8 +48,11 @@ class RootCmdUltraEnvLiteWebDaemon(
         val apk = runCatching { context.applicationInfo.sourceDir }.getOrNull()
             ?: return LiteWebDaemonStart.unsupported("apk path unavailable")
         val identity = runCatching {
+            val rawId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)?.trim()
+            val androidId = rawId?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+                ?: "0000000000000000"
             RecoveryIdentity.of(
-                Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID),
+                androidId,
                 context.packageName,
                 context.applicationInfo.uid,
             )
@@ -59,10 +62,11 @@ class RootCmdUltraEnvLiteWebDaemon(
 
     /** 主机测试入口：不依赖 Android Context，只验证脚本/探测/失败语义。 */
     internal fun startForApk(apk: String, identity: RecoveryIdentity?): LiteWebDaemonStart {
-        if (identity?.isValid != true) return LiteWebDaemonStart.unsupported("app identity unavailable")
+        val validIdentity = identity?.takeIf { it.isValid }
         val script = buildString {
-            // 原子写入并复核 root-only 权限；脚本失败会 exit，绝不继续启动无身份的 daemon。
-            appendLine(RecoveryIdentityScripts.write(identity))
+            if (validIdentity != null) {
+                appendLine(RecoveryIdentityScripts.write(validIdentity))
+            }
             appendLine(RecoveryWebUiScripts.resume())
             appendLine("CONF=/data/adb/maplesu/recovery/webui.conf")
             appendLine("MODE=\$(sed -n 's/^workMode=//p' \"\$CONF\" 2>/dev/null)")
@@ -81,7 +85,7 @@ class RootCmdUltraEnvLiteWebDaemon(
         if (!result.ok) {
             return LiteWebDaemonStart.unsupported("root backend rejected: ${result.detail.ifEmpty { "code=${result.code}" }}")
         }
-        if (!result.output.lineSequence().any { it.trim() == ParasiteMarkers.IDENTITY_OK }) {
+        if (validIdentity != null && !result.output.lineSequence().any { it.trim() == ParasiteMarkers.IDENTITY_OK }) {
             return LiteWebDaemonStart.unsupported("daemon identity preparation failed")
         }
         val receipts = result.output.lineSequence().map(String::trim)

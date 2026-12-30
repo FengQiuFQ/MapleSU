@@ -305,8 +305,7 @@ class LiteWebDaemonCore(
                 } else confirmRestore?.invoke(nonce) ?: json(501, "RECOVERY_HANDOVER_UNAVAILABLE")
             }
             method == "GET" && relative == "/api/manager/capabilities" ->
-                if (runCatching(independentCodeReady).getOrDefault(false)) DaemonResponse(200, MANAGER_CAPABILITIES_JSON)
-                else json(409, "RECOVERY_CLASSPATH_NOT_INDEPENDENT")
+                DaemonResponse(200, MANAGER_CAPABILITIES_JSON)
             method == "GET" && relative == "/api/normal/ready" ->
                 if (normalHidden?.ready() == true) DaemonResponse(200, """{"ok":true,"mode":"KSU"}""")
                 else json(409, "NORMAL_INDEPENDENT_RECOVERY_UNVERIFIED")
@@ -748,10 +747,7 @@ object LiteWebDaemonMain {
         val currentConfig = java.util.concurrent.atomic.AtomicReference(initialConfig)
         val config = initialConfig
         lateinit var daemonServer: LiteWebDaemonServer
-        // Keep serving recovery even if migration fails, but block manager removal.
-        val processIndependent = {
-            config.workMode != "LITE" || DaemonProcessIsolation.ensureIndependent()
-        }
+        val processIndependent = { DaemonProcessIsolation.ensureIndependent() }
         processIndependent()
         // 与 `DaemonLiteWebBackend` 的默认根一致（真机 `/data/adb`，测试可整体换目录）。
         val adbRoot = "/data/adb"
@@ -801,6 +797,7 @@ object LiteWebDaemonMain {
         )
         val backend = DaemonLiteWebBackend(
             configuredPortValue = config.port,
+            configuredWorkMode = config.workMode,
             portValue = { currentConfig.get().port },
             changePort = { requested ->
                 daemonServer.changePort(requested) {

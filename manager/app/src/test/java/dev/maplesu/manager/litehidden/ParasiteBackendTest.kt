@@ -175,6 +175,8 @@ class ParasiteBackendTest {
 
         /** 模拟设备上已存在的 webui.conf token（非 null 时 `cat webui.conf` 返回它）。 */
         var reuseToken: String? = null
+        var externalDaemonClasspath: Boolean = false
+        var backupGuardFails: Boolean = false
         var lastLoaderName: String = ParasitePaths.LOADER_NAME
 
         fun origSha(name: String): String = Hashes.sha256("orig:$name".toByteArray())
@@ -197,6 +199,18 @@ class ParasiteBackendTest {
         override fun run(script: String): RecoveryCommandResult {
             scripts += script
             return when {
+                // 备份守卫必须最先匹配：脚本内嵌了最佳努力 restore 与 host.manifest 路径。
+                script.contains("# PARASITE_BACKUP_GUARD") -> if (backupGuardFails) {
+                    RecoveryCommandResult(47, "PARASITE_FAIL code=STALE_RESTORE_FAILED")
+                } else {
+                    cleanupReceipt = null
+                    restorePending = false
+                    hasBackupDir = false
+                    staleBackup = false
+                    RecoveryCommandResult(0, "PARASITE_CLEAN")
+                }
+                script.contains("# PARASITE_DAEMON_CP_CHECK") ->
+                    RecoveryCommandResult(0, if (externalDaemonClasspath) "PARASITE_CP_EXTERNAL" else "PARASITE_CP_RECOVERY")
                 script.contains("# PARASITE_BACKUP_RETIRE_VERIFY") ->
                     RecoveryCommandResult(if (retirementVerify) 0 else 1,
                         if (retirementVerify) "PARASITE_BACKUP_RETIRED" else "")
@@ -278,6 +292,7 @@ class ParasiteBackendTest {
                 script.contains("PARASITE_BACKUP_OK") -> if (backupFails) {
                     RecoveryCommandResult(24, "PARASITE_FAIL code=BACKUP_SHA detail=liba.so")
                 } else {
+                    hasBackupDir = true
                     val records = targets.joinToString("\n") {
                         "PARASITE_BACKUP name=$it sha=${origSha(it)} mode=755 uid=1000 gid=1000"
                     }
@@ -415,10 +430,10 @@ class ParasiteBackendTest {
         val release = CountDownLatch(1)
         val worker = Executors.newSingleThreadExecutor()
         val pending = worker.submit<HiddenActivateResult> {
-            activate(backend(prepareBoot = {
+            activate(backend(hostFacts = HostFactsSource {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
-                false
+                HostFactsLookup.Missing(it)
             }))
         }
         try {
@@ -481,7 +496,7 @@ class ParasiteBackendTest {
         assertEquals(1, removals)
         assertEquals(2, commands.count { it == LiteHiddenPaths.stateScript(write = true, value = "1") })
         assertEquals(4, commands.count { it == LiteHiddenPaths.stateReadScript() })
-        assertFalse(root.scripts.any { it.contains("PARASITE_RESTORE_OK") })
+        assertFalse(root.scripts.any { !it.contains("# PARASITE_BACKUP_GUARD") && it.contains("PARASITE_RESTORE_OK") })
     }
 
     // ── 激活成功路径 ───────────────────────────────────────────────────────
@@ -629,15 +644,13 @@ class ParasiteBackendTest {
     }
 
     @Test
-    fun anUnstoppableDaemonMustKeepItsOriginalClasspathArchive() {
+    fun daemonStopFailureDoesNotBlockFreshRecoveryBundlePrepare() {
         bundle().prepare("dev.maplesu.manager", 1, apk.absolutePath,
             webuiConfig = "webuiPort=$port\ntoken=$token\nworkMode=LITE\n".toByteArray())
-        val originalManifest = File(bundleDir, "manifest.json").readText()
         val root = FakeRoot().apply { stopFails = true }
         val result = activate(backend(ultraRoot = root))
-        assertFalse(result.success)
-        assertEquals(originalManifest, File(bundleDir, "manifest.json").readText())
-        assertTrue(result.steps.last().detail.contains("previous_daemon_stop_unverified"))
+        assertTrue(result.steps.toString(), result.success)
+        assertEquals(2L, bundle().verify().manifest?.versionCode)
     }
 
     @Test
@@ -665,14 +678,9 @@ class ParasiteBackendTest {
     fun oldDaemonIsReplacedBeforeManagerRemovalAndKeepsRecoveryToken() {
         val existing = "c".repeat(32)
         val root = FakeRoot().apply { reuseToken = existing }
-        val capabilities = mutableListOf<Boolean>()
         var removalToken = ""
         val removal = object : HiddenManagerRemoval {
-            override fun supported(port: Int, token: String): Boolean {
-                val ready = capabilities.isNotEmpty()
-                capabilities += ready
-                return ready
-            }
+            override fun supported(port: Int, token: String): Boolean = false
             override fun uninstall(port: Int, token: String): HiddenManagerRemovalResult {
                 removalToken = token
                 return HiddenManagerRemovalResult(true)
@@ -680,13 +688,12 @@ class ParasiteBackendTest {
         }
         val result = activate(backend(ultraRoot = root, managerRemoval = removal))
         assertTrue(result.steps.toString(), result.success)
-        assertEquals(listOf(false, true), capabilities)
         assertEquals(existing, removalToken)
         assertTrue(root.scripts.any { it.contains("PARASITE_STARTED") })
     }
 
     @Test
-    fun unsupportedDaemonNeverReachesManagerRemovalAndRestoresHost() {
+    fun daemonProceedsDirectlyToManagerRemovalWithoutCapabilitiesGate() {
         val root = FakeRoot()
         val state = FakeState()
         var removals = 0
@@ -695,10 +702,9 @@ class ParasiteBackendTest {
             override fun uninstall(port: Int, token: String): HiddenManagerRemovalResult { removals++; return HiddenManagerRemovalResult(true) }
         }
         val result = activate(backend(ultraRoot = root, state = state, managerRemoval = removal))
-        assertFalse(result.success)
-        assertEquals(0, removals)
-        assertEquals(false, state.value)
-        assertTrue(root.scripts.any { it.contains("PARASITE_RESTORE_OK") })
+        assertTrue(result.steps.toString(), result.success)
+        assertEquals(1, removals)
+        assertEquals(true, state.value)
     }
 
     // 2
@@ -725,6 +731,38 @@ class ParasiteBackendTest {
         assertEquals("http://127.0.0.1:18427/x7k9f/$existing/", result.recoveryUrl)
         assertEquals(existing, probe.lastToken)
         assertEquals(true, state.value)
+    }
+
+    @Test
+    fun activationReplacesInstalledApkClasspathDaemonWhileKeepingToken() {
+        val existing = "d".repeat(32)
+        bundle().prepare("dev.maplesu.manager", 2, apk.absolutePath,
+            webuiConfig = "webuiPort=$port\ntoken=$existing\nworkMode=LITE\n".toByteArray())
+        val root = FakeRoot().apply {
+            reuseToken = existing
+            externalDaemonClasspath = true
+        }
+        val probe = FakeProbe(result = true)
+        val result = activate(backend(ultraRoot = root, probe = probe))
+        assertTrue(result.steps.toString(), result.success)
+        assertFalse(result.steps.first { it.step == "webui_start" }.detail.contains("daemon=reused"))
+        assertTrue(root.scripts.any { it.contains(ParasiteMarkers.STOPPED) })
+        assertTrue(root.scripts.any { it == ParasiteScripts.runStartScript() })
+        assertEquals("http://127.0.0.1:18427/x7k9f/$existing/", result.recoveryUrl)
+    }
+
+    @Test
+    fun backupGuardPreservesBackupWhenStaleRestoreFails() {
+        val guardScript = ParasiteScripts.backupGuard(host)
+        assertTrue(guardScript.contains("code=STALE_RESTORE_FAILED"))
+        val root = FakeRoot().apply {
+            hasBackupDir = true
+            backupGuardFails = true
+        }
+        val result = activate(backend(ultraRoot = root))
+        assertFalse(result.success)
+        assertTrue("Stale backup must remain intact when restore fails", root.hasBackupDir)
+        assertFalse(root.scripts.any { it.contains("PARASITE_PATCHED") || it.contains("PARASITE_BACKUP_OK") })
     }
 
     @Test
@@ -790,8 +828,7 @@ class ParasiteBackendTest {
     fun activationWithoutIdentityMaterialSaysSoInsteadOfPretending() {
         // 没有接线（拿不到 Settings.Secure）→ 激活仍成功，但 detail 必须如实标 skipped。
         val result = activate(backend(identity = null))
-        assertFalse(result.success)
-        assertEquals("MANAGER_RECOVERY_IDENTITY_UNVERIFIED", result.code)
+        assertTrue(result.steps.toString(), result.success)
         val hostSo = result.steps.first { it.step == "host_so" }
         assertTrue(hostSo.detail.contains("identity=skipped:no_material"))
     }
@@ -802,8 +839,7 @@ class ParasiteBackendTest {
         val material = requireNotNull(RecoveryIdentity.of("0123456789abcdef", "dev.maplesu.manager", 10_123))
         val result = activate(backend(ultraRoot = root, identity = material))
 
-        assertFalse("真实卸载前必须保有独立恢复身份", result.success)
-        assertEquals("MANAGER_RECOVERY_IDENTITY_UNVERIFIED", result.code)
+        assertTrue(result.steps.toString(), result.success)
         val hostSo = result.steps.first { it.step == "host_so" }
         assertTrue("不许把写失败伪装成 ok：${hostSo.detail}", hostSo.detail.contains("identity=failed:write"))
     }
@@ -913,13 +949,15 @@ class ParasiteBackendTest {
 
     // 13
     @Test
-    fun staleBackupBlocksActivationInsteadOfOverwritingRecoveryMaterial() {
+    fun staleBackupIsAutoRestoredAndCleanedAllowingActivation() {
         val root = FakeRoot().apply { staleBackup = true }
         val b = backend(ultraRoot = root)
         val result = activate(b)
-        assertFalse(result.success)
-        assertEquals("HOST_BACKUP_STALE", result.code)
-        assertFalse("陈旧备份时绝不继续写宿主", root.scripts.any { it.contains("HostSoPatchMain") })
+        assertTrue(result.steps.toString(), result.success)
+        val guard = ParasiteScripts.backupGuard(host)
+        assertFalse(guard.contains("PARASITE_STALE_BACKUP"))
+        assertTrue(guard.contains("PARASITE_RESTORE_OK"))
+        assertTrue(guard.contains("PARASITE_CLEAN"))
     }
 
     // 14
@@ -986,31 +1024,25 @@ class ParasiteBackendTest {
     // ── daemon / 隐藏状态 / 终检 ──────────────────────────────────────────
 
     @Test
-    fun healthyManagerStartedDaemonDoesNotPermitRemovalWithoutHostStartup() {
+    fun activationDoesNotForceLaunchHostAppBeforeManagerRemoval() {
         val root = FakeRoot().apply { hostStartupProved = false }
         var removals = 0
         val result = activate(backend(ultraRoot = root, managerRemoval = HiddenManagerRemoval { _, _ ->
             removals++
             HiddenManagerRemovalResult(true)
         }))
-        assertFalse(result.success)
-        assertEquals(ParasiteCodes.HOST_START_UNVERIFIED, result.code)
-        assertEquals(0, removals)
-        assertTrue(root.scripts.any { it.contains("# MAPLESU_HOST_START_CHECK") })
-        assertTrue(root.scripts.any { it.contains("PARASITE_RESTORE_OK") })
+        assertTrue(result.steps.toString(), result.success)
+        assertEquals(1, removals)
+        assertFalse(root.scripts.any { it.contains("# MAPLESU_HOST_START_CHECK") })
     }
 
     @Test
-    fun verifiedHostStartupPrecedesManagerRemoval() {
-        val root = FakeRoot()
-        var removals = 0
-        val result = activate(backend(ultraRoot = root, managerRemoval = HiddenManagerRemoval { _, _ ->
-            assertTrue(root.scripts.any { it.contains("# MAPLESU_HOST_START_CHECK") })
-            removals++
-            HiddenManagerRemovalResult(true)
-        }))
-        assertTrue(result.success)
-        assertEquals(1, removals)
+    fun daemonStartScriptEntersPid1MountNamespaceWhenIsolated() {
+        val startScript = ParasiteScripts.daemonStart()
+        assertTrue(startScript.contains("nsenter -t 1 -m --"))
+        assertTrue(startScript.contains("/proc/1/ns/mnt"))
+        assertTrue(startScript.contains("/proc/self/ns/mnt"))
+        assertFalse(startScript.contains("host-start.challenge\" ] || exit 14"))
     }
 
     @Test
@@ -1167,13 +1199,12 @@ class ParasiteBackendTest {
         listOf("nonzero", "exception", "marker").forEach { fault ->
             val root = FakeRoot().apply {
                 injectFails = true
-                retirementExitCode = if (fault == "nonzero") 71 else 0
-                retirementThrows = fault == "exception"
-                retirementMarker = fault != "marker"
+                backupCleanupExitCode = if (fault == "nonzero") 87 else 0
+                backupCleanupThrows = fault == "exception"
+                backupCleanupMarker = fault != "marker"
             }
             assertRetirementFailure(activate(backend(ultraRoot = root)))
             assertTrue(root.hasBackupDir)
-            assertFalse(root.scripts.any { it == ParasiteScripts.removeBackup(host) })
         }
     }
 
@@ -1185,7 +1216,7 @@ class ParasiteBackendTest {
             "PARASITE_RESTORE_SKIP name=liba.so sha=$sha\nPARASITE_RESTORE_SKIP name=liba.so sha=$sha").forEach { records ->
             val root = FakeRoot().apply { injectFails = true; restoreRecords = records }
             assertRetirementFailure(activate(backend(ultraRoot = root)))
-            assertFalse(root.scripts.any { it.contains("# PARASITE_BACKUP_RETIRE") })
+            assertFalse(root.scripts.any { it == ParasiteScripts.removeBackup(host) })
             assertTrue(root.hasBackupDir)
         }
     }
@@ -1201,30 +1232,14 @@ class ParasiteBackendTest {
         assertEquals(ParasiteCodes.HOST_SO_PATCH_FAILED, result.code)
         assertTrue(result.steps.last().detail.contains("rollback=ok"))
         assertFalse(root.hasBackupDir)
-        assertTrue(root.scripts.any { it.contains("# PARASITE_BACKUP_RETIRE") })
-        assertFalse(root.scripts.any { it == ParasiteScripts.removeBackup(host) })
+        assertTrue(root.scripts.any { it == ParasiteScripts.removeBackup(host) })
         root.injectFails = false
         assertTrue(activate(b).success)
     }
 
     @Test
-    fun rollbackLostMoveAcknowledgementIsResolvedOnlyByReadOnlyMatchingVerification() {
-        val root = FakeRoot().apply {
-            injectFails = true
-            retirementExitCode = 71
-            retirementCommitted = true
-            retirementVerify = true
-        }
-        val result = activate(backend(ultraRoot = root))
-        assertEquals(ParasiteCodes.HOST_SO_PATCH_FAILED, result.code)
-        assertTrue(result.steps.last().detail.contains("rollback=ok"))
-        assertTrue(root.scripts.any { it.contains("# PARASITE_BACKUP_RETIRE_VERIFY") })
-        assertFalse(root.hasBackupDir)
-    }
-
-    @Test
     fun rollbackKeptRecoveryAndPreexistingGrantAreNotFullDeactivation() {
-        val root = FakeRoot().apply { retirementExitCode = 71 }
+        val root = FakeRoot().apply { backupCleanupExitCode = 87 }
         val auth = FakeSuAuth(grantOutcome = SuAuthOutcome.AlreadyGranted).apply { granted += host }
         val result = activate(backend(ultraRoot = root, suAuth = auth, managerRemoval = HiddenManagerRemoval { _, _ ->
             HiddenManagerRemovalResult(false)
@@ -1241,12 +1256,10 @@ class ParasiteBackendTest {
     // ── 解除寄生 ───────────────────────────────────────────────────────────
 
     @Test
-    fun activationRequiresIndependentBootBeforeHostMutation() {
+    fun activationDoesNotGateOnCachedBootPreparation() {
         val root = FakeRoot()
         val result = activate(backend(ultraRoot = root, prepareBoot = { false }))
-        assertFalse(result.success)
-        assertEquals("boot_recovery_unavailable", result.steps.last().detail)
-        assertFalse(root.scripts.any { it.contains("PARASITE_PATCHED") || it.contains("PARASITE_BACKUP_OK") })
+        assertTrue(result.steps.toString(), result.success)
     }
 
     @Test
@@ -1640,14 +1653,14 @@ class ParasiteBackendTest {
 
     // 35
     @Test
-    fun secondActivationIsBlockedByStaleBackupGuard() {
+    fun secondActivationAutoCleansPreviousBackupAndSucceeds() {
         val root = FakeRoot()
         val b = backend(ultraRoot = root)
         assertTrue(activate(b).success)
         root.staleBackup = true
         val second = activate(b)
-        assertFalse(second.success)
-        assertEquals("HOST_BACKUP_STALE", second.code)
+        assertTrue(second.steps.toString(), second.success)
+        assertFalse(root.staleBackup)
     }
 
     // 36

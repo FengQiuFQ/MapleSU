@@ -314,7 +314,7 @@ static int collect_symbols(struct oem_operation_state *state, u64 attempt, u32 o
             if (!address) continue;
             if (state->byte_count == OEM_MAX_BYTES)
                 return oem_failure(attempt, operation, "capacity", "state-capacity", i, i, -EOVERFLOW, 0, 0);
-            if (copy_from_kernel_nofault(&value, (void *)(unsigned long)address,
+            if (copy_from_kernel_nofault(&value, (void *)(unsigned long)msu_untag_kernel_va(address),
                     sizeof(value))) return oem_failure(attempt, operation, "read", "read-state", i, i, -EFAULT, 0, 0);
             pr_warn("MapleSU OEM state: attempt=%llu operation=%u stage=collected index=%u original=%u replacement=%u\n",
                 (unsigned long long)attempt, operation, i, value, OEM_OPLUS_BOOT_STATE_ORANGE);
@@ -343,7 +343,7 @@ static int apply_state_bytes(struct oem_operation_state *state, u64 attempt, u32
             continue;
         }
         if (copy_from_kernel_nofault(&observed,
-                (void *)(unsigned long)backup->address, sizeof(observed)) ||
+                (void *)(unsigned long)msu_untag_kernel_va(backup->address), sizeof(observed)) ||
             observed != replacement) {
             (void)oem_failure(attempt, operation, "verify", "verify-state-skip", i, i, -EIO, 0, 0);
             if (!state->count) return -EIO;
@@ -462,7 +462,7 @@ static int revoke_unlocked(struct oem_operation_state *state, u64 attempt, u32 o
         u8 observed;
         if (!backup->changed) continue;
         if (copy_from_kernel_nofault(&observed,
-                (void *)(unsigned long)backup->address, sizeof(observed))) {
+                (void *)(unsigned long)msu_untag_kernel_va(backup->address), sizeof(observed))) {
             oem_failure(attempt, operation, "cleanup", "restore-read", i, i, -EFAULT, 0, 0);
             state->quarantined = true;
             error = error ? error : -EFAULT;

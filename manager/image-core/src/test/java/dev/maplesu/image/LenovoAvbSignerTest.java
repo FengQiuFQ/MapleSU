@@ -115,11 +115,107 @@ public final class LenovoAvbSignerTest {
                 var sysSigned = LenovoAvbSigner.read(initSys.get("vbmeta_system"));
                 check(sysSigned.rollback == sysBefore.rollback && sysSigned.location == sysBefore.location,
                         "Non-chained vbmeta_system preserves rollback index and rollback_index_location");
+                check(Arrays.equals(sysSigned.release, sysBefore.release),
+                        "Non-chained vbmeta_system preserves stock release_string");
                 check(initSys.get("vbmeta_system").length() == fixture("vbmeta_system.img").length(),
                         "Non-chained vbmeta_system preserves standalone partition size");
+                check("vbmeta_system".equals(LenovoAvbSigner.detectNonChainedCompanionName(
+                        "init_boot", fixture("vbmeta_system.img"), "vbmeta", KEYS::get)),
+                        "File-mode auto-detects vbmeta_system companion even when hinted vbmeta");
                 LenovoAvbSigner.verifySigned(LenovoAvbSigner.Mode.NON_CHAINED, "init_boot", initSys);
                 LenovoAvbSigner.verifyOriginals(initSys);
             }
+            java.security.KeyPairGenerator oemGen = java.security.KeyPairGenerator.getInstance("RSA");
+            oemGen.initialize(4096);
+            PrivateKey oemKey = oemGen.generateKeyPair().getPrivate();
+            var oemAosp = LenovoAvbSigner.sign(LenovoAvbSigner.Mode.AOSP, "boot",
+                    fixture("patched-grow.img"), fixture("boot.img"),
+                    Map.of("recovery", fixture("recovery.img"), "vbmeta_system", fixture("vbmeta_system.img"), "vbmeta", fixture("vbmeta.img")),
+                    output.resolve("oem-aosp").toFile(), bits -> oemKey, message -> {});
+            File oemMainVbmeta = oemAosp.get("vbmeta");
+            var chainedWithOemMain = sign("chained-oem-main", LenovoAvbSigner.Mode.CHAINED, "boot.img",
+                    "patched-grow.img", Map.of("vbmeta", oemMainVbmeta));
+            check(chainedWithOemMain.keySet().equals(java.util.Set.of("boot")),
+                    "Chained mode must never rewrite OEM-signed main vbmeta");
+            try {
+                LenovoAvbSigner.detectNonChainedCompanionName("init_boot", oemMainVbmeta, "vbmeta", KEYS::get);
+                throw new AssertionError("Expected LENOVO_AVB_SELECT_VBMETA_SYSTEM");
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("LENOVO_AVB_SELECT_VBMETA_SYSTEM"), expected.toString());
+            }
+            // Unpadded (< 4096 B) standalone vbmeta_system file pads cleanly to 4096 B without VBMETA_PARTITION_SPACE.
+            LenovoAvbSigner.Info rawSysInfo = LenovoAvbSigner.read(fixture("vbmeta_system.img"));
+            check(rawSysInfo.blob.length < 4096, "Raw vbmeta_system AVB blob is smaller than 4096 B");
+            File unpaddedSys = fixture("unpadded-vbmeta_system.img");
+            Files.write(unpaddedSys.toPath(), rawSysInfo.blob);
+            var unpaddedSigned = LenovoAvbSigner.sign(LenovoAvbSigner.Mode.NON_CHAINED, "init_boot",
+                    fixture("patched-init_boot-full.img"), fixture("init_boot.img"),
+                    Map.of("vbmeta_system", unpaddedSys),
+                    output.resolve("unpadded-vbmeta-system").toFile(), KEYS::get, message -> {});
+            check(unpaddedSigned.get("vbmeta_system").length() == 4096L,
+                    "Unpadded standalone vbmeta_system pads cleanly to 4096 B");
+            LenovoAvbSigner.verifySigned(LenovoAvbSigner.Mode.NON_CHAINED, "init_boot", unpaddedSigned);
+
+            // Chained init_boot -> boot migration rebinds testkey-signed vbmeta_system to restored stock init_boot
+            // while leaving OEM-signed main vbmeta untouched.
+            File patchedSys = unpaddedSigned.get("vbmeta_system");
+            var chainedMigration = LenovoAvbSigner.sign(LenovoAvbSigner.Mode.CHAINED, "boot",
+                    patched, fixture("boot.img"),
+                    Map.of("vbmeta", oemMainVbmeta, "vbmeta_system", patchedSys),
+                    Map.of("init_boot", fixture("init_boot.img")),
+                    output.resolve("chained-migration-vbmeta-system").toFile(), KEYS::get, message -> {});
+            check(chainedMigration.keySet().equals(java.util.Set.of("boot", "vbmeta_system")),
+                    "Chained migration updates testkey vbmeta_system for restored init_boot without touching OEM vbmeta");
+            LenovoAvbSigner.verify(Map.of("init_boot", fixture("init_boot.img"),
+                    "vbmeta_system", chainedMigration.get("vbmeta_system")));
+
+            // Stock restore synchronizes testkey-signed vbmeta_system with restored stock init_boot and rejects OEM mismatch.
+            var syncedRestore = LenovoAvbSigner.synchronizeRestoredContainers(
+                    Map.of("init_boot", fixture("init_boot.img")),
+                    Map.of("vbmeta", oemMainVbmeta, "vbmeta_system", patchedSys),
+                    Map.of(),
+                    output.resolve("sync-restored-vbmeta-system").toFile(),
+                    KEYS::get);
+            check(syncedRestore.keySet().equals(java.util.Set.of("vbmeta_system")),
+                    "Stock restore synchronizes testkey vbmeta_system without touching OEM vbmeta");
+            LenovoAvbSigner.verify(Map.of("init_boot", fixture("init_boot.img"),
+                    "vbmeta_system", syncedRestore.get("vbmeta_system")));
+            try {
+                LenovoAvbSigner.synchronizeRestoredContainers(
+                        Map.of("init_boot", fixture("init_boot.img")),
+                        Map.of("vbmeta_system", patchedSys),
+                        Map.of(),
+                        output.resolve("sync-restored-oem-mismatch").toFile(),
+                        bits -> oemKey,
+                        true);
+                throw new AssertionError("Expected LENOVO_AVB_HASH_MISMATCH");
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("LENOVO_AVB_HASH_MISMATCH"), expected.toString());
+            }
+            // Ordinary unsigned restore (requireSigned=false) leaves untouched OEM vbmeta alone while still
+            // synchronizing testkey-signed vbmeta_system, and leaves --disable-verification (flags & 2) containers untouched.
+            var unsignedRestore = LenovoAvbSigner.synchronizeRestoredContainers(
+                    Map.of("boot", raw, "init_boot", fixture("init_boot.img")),
+                    Map.of("vbmeta", oemMainVbmeta, "vbmeta_system", patchedSys),
+                    Map.of(),
+                    output.resolve("sync-restored-unsigned-oem").toFile(),
+                    KEYS::get,
+                    false);
+            check(unsignedRestore.keySet().equals(java.util.Set.of("vbmeta_system")),
+                    "Unsigned restore ignores OEM vbmeta mismatch on raw boot while syncing testkey vbmeta_system");
+            File disabledVbmeta = fixture("disabled-vbmeta.img");
+            byte[] disabledBytes = Files.readAllBytes(patchedSys.toPath());
+            disabledBytes[123] |= 0x2; // AVB_VBMETA_IMAGE_FLAGS_VERIFICATION_DISABLED
+            Files.write(disabledVbmeta.toPath(), disabledBytes);
+            var disabledRestore = LenovoAvbSigner.synchronizeRestoredContainers(
+                    Map.of("init_boot", fixture("init_boot.img")),
+                    Map.of("vbmeta_system", disabledVbmeta),
+                    Map.of(),
+                    output.resolve("sync-restored-disabled-vbmeta").toFile(),
+                    KEYS::get,
+                    true);
+            check(disabledRestore.isEmpty(),
+                    "Containers with AVB_VBMETA_IMAGE_FLAGS_VERIFICATION_DISABLED are left untouched");
             File restoredInit = fixture("restored-init_boot.img");
             byte[] restoredBytes = Files.readAllBytes(fixture("raw-init_boot.img").toPath());
             restoredBytes[4096] ^= 0x55;

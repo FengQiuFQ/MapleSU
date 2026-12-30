@@ -42,8 +42,15 @@ static uint32_t g_btf_strs_length = 0;
 static std::map<uint32_t, std::string> g_btf_name_cache;
 static std::mutex g_live_btf_mutex;
 
+static uint64_t btf_untag_kernel_va(uint64_t value) {
+    return ((value & (1ULL << 55)) && (value >> 56) >= 0xf0ULL)
+        ? (value | (0xffULL << 56))
+        : value;
+}
+
 static bool btf_kernel_pointer(uint64_t value) {
-    return value >= 0xfff0000000000000ULL && value < static_cast<uint64_t>(-4095LL);
+    const uint64_t untagged = btf_untag_kernel_va(value);
+    return untagged >= 0xfff0000000000000ULL && untagged < static_cast<uint64_t>(-4095LL);
 }
 
 static const char* btf_trim_struct_prefix(const char* name) {
@@ -987,6 +994,7 @@ static KModErr btf_type_by_id_local(uint32_t id, uint64_t& type_address) {
 }
 
 static KModErr btf_read_at(uint64_t address, void* data, uint32_t size) {
+    address = btf_untag_kernel_va(address);
     if (!size || !btf_kernel_pointer(address) || size - 1 > UINT64_MAX - address ||
         !btf_kernel_pointer(address + size - 1)) return KModErr::ERR_MODULE_NOT_KADDR;
     return read_kernel_mem(address, data, size);
@@ -1026,6 +1034,7 @@ static KModErr btf_skip_modifiers_local(uint32_t id, uint64_t& type_address) {
 
 static KModErr read_kernel_cstring(uint64_t address, uint32_t max_len,
                                   std::string& output) {
+    address = btf_untag_kernel_va(address);
     std::string candidate;
     char buffer[64];
     for (uint32_t offset = 0; offset < max_len;) {

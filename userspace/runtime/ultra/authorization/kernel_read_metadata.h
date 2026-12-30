@@ -6,7 +6,8 @@ namespace maplesu_kernel_read {
 // to 0xff in [63:56] (ARM64 Linux TCR_EL1.TCMA1 = 1 Match-All Tag). User pointers
 // always have bit 55 == 0 even under Scudo TBI, so they never satisfy is_kernel_va.
 inline constexpr uint64_t untag_kernel_va(uint64_t addr) noexcept {
-    return (addr & (UINT64_C(1) << 55)) ? (addr | (UINT64_C(0xff) << 56)) : addr;
+    return ((addr & (UINT64_C(1) << 55)) && ((addr >> 56) >= UINT64_C(0xf0)))
+        ? (addr | (UINT64_C(0xff) << 56)) : addr;
 }
 inline constexpr bool is_kernel_va(uint64_t addr) noexcept {
     return untag_kernel_va(addr) >= UINT64_C(0xffff000000000000);

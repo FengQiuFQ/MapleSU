@@ -63,10 +63,10 @@ internal object InstallerPending {
         if (before.optString("slotSuffix") != snapshot.slotSuffix ||
             before.optString("firmware") != snapshot.firmware) return null
         val partitions = before.optJSONObject("partitions") ?: return null
-        val signing = when (record.optString("signingMode")) {
-            "AOSP" -> setOf("recovery", "vbmeta_system", "vbmeta")
-            "NON_CHAINED" -> setOf("vbmeta_system", "vbmeta")
-            "CHAINED" -> setOf("vbmeta")
+        val signing = when {
+            record.optString("operation", "INSTALL") == "RESTORE_STOCK" -> setOf("vbmeta_system", "vbmeta")
+            record.optString("signingMode") == "AOSP" -> setOf("recovery", "vbmeta_system", "vbmeta")
+            record.optString("signingMode") in setOf("NON_CHAINED", "CHAINED") -> setOf("vbmeta_system", "vbmeta")
             else -> emptySet()
         }
         val tracked = setOf("boot", "init_boot") + signing +

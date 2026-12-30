@@ -24,9 +24,10 @@ static noinline u64 __nocfi msu_legacy_hook_bind(u64 base, u64 bytes)
     if (!msu_management_sleepable() || !READ_ONCE(management.ready) ||
         !msu_is_kernel_va(base) || (base & 3) || bytes < 4 || (bytes & 3) || bytes > PAGE_SIZE ||
         bytes > ~0ULL - ubase || ucaller < ubase || ucaller - ubase >= bytes ||
-        copy_from_kernel_nofault(&word, (const void *)(unsigned long)base, sizeof(word)) ||
-        copy_from_kernel_nofault(&word, (const void *)(unsigned long)(base + bytes - 4), sizeof(word)))
+        copy_from_kernel_nofault(&word, (const void *)(unsigned long)ubase, sizeof(word)) ||
+        copy_from_kernel_nofault(&word, (const void *)(unsigned long)(ubase + bytes - 4), sizeof(word)))
         return 0;
+    base = ubase;
     raw_spin_lock_irqsave(&msu_management_lock, flags);
     for (i = 0; i < MSU_MANAGEMENT_SLOTS; ++i) {
         struct msu_legacy_gateway *value = &management.legacy_gateways[i];

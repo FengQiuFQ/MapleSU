@@ -124,7 +124,7 @@ internal object UltraKernelEnvironmentUpgrade {
             status.getString("partition") == partition && status.getString("targetMode") == "LITE" &&
             status.getString("state") in setOf("REBOOT_REQUIRED", "REBOOT_REQUESTED", "BOOT_IMAGE_VERIFIED", "VERIFIED", "BOOT_VERIFIED") &&
             (slot == null || status.getString("slotSuffix") == slot) &&
-            !status.getBoolean("operationActive") && status.getString("partitionSha256") == currentSha
+            status.getString("partitionSha256") == currentSha
         return status.takeIf { installed }
     }
 }

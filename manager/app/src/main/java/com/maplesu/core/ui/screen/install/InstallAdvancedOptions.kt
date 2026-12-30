@@ -83,11 +83,13 @@ internal fun InstallAdvancedOptions(state: InstallUiState, actions: InstallScree
                             enabled = state.targetSelectable,
                         )
                     }
+                    val isFilePatchMethod = state.installMethod is InstallMethod.SelectFile ||
+                        state.installMethod is InstallMethod.DownloadFile
                     if (state.vivoDevice) {
                         AdvancedAction(stringResource(R.string.install_vivo_title),
-                            stringResource(if (state.installMethod is InstallMethod.SelectFile) R.string.install_vivo_file_summary
+                            stringResource(if (isFilePatchMethod) R.string.install_vivo_file_summary
                                 else R.string.install_vivo_direct_summary), false, {})
-                        if (state.installMethod is InstallMethod.SelectFile) {
+                        if (isFilePatchMethod) {
                             AdvancedAction(stringResource(R.string.install_vivo_select_image, "vendor_boot"),
                                 state.vivoInputs.vendorBoot?.lastPathSegment?.substringAfterLast('/')
                                     ?: stringResource(R.string.install_vivo_image_needed),
@@ -118,7 +120,7 @@ internal fun InstallAdvancedOptions(state: InstallUiState, actions: InstallScree
                                 summary = stringResource(R.string.install_lenovo_boot_target), enabled = state.targetSelectable,
                                 onClick = actions.onConfigureLenovoSigning,
                             )
-                            if (state.installMethod is InstallMethod.SelectFile) {
+                            if (isFilePatchMethod) {
                                 state.lenovoSigning.requiredImages(state.partition.wire).forEach { name ->
                                     val uri = state.lenovoSigning.uri(name)
                                     AdvancedAction(

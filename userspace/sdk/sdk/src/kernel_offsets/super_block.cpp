@@ -222,7 +222,7 @@ KModErr get_super_block_s_dev_offset(uint32_t &offset) {
     uint64_t shell_sb = 0;
     RETURN_IF_ERROR(read_super_block(probe_path, probe_sb));
     RETURN_IF_ERROR(read_super_block(shell_path, shell_sb));
-    if (probe_sb < kKernelAddrMin || shell_sb < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(probe_sb) || !offset_probe_is_kernel_va(shell_sb)) {
         return KModErr::ERR_MODULE_OFFSET_NOT_FOUND;
     }
 
@@ -310,7 +310,7 @@ KModErr get_super_block_s_uuid_offset(uint32_t &offset) {
 
     uint64_t sb_kaddr = 0;
     RETURN_IF_ERROR(read_kernel_mem(inode + i_sb_offset, &sb_kaddr, sizeof(sb_kaddr)));
-    if (sb_kaddr < kKernelAddrMin) {
+    if (!offset_probe_is_kernel_va(sb_kaddr)) {
         return KModErr::ERR_MODULE_OFFSET_NOT_FOUND;
     }
 

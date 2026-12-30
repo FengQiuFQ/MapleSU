@@ -131,12 +131,12 @@ KModErr get_inode_operations_lookup_offset(uint32_t& offset) {
         // dentry->d_inode -> inode->i_op
         uint64_t inode = 0;
         err = read_kernel_mem(path_entry.kp.dentry + d_inode_offset, &inode, sizeof(inode));
-        if (is_failed(err) || inode < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(inode)) {
             continue;
         }
         uint64_t i_op = 0;
         err = read_kernel_mem(inode + i_op_offset, &i_op, sizeof(i_op));
-        if (is_failed(err) || i_op < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(i_op)) {
             continue;
         }
 
@@ -213,12 +213,12 @@ KModErr get_inode_operations_permission_offset(uint32_t& offset) {
         // dentry->d_inode -> inode->i_op
         uint64_t inode = 0;
         err = read_kernel_mem(path_entry.kp.dentry + d_inode_offset, &inode, sizeof(inode));
-        if (is_failed(err) || inode < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(inode)) {
             continue;
         }
         uint64_t i_op = 0;
         err = read_kernel_mem(inode + i_op_offset, &i_op, sizeof(i_op));
-        if (is_failed(err) || i_op < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(i_op)) {
             continue;
         }
 
@@ -295,12 +295,12 @@ KModErr get_inode_operations_getattr_offset(uint32_t& offset) {
         // dentry->d_inode -> inode->i_op
         uint64_t inode = 0;
         err = read_kernel_mem(path_entry.kp.dentry + d_inode_offset, &inode, sizeof(inode));
-        if (is_failed(err) || inode < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(inode)) {
             continue;
         }
         uint64_t i_op = 0;
         err = read_kernel_mem(inode + i_op_offset, &i_op, sizeof(i_op));
-        if (is_failed(err) || i_op < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(i_op)) {
             continue;
         }
 
@@ -377,12 +377,12 @@ KModErr get_inode_operations_setattr_offset(uint32_t& offset) {
         // dentry->d_inode -> inode->i_op
         uint64_t inode = 0;
         err = read_kernel_mem(path_entry.kp.dentry + d_inode_offset, &inode, sizeof(inode));
-        if (is_failed(err) || inode < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(inode)) {
             continue;
         }
         uint64_t i_op = 0;
         err = read_kernel_mem(inode + i_op_offset, &i_op, sizeof(i_op));
-        if (is_failed(err) || i_op < kKernelAddrMin) {
+        if (is_failed(err) || !offset_probe_is_kernel_va(i_op)) {
             continue;
         }
 

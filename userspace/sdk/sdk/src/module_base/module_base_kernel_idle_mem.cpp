@@ -190,6 +190,9 @@ static std::vector<uint8_t> make_pte_fn_restore_shellcode(uint32_t kcfi_hash) {
 //   失败行为：发射器（符号查找失败等）报错时 out_can_read 保持 false 并返回该错误。
 static KModErr is_kaddr_can_read(uint64_t kaddr, bool& out_can_read) {
     out_can_read = false;
+    kaddr = ((kaddr & (1ULL << 55)) && (kaddr >> 56) >= 0xf0ULL)
+        ? (kaddr | (0xffULL << 56))
+        : kaddr;
 
     uint64_t exec_result = 0;
     const KModErr err = get_kernel_shellcode_u64_result(

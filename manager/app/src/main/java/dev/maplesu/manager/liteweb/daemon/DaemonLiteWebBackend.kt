@@ -88,6 +88,7 @@ class DaemonLiteWebBackend(
     private val changePort: (Int) -> dev.maplesu.manager.liteweb.LiteWebRestoreStep = {
         dev.maplesu.manager.liteweb.UnavailableActivatePort.applyPort(it)
     },
+    private val configuredWorkMode: String? = null,
 ) : LiteWebBackend, AutoCloseable {
 
     private val startedAtNanos = System.nanoTime()
@@ -137,7 +138,16 @@ class DaemonLiteWebBackend(
     private fun runtimeSnapshot(): DaemonRuntimeSnapshot =
         runCatching { runtimeSource.snapshot() }.getOrDefault(DaemonRuntimeSnapshot())
 
-    private fun modules(runtime: DaemonRuntimeSnapshot): DaemonModulesSnapshot = when (runtime.mode) {
+    private fun effectiveMode(runtime: DaemonRuntimeSnapshot): String = when (runtime.mode) {
+        LiteWebMode.LITE, LiteWebMode.KSU -> runtime.mode
+        else -> when (configuredWorkMode) {
+            LiteWebMode.LITE -> LiteWebMode.LITE
+            LiteWebMode.KSU -> LiteWebMode.KSU
+            else -> runtime.mode
+        }
+    }
+
+    private fun modules(runtime: DaemonRuntimeSnapshot): DaemonModulesSnapshot = when (effectiveMode(runtime)) {
         LiteWebMode.LITE -> runCatching { runtimeSource.ultraModules() }
             .getOrElse { DaemonModulesSnapshot(error = "ULTRA_MODULES_UNAVAILABLE") }
         LiteWebMode.KSU -> DaemonModulesSnapshot(moduleCatalog.listJson())
@@ -154,7 +164,7 @@ class DaemonLiteWebBackend(
     override fun sulog(): LiteWebSulogView = suLog.read()
 
     override fun toggleModule(moduleId: String, enabled: Boolean): LiteWebToggleView =
-        when (runtimeSnapshot().mode) {
+        when (effectiveMode(runtimeSnapshot())) {
             LiteWebMode.KSU -> moduleCatalog.setEnabled(moduleId, enabled)
             LiteWebMode.LITE -> runtimeSource.toggleUltraModule(moduleId, enabled)
             else -> LiteWebToggleView.Unavailable("DAEMON_MODE_UNRESOLVED")

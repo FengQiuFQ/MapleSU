@@ -77,6 +77,17 @@ constexpr uint64_t kThreadSizes[] = {0x4000, 0x8000, 0x10000, 0x20000};
 // This envelope does not validate canonical addresses for the target VA width.
 constexpr uint64_t kKernelAddressFloor = 0xFFF0000000000000ULL;
 
+constexpr uint64_t untag_kernel_va(uint64_t value) {
+    return ((value & (1ULL << 55)) && (value >> 56) >= 0xf0ULL)
+        ? (value | (0xffULL << 56))
+        : value;
+}
+
+constexpr bool valid_kernel_va(uint64_t value) {
+    const uint64_t untagged = untag_kernel_va(value);
+    return untagged >= kKernelAddressFloor && untagged < static_cast<uint64_t>(-4095LL);
+}
+
 }  // namespace
 
 namespace kernel_module {
@@ -294,8 +305,9 @@ KModErr get_task_struct_stack_offset(uint32_t& offset) {
     for (uint64_t index = 0; index + sizeof(uint64_t) <= task_image.size(); index += 4) {
         uint64_t word = 0;
         std::memcpy(&word, task_image.data() + index, sizeof(word));
-        if ((init_thread_info != 0 && word == init_thread_info) ||
-            (init_stack != 0 && word == init_stack)) {
+        const uint64_t untagged_word = untag_kernel_va(word);
+        if ((init_thread_info != 0 && untagged_word == untag_kernel_va(init_thread_info)) ||
+            (init_stack != 0 && untagged_word == untag_kernel_va(init_stack))) {
             candidate = static_cast<uint32_t>(index);
             found = true;
             break;
@@ -455,8 +467,8 @@ KModErr get_task_struct_ptrace_offset(uint32_t& offset) {
     }
     owner.close_fd(owner.task_pipe[0]);
     if (is_failed(receipt.error)) return receipt.error;
-    const uint64_t child_task = receipt.task;
-    if (child_task < kKernelAddressFloor || child_task >= static_cast<uint64_t>(-4095LL)) {
+    const uint64_t child_task = untag_kernel_va(receipt.task);
+    if (!valid_kernel_va(child_task)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -577,7 +589,7 @@ KModErr get_task_struct_mm_offset(uint32_t& offset) {
         return err;
     }
 
-    if (mm < kKernelAddressFloor || mm >= static_cast<uint64_t>(-4095LL)) {
+    if (!valid_kernel_va(mm)) {
         return KModErr::ERR_MODULE_NOT_KADDR;
     }
 
@@ -594,7 +606,7 @@ KModErr get_task_struct_mm_offset(uint32_t& offset) {
     }
 
     std::vector<char> task_image(comm_offset);
-    err = read_kernel_mem(task, task_image.data(),
+    err = read_kernel_mem(untag_kernel_va(task), task_image.data(),
                           static_cast<uint32_t>(task_image.size()));
     if (is_failed(err)) {
         return err;
@@ -602,10 +614,11 @@ KModErr get_task_struct_mm_offset(uint32_t& offset) {
 
     uint32_t candidate = 0;
     bool found = false;
+    const uint64_t untagged_mm = untag_kernel_va(mm);
     for (uint64_t index = 0; index + sizeof(uint64_t) <= task_image.size(); index += 4) {
         uint64_t word = 0;
         std::memcpy(&word, task_image.data() + index, sizeof(word));
-        if (word == mm) {
+        if (untag_kernel_va(word) == untagged_mm) {
             candidate = static_cast<uint32_t>(index);
             found = true;
             break;
@@ -763,10 +776,11 @@ KModErr get_task_struct_tasks_offset(uint32_t& offset) {
         return err;
     }
 
-    uint64_t cursor = task;
+    uint64_t cursor = untag_kernel_va(task);
+    const uint64_t untagged_init = untag_kernel_va(init_task);
     std::set<uint64_t> ancestors;
     for (;;) {
-        if (cursor < kKernelAddressFloor || cursor >= static_cast<uint64_t>(-4095LL) ||
+        if (!valid_kernel_va(cursor) ||
             real_parent_offset > UINT64_MAX - cursor ||
             !ancestors.insert(cursor).second) return KModErr::ERR_MODULE_OFFSET_NOT_FOUND;
         uint64_t parent = 0;
@@ -774,21 +788,21 @@ KModErr get_task_struct_tasks_offset(uint32_t& offset) {
         if (is_failed(err)) {
             return err;
         }
-        if (parent == init_task) {
+        if (untag_kernel_va(parent) == untagged_init) {
             break;
         }
-        cursor = parent;
+        cursor = untag_kernel_va(parent);
     }
 
     uint32_t candidate = 0;
     bool found = false;
     for (uint64_t index = 0; index + sizeof(uint64_t) <= 0x1000; index += 4) {
         uint64_t word = 0;
-        err = read_kernel_mem(init_task + index, &word, sizeof(word));
+        err = read_kernel_mem(untagged_init + index, &word, sizeof(word));
         if (is_failed(err)) {
             return err;
         }
-        if (word == cursor + index) {
+        if (untag_kernel_va(word) == cursor + index) {
             candidate = static_cast<uint32_t>(index);
             found = true;
             break;
@@ -846,7 +860,7 @@ KModErr get_task_struct_files_offset(uint32_t& offset) {
     for (uint64_t index = 0; index + sizeof(uint64_t) <= sizeof(window); index += 4) {
         uint64_t word = 0;
         std::memcpy(&word, window + index, sizeof(word));
-        if (word == init_files) {
+        if (untag_kernel_va(word) == untag_kernel_va(init_files)) {
             candidate = comm_offset + static_cast<uint32_t>(index);
             found = true;
             break;
@@ -922,6 +936,7 @@ KModErr resolve_current_task_model(CurrentTaskModel& model) {
             out = asmjit::a64::x10;
             return KModErr::OK;
         }, sp_el0));
+    sp_el0 = untag_kernel_va(sp_el0);
     if (sp_el0 < kKernelAddressFloor || sp_el0 >= static_cast<uint64_t>(-4095LL)) {
         CurrentTaskModel resolved;
         resolved.source = CurrentTaskSource::stack_thread_info;
@@ -935,6 +950,7 @@ KModErr resolve_current_task_model(CurrentTaskModel& model) {
             a->mov(out, asmjit::a64::sp);
             return KModErr::OK;
         }, sp));
+    sp = untag_kernel_va(sp);
     if (sp < kKernelAddressFloor || sp >= static_cast<uint64_t>(-4095LL))
         return KModErr::ERR_MODULE_NOT_KADDR;
     CurrentTaskModel resolved;

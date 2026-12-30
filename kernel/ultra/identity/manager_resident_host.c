@@ -434,7 +434,7 @@ static noinline int msu_owner_copy_read(u32 uid, u32 epoch, u64 address,
 {
     unsigned char bytes[MAPLESU_READ_MAX_BYTES];
     if (metadata) memcpy(bytes, metadata, sizeof(*metadata));
-    else if (copy_from_kernel_nofault(bytes, (void *)(unsigned long)address, read->length))
+    else if (copy_from_kernel_nofault(bytes, (void *)(unsigned long)msu_untag_kernel_va(address), read->length))
         return MAPLESU_REQUEST_STATUS_FAULT;
     if (!msu_owner_snapshot(uid, epoch)) return MAPLESU_REQUEST_STATUS_INVALID;
     if (copy_to_user_nofault(msu_user_pointer(read->destination_user), bytes, read->length))
@@ -680,28 +680,31 @@ static int msu_owner_request(unsigned long user)
             response.result = sizeof(metadata);
             break;
         }
-        if (request.arg0 == extended_descriptor) descriptor = extended_descriptor;
-        if (request.arg0 == uid_descriptor) descriptor = uid_descriptor;
-        if (request.arg0 == procattr_descriptor) descriptor = procattr_descriptor;
-        if (request.arg0 == task_descriptor) descriptor = task_descriptor;
-        bootstrap = !request.expected_epoch && !(read.host.low | read.host.high);
-        if (bootstrap ? request.arg0 != descriptor || read.length != sizeof(metadata) :
-            request.expected_epoch != epoch || !msu_host_matches(read.host)) goto respond;
-        if ((request.arg0 < base_descriptor + sizeof(metadata) && base_descriptor < request.arg0 + read.length) ||
-            (request.arg0 < extended_descriptor + sizeof(metadata) && extended_descriptor < request.arg0 + read.length) ||
-            (request.arg0 < uid_descriptor + sizeof(metadata) && uid_descriptor < request.arg0 + read.length) ||
-            (request.arg0 < procattr_descriptor + sizeof(metadata) && procattr_descriptor < request.arg0 + read.length) ||
-            (request.arg0 < task_descriptor + sizeof(metadata) && task_descriptor < request.arg0 + read.length)) {
-            if (request.arg0 != descriptor || read.length != sizeof(metadata)) goto respond;
-            metadata = descriptor == task_descriptor ? host.task_metadata :
-                (descriptor == procattr_descriptor ? host.procattr_metadata :
-                (descriptor == uid_descriptor ? host.uid_metadata :
-                (descriptor == extended_descriptor ? host.extended_metadata : host.metadata)));
-            metadata.owner_epoch = epoch;
-            metadata.owner_full_uid = uid;
-            metadata_to_read = &metadata;
+        {
+            u64 read_addr = msu_untag_kernel_va(request.arg0);
+            if (read_addr == extended_descriptor) descriptor = extended_descriptor;
+            if (read_addr == uid_descriptor) descriptor = uid_descriptor;
+            if (read_addr == procattr_descriptor) descriptor = procattr_descriptor;
+            if (read_addr == task_descriptor) descriptor = task_descriptor;
+            bootstrap = !request.expected_epoch && !(read.host.low | read.host.high);
+            if (bootstrap ? read_addr != descriptor || read.length != sizeof(metadata) :
+                request.expected_epoch != epoch || !msu_host_matches(read.host)) goto respond;
+            if ((read_addr < base_descriptor + sizeof(metadata) && base_descriptor < read_addr + read.length) ||
+                (read_addr < extended_descriptor + sizeof(metadata) && extended_descriptor < read_addr + read.length) ||
+                (read_addr < uid_descriptor + sizeof(metadata) && uid_descriptor < read_addr + read.length) ||
+                (read_addr < procattr_descriptor + sizeof(metadata) && procattr_descriptor < read_addr + read.length) ||
+                (read_addr < task_descriptor + sizeof(metadata) && task_descriptor < read_addr + read.length)) {
+                if (read_addr != descriptor || read.length != sizeof(metadata)) goto respond;
+                metadata = descriptor == task_descriptor ? host.task_metadata :
+                    (descriptor == procattr_descriptor ? host.procattr_metadata :
+                    (descriptor == uid_descriptor ? host.uid_metadata :
+                    (descriptor == extended_descriptor ? host.extended_metadata : host.metadata)));
+                metadata.owner_epoch = epoch;
+                metadata.owner_full_uid = uid;
+                metadata_to_read = &metadata;
+            }
+            error = msu_owner_copy_read(uid, epoch, read_addr, &read, metadata_to_read);
         }
-        error = msu_owner_copy_read(uid, epoch, request.arg0, &read, metadata_to_read);
         if (error) { response.status = error; goto respond; }
         response.result = read.length;
         break;

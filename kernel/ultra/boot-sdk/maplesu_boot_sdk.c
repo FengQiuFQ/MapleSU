@@ -207,6 +207,7 @@ static void (*drop_cred)(void *);
 static void *(*hold_cred)(void *);
 #endif
 static uptr native_execve, kernel_base, arena, avc_result;
+static void *arena_raw;
 #if MSU_SU_COMPAT
 /* ABI v2 also covers `__arm64_sys_execveat` (the path-based spelling Android's
  * process-launch paths can use). It is a second probe object; the one
@@ -346,6 +347,7 @@ static u32 sdk_execve_offset, sdk_filldir_offset, sdk_audit_offset, sdk_seccomp_
 #endif
 struct stage {
     uptr address;
+    void *raw;
     u32 bytes, pages, written, quarantined;
 #ifdef MSU_BOOT_SDK_NATIVE
     struct msu_legacy_resource_authority authority;
@@ -379,6 +381,11 @@ static uptr sdk_current_cred(void)
 static uptr sdk_untag_user(uptr addr)
 {
     return !(addr & (1ULL << 55)) ? (addr & 0x00ffffffffffffffULL) : addr;
+}
+static uptr sdk_untag_kernel(uptr addr)
+{
+    return ((addr & (1ULL << 55)) && ((addr >> 56) >= 0xf0ULL))
+        ? (addr | (0xffULL << 56)) : addr;
 }
 static void zero(void *at, unsigned long bytes)
 {
@@ -519,7 +526,7 @@ static MSU_PH_NOCFI int discard(struct stage *s)
     /* A failed protection transition retains its ledger entry and allocation. */
     s->quarantined = 1;
     if (memory_nx(s->address, s->pages) || memory_rw(s->address, s->pages)) return -5;
-    release((void *)s->address);
+    release(s->raw ? s->raw : (void *)s->address);
 #ifdef MSU_BOOT_SDK_NATIVE
     if (s->executing_task) msu_dynamic_put_task_struct(s->executing_task);
 #endif
@@ -677,14 +684,15 @@ void msu_boot_sdk_legacy_task_retired(struct task_struct *task)
  * freed address. Unrelated allocations keep the native helper's semantics. */
 static MSU_PH_NOCFI void sdk_module_free(const void *address)
 {
-    struct stage *s = owned((uptr)address);
+    uptr untagged = sdk_untag_kernel((uptr)address);
+    struct stage *s = owned(untagged);
     if (s) {
-        if (s != owned_current((uptr)address)) return;
-        if (s->address == (uptr)address) (void)discard(s);
+        if (s != owned_current(untagged)) return;
+        if (s->address == untagged) (void)discard(s);
         return;
     }
 #ifdef MSU_BOOT_SDK_NATIVE
-    if (native_legacy_retired((uptr)address)) return;
+    if (native_legacy_retired(untagged)) return;
 #endif
     release_module(address);
 }
@@ -795,10 +803,12 @@ out:
 }
 static MSU_PH_NOCFI u64 dispatch(unsigned char *packet)
 {
-    uptr address = (uptr)msu_sdk_le(packet + 68, 8);
+    uptr raw_address = (uptr)msu_sdk_le(packet + 68, 8);
+    uptr address = sdk_untag_kernel(raw_address);
     u32 bytes = (u32)msu_sdk_le(packet + 76, 4);
     u32 pages = (u32)msu_sdk_le(packet + 80, 4);
     struct stage *s;
+    void *raw;
     unsigned int n;
     unsigned char value;
     switch (packet[66]) {
@@ -807,9 +817,10 @@ static MSU_PH_NOCFI u64 dispatch(unsigned char *packet)
         for (n = 0; n < 64 && stages[n].address; ++n) { }
         if (n == 64) return (u64)-19999;
         pages = (bytes + MSU_BS_PAGE_BYTES - 1) / MSU_BS_PAGE_BYTES;
-        address = (uptr)allocate((unsigned long)pages * MSU_BS_PAGE_BYTES);
-        if (!address) return 0;
-        s = &stages[n]; s->address = address; s->bytes = bytes; s->pages = pages;
+        raw = allocate((unsigned long)pages * MSU_BS_PAGE_BYTES);
+        if (!raw) return 0;
+        address = sdk_untag_kernel((uptr)raw);
+        s = &stages[n]; s->address = address; s->raw = raw; s->bytes = bytes; s->pages = pages;
 #ifdef MSU_BOOT_SDK_NATIVE
         s->authority = native_legacy_packet.authority;
 #endif
@@ -846,7 +857,7 @@ static MSU_PH_NOCFI u64 dispatch(unsigned char *packet)
             bytes != (unsigned long)s->pages * MSU_BS_PAGE_BYTES || pages != s->pages)
             return (u64)-19999;
         return execute(s, packet);
-    case 0x34: return address;
+    case 0x34: return raw_address;
     case 0x35:
         s = owned_current(address);
         return s && s->address == address && !discard(s) ? 0 : (u64)-19999;
@@ -1011,7 +1022,7 @@ static MSU_PH_NOCFI long request_v2(uptr user)
             !dest_user || (dest_user & (1ULL << 55)) ||
             (u64)(read.length - 1) > MSU_SDK_U64_MAX - dest_user) goto respond;
         response.status = MAPLESU_REQUEST_STATUS_FAULT;
-        if (read_kernel(data, (const void *)(uptr)request.arg0, read.length) ||
+        if (read_kernel(data, (const void *)sdk_untag_kernel((uptr)request.arg0), read.length) ||
             copy_out((void *)dest_user, data, read.length)) goto respond;
         response.result = read.length;
         break;
@@ -1279,11 +1290,12 @@ static int msu_su_entry_valid(const struct msu_boot_sdk_su_entry *entry)
  * match an entry, so 0 means "no list lookup". */
 static MSU_PH_NOCFI u32 msu_su_current_uid(void)
 {
-    uptr task = sdk_current_task();
+    uptr task = sdk_untag_kernel(sdk_current_task());
     uptr cred = 0;
     u32 uid = 0;
     if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (read_kernel(&cred, (const void *)(task + MSU_BS_TASK_CRED), sizeof cred)) return 0;
+    cred = sdk_untag_kernel(cred);
     if (!cred || !msu_sdk_is_kernel_va(cred)) return 0;
     if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
     return uid >= 10000u && uid < 100000u ? uid : 0;
@@ -1729,11 +1741,12 @@ static int msu_module_umount_control(const struct msu_boot_sdk_module_umount *re
 /* The current task's real UID (nofault cred read); 0 means "no decision". */
 static MSU_PH_NOCFI u32 msu_umount_current_uid(void)
 {
-    uptr task = sdk_current_task();
+    uptr task = sdk_untag_kernel(sdk_current_task());
     uptr cred = 0;
     u32 uid = 0;
     if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (read_kernel(&cred, (const void *)(task + MSU_BS_TASK_CRED), sizeof cred)) return 0;
+    cred = sdk_untag_kernel(cred);
     if (!cred || !msu_sdk_is_kernel_va(cred)) return 0;
     if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
     return uid;
@@ -1766,21 +1779,23 @@ static MSU_PH_NOCFI int msu_umount_application_uid(u32 uid)
  */
 static MSU_PH_NOCFI int msu_umount_private_namespace(void)
 {
-    uptr task = sdk_current_task();
+    uptr task = sdk_untag_kernel(sdk_current_task());
     uptr nsproxy = 0, mnt_ns = 0;
     u32 refs = 0;
     if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (!msu_umount_ops.init_mnt_ns) return 0;
     if (read_kernel(&nsproxy, (const void *)(task + MSU_BS_TASK_NSPROXY),
         sizeof nsproxy)) return 0;
+    nsproxy = sdk_untag_kernel(nsproxy);
     if (!nsproxy || !msu_sdk_is_kernel_va(nsproxy)) return 0;
     if (read_kernel(&refs, (const void *)(nsproxy + MSU_BS_NSPROXY_COUNT),
         sizeof refs)) return 0;
     if (refs != 1u) return 0;
     if (read_kernel(&mnt_ns, (const void *)(nsproxy + MSU_BS_NSPROXY_MNT_NS),
         sizeof mnt_ns)) return 0;
+    mnt_ns = sdk_untag_kernel(mnt_ns);
     if (!mnt_ns || !msu_sdk_is_kernel_va(mnt_ns)) return 0;
-    return (mnt_ns | (0xffull << 56)) != ((u64)msu_umount_ops.init_mnt_ns | (0xffull << 56));
+    return mnt_ns != sdk_untag_kernel(msu_umount_ops.init_mnt_ns);
 }
 
 /* The credential the task had before the syscall. The mount work is only
@@ -2112,7 +2127,7 @@ static MSU_PH_NOCFI void msu_umount_restore_creds_override(uptr saved)
 }
 static MSU_PH_NOCFI uptr msu_umount_take_creds_direct(uptr root_cred)
 {
-    uptr task = sdk_current_task();
+    uptr task = sdk_untag_kernel(sdk_current_task());
     uptr old = 0;
     if (!task || !msu_sdk_is_kernel_va(task)) return 0;
     if (read_kernel(&old, (const void *)(task + MSU_BS_TASK_CRED), sizeof old)) return 0;
@@ -2123,7 +2138,7 @@ static MSU_PH_NOCFI uptr msu_umount_take_creds_direct(uptr root_cred)
 }
 static MSU_PH_NOCFI void msu_umount_restore_creds_direct(uptr saved)
 {
-    uptr task = sdk_current_task();
+    uptr task = sdk_untag_kernel(sdk_current_task());
     if (!task || !msu_sdk_is_kernel_va(task) || !saved) return;
     (void)write_kernel((void *)(task + MSU_BS_TASK_CRED), &saved, sizeof saved);
 }
@@ -2335,7 +2350,7 @@ static MSU_PH_NOCFI int configure(const struct msu_boot_sdk_layout *layout)
     /* ARM64 kernel pointers can carry a top-byte allocation tag. Classify by
      * bit 55, as for an untagged address; retain the original pointer for use. */
     sdk_config_stage = MSU_BS_CONFIG_CREDENTIAL;
-    if (read_kernel(&cred, (const void *)(sdk_current_task() + layout->task_cred), sizeof cred) ||
+    if (read_kernel(&cred, (const void *)(sdk_untag_kernel(sdk_current_task()) + layout->task_cred), sizeof cred) ||
         !(cred & (1UL << 55)) || (cred & 7)) return -95;
 #if MSU_BS_ENVIRONMENT
     sdk_config_stage = MSU_BS_CONFIG_ENV_SYMBOLS;
@@ -2430,14 +2445,15 @@ static MSU_PH_NOCFI int bootstrap(void)
     prot.pgprot = prot_flag ? sdk_vm.prot_set : sdk_vm.prot;
     if ((sdk_layout.allocator_noprof & (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) ==
         (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) {
-        arena = (uptr)allocate_segmented_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES,
+        arena_raw = allocate_segmented_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES,
             sdk_vm.align, 0, MSU_BS_ARENA_PAGES, 0, MSU_BS_ARENA_PAGES,
             start, end, sdk_vm.gfp, prot, 0, -1, (const void *)bootstrap);
     } else {
-        arena = (uptr)allocate_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES, sdk_vm.align,
+        arena_raw = allocate_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES, sdk_vm.align,
             start, end, sdk_vm.gfp, prot, 0, -1, (const void *)bootstrap);
     }
-    if (!arena) { error = -12; goto failed; }
+    if (!arena_raw) { error = -12; goto failed; }
+    arena = sdk_untag_kernel((uptr)arena_raw);
 #endif
     metadata = (void *)(arena + MSU_BS_PAGE_BYTES);
     if (arena & (MSU_BS_PAGE_BYTES - 1)) goto failed;
@@ -2722,12 +2738,13 @@ failed:
 #endif
     if (arena && !memory_nx(arena, MSU_BS_ARENA_PAGES) && !memory_rw(arena, MSU_BS_ARENA_PAGES)) {
 #if !defined(MSU_BOOT_SDK_NATIVE) || !MSU_INIT_BRIDGE_CFI_LEGACY
-        release((void *)arena);
+        release(arena_raw ? arena_raw : (void *)arena);
 #else
         /* The real module loader alone frees this linked carrier section. */
         zero((void *)(arena + MSU_BS_PAGE_BYTES),
             MSU_BS_PAGE_BYTES * (unsigned long)(MSU_BS_ARENA_PAGES - 1));
 #endif
+        arena_raw = 0;
         arena = 0;
     }
     avc_result = 0;
