@@ -247,12 +247,12 @@ static __always_inline bool check_v2_signature(char *path, unsigned expected_siz
         if (id == 0x7109871au) {
             v2_signing_blocks++;
             v2_signing_valid = check_block(fp, &pos, pair_end, expected_size, expected_sha256);
-        } else if (id != 0x42726577u) { // APK verity padding
-            // https://cs.android.com/android/platform/superproject/+/android-latest-release:tools/apksig/src/main/java/com/android/apksig/internal/apk/ApkSigningBlockUtils.java;l=102;drc=ebe4dfd4fd6550c949a6c7c2427484bf5e96500b
+        } else {
+            // APK Signing Block v2/v3 spec requires ignoring unknown block IDs
+            // (v3/v3.1, Source Stamp, AGP dependency info, page alignment, verity padding).
 #ifdef CONFIG_KSU_DEBUG
-            pr_info("Unexpected signature block id: 0x%08x\n", id);
+            pr_info("Ignoring non-v2 signature block id: 0x%08x\n", id);
 #endif
-            goto invalid;
         }
         pos = pair_end;
     }
@@ -509,7 +509,7 @@ module_param_cb(ksu_debug_manager_appid, &expected_size_ops, &ksu_debug_manager_
 int get_pkg_from_apk_path(char *pkg, const char *path)
 {
     int len = strlen(path);
-    if (len >= KSU_MAX_PACKAGE_NAME || len < 1)
+    if (len >= 384 || len < 1)
         return -1;
 
     const char *last_slash = NULL;
@@ -530,11 +530,10 @@ int get_pkg_from_apk_path(char *pkg, const char *path)
     if (!last_slash || !second_last_slash)
         return -1;
 
-    const char *last_hyphen = strchr(second_last_slash, '-');
-    if (!last_hyphen || last_hyphen > last_slash)
-        return -1;
+    const char *last_hyphen = strchr(second_last_slash + 1, '-');
+    const char *pkg_end = (last_hyphen && last_hyphen < last_slash) ? last_hyphen : last_slash;
 
-    int pkg_len = last_hyphen - second_last_slash - 1;
+    int pkg_len = (int)(pkg_end - second_last_slash - 1);
     if (pkg_len >= KSU_MAX_PACKAGE_NAME || pkg_len <= 0)
         return -1;
 
@@ -544,22 +543,21 @@ int get_pkg_from_apk_path(char *pkg, const char *path)
 
     return 0;
 }
-// /data/app/XXXXX/<PACKAGE_NAME>-YYY, which contains base.apk
+// /data/app/XXXXX/<PACKAGE_NAME>[-YYY], which contains base.apk
 int get_pkg_from_apk_dir_path(char *pkg, const char *path)
 {
     int len = strlen(path);
-    if (len >= KSU_MAX_PACKAGE_NAME || len < 1)
+    if (len >= 384 || len < 1)
         return -1;
 
     const char *last_slash = strrchr(path, '/');
     if (!last_slash)
         return -1;
 
-    const char *last_hyphen = strchr(last_slash, '-');
-    if (!last_hyphen)
-        return -1;
+    const char *last_hyphen = strchr(last_slash + 1, '-');
+    const char *pkg_end = last_hyphen ? last_hyphen : (path + len);
 
-    int pkg_len = last_hyphen - last_slash - 1;
+    int pkg_len = (int)(pkg_end - last_slash - 1);
     if (pkg_len >= KSU_MAX_PACKAGE_NAME || pkg_len <= 0)
         return -1;
 

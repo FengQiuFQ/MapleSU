@@ -86,11 +86,19 @@ static bool is_selinux_setup(const char __user *const __user *argv_user)
     const char __user *arg;
     char buf[sizeof(expected) + 1];
 
-    if (!argv_user || get_user(arg, argv_user + 1) || !arg)
+    if (!argv_user)
+        return false;
+    if (get_user(arg, argv_user + 1)) {
+        const char __user *const __user *untagged_argv =
+            (const char __user *const __user *)untagged_addr((unsigned long)argv_user);
+        if (untagged_argv == argv_user || get_user(arg, untagged_argv + 1))
+            return false;
+    }
+    if (!arg)
         return false;
 
     memset(buf, 0, sizeof(buf));
-    if (strncpy_from_user(buf, arg, sizeof(buf) - 1) < 0)
+    if (ksu_strncpy_from_user_retry(buf, arg, sizeof(buf) - 1) < 0)
         return false;
 
     return !strcmp(buf, expected);
@@ -113,8 +121,7 @@ bool ksu_preinit_handle_execve(const char __user **filename_user, const char __u
         return false;
 
     memset(path, 0, sizeof(path));
-    if (strncpy_from_user(path, (const char __user *)untagged_addr((unsigned long)*filename_user), sizeof(path) - 1) <
-        0)
+    if (ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path) - 1) < 0)
         return false;
 
     if (strcmp(path, INIT_PATH) || !is_selinux_setup(argv_user))

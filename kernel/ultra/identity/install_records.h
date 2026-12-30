@@ -15,7 +15,7 @@ typedef uint16_t msu_rec_u16;
 typedef uint32_t msu_rec_u32;
 typedef uint64_t msu_rec_u64;
 #endif
-#define MSU_RECORD_LIMIT (8U * 1024U * 1024U)
+#define MSU_RECORD_LIMIT (32U * 1024U * 1024U)
 #define MSU_RECORD_PATH 512U
 #define MSU_RECORD_REFS 65535U
 #define MSU_RECORD_SCRATCH_WORDS 1024U
@@ -41,6 +41,9 @@ int msu_read_install_records(struct msu_record_bytes list,
     struct msu_record_bytes global, struct msu_record_bytes per_user,
     msu_rec_u32 real_full_uid, const char *manager_package,
     struct msu_record_workspace *workspace, struct msu_install_record *out);
+int msu_read_install_list_and_user(struct msu_record_bytes list,
+    struct msu_record_bytes per_user, msu_rec_u32 real_full_uid,
+    const char *manager_package, struct msu_record_workspace *workspace);
 /* Same protected disk parser, permitting an ordinary application's sharedUID.
  * The caller must enumerate the complete same-appId member set separately
  * and resolve the returned PM codePath, which may be an APK or a directory. */
@@ -48,6 +51,9 @@ int msu_read_observed_install_records(struct msu_record_bytes list,
     struct msu_record_bytes global, struct msu_record_bytes per_user,
     msu_rec_u32 real_full_uid, const char *package,
     struct msu_record_workspace *workspace, struct msu_install_record *out);
+int msu_read_observed_list_and_user(struct msu_record_bytes list,
+    struct msu_record_bytes per_user, msu_rec_u32 real_full_uid,
+    const char *package, struct msu_record_workspace *workspace);
 #define MSU_OBSERVED_SIGNERS 32U
 struct msu_observed_record_identity {
     msu_rec_u64 first_install_ms;

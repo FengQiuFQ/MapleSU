@@ -18,6 +18,7 @@
 #include "infra/event_queue.h"
 #include "klog.h" // IWYU pragma: keep
 #include "sulog/event.h"
+#include "util.h"
 
 #define KSU_SULOG_MAX_QUEUED 256U
 #define KSU_SULOG_MAX_PAYLOAD_LEN 2048U
@@ -82,8 +83,12 @@ static const char __user *ksu_sulog_get_user_arg_ptr(struct user_arg_ptr argv, i
     }
 #endif
 
-    if (get_user(native, argv.ptr.native + nr))
-        return ERR_PTR(-EFAULT);
+    if (get_user(native, argv.ptr.native + nr)) {
+        const char __user *const __user *untagged_argv =
+            (const char __user *const __user *)untagged_addr((unsigned long)argv.ptr.native);
+        if (untagged_argv == argv.ptr.native || get_user(native, untagged_argv + nr))
+            return ERR_PTR(-EFAULT);
+    }
 
     return native;
 }
@@ -126,7 +131,7 @@ static __u32 ksu_sulog_copy_filename(const char __user *filename_user, char *dst
     if (!filename_user)
         return ksu_sulog_copy_empty_string(dst);
 
-    ret = strncpy_from_user_nofault(dst, (const void __user *)untagged_addr((unsigned long)filename_user), dst_len);
+    ret = ksu_strncpy_from_user_retry(dst, filename_user, dst_len);
     if (ret <= 0)
         return ksu_sulog_copy_empty_string(dst);
 
@@ -165,8 +170,7 @@ static __u32 ksu_sulog_flatten_argv(const char __user *const __user *argv_user, 
         if (IS_ERR(arg_user))
             return ksu_sulog_copy_empty_string(dst);
 
-        copied =
-            strncpy_from_user_nofault(arg, (const void __user *)untagged_addr((unsigned long)arg_user), sizeof(arg));
+        copied = ksu_strncpy_from_user_retry(arg, arg_user, sizeof(arg));
         if (copied <= 0)
             return ksu_sulog_copy_empty_string(dst);
 

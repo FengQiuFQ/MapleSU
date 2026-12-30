@@ -784,13 +784,10 @@ int msu_su_nonroot_mount_source_take(struct msu_su_nonroot_mount_source *source,
     if (!error) { ++source->users; refcount_inc(&snapshot->refs); }
     raw_spin_unlock_irqrestore(&source->lock,irq);
     if (error) return error;
-    if (snapshot->cred) {
-        const struct cred *saved_cred = override_creds(snapshot->cred);
+    {
         u32 manager_appid = ~0U;
-        if (!msu_manager_resident_ksu_appid(&manager_appid) &&
-            manager_appid != ~0U && uid % 100000U == manager_appid) skip = true;
-        revert_creds(saved_cred);
-        if (skip) {
+        if (!msu_manager_resident_resolve_appid(&manager_appid) &&
+            manager_appid != ~0U && uid % 100000U == manager_appid) {
             snapshot_put(snapshot);
             raw_spin_lock_irqsave(&source->lock,irq); --source->users;
             raw_spin_unlock_irqrestore(&source->lock,irq);

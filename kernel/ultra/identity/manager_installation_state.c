@@ -667,7 +667,7 @@ bool msu_installation_bootstrap_execve(const void *args,
     memcpy(expected + 6, installation.value.name, 16);
     memcpy(expected + 22, "/init", 6);
     mutex_unlock(&msu_installation_lock);
-    if (strncpy_from_user(path, (void __user *)untagged_addr(native->regs[0]), sizeof(path)) != 27 ||
+    if (msu_strncpy_from_user_sleepable(path, native->regs[0], sizeof(path)) != 27 ||
         memcmp(path, expected, sizeof(path))) return false;
     *result = -EPERM;
     if (msu_dynamic_current_cred() != msu_dynamic_current_real_cred()) goto report;
@@ -690,8 +690,16 @@ bool msu_installation_bootstrap_execve(const void *args,
     if (fd < 0) { *result = fd; goto out; }
     fd_install(fd, msu_dynamic_get_file(lease->executable));
     length = snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", fd);
-    stack = (unsigned long)untagged_addr(native->sp) - ALIGN(length + 1, 16);
-    if (copy_to_user((void __user *)stack, fd_path, length + 1)) { *result = -EFAULT; goto out; }
+    {
+        unsigned long untagged_sp = (unsigned long)untagged_addr(native->sp);
+        unsigned long step = ALIGN(length + 1, 16);
+        if (!untagged_sp || untagged_sp <= step || (untagged_sp & (1UL << 55))) {
+            *result = -EFAULT;
+            goto out;
+        }
+        stack = native->sp - step;
+    }
+    if (msu_copy_to_user_sleepable(stack, fd_path, length + 1)) { *result = -EFAULT; goto out; }
     prepared = prepare_creds();
     if (!prepared) { *result = -ENOMEM; goto out; }
     error = msu_native_root_prepare(prepared);

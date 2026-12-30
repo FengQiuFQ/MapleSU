@@ -110,6 +110,14 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
     struct ksu_install_fd_tw *tw = container_of(cb, struct ksu_install_fd_tw, cb);
     int fd;
 
+    if (current->flags & PF_EXITING) {
+        kfree(tw);
+        return;
+    }
+
+    if (!ksu_is_manager_appid_valid() && ksu_throne_need_lazy_scan())
+        track_throne(false);
+
     if (!allowed_for_su_authed()) {
         kfree(tw);
         return;
@@ -153,8 +161,13 @@ static void ksu_maybe_handle_reboot_supercall(const struct pt_regs *real_regs)
     int magic2 = (int)PT_REGS_PARM2(real_regs);
 
     if (unlikely(magic1 == KSU_INSTALL_MAGIC1 && magic2 == KSU_INSTALL_MAGIC2)) {
-        if (!allowed_for_su_authed())
-            return;
+        if (!allowed_for_su_authed()) {
+            uid_t uid = current_uid().val;
+            uid_t appid = uid % PER_USER_RANGE;
+            if (ksu_is_manager_appid_valid() || !ksu_throne_need_lazy_scan() ||
+                appid < 10000 || appid > 19999)
+                return;
+        }
         ksu_queue_install_fd_tw((unsigned long)PT_REGS_SYSCALL_PARM4(real_regs));
     }
 }

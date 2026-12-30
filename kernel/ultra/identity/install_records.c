@@ -122,7 +122,9 @@ static int next_abx(struct parser *p, struct event *e)
         if (p->started || t != 0x10 || p->pos != 5) return -1;
         p->started = 1; e->type = 4; return 0;
     case 1:
-        if (t != 0x11 || p->pos != p->src.length) return -1;
+        if (t != 0x11) return -1;
+        while (p->pos < p->src.length && !p->src.data[p->pos]) ++p->pos;
+        if (p->pos != p->src.length) return -1;
         p->ended = 1; e->type = 0; return 0;
     case 2:
         if (t == 0x32) { if (intern(p, &e->name)) return -1; }
@@ -290,6 +292,7 @@ static int installed(const struct value *v)
     char buf[8];
     if (!v || v->kind == 0xc0) return 1;
     if (v->kind == 0xd0) return 0;
+    if (v->kind == 0x60 || v->kind == 0x70) return v->number ? 1 : 0;
     if (ascii(*v, buf, sizeof(buf))) return -1;
     if (!strcmp(buf, "true") || !strcmp(buf, "1")) return 1;
     if (!strcmp(buf, "false") || !strcmp(buf, "0")) return 0;
@@ -298,7 +301,8 @@ static int installed(const struct value *v)
 static int valid_path(char *path, int append_base)
 {
     size_t i = 1, start = 1, n = strlen(path);
-    if (n < 2 || path[0] != '/' || path[n - 1] == '/') return -1;
+    while (n > 1 && path[n - 1] == '/') path[--n] = 0;
+    if (n < 2 || path[0] != '/') return -1;
     for (; i <= n; ++i) {
         if (i < n && (path[i] == '\\' || (unsigned char)path[i] <= 32)) return -1;
         if (path[i] == '/' || !path[i]) {
@@ -314,7 +318,7 @@ static int valid_path(char *path, int append_base)
 }
 static int package_list(struct msu_record_bytes b, msu_rec_u32 appid, const char *pkg, int shared_allowed)
 {
-    size_t p = 0, begin, lineend, uidbegin, uidend;
+    size_t p = 0, begin, lineend, pkgend, uidbegin, uidend;
     unsigned int matches = 0;
     msu_rec_u32 uid;
     char num[16];
@@ -325,15 +329,20 @@ static int package_list(struct msu_record_bytes b, msu_rec_u32 appid, const char
         while (p < b.length && b.data[p] != '\n') { if (!b.data[p]) return -1; ++p; }
         lineend = p;
         if (p < b.length) ++p;
-        if (lineend > begin && b.data[lineend - 1] == '\r') --lineend;
+        while (lineend > begin && (b.data[lineend - 1] == '\r' || b.data[lineend - 1] == ' ' || b.data[lineend - 1] == '\t'))
+            --lineend;
+        while (begin < lineend && (b.data[begin] == ' ' || b.data[begin] == '\t'))
+            ++begin;
         if (lineend == begin) continue;
-        uidbegin = begin;
-        while (uidbegin < lineend && b.data[uidbegin] != ' ') ++uidbegin;
-        entry.p = b.data + begin; entry.n = uidbegin - begin;
-        if (!entry.n || uidbegin == lineend) return -1;
-        ++uidbegin; uidend = uidbegin;
-        while (uidend < lineend && b.data[uidend] != ' ') ++uidend;
-        if (uidend == lineend || uidend - uidbegin >= sizeof(num)) return -1;
+        pkgend = begin;
+        while (pkgend < lineend && b.data[pkgend] != ' ' && b.data[pkgend] != '\t') ++pkgend;
+        entry.p = b.data + begin; entry.n = pkgend - begin;
+        if (!entry.n || pkgend == lineend) return -1;
+        uidbegin = pkgend;
+        while (uidbegin < lineend && (b.data[uidbegin] == ' ' || b.data[uidbegin] == '\t')) ++uidbegin;
+        uidend = uidbegin;
+        while (uidend < lineend && b.data[uidend] != ' ' && b.data[uidend] != '\t') ++uidend;
+        if (uidend == uidbegin || uidend - uidbegin >= sizeof(num)) return -1;
         memcpy(num, b.data + uidbegin, uidend - uidbegin); num[uidend - uidbegin] = 0;
         if (decimal(num, &uid)) return -1;
         if (is(entry, pkg)) { if (uid != appid || ++matches > 1) return -2; }
@@ -375,8 +384,7 @@ static int document(struct msu_record_bytes b, int user, msu_rec_u32 appid,
         stack[depth++] = ep->name;
         if (depth == 2 && is(ep->name, user ? "pkg" : "package")) {
             v = get(ep, "name");
-            if (!v) return -1;
-            target = !ascii(*v, namebuf, sizeof(namebuf)) && !strcmp(namebuf, pkg);
+            target = v && !ascii(*v, namebuf, sizeof(namebuf)) && !strcmp(namebuf, pkg);
             if (target && ++matches > 1) return -2;
             if (user) {
                 if (target && installed(get(ep, "inst")) != 1) return shared_allowed ? -3 : -2;
@@ -432,6 +440,25 @@ int msu_read_install_records(struct msu_record_bytes list,
 {
     return read_install_records(list, global, per_user, uid, pkg, ws, out, 0);
 }
+
+int msu_read_install_list_and_user(struct msu_record_bytes list,
+    struct msu_record_bytes per_user, msu_rec_u32 uid,
+    const char *pkg, struct msu_record_workspace *ws)
+{
+    msu_rec_u32 appid = uid % 100000U;
+    int rc;
+    if (!ws || !pkg || !*pkg || uid > 2147483647U || appid < 10000U || appid > 19999U)
+        return -2;
+    rc = package_list(list, appid, pkg, 0);
+    if (rc) return rc;
+    if (per_user.length) {
+        rc = document(per_user, 1, appid, pkg, ws, NULL, 0);
+        if (rc) return rc;
+    } else if (per_user.data) {
+        return -1;
+    }
+    return 0;
+}
 /* App SU shares one Linux credential authority across all packages in an appId.
  * The Manager entry above deliberately continues to reject shared identities. */
 int msu_read_observed_install_records(struct msu_record_bytes list,
@@ -440,6 +467,25 @@ int msu_read_observed_install_records(struct msu_record_bytes list,
     struct msu_install_record *out)
 {
     return read_install_records(list, global, per_user, uid, pkg, ws, out, 1);
+}
+
+int msu_read_observed_list_and_user(struct msu_record_bytes list,
+    struct msu_record_bytes per_user, msu_rec_u32 uid,
+    const char *pkg, struct msu_record_workspace *ws)
+{
+    msu_rec_u32 appid = uid % 100000U;
+    int rc;
+    if (!ws || !pkg || !*pkg || uid > 2147483647U || (uid != 1000U && uid < 2000U))
+        return -2;
+    rc = package_list(list, appid, pkg, 1);
+    if (rc) return rc;
+    if (per_user.length) {
+        rc = document(per_user, 1, appid, pkg, ws, NULL, 1);
+        if (rc) return rc;
+    } else if (per_user.data) {
+        return -1;
+    }
+    return 0;
 }
 
 static int observed_hex_digit(msu_rec_u8 value)
@@ -454,7 +500,9 @@ static int observed_time(const struct value *value,msu_rec_u64 *result)
     size_t i;
     msu_rec_u64 number = 0;
     if (!value) return 1;
-    if (value->kind == 0x80 || value->kind == 0x90) {
+    if (value->kind == 0x60 || value->kind == 0x70) {
+        number = value->number;
+    } else if (value->kind == 0x80 || value->kind == 0x90) {
         if (value->s.n != 8) return -1;
         for (i = 0; i < 8; ++i) number = (number << 8) | value->s.p[i];
     } else {
@@ -465,7 +513,8 @@ static int observed_time(const struct value *value,msu_rec_u64 *result)
             number = number * 16 + digit;
         }
     }
-    if (!number || number > 0x7fffffffffffffffULL) return -1;
+    if ( number > 0x7fffffffffffffffULL) return -1;
+    if (!number) return 1;
     *result = number;
     return 0;
 }
@@ -554,8 +603,7 @@ static int observed_identity_document(struct msu_record_bytes bytes,int user,
         stack[depth++] = event->name;
         if (depth == 2 && is(event->name,user ? "pkg" : "package")) {
             value = get(event,"name");
-            if (!value) return -1;
-            target = !ascii(*value,namebuf,sizeof(namebuf)) && !strcmp(namebuf,package);
+            target = value && !ascii(*value,namebuf,sizeof(namebuf)) && !strcmp(namebuf,package);
             package_target = target;
             if (target && ++packages != 1) return -1;
             if (target) {
@@ -578,7 +626,9 @@ static int observed_identity_document(struct msu_record_bytes bytes,int user,
             }
             signature = 1; sigs_expected = id; sigs_seen = 0;
         }
-        if (!user && is(event->name,"cert")) {
+        if (!user && is(event->name,"cert") &&
+            ((depth == 4 && is(stack[2],"sigs")) ||
+             (depth == 5 && is(stack[2],"sigs") && is(stack[3],"pastSigs")))) {
             value = get(event,"index");
             if (!value || number(value,&index)) return -1;
             result = observed_certificate(&parser,get(event,"key"),index,workspace,hash,identity,
@@ -654,8 +704,7 @@ static __attribute__((__noinline__)) int signing_record(struct msu_record_bytes 
         stack[depth++] = e->name;
         if (depth == 2 && is(e->name, "package")) {
             const struct value *v = get(e, "name");
-            if (!v) return -1;
-            target = !ascii(*v, namebuf, sizeof(namebuf)) && !strcmp(namebuf, pkg);
+            target = v && !ascii(*v, namebuf, sizeof(namebuf)) && !strcmp(namebuf, pkg);
             if (target && ++matches != 1) return -1;
         } else if (target && depth == 3 && is(e->name, "sigs")) {
             const struct value *sv = get(e, "schemeVersion");
@@ -722,10 +771,11 @@ static __attribute__((__noinline__)) int signing_digests(struct msu_record_bytes
     struct parser p;
     struct document_scratch *scratch = (void *)ws->parser_scratch;
     struct event *e = &scratch->event;
+    struct span *stack = scratch->stack;
     unsigned char found[MSU_SIGNING_CERTS + 1] = {0};
     msu_rec_u8 *certificate = ws->cert_scratch;
     msu_rec_u8 digest[32];
-    unsigned int i;
+    unsigned int i, depth = 0;
     start_document(&p, b, ws);
     for (;;) {
         const struct value *key;
@@ -735,25 +785,46 @@ static __attribute__((__noinline__)) int signing_digests(struct msu_record_bytes
         memset(e, 0, sizeof(*e));
         if ((p.abx ? next_abx(&p, e) : next_text(&p, e))) return -1;
         if (!e->type) break;
-        if (e->type != 1 || !is(e->name, "cert") || !(key = get(e, "key"))) continue;
-        if (number(get(e, "index"), &index)) return -1;
-        for (i = 0; i <= record->past_count; ++i) {
-            const struct signing_ref *ref = i ? &record->past[i - 1] : &record->current_signer;
-            if (index == ref->index) {
-                if (found[i] || p.pos > ref->at) return -1;
-                needed = 1;
+        if (e->type == 4) continue;
+        if (e->type == 2) {
+            if (!depth || !same(stack[depth - 1], e->name)) return -1;
+            --depth;
+            continue;
+        }
+        if (depth == MAX_DEPTH) return -1;
+        stack[depth++] = e->name;
+        if (is(e->name, "cert") &&
+            ((depth == 4 && is(stack[2], "sigs")) ||
+             (depth == 5 && is(stack[2], "sigs") && is(stack[3], "pastSigs"))) &&
+            (key = get(e, "key")) != NULL) {
+            if (number(get(e, "index"), &index)) return -1;
+            for (i = 0; i <= record->past_count; ++i) {
+                const struct signing_ref *ref = i ? &record->past[i - 1] : &record->current_signer;
+                if (index == ref->index) {
+                    if (!found[i] && p.pos > ref->at) return -1;
+                    needed = 1;
+                }
+            }
+            if (needed) {
+                if (signing_key(*key, certificate, &bytes) || sha256(context, certificate, bytes, digest))
+                    return -1;
+                for (i = 0; i <= record->past_count; ++i) {
+                    const struct signing_ref *ref = i ? &record->past[i - 1] : &record->current_signer;
+                    if (index == ref->index) {
+                        if (found[i]) {
+                            if (sizes[i] != (msu_rec_u32)bytes || memcmp(digests[i], digest, 32))
+                                return -1;
+                        } else {
+                            found[i] = 1; sizes[i] = (msu_rec_u32)bytes;
+                            memcpy(digests[i], digest, 32);
+                        }
+                    }
+                }
             }
         }
-        if (!needed) continue;
-        if (signing_key(*key, certificate, &bytes) || sha256(context, certificate, bytes, digest)) return -1;
-        for (i = 0; i <= record->past_count; ++i) {
-            const struct signing_ref *ref = i ? &record->past[i - 1] : &record->current_signer;
-            if (index == ref->index) {
-                found[i] = 1; sizes[i] = (msu_rec_u32)bytes;
-                memcpy(digests[i], digest, 32);
-            }
-        }
+        if (e->self) --depth;
     }
+    if (depth) return -1;
     for (i = 0; i <= record->past_count; ++i) if (!found[i]) return -1;
     return 0;
 }

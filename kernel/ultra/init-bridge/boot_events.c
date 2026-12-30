@@ -480,8 +480,8 @@ static bool bind_boot_file(struct file *file)
 static long boot_fstat(const struct pt_regs *regs)
 {
     struct file *file = fget((unsigned int)regs->regs[0]);
-    struct stat __user *stat = (struct stat __user *)untagged_addr(regs->regs[1]);
-    typeof(stat->st_size) size, projected;
+    struct stat __user *raw_stat = (struct stat __user *)regs->regs[1];
+    typeof(raw_stat->st_size) size, projected;
     size_t extra;
     long result, error;
 
@@ -496,7 +496,7 @@ static long boot_fstat(const struct pt_regs *regs)
     if (smp_load_acquire(&events.state) == EVENTS_ARMED &&
         READ_ONCE(MSU_DYN_FIELD(file, file, f_pos))) goto unlock;
     if (!bind_boot_file(file) || !READ_ONCE(events.linear)) goto unlock;
-    error = copy_from_user_nofault(&size, &stat->st_size, sizeof(size));
+    error = msu_copy_from_user_sleepable(&size, (u64)(unsigned long)&raw_stat->st_size, sizeof(size));
     if (error) goto copy_error;
     /* fget pins the captured file, not a concurrently shared fd slot. Never
      * project an original result which disagrees with that file's native size. */
@@ -509,7 +509,7 @@ static long boot_fstat(const struct pt_regs *regs)
         goto unlock;
     }
     projected = size + extra;
-    error = copy_to_user_nofault(&stat->st_size, &projected, sizeof(projected));
+    error = msu_copy_to_user_sleepable((u64)(unsigned long)&raw_stat->st_size, &projected, sizeof(projected));
     if (error) goto copy_error;
     pr_info("[MSU-BOOT] stage=size-projected native_bytes=%lld rc_bytes=%zu module_rc_bytes=%zu\n",
         (long long)size, events.rc_bytes, events.module_rc_bytes);

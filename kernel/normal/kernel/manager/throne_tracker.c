@@ -2,9 +2,12 @@
 #include "linux/cred.h"
 #include "linux/namei.h"
 #include "util.h"
+#include <linux/atomic.h>
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/list.h>
+#include <linux/minmax.h>
+#include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -15,9 +18,23 @@
 #include "manager/apk_sign.h"
 #include "klog.h" // IWYU pragma: keep
 #include "manager/manager_identity.h"
+#include "manager/manager_observer.h"
 #include "manager/throne_tracker.h"
 
 static DEFINE_MUTEX(throne_tracker_mutex);
+static atomic_t throne_dirty_gen = ATOMIC_INIT(1);
+static atomic_t throne_scanned_gen = ATOMIC_INIT(0);
+
+void ksu_throne_mark_dirty(void)
+{
+    atomic_inc(&throne_dirty_gen);
+}
+
+bool ksu_throne_need_lazy_scan(void)
+{
+    return atomic_read(&throne_scanned_gen) != atomic_read(&throne_dirty_gen) ||
+           !ksu_observer_is_watching();
+}
 
 uid_t ksu_manager_appid = KSU_INVALID_APPID;
 
@@ -111,10 +128,11 @@ static FILLDIR_RETURN_TYPE my_actor(struct dir_context *ctx, const char *name, i
 
     char dirpath[DATA_PATH_LEN];
 
-    if (!strncmp(name, "..", namelen) || !strncmp(name, ".", namelen))
+    if ((namelen == 1 && name[0] == '.') || (namelen == 2 && name[0] == '.' && name[1] == '.'))
         return FILLDIR_ACTOR_CONTINUE; // Skip "." and ".."
 
-    if (d_type == DT_DIR && namelen >= 8 && !strncmp(name, "vmdl", 4) && !strncmp(name + namelen - 4, ".tmp", 4)) {
+    if ((d_type == DT_DIR || d_type == DT_UNKNOWN) && namelen >= 8 && !strncmp(name, "vmdl", 4) &&
+        !strncmp(name + namelen - 4, ".tmp", 4)) {
         pr_info("Skipping directory: %.*s\n", namelen, name);
         return FILLDIR_ACTOR_CONTINUE; // Skip staging package
     }
@@ -124,7 +142,16 @@ static FILLDIR_RETURN_TYPE my_actor(struct dir_context *ctx, const char *name, i
         return FILLDIR_ACTOR_CONTINUE;
     }
 
-    if (d_type == DT_DIR && my_ctx->depth > 0) {
+    // Check base.apk before directory descent so DT_UNKNOWN never queues base.apk as a subdir
+    if ((d_type == DT_REG || d_type == DT_UNKNOWN) && namelen == 8 && !memcmp(name, "base.apk", 8)) {
+        if (maybe_manager_apk_dir(my_ctx->parent_dir)) {
+            snprintf(candidate_path, DATA_PATH_LEN, "%s/%.*s", my_ctx->parent_dir, namelen, name);
+        }
+        // As soon as we met the base.apk, we can stop scanning this package dir
+        return FILLDIR_ACTOR_STOP;
+    }
+
+    if ((d_type == DT_DIR || d_type == DT_UNKNOWN) && my_ctx->depth > 0) {
         struct data_path *data = kzalloc(sizeof(struct data_path), GFP_KERNEL);
 
         if (!data) {
@@ -137,16 +164,6 @@ static FILLDIR_RETURN_TYPE my_actor(struct dir_context *ctx, const char *name, i
         list_add_tail(&data->list, my_ctx->data_path_list);
 
         return FILLDIR_ACTOR_CONTINUE;
-    }
-
-    // now put this on candidate_path
-    if (d_type == DT_REG && namelen == 8 && !memcmp(name, "base.apk", 8)) {
-        if (maybe_manager_apk_dir(my_ctx->parent_dir)) {
-            snprintf(candidate_path, DATA_PATH_LEN, "%s/%.*s", my_ctx->parent_dir, namelen, name);
-            strcpy(cached_manager_apk_path, candidate_path);
-        }
-        // As soon as we met the base.apk, we can stop
-        return FILLDIR_ACTOR_STOP;
     }
 
     return FILLDIR_ACTOR_CONTINUE;
@@ -204,14 +221,12 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
                 goto skip_iterate;
             }
 
+            candidate_path[0] = 0;
             iterate_dir(file, &ctx.ctx);
             filp_close(file, NULL);
 
             if (!candidate_path[0])
                 goto skip_iterate;
-
-            // As soon as we get the manager apk path, we can stop
-            stop = 1;
 
             int manager_gen = ksu_manager_apk_gen(candidate_path);
             pr_info("Found manager base.apk at path: %s, manager gen: %d\n",
@@ -229,6 +244,8 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
             }
 
             crown_manager(candidate_path, uid_data);
+            strscpy(cached_manager_apk_path, candidate_path, sizeof(cached_manager_apk_path));
+            stop = 1;
 
         skip_iterate:
             list_del(&pos->list);
@@ -253,10 +270,77 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
     return exist;
 }
 
+#define KSU_PACKAGES_LIST_MAX_BYTES (16 * 1024 * 1024)
+
+static bool parse_packages_list_buffer(const char *buf, size_t len, struct list_head *uid_list)
+{
+    size_t pos = 0;
+
+    while (pos < len) {
+        size_t start = pos, end, pkg_end, uid_start, uid_end;
+        char uid_buf[16];
+        struct uid_data *data;
+        u32 res = 0;
+
+        while (pos < len && buf[pos] != '\n')
+            ++pos;
+        end = pos;
+        if (pos < len)
+            ++pos;
+
+        while (end > start && (buf[end - 1] == '\r' || buf[end - 1] == ' ' || buf[end - 1] == '\t'))
+            --end;
+        while (start < end && (buf[start] == ' ' || buf[start] == '\t'))
+            ++start;
+        if (start == end)
+            continue;
+
+        pkg_end = start;
+        while (pkg_end < end && buf[pkg_end] != ' ' && buf[pkg_end] != '\t')
+            ++pkg_end;
+        if (pkg_end == start || pkg_end == end || (pkg_end - start) >= KSU_MAX_PACKAGE_NAME)
+            continue;
+
+        uid_start = pkg_end;
+        while (uid_start < end && (buf[uid_start] == ' ' || buf[uid_start] == '\t'))
+            ++uid_start;
+        uid_end = uid_start;
+        while (uid_end < end && buf[uid_end] != ' ' && buf[uid_end] != '\t')
+            ++uid_end;
+        if (uid_end == uid_start || (uid_end - uid_start) >= sizeof(uid_buf))
+            continue;
+
+        memcpy(uid_buf, buf + uid_start, uid_end - uid_start);
+        uid_buf[uid_end - uid_start] = '\0';
+        if (kstrtou32(uid_buf, 10, &res))
+            continue;
+
+        data = kzalloc(sizeof(*data), GFP_KERNEL);
+        if (!data)
+            return false;
+        data->uid = res;
+        memcpy(data->package, buf + start, pkg_end - start);
+        data->package[pkg_end - start] = '\0';
+        list_add_tail(&data->list, uid_list);
+    }
+    return true;
+}
+
 void track_throne(bool prune_only)
 {
+    int scan_gen;
+    struct uid_data *np;
+    struct uid_data *n;
+
     mutex_lock(&throne_tracker_mutex);
+    if (!ksu_cred) {
+        pr_warn("%s: ksu_cred not ready\n", __func__);
+        mutex_unlock(&throne_tracker_mutex);
+        return;
+    }
     const struct cred *old_cred = override_creds(ksu_cred);
+    (void)ksu_observer_ensure_watch();
+    scan_gen = atomic_read(&throne_dirty_gen);
     struct file *fp = ksu_filp_open_nonotify(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY | O_NOATIME);
     if (IS_ERR(fp)) {
         pr_err("%s: open " SYSTEM_PACKAGES_LIST_PATH " failed: %ld\n", __func__, PTR_ERR(fp));
@@ -266,56 +350,55 @@ void track_throne(bool prune_only)
     struct list_head uid_list;
     INIT_LIST_HEAD(&uid_list);
 
-    char chr = 0;
-    loff_t pos = 0;
-    loff_t line_start = 0;
-    char buf[KSU_MAX_PACKAGE_NAME];
-    for (;;) {
-        ssize_t count = kernel_read(fp, &chr, sizeof(chr), &pos);
-        if (count != sizeof(chr))
-            break;
-        if (chr != '\n')
-            continue;
-
-        count = kernel_read(fp, buf, sizeof(buf) - 1, &line_start);
-        if (count <= 0) {
-            break;
-        }
-        buf[count] = '\0';
-
-        struct uid_data *data = kzalloc(sizeof(struct uid_data), GFP_KERNEL);
-        if (!data) {
+    {
+        loff_t fsize = i_size_read(file_inode(fp));
+        size_t alloc_sz = (fsize > 0 && fsize < KSU_PACKAGES_LIST_MAX_BYTES)
+                              ? (size_t)fsize + 4096U
+                              : 65536U;
+        char *list_buf = kvmalloc(alloc_sz, GFP_KERNEL);
+        bool read_ok = true, parsed_ok = false;
+        if (!list_buf) {
             filp_close(fp, 0);
+            goto out_revert_cred;
+        }
+        loff_t pos = 0;
+        size_t total = 0;
+        for (;;) {
+            if (total == alloc_sz) {
+                if (alloc_sz >= KSU_PACKAGES_LIST_MAX_BYTES) {
+                    read_ok = false;
+                    break;
+                }
+                size_t next_sz = min_t(size_t, alloc_sz * 2U, KSU_PACKAGES_LIST_MAX_BYTES);
+                char *grown = kvmalloc(next_sz, GFP_KERNEL);
+                if (!grown) {
+                    read_ok = false;
+                    break;
+                }
+                memcpy(grown, list_buf, total);
+                kvfree(list_buf);
+                list_buf = grown;
+                alloc_sz = next_sz;
+            }
+            ssize_t got = kernel_read(fp, list_buf + total, alloc_sz - total, &pos);
+            if (got < 0) {
+                read_ok = false;
+                break;
+            }
+            if (got == 0)
+                break;
+            total += (size_t)got;
+        }
+        filp_close(fp, 0);
+        if (read_ok && total > 0)
+            parsed_ok = parse_packages_list_buffer(list_buf, total, &uid_list);
+        kvfree(list_buf);
+        if (!read_ok || !parsed_ok || list_empty(&uid_list)) {
+            pr_warn("%s: incomplete packages.list read (ok=%d parsed=%d total=%zu), skip prune\n",
+                    __func__, read_ok, parsed_ok, total);
             goto out;
         }
-
-        char *tmp = buf;
-        const char *delim = " ";
-        char *package = strsep(&tmp, delim);
-        char *uid = strsep(&tmp, delim);
-        if (!uid || !package) {
-            kfree(data);
-            pr_err("update_uid: package or uid is NULL!\n");
-            break;
-        }
-
-        u32 res;
-        if (kstrtou32(uid, 10, &res)) {
-            kfree(data);
-            pr_err("update_uid: uid parse err\n");
-            break;
-        }
-        data->uid = res;
-        strscpy(data->package, package, sizeof(data->package));
-        list_add_tail(&data->list, &uid_list);
-        // reset line start
-        line_start = pos;
     }
-    filp_close(fp, 0);
-
-    // now update uid list
-    struct uid_data *np;
-    struct uid_data *n;
 
     if (prune_only)
         goto prune;
@@ -339,6 +422,7 @@ void track_throne(bool prune_only)
         }
     } else {
         if (!ksu_is_manager_appid_valid()) {
+            cached_manager_apk_path[0] = 0;
             need_rescan = true;
         } else if (unlikely(np->uid != ksu_get_manager_appid())) {
             // this should not happen in normal android system
@@ -372,6 +456,8 @@ void track_throne(bool prune_only)
     }
 
 prune:
+    if (!prune_only)
+        atomic_set(&throne_scanned_gen, scan_gen);
     // then prune the allowlist
     ksu_prune_allowlist(is_uid_exist, &uid_list);
 out:

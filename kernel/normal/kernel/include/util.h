@@ -8,6 +8,7 @@
 #include <linux/fs.h>
 #include <linux/err.h>
 #include <linux/cred.h>
+#include <linux/mm.h>
 #include <linux/ptrace.h>
 #include <linux/uaccess.h>
 
@@ -87,6 +88,57 @@ static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
 
     path_put(&p);
     return f;
+}
+
+static inline long ksu_strncpy_from_user_retry(char *dst, const char __user *src, long count)
+{
+    long ret;
+
+    if (unlikely(!src))
+        return -EFAULT;
+    ret = strncpy_from_user(dst, src, count);
+    if (ret >= 0)
+        return ret;
+    {
+        const char __user *untagged = (const char __user *)untagged_addr((unsigned long)src);
+        if (untagged != src)
+            ret = strncpy_from_user(dst, untagged, count);
+    }
+    return ret;
+}
+
+static inline unsigned long ksu_copy_from_user_retry(void *to, const void __user *from, unsigned long n)
+{
+    unsigned long rem;
+
+    if (unlikely(!from))
+        return n ? n : 1;
+    rem = copy_from_user(to, from, n);
+    if (!rem || rem < n)
+        return rem;
+    {
+        const void __user *untagged = (const void __user *)untagged_addr((unsigned long)from);
+        if (untagged != from)
+            rem = copy_from_user(to, untagged, n);
+    }
+    return rem;
+}
+
+static inline unsigned long ksu_copy_to_user_retry(void __user *to, const void *from, unsigned long n)
+{
+    unsigned long rem;
+
+    if (unlikely(!to))
+        return n ? n : 1;
+    rem = copy_to_user(to, from, n);
+    if (!rem || rem < n)
+        return rem;
+    {
+        void __user *untagged = (void __user *)untagged_addr((unsigned long)to);
+        if (untagged != to)
+            rem = copy_to_user(untagged, from, n);
+    }
+    return rem;
 }
 
 #endif

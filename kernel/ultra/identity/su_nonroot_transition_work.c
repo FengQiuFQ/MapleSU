@@ -160,9 +160,15 @@ static void msu_nonroot_work_put(struct msu_su_nonroot_work *work)
 
 static bool msu_nonroot_native_frame(const struct pt_regs *regs)
 {
+    const struct pt_regs *canon;
     /* Never dereference an unrecognized before pointer. */
-    return regs && msu_runtime_layout_ready() &&
-        regs == msu_dynamic_task_pt_regs(current) && user_mode(regs);
+    if (!regs || !msu_runtime_layout_ready())
+        return false;
+    if (msu_untag_kernel_va((u64)(unsigned long)regs) !=
+        msu_untag_kernel_va((u64)(unsigned long)msu_dynamic_task_pt_regs(current)))
+        return false;
+    canon = (const struct pt_regs *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)regs);
+    return user_mode(canon);
 }
 
 static void msu_nonroot_work_resume(struct callback_head *head)
@@ -181,7 +187,8 @@ static void msu_nonroot_work_resume(struct callback_head *head)
         READ_ONCE(MSU_DYN_FIELD(current, task_struct, mm)) != work->mm ||
         READ_ONCE(MSU_DYN_FIELD(current, task_struct, self_exec_id)) != work->exec_id)
         goto out;
-    regs = msu_dynamic_task_pt_regs(current);
+    regs = (const struct pt_regs *)(unsigned long)
+        msu_untag_kernel_va((u64)(unsigned long)msu_dynamic_task_pt_regs(current));
     if (regs != work->regs || !msu_nonroot_native_frame(regs)) goto out;
     result = (long)READ_ONCE(regs->regs[0]);
     if (result || __kuid_val(msu_dynamic_current_uid()) == work->old_uid) goto out;
@@ -230,7 +237,7 @@ int msu_su_nonroot_work_prepare(u32 old_uid, const struct pt_regs *regs)
     msu_dynamic_get_task_struct(work->task);
     work->mm = MSU_DYN_FIELD(current, task_struct, mm);
     msu_dynamic_mmgrab(work->mm);
-    work->regs = regs;
+    work->regs = (const struct pt_regs *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)regs);
     work->exec_id = READ_ONCE(MSU_DYN_FIELD(current, task_struct, self_exec_id));
     work->old_uid = old_uid;
     init_task_work(&work->resume, msu_nonroot_work_resume);

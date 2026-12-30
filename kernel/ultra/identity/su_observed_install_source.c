@@ -159,7 +159,7 @@ static int msu_observed_document(const char *const *paths, u32 count, bool optio
             &document->file,&document->bytes,&document->length,&document->stat);
         if (error != -ENOENT && error != -EFBIG) { if (!error) document->path = paths[i]; return error; }
     }
-    return optional && error == -ENOENT ? 0 : error;
+    return optional && (error == -ENOENT || error == -EFBIG) ? 0 : error;
 }
 static int msu_observed_member_compare(const void *a, const void *b)
 { return strcmp(((const struct msu_observed_member *)a)->name.package,
@@ -192,12 +192,15 @@ static int msu_observed_members(struct msu_observed_document *document, u32 uid,
         while (number < end && (bytes[number] == ' ' || bytes[number] == '\t')) ++number;
         id = 0;
         if (number == end) return -EBADMSG;
-        while (number < end && bytes[number] != ' ' && bytes[number] != '\t') {
-            digit = bytes[number++] - '0';
-            if (digit > 9 || id > (0x7fffffffU - digit) / 10) return -EBADMSG;
-            id = id * 10 + digit;
+        {
+            size_t uid_start = number;
+            while (number < end && bytes[number] != ' ' && bytes[number] != '\t') {
+                digit = bytes[number++] - '0';
+                if (digit > 9 || id > (0x7fffffffU - digit) / 10) return -EBADMSG;
+                id = id * 10 + digit;
+            }
+            if (number == uid_start) return -EBADMSG;
         }
-        if (number == end) return -EBADMSG;
         if (id != uid % 100000U) continue;
         if (pin->count == MSU_SU_INSTALL_MAX_MEMBERS) return -E2BIG;
         memcpy(pin->members[pin->count].name.package,bytes + begin,split - begin);
@@ -304,7 +307,7 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     pin->full_uid = uid;
     error = msu_observed_document(list_paths,1,false,&docs[0]);
     if (error) goto out;
-    error = msu_observed_document(global_paths,3,false,&docs[1]);
+    error = msu_observed_document(global_paths,3,true,&docs[1]);
     if (error) goto out;
     snprintf(userdir,sizeof(userdir),"/data/system/users/%u",uid / 100000U);
     error = msu_kernel_stat_protected_path(userdir,true,&check,&after);
@@ -319,18 +322,31 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     if (error) goto out;
     for (i = 0; i < 3; ++i) { data[i].data = docs[i].bytes; data[i].length = docs[i].length; }
     for (i = 0; i < pin->count; ++i) {
-        error = msu_read_observed_install_records(data[0],data[1],data[2],uid,
-            pin->members[i].name.package,workspace,record);
+        error = data[1].length ? msu_read_observed_install_records(data[0],data[1],data[2],uid,
+            pin->members[i].name.package,workspace,record) : -1;
         if (error == -3) continue; /* Explicitly uninstalled for this user. */
+        if (error && uid % 100000U >= 10000U && uid % 100000U <= 19999U) {
+            int fallback_rc = msu_read_observed_list_and_user(data[0],data[2],uid,
+                pin->members[i].name.package,workspace);
+            if (fallback_rc == -3) continue;
+            if (!fallback_rc &&
+                !msu_kernel_find_protected_data_app_code_path(pin->members[i].name.package,
+                    record->apk_path)) {
+                record->full_uid = uid;
+                record->user_id = uid / 100000U;
+                record->app_id = uid % 100000U;
+                error = 0;
+            }
+        }
         if (error) { error = -EBADMSG; goto out; }
         if (kept != i) pin->members[kept].name = pin->members[i].name;
         memcpy(pin->members[kept].code_path,record->apk_path,sizeof(record->apk_path));
         error = msu_observed_open_apk(record->apk_path,pin->members[kept].apk_path,
             &pin->members[kept].apk,&pin->members[kept].stat);
         if (error) goto out;
-        pin->members[kept].identity_error = msu_read_observed_record_identity(data[1],data[2],
+        pin->members[kept].identity_error = data[1].length ? msu_read_observed_record_identity(data[1],data[2],
             uid % 100000U,pin->members[kept].name.package,identity_workspace,
-            msu_observed_sha256,&pin->members[kept].identity);
+            msu_observed_sha256,&pin->members[kept].identity) : -ENOENT;
         pin->names[kept] = pin->members[kept].name;
         ++kept;
     }

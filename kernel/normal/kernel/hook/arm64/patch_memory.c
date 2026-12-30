@@ -31,6 +31,9 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
 
     *err = 0;
 
+    if ((addr & (1UL << 55)) && ((addr >> 56) >= 0xf0UL))
+        addr |= (0xffUL << 56);
+
     pgd = pgd_offset(mm, addr);
     if (pgd_none(*pgd) || pgd_bad(*pgd))
         goto fail;

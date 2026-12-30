@@ -82,7 +82,7 @@ static int vr_reader_read(struct msu_vr_elf_reader *r, loff_t offset, void *buf,
         return -ERANGE;
 
     if (r->umod)
-        return copy_from_user(buf, r->umod + offset, len) ? -EFAULT : 0;
+        return msu_copy_from_user_sleepable(buf, (u64)(unsigned long)(r->umod + offset), len);
 
     pos = offset;
     n = kernel_read(r->file, buf, len, &pos);
@@ -234,8 +234,11 @@ static long vr_call_passthrough(long (*fn)(const struct pt_regs *), const struct
 
 static long msu_vr_sys_init_module(const struct pt_regs *regs)
 {
+    unsigned long untagged_umod = (unsigned long)untagged_addr(regs->regs[0]);
     struct msu_vr_elf_reader reader = {
-        .umod = (const char __user *)untagged_addr(regs->regs[0]),
+        .umod = (untagged_umod && !(untagged_umod & (1UL << 55)))
+                    ? (const char __user *)regs->regs[0]
+                    : NULL,
         .umod_len = (unsigned long)regs->regs[1],
         .file = NULL,
         .file_size = 0,

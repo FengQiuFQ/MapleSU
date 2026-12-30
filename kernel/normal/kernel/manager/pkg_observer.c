@@ -5,13 +5,15 @@
 #include <linux/fsnotify_backend.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
+#include <linux/mutex.h>
 #include <linux/rculist.h>
 #include <linux/task_work.h>
 #include <linux/version.h>
 #include "klog.h" // IWYU pragma: keep
+#include "manager/manager_observer.h"
 #include "manager/throne_tracker.h"
 
-#define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
+#define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_CLOSE_WRITE | FS_EVENT_ON_CHILD)
 
 struct watch_dir {
     const char *path;
@@ -63,6 +65,7 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct i
         return 0;
     if (file_name->len == 13 && !memcmp(file_name->name, "packages.list", 13)) {
         pr_info("packages.list detected: %d\n", mask);
+        ksu_throne_mark_dirty();
         ksu_defer_track_throne();
     }
     return 0;
@@ -137,28 +140,52 @@ static void unwatch_one_dir(struct watch_dir *wd)
 }
 
 static struct watch_dir g_watch = { .path = "/data/system", .mask = MASK_SYSTEM };
+static DEFINE_MUTEX(g_watch_lock);
+
+bool ksu_observer_is_watching(void)
+{
+    return READ_ONCE(g_watch.mark) != NULL;
+}
+
+bool ksu_observer_ensure_watch(void)
+{
+    bool ok;
+
+    if (READ_ONCE(g_watch.mark))
+        return true;
+    mutex_lock(&g_watch_lock);
+    if (!g_watch.mark && g && !IS_ERR(g))
+        (void)watch_one_dir(&g_watch);
+    ok = g_watch.mark != NULL;
+    mutex_unlock(&g_watch_lock);
+    return ok;
+}
 
 int ksu_observer_init(void)
 {
-    int ret = 0;
-
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
     g = fsnotify_alloc_group(&ksu_ops, 0);
 #else
     g = fsnotify_alloc_group(&ksu_ops);
 #endif
-    if (IS_ERR(g))
-        return PTR_ERR(g);
+    if (IS_ERR(g)) {
+        int err = PTR_ERR(g);
+        g = NULL;
+        return err;
+    }
 
-    ret = watch_one_dir(&g_watch);
+    (void)ksu_observer_ensure_watch();
     pr_info("observer init done\n");
     return 0;
 }
 
 void __exit ksu_observer_exit(void)
 {
+    mutex_lock(&g_watch_lock);
     unwatch_one_dir(&g_watch);
+    mutex_unlock(&g_watch_lock);
     // Wait for mark callbacks before module code is freed.
-    fsnotify_destroy_group(g);
+    if (g)
+        fsnotify_destroy_group(g);
     pr_info("observer exit done\n");
 }

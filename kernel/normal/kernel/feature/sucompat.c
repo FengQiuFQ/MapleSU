@@ -93,7 +93,8 @@ long ksu_handle_faccessat_sucompat(int orig_nr, struct pt_regs *regs)
 
     char path[sizeof(su_path) + 1];
     memset(path, 0, sizeof(path));
-    strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+    if (ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path)) < 0)
+        goto do_orig_facessat;
 
     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
         old_cred = override_creds(ksu_cred);
@@ -128,7 +129,8 @@ long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
 
     char path[sizeof(su_path) + 1];
     memset(path, 0, sizeof(path));
-    strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+    if (ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path)) < 0)
+        goto do_orig_stat;
 
     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
         old_cred = override_creds(ksu_cred);
@@ -153,11 +155,9 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
                                               const char __user *const __user *argv_user, unsigned long envp,
                                               bool execveat, int orig_nr, struct pt_regs *regs)
 {
-    const char __user *fn;
     struct ksu_sulog_pending_event *pending_sucompat = NULL;
     char path[sizeof(su_path) + 1];
     long ret, orig_regs[5];
-    unsigned long addr;
     int su_fd = -1;
     int tmp_fd;
     struct file *ksud_file;
@@ -172,11 +172,9 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
     if (!ksu_is_allow_uid_for_current(current_uid().val))
         goto do_orig_execve;
 
-    addr = untagged_addr((unsigned long)*filename_user);
-    fn = (const char __user *)addr;
     memset(path, 0, sizeof(path));
 
-    ret = strncpy_from_user(path, fn, sizeof(path));
+    ret = ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path));
 
     if (ret < 0) {
         pr_warn("Access filename when execve failed: %ld", ret);

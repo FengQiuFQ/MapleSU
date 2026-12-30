@@ -307,6 +307,17 @@ int msu_manager_resident_ksu_appid(u32 *appid)
         return msu_manager_owner_discover_appid(&host.owner, appid);
     return error;
 }
+int msu_manager_resident_resolve_appid(u32 *appid)
+{
+    int error;
+    if (!appid) return -EINVAL;
+    *appid = ~0U;
+    if (!smp_load_acquire(&host.initialized)) return -EAGAIN;
+    error = msu_manager_owner_bound_appid(&host.owner, appid);
+    if (!error && *appid == ~0U)
+        return msu_manager_owner_discover_appid(&host.owner, appid);
+    return error;
+}
 
 /* Only the authenticated helper session supplies principal/epoch. The template
  * address anchors signed displacements; it never grants arbitrary kernel READ. */
@@ -437,7 +448,7 @@ static noinline int msu_owner_copy_read(u32 uid, u32 epoch, u64 address,
     else if (copy_from_kernel_nofault(bytes, (void *)(unsigned long)msu_untag_kernel_va(address), read->length))
         return MAPLESU_REQUEST_STATUS_FAULT;
     if (!msu_owner_snapshot(uid, epoch)) return MAPLESU_REQUEST_STATUS_INVALID;
-    if (copy_to_user_nofault(msu_user_pointer(read->destination_user), bytes, read->length))
+    if (msu_copy_to_user_sleepable(read->destination_user, bytes, read->length))
         return MAPLESU_REQUEST_STATUS_FAULT;
     if (!msu_owner_snapshot(uid, epoch)) return MAPLESU_REQUEST_STATUS_INVALID;
     return MAPLESU_REQUEST_STATUS_OK;
@@ -465,7 +476,7 @@ static int msu_owner_request(unsigned long user)
     int error;
     bool bootstrap, management = false, closing = false, vendor = false, helper = false;
     if (!msu_user_range(user, sizeof(request)) ||
-        copy_from_user_nofault(&request, msu_user_pointer(user), sizeof(request))) return -EFAULT;
+        msu_copy_from_user_sleepable(&request, user, sizeof(request))) return -EFAULT;
     if (!msu_user_range(request.response_user, sizeof(response))) {
         msu_management_delivery_failed(0);
         return -EFAULT;
@@ -489,7 +500,7 @@ static int msu_owner_request(unsigned long user)
         }
         if (request.arg0 || request.expected_epoch ||
             !msu_user_range(request.arg1, sizeof(operation)) ||
-            copy_from_user_nofault(&operation, msu_user_pointer(request.arg1),
+            msu_copy_from_user_sleepable(&operation, request.arg1,
                 sizeof(operation)) || operation.reserved || operation.flags || operation.session ||
             operation.length != sizeof(maplesu_installation_state_v3) ||
             !msu_user_range(operation.data_user, operation.length)) goto respond;
@@ -499,7 +510,7 @@ static int msu_owner_request(unsigned long user)
               operation.address != MAPLESU_VENDOR_COMPLETE) || operation.handle >= 3)) goto respond;
         {
             maplesu_installation_state_v3 state;
-            if (copy_from_user_nofault(&state, msu_user_pointer(operation.data_user),
+            if (msu_copy_from_user_sleepable(&state, operation.data_user,
                 sizeof(state))) goto fault;
             if (operation.address != MAPLESU_INSTALLATION_READ &&
                 (state.host.low != operation.host.low || state.host.high != operation.host.high)) goto respond;
@@ -507,7 +518,7 @@ static int msu_owner_request(unsigned long user)
                 &state, &response.metadata_length);
             if (!response.status) {
                 if (operation.address == MAPLESU_INSTALLATION_READ) {
-                    if (copy_to_user_nofault(msu_user_pointer(operation.data_user),
+                    if (msu_copy_to_user_sleepable(operation.data_user,
                         &state, sizeof(state))) goto fault;
                     response.result = sizeof(state);
                 } else response.result = state.revision;
@@ -569,7 +580,7 @@ static int msu_owner_request(unsigned long user)
         }
         if (request.arg0) goto respond;
         if (!msu_user_range(request.arg1, sizeof(operation)) ||
-            copy_from_user_nofault(&operation, msu_user_pointer(request.arg1),
+            msu_copy_from_user_sleepable(&operation, request.arg1,
                 sizeof(operation))) goto fault;
         if (msu_management_helper_open_shape(&request, &operation)) {
             msu_management_dispatch(&request, &operation, &response);
@@ -655,14 +666,14 @@ static int msu_owner_request(unsigned long user)
         break;
     case MAPLESU_REQUEST_ECHO64:
         if (!msu_user_range(request.arg1, sizeof(instance)) ||
-            copy_from_user_nofault(&instance, msu_user_pointer(request.arg1), sizeof(instance)))
+            msu_copy_from_user_sleepable(&instance, request.arg1, sizeof(instance)))
             goto fault;
         if (request.expected_epoch != epoch || !msu_host_matches(instance)) goto respond;
         response.result = request.arg0;
         break;
     case MAPLESU_REQUEST_READ:
         if (!msu_user_range(request.arg1, sizeof(read)) ||
-            copy_from_user_nofault(&read, msu_user_pointer(request.arg1), sizeof(read))) goto fault;
+            msu_copy_from_user_sleepable(&read, request.arg1, sizeof(read))) goto fault;
         if (read.reserved || !read.length || read.length > MAPLESU_READ_MAX_BYTES ||
             !msu_is_kernel_va(request.arg0) ||
             msu_untag_kernel_va(request.arg0) > ~0ULL - (read.length - 1) ||
@@ -674,7 +685,7 @@ static int msu_owner_request(unsigned long user)
             error = msu_manager_resident_helper_metadata(uid, epoch, &metadata, &helper_address);
             if (error) { response.status = error; goto respond; }
             if (helper_address != request.arg0 || !msu_owner_snapshot(uid, epoch)) goto respond;
-            if (copy_to_user_nofault(msu_user_pointer(read.destination_user),
+            if (msu_copy_to_user_sleepable(read.destination_user,
                     &metadata, sizeof(metadata))) goto fault;
             if (!msu_owner_snapshot(uid, epoch)) goto respond;
             response.result = sizeof(metadata);
@@ -725,7 +736,7 @@ respond:
     if (response.status != MAPLESU_REQUEST_STATUS_OK) msu_response_clear_output(&response, management);
     if (response.status && request.command == MAPLESU_REQUEST_SESSION_OPEN &&
         !request.expected_epoch) response.metadata_address = 0;
-    if (copy_to_user_nofault(msu_user_pointer(request.response_user), &response, sizeof(response))) {
+    if (msu_copy_to_user_sleepable(request.response_user, &response, sizeof(response))) {
         msu_management_delivery_failed(0);
         return -EFAULT;
     }
@@ -738,13 +749,13 @@ respond:
         msu_response_clear_output(&response, management);
         if (request.command == MAPLESU_REQUEST_SESSION_OPEN && !request.expected_epoch)
             response.metadata_address = 0;
-        if (copy_to_user_nofault(msu_user_pointer(request.response_user), &response, sizeof(response))) {
+        if (msu_copy_to_user_sleepable(request.response_user, &response, sizeof(response))) {
             msu_management_delivery_failed(0);
             return -EFAULT;
         }
     }
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    if (copy_to_user_nofault(msu_user_pointer(request.response_user),
+    if (msu_copy_to_user_sleepable(request.response_user,
         &completion, sizeof(completion))) {
         msu_management_delivery_failed(0);
         return -EFAULT;
@@ -765,7 +776,7 @@ static bool msu_resident_caller_admitted(void)
     if (caller_uid <= 2147483647U &&
         caller_uid % 100000U >= 10000U &&
         caller_uid % 100000U <= 19999U &&
-        !msu_manager_owner_discover_appid(&host.owner, &appid) &&
+        !msu_manager_resident_resolve_appid(&appid) &&
         appid != ~0U && caller_uid % 100000U == appid)
         return true;
     return false;

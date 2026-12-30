@@ -15,6 +15,7 @@
 #include "manager_owner.h"
 #include "manager_owner_claim.h"
 #include "manager_owner_watch.h"
+#include "manager_dynamic_layout.h"
 
 static int msu_manager_sha256(const void *bytes, size_t length, u8 digest[32])
 {
@@ -62,32 +63,40 @@ int msu_manager_claim_entry(const struct msu_manager_claim_boot_policy *boot,
     if (generation < msu_manager_policy.pin.minimum_generation) return 0;
     /* Hardened usercopy requires a live stack copy rather than a text source. */
     memcpy(credential, boot->credential, sizeof(credential));
-#ifdef CONFIG_ARM64
-    delivered = copy_to_user_nofault((void __user *)untagged_addr((unsigned long)address),
-                                    credential, sizeof(credential)) == 0;
-#else
-    delivered = copy_to_user_nofault((void __user *)(unsigned long)address,
-                                    credential, sizeof(credential)) == 0;
-#endif
+    delivered = msu_copy_to_user_sleepable((u64)address, credential, sizeof(credential)) == 0;
     memzero_explicit(credential, sizeof(credential));
     return delivered;
-}
-
-int msu_manager_owner_claim_entry(struct msu_manager_owner *owner, u32 *epoch)
-{
-    if (epoch) *epoch = 0;
-    if (!owner || !epoch) return -EINVAL;
-    return msu_manager_owner_claim(owner, &msu_manager_policy, epoch);
 }
 
 static DEFINE_MUTEX(msu_discovered_appid_lock);
 static u32 msu_discovered_appid_epoch;
 static u32 msu_discovered_appid_value = ~0U;
 
+int msu_manager_owner_claim_entry(struct msu_manager_owner *owner, u32 *epoch)
+{
+    int error;
+    if (epoch) *epoch = 0;
+    if (!owner || !epoch) return -EINVAL;
+    error = msu_manager_owner_claim(owner, &msu_manager_policy, epoch);
+    if (!error && *epoch) {
+        const u32 appid = __kuid_val(msu_dynamic_current_uid()) % 100000U;
+        if (appid >= 10000U && appid <= 19999U) {
+            mutex_lock(&msu_discovered_appid_lock);
+            if (msu_manager_owner_epoch(owner) == *epoch) {
+                WRITE_ONCE(msu_discovered_appid_value, appid);
+                smp_store_release(&msu_discovered_appid_epoch, *epoch);
+            }
+            mutex_unlock(&msu_discovered_appid_lock);
+        }
+    }
+    return error;
+}
+
 int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid)
 {
     struct msu_install_monitor monitor;
     u32 epoch, candidate = ~0U;
+    bool cacheable = false;
     int error;
     if (!owner || !appid) return -EINVAL;
     *appid = ~0U;
@@ -98,6 +107,11 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
         return 0;
     }
     mutex_lock(&msu_discovered_appid_lock);
+    epoch = msu_manager_owner_epoch(owner);
+    if (!epoch) {
+        mutex_unlock(&msu_discovered_appid_lock);
+        return -ESTALE;
+    }
     if (msu_discovered_appid_epoch == epoch) {
         *appid = msu_discovered_appid_value;
         mutex_unlock(&msu_discovered_appid_lock);
@@ -106,16 +120,22 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
     error = msu_manager_owner_watch_monitor(owner, &monitor);
     if (!error) {
         error = msu_kernel_discover_manager_appid_watched(&msu_manager_policy, &candidate, &monitor);
-        if (error == -ENOENT || error == -EPERM) {
+        if (!error && candidate != ~0U) {
+            cacheable = true;
+        } else if (error == -ESRCH) {
+            /* Manager package is genuinely absent from watched packages.list
+             * (e.g. Parasite mode). Any future install updates packages.list
+             * and invalidates owner->epoch via fsnotify. */
             candidate = ~0U;
-            error = 0;
+            cacheable = true;
         }
     }
-    if (!error && msu_manager_owner_epoch(owner) == epoch) {
+    if (cacheable && msu_manager_owner_epoch(owner) == epoch) {
         WRITE_ONCE(msu_discovered_appid_value, candidate);
         smp_store_release(&msu_discovered_appid_epoch, epoch);
-        *appid = candidate;
     }
+    if (!error && candidate != ~0U && msu_manager_owner_epoch(owner) == epoch)
+        *appid = candidate;
     mutex_unlock(&msu_discovered_appid_lock);
     return 0;
 }

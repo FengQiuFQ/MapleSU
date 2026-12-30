@@ -306,12 +306,17 @@ out:
 bool msu_ksu_compat_reboot(const struct pt_regs *regs, long *result)
 {
     struct msu_ksu_install_work *work;
+    const struct pt_regs *canon_regs;
     u64 fence;
     int error;
-    if (!regs || !result || regs != msu_dynamic_task_pt_regs(current) ||
-        (u32)READ_ONCE(regs->regs[0]) != 0xdeadbeefU ||
-        (u32)READ_ONCE(regs->regs[1]) != 0xcafebabeU ||
-        READ_ONCE(regs->regs[2]) || msu_ksu_root() ||
+    if (!regs || !result ||
+        msu_untag_kernel_va((u64)(unsigned long)regs) !=
+            msu_untag_kernel_va((u64)(unsigned long)msu_dynamic_task_pt_regs(current)))
+        return false;
+    canon_regs = (const struct pt_regs *)(unsigned long)msu_untag_kernel_va((u64)(unsigned long)regs);
+    if ((u32)READ_ONCE(canon_regs->regs[0]) != 0xdeadbeefU ||
+        (u32)READ_ONCE(canon_regs->regs[1]) != 0xcafebabeU ||
+        READ_ONCE(canon_regs->regs[2]) || msu_ksu_root() ||
         !MSU_DYN_FIELD(current, task_struct, mm)) return false;
     error = msu_su_runtime_ksu_fence(&fence);
     if (error) { *result = error; return true; }
@@ -324,7 +329,7 @@ bool msu_ksu_compat_reboot(const struct pt_regs *regs, long *result)
     work->cred = msu_dynamic_get_current_cred();
     work->exec_id = MSU_DYN_FIELD(current, task_struct, self_exec_id);
     work->output = (int __user *)(unsigned long)(is_compat_task() ?
-        (u32)READ_ONCE(regs->regs[3]) : READ_ONCE(regs->regs[3]));
+        (u32)READ_ONCE(canon_regs->regs[3]) : READ_ONCE(canon_regs->regs[3]));
     work->fence = fence; work->resume.func = msu_ksu_install_resume;
     error = task_work_add(current, &work->resume, TWA_RESUME);
     if (error) {

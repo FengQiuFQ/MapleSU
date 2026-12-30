@@ -41,6 +41,7 @@ bool msu_manager_owner_allowed(const struct msu_manager_owner *owner,
 /* Read-only init-user-ns root projection of current signed bindings. No binding
  * returns the fixed KSU invalid appId (~0U); this never enrolls a Manager. */
 int msu_manager_owner_appid(const struct msu_manager_owner *owner, u32 *appid);
+int msu_manager_owner_bound_appid(const struct msu_manager_owner *owner, u32 *appid);
 
 /* Trusted kernel installation lifecycle only. Advance before revalidation;
  * zero means exhausted/closed until a new boot-owned instance is initialized. */

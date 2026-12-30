@@ -22,6 +22,7 @@
 
 #include "feature/selinux_hide.h"
 #include "arch.h"
+#include "util.h"
 #include "klog.h" // IWYU pragma: keep
 #include "ksu.h"
 #include "runtime/ksud.h"
@@ -85,8 +86,12 @@ static const char __user *get_user_arg_ptr(struct user_arg_ptr argv, int nr)
     }
 #endif
 
-    if (get_user(native, argv.ptr.native + nr))
-        return ERR_PTR(-EFAULT);
+    if (get_user(native, argv.ptr.native + nr)) {
+        const char __user *const __user *untagged_argv =
+            (const char __user *const __user *)untagged_addr((unsigned long)argv.ptr.native);
+        if (untagged_argv == argv.ptr.native || get_user(native, untagged_argv + nr))
+            return ERR_PTR(-EFAULT);
+    }
 
     return native;
 }
@@ -138,7 +143,7 @@ static bool check_argv(struct user_arg_ptr argv, int index, const char *expected
     if (!p || IS_ERR(p))
         goto fail;
 
-    if (strncpy_from_user_nofault(buf, p, buf_len) <= 0)
+    if (ksu_strncpy_from_user_retry(buf, p, buf_len) <= 0)
         goto fail;
 
     buf[buf_len - 1] = '\0';
@@ -576,17 +581,12 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user, const 
     struct user_arg_ptr argv = { .ptr.native = argv_user };
     char path[32];
     long ret;
-    unsigned long addr;
-    const char __user *fn;
 
     if (!filename_user)
         return;
 
-    addr = untagged_addr((unsigned long)filename_user);
-    fn = (const char __user *)addr;
-
     memset(path, 0, sizeof(path));
-    ret = strncpy_from_user(path, fn, 32);
+    ret = ksu_strncpy_from_user_retry(path, filename_user, 32);
     if (ret < 0) {
         pr_err("Access filename failed for execve_handler_pre\n");
         return;
@@ -646,10 +646,10 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
         void __user *st_size_ptr = statbuf + offsetof(struct stat, st_size);
         long size, new_size;
         size_t extra = ksu_rc_len + module_rc_len;
-        if (!copy_from_user_nofault(&size, st_size_ptr, sizeof(long))) {
+        if (!ksu_copy_from_user_retry(&size, st_size_ptr, sizeof(long))) {
             new_size = size + extra;
             pr_info("adding rc len: %ld -> %ld (static=%zu module=%zu)", size, new_size, ksu_rc_len, module_rc_len);
-            if (!copy_to_user_nofault(st_size_ptr, &new_size, sizeof(long))) {
+            if (!ksu_copy_to_user_retry(st_size_ptr, &new_size, sizeof(long))) {
                 pr_info("added rc len");
             } else {
                 pr_err("add rc len failed: statbuf 0x%lx", (unsigned long)st_size_ptr);

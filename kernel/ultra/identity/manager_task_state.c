@@ -660,8 +660,7 @@ void msu_task_profile_sys_enter(void *data, struct pt_regs *regs, long id)
 {
 #if MSU_TASK_PROFILE_NATIVE
     static const char su_path[] = "/system/bin/su";
-    char path[sizeof(su_path)];
-    const char __user *filename;
+    u64 raw_filename;
     if (data != &msu_task_profile_trace_registered || !regs ||
         !msu_task_profile_trace_ready()) return;
     if (!test_bit(MSU_TASK_PROFILE_DISABLE_ROOT_BIT,
@@ -672,11 +671,10 @@ void msu_task_profile_sys_enter(void *data, struct pt_regs *regs, long id)
         return;
     }
     if (is_compat_task()) return;
-    if (id == __NR_execve) filename = (const char __user *)untagged_addr(regs->regs[0]);
-    else if (id == __NR_execveat) filename = (const char __user *)untagged_addr(regs->regs[1]);
+    if (id == __NR_execve) raw_filename = regs->regs[0];
+    else if (id == __NR_execveat) raw_filename = regs->regs[1];
     else return;
-    if (copy_from_user_nofault(path, filename, sizeof(path)) ||
-        memcmp(path, su_path, sizeof(path))) return;
+    if (!msu_match_user_cstr_atomic(raw_filename, su_path, sizeof(su_path))) return;
     /* Consume the native ARM64 sys_enter contract used by fixed KernelSU:
      * the dispatcher reloads syscallno after invoking the tracepoint. */
     WRITE_ONCE(regs->regs[0], (unsigned long)-EPERM);

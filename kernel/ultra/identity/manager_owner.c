@@ -155,19 +155,14 @@ bool msu_manager_owner_allowed(const struct msu_manager_owner *owner,
     return true;
 }
 
-int msu_manager_owner_appid(const struct msu_manager_owner *owner, u32 *appid)
+int msu_manager_owner_bound_appid(const struct msu_manager_owner *owner, u32 *appid)
 {
-    const struct cred *cred;
     struct msu_manager_owner_binding *entry;
     u64 identity;
     u32 epoch, selected = ~0U, uid;
     if (!owner || !appid) return -EINVAL;
+    *appid = ~0U;
     if (!msu_runtime_layout_ready()) return -EAGAIN;
-    cred = msu_dynamic_current_cred();
-    if (!cred || cred != msu_dynamic_current_real_cred() ||
-        MSU_DYN_FIELD(cred, cred, user_ns) != &init_user_ns ||
-        __kuid_val(MSU_DYN_FIELD(cred, cred, uid)) ||
-        __kuid_val(MSU_DYN_FIELD(cred, cred, euid))) return -EPERM;
     epoch = msu_manager_owner_epoch(owner);
     if (!epoch) return -ESTALE;
     for (entry = __atomic_load_n(&owner->bindings, __ATOMIC_ACQUIRE); entry; entry = entry->next) {
@@ -178,9 +173,29 @@ int msu_manager_owner_appid(const struct msu_manager_owner *owner, u32 *appid)
         if (selected != ~0U && selected != uid % 100000U) return -EUCLEAN;
         selected = uid % 100000U;
     }
-    if (msu_manager_owner_epoch(owner) != epoch || msu_dynamic_current_cred() != cred)
+    if (msu_manager_owner_epoch(owner) != epoch)
         return -EAGAIN;
     *appid = selected;
+    return 0;
+}
+
+int msu_manager_owner_appid(const struct msu_manager_owner *owner, u32 *appid)
+{
+    const struct cred *cred;
+    int error;
+    if (!owner || !appid) return -EINVAL;
+    if (!msu_runtime_layout_ready()) return -EAGAIN;
+    cred = msu_dynamic_current_cred();
+    if (!cred || cred != msu_dynamic_current_real_cred() ||
+        MSU_DYN_FIELD(cred, cred, user_ns) != &init_user_ns ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, uid)) ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, euid))) return -EPERM;
+    error = msu_manager_owner_bound_appid(owner, appid);
+    if (error) return error;
+    if (msu_dynamic_current_cred() != cred) {
+        *appid = ~0U;
+        return -EAGAIN;
+    }
     return 0;
 }
 

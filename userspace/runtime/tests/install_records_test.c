@@ -347,6 +347,97 @@ int main(void) {
     assert_eq((int)obs_id.signer_count, 1, "observed_record_identity extracted MT signer");
     free(obs_ws);
 
+    /* Test Android 14-17 it="0" + per-user first-install-time, nameless unrelated <package>,
+     * unrelated vendor <cert> outside <sigs>, trailing '/' codePath, tabs/2-col packages.list,
+     * ABX trailing NULs, ABX int inst, and list_and_user fallback helpers. */
+    const char *a17_list =
+        "  com.oem.a\t10050  \r\n"
+        "\tdev.maplesu.manager\t\t10234\r\n"
+        "bin.mt.plus   10321\n";
+    const char *a17_xml =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
+        "<packages>\n"
+        "  <package codePath=\"/system/app/NamelessStub\" userId=\"10099\" />\n"
+        "  <package name=\"com.vivo.vendor\" codePath=\"/system/app/Vendor\" userId=\"10088\" it=\"0\">\n"
+        "    <vendor-ext><cert index=\"not_a_number\" key=\"deadbeef\" /></vendor-ext>\n"
+        "  </package>\n"
+        "  <package name=\"dev.maplesu.manager\" codePath=\"/data/app/~~abc==/dev.maplesu.manager-xyz==/\" userId=\"10234\" it=\"0\">\n"
+        "    <sigs count=\"1\" schemeVersion=\"3\">\n"
+        "      <cert index=\"0\" key=\"3082010a02820101\" />\n"
+        "    </sigs>\n"
+        "  </package>\n"
+        "  <package name=\"bin.mt.plus\" codePath=\"/data/app/~~mt==/bin.mt.plus-1==/\" userId=\"10321\" it=\"0\">\n"
+        "    <sigs count=\"1\" schemeVersion=\"3\">\n"
+        "      <cert index=\"1\" key=\"3082010a02820101\" />\n"
+        "    </sigs>\n"
+        "  </package>\n"
+        "</packages>\n";
+    const char *a17_user =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
+        "<package-restrictions>\n"
+        "  <pkg inst=\"false\" />\n"
+        "  <pkg name=\"dev.maplesu.manager\" inst=\"1\" first-install-time=\"19500000000\" />\n"
+        "  <pkg name=\"bin.mt.plus\" inst=\"true\" first-install-time=\"19600000000\" />\n"
+        "</package-restrictions>\n";
+    struct msu_record_bytes b_a17_list = { (const msu_rec_u8 *)a17_list, strlen(a17_list) };
+    struct msu_record_bytes b_a17_xml = { (const msu_rec_u8 *)a17_xml, strlen(a17_xml) };
+    struct msu_record_bytes b_a17_user = { (const msu_rec_u8 *)a17_user, strlen(a17_user) };
+    rc = msu_read_install_records(b_a17_list, b_a17_xml, b_a17_user, 10234, "dev.maplesu.manager", ws, &out);
+    assert_eq(rc, 0, "Android 17 nameless package + trailing slash codePath + 2-col tabbed packages.list");
+    if (strcmp(out.apk_path, "/data/app/~~abc==/dev.maplesu.manager-xyz==/base.apk") != 0) {
+        fprintf(stderr, "FAIL unexpected trailing-slash apk_path: %s\n", out.apk_path);
+        return 1;
+    }
+    rc = msu_read_install_list_and_user(b_a17_list, b_a17_user, 10234, "dev.maplesu.manager", ws);
+    assert_eq(rc, 0, "msu_read_install_list_and_user passes valid Manager");
+    rc = msu_read_install_signing(b_a17_xml, "dev.maplesu.manager", ws, &pin, NULL, fake_sha256, &verified);
+    assert_eq(rc, 0, "msu_read_install_signing ignores unrelated vendor <cert key=...> outside <sigs>");
+    rc = msu_read_observed_list_and_user(b_a17_list, b_a17_user, 10321, "bin.mt.plus", ws);
+    assert_eq(rc, 0, "msu_read_observed_list_and_user passes valid app");
+
+    struct msu_observed_identity_workspace *obs_ws2 = calloc(1, sizeof(*obs_ws2));
+    if (!obs_ws2) return 2;
+    struct msu_observed_record_identity obs_id2 = {0};
+    rc = msu_read_observed_record_identity(b_a17_xml, b_a17_user, 10321, "bin.mt.plus",
+        obs_ws2, fake_sha256_noctx, &obs_id2);
+    assert_eq(rc, 0, "Android 17 it=0 in packages.xml resolved from per-user first-install-time");
+    if (obs_id2.first_install_ms != 0x19600000000ULL) {
+        fprintf(stderr, "FAIL unexpected first_install_ms: %llu\n", (unsigned long long)obs_id2.first_install_ms);
+        return 1;
+    }
+    free(obs_ws2);
+
+    /* Test ABX trailing NUL padding and ABX integer inst=1 / inst=0 */
+    msu_rec_u8 abx_user[256];
+    size_t pu2 = 0;
+    memcpy(abx_user + pu2, "ABX\0", 4); pu2 += 4;
+    abx_user[pu2++] = 0x10;
+    abx_user[pu2++] = 0x22; abx_user[pu2++] = 0; abx_user[pu2++] = 20;
+    memcpy(abx_user + pu2, "package-restrictions", 20); pu2 += 20;
+    abx_user[pu2++] = 0x22; abx_user[pu2++] = 0; abx_user[pu2++] = 3;
+    memcpy(abx_user + pu2, "pkg", 3); pu2 += 3;
+    abx_user[pu2++] = 0x2f; abx_user[pu2++] = 0xff; abx_user[pu2++] = 0xff;
+    abx_user[pu2++] = 0; abx_user[pu2++] = 4; memcpy(abx_user + pu2, "name", 4); pu2 += 4;
+    abx_user[pu2++] = 0; abx_user[pu2++] = 19; memcpy(abx_user + pu2, "dev.maplesu.manager", 19); pu2 += 19;
+    abx_user[pu2++] = 0x6f; abx_user[pu2++] = 0xff; abx_user[pu2++] = 0xff;
+    abx_user[pu2++] = 0; abx_user[pu2++] = 4; memcpy(abx_user + pu2, "inst", 4); pu2 += 4;
+    size_t inst_val_off = pu2;
+    abx_user[pu2++] = 0; abx_user[pu2++] = 0; abx_user[pu2++] = 0; abx_user[pu2++] = 1;
+    abx_user[pu2++] = 0x23; abx_user[pu2++] = 0; abx_user[pu2++] = 3;
+    memcpy(abx_user + pu2, "pkg", 3); pu2 += 3;
+    abx_user[pu2++] = 0x23; abx_user[pu2++] = 0; abx_user[pu2++] = 20;
+    memcpy(abx_user + pu2, "package-restrictions", 20); pu2 += 20;
+    abx_user[pu2++] = 0x11;
+    abx_user[pu2++] = 0x00; abx_user[pu2++] = 0x00; abx_user[pu2++] = 0x00;
+    struct msu_record_bytes b_abx_user = { abx_user, pu2 };
+    rc = msu_read_install_list_and_user(b_a17_list, b_abx_user, 10234, "dev.maplesu.manager", ws);
+    assert_eq(rc, 0, "ABX per-user int inst=1 + trailing NUL padding passes");
+    abx_user[inst_val_off + 3] = 0;
+    rc = msu_read_install_list_and_user(b_a17_list, b_abx_user, 10234, "dev.maplesu.manager", ws);
+    assert_eq(rc, -2, "ABX per-user int inst=0 rejected for Manager");
+    rc = msu_read_observed_list_and_user(b_a17_list, b_abx_user, 10234, "dev.maplesu.manager", ws);
+    assert_eq(rc, -3, "ABX per-user int inst=0 returns -3 for observed app");
+
     free(apk_buf);
     free(ws);
     printf("PASS install_records & apk_identity host tests\n");

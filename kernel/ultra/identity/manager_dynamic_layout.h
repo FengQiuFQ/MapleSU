@@ -15,6 +15,7 @@
 #include <linux/fs.h>
 #include <linux/fs_struct.h>
 #include <linux/nsproxy.h>
+#include <linux/uaccess.h>
 #include "msu_resolver_build_config.h"
 
 /* ARM64 CONFIG_KASAN_HW_TAGS=y (MTE, e.g. ColorOS 16/17, SM8750P Oryon) places
@@ -29,6 +30,149 @@ static inline bool msu_is_kernel_va(u64 addr)
 {
     return (addr & (1ULL << 55)) != 0 &&
         msu_untag_kernel_va(addr) >= 0xffff000000000000ULL;
+}
+
+/* Sleepable user-copy helpers that preserve ARMv9 PROT_MTE tags [59:56] on the
+ * primary copy_from_user/copy_to_user/strncpy_from_user call (whose access_ok()
+ * untags internally on CONFIG_ARM64), falling back to untagged_addr() only when
+ * the raw pointer is rejected before LDTR/STTR (e.g. non-TIF_TAGGED_ADDR TBI). */
+static inline int msu_copy_from_user_sleepable(void *to, u64 user_addr, size_t bytes)
+{
+    const void __user *raw = (const void __user *)(unsigned long)user_addr;
+    if (!raw || !bytes)
+        return -EFAULT;
+    if (!copy_from_user(to, raw, bytes))
+        return 0;
+#ifdef CONFIG_ARM64
+    {
+        const void __user *untagged =
+            (const void __user *)untagged_addr((unsigned long)user_addr);
+        if (untagged != raw) {
+            if (!copy_from_user(to, untagged, bytes))
+                return 0;
+#if defined(MSU_CLAIM_RAW_RESIDENT) || defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+            if (!copy_from_user_nofault(to, untagged, bytes))
+                return 0;
+#endif
+        }
+    }
+#endif
+    return -EFAULT;
+}
+
+static inline int msu_copy_to_user_sleepable(u64 user_addr, const void *from, size_t bytes)
+{
+    void __user *raw = (void __user *)(unsigned long)user_addr;
+    if (!raw || !bytes)
+        return -EFAULT;
+    if (!copy_to_user(raw, from, bytes))
+        return 0;
+#ifdef CONFIG_ARM64
+    {
+        void __user *untagged =
+            (void __user *)untagged_addr((unsigned long)user_addr);
+        if (untagged != raw) {
+            if (!copy_to_user(untagged, from, bytes))
+                return 0;
+#if defined(MSU_CLAIM_RAW_RESIDENT) || defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+            if (!copy_to_user_nofault(untagged, from, bytes))
+                return 0;
+#endif
+        }
+    }
+#endif
+    return -EFAULT;
+}
+
+static inline bool msu_match_user_cstr_sleepable(u64 user_addr,
+    const char *expected, size_t expected_bytes)
+{
+    unsigned long untagged;
+    size_t first;
+    char buf[64];
+    if (!expected || !expected_bytes || expected_bytes > sizeof(buf))
+        return false;
+#ifdef CONFIG_ARM64
+    untagged = (unsigned long)untagged_addr((unsigned long)user_addr);
+#else
+    untagged = (unsigned long)user_addr;
+#endif
+    if (!untagged || (untagged & (1UL << 55)) || untagged > ~0UL - (expected_bytes - 1))
+        return false;
+    first = PAGE_SIZE - (untagged & (PAGE_SIZE - 1));
+    if (first > expected_bytes)
+        first = expected_bytes;
+    if (msu_copy_from_user_sleepable(buf, user_addr, first))
+        return false;
+    if (first < expected_bytes) {
+        if (memchr(buf, '\0', first))
+            return false;
+        if (msu_copy_from_user_sleepable(buf + first, user_addr + first,
+                expected_bytes - first))
+            return false;
+    }
+    return !memcmp(buf, expected, expected_bytes);
+}
+
+#if defined(MSU_CLAIM_RAW_RESIDENT) || defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+static inline int msu_copy_user_chunk_atomic(void *to, u64 user_addr,
+    unsigned long untagged_addr_val, size_t bytes)
+{
+    const void __user *raw = (const void __user *)(unsigned long)user_addr;
+    if (access_ok(raw, bytes) && !raw_copy_from_user(to, raw, bytes))
+        return 0;
+    return copy_from_user_nofault(to, (const void __user *)untagged_addr_val, bytes) ? -EFAULT : 0;
+}
+
+static inline bool msu_match_user_cstr_atomic(u64 user_addr,
+    const char *expected, size_t expected_bytes)
+{
+    unsigned long untagged;
+    size_t first;
+    char buf[64];
+    if (!expected || !expected_bytes || expected_bytes > sizeof(buf))
+        return false;
+#ifdef CONFIG_ARM64
+    untagged = (unsigned long)untagged_addr((unsigned long)user_addr);
+#else
+    untagged = (unsigned long)user_addr;
+#endif
+    if (!untagged || (untagged & (1UL << 55)) || untagged > ~0UL - (expected_bytes - 1))
+        return false;
+    first = PAGE_SIZE - (untagged & (PAGE_SIZE - 1));
+    if (first > expected_bytes)
+        first = expected_bytes;
+    if (msu_copy_user_chunk_atomic(buf, user_addr, untagged, first))
+        return false;
+    if (first < expected_bytes) {
+        if (memchr(buf, '\0', first))
+            return false;
+        if (msu_copy_user_chunk_atomic(buf + first, user_addr + first,
+                untagged + first, expected_bytes - first))
+            return false;
+    }
+    return !memcmp(buf, expected, expected_bytes);
+}
+#endif
+
+static inline long msu_strncpy_from_user_sleepable(char *dst, u64 user_addr, long count)
+{
+    const char __user *raw = (const char __user *)(unsigned long)user_addr;
+    long ret;
+    if (!raw || count <= 0)
+        return -EFAULT;
+    ret = strncpy_from_user(dst, raw, count);
+    if (ret >= 0)
+        return ret;
+#ifdef CONFIG_ARM64
+    {
+        const char __user *untagged =
+            (const char __user *)untagged_addr((unsigned long)user_addr);
+        if (untagged != raw)
+            ret = strncpy_from_user(dst, untagged, count);
+    }
+#endif
+    return ret;
 }
 
 /* The exact-Image carrier or boot runtime producer binds these slots before

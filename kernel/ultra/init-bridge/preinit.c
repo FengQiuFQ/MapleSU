@@ -92,10 +92,18 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     int fd, length;
     if (!READ_ONCE(runner) || READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1 || !args) return false;
     memset(path, 0, sizeof path); memset(stage, 0, sizeof stage);
-    if (strncpy_from_user(path, (void __user *)untagged_addr(native->regs[0]), sizeof(path)-1) < 0 ||
-        strcmp(path, INIT_PATH) || !native->regs[1] ||
-        get_user(arg, (const char __user *const __user *)untagged_addr(native->regs[1]) + 1) || !arg ||
-        strncpy_from_user(stage, (const char __user *)untagged_addr((unsigned long)arg), sizeof(stage)-1) < 0 || strcmp(stage, "selinux_setup")) return false;
+    if (msu_strncpy_from_user_sleepable(path, native->regs[0], sizeof(path)-1) < 0 ||
+        strcmp(path, INIT_PATH) || !native->regs[1]) return false;
+    if (get_user(arg, (const char __user *const __user *)native->regs[1] + 1)) {
+        const char __user *const __user *untagged_argv =
+            (const char __user *const __user *)untagged_addr(native->regs[1]);
+        if ((unsigned long)untagged_argv == native->regs[1] ||
+            get_user(arg, untagged_argv + 1))
+            return false;
+    }
+    if (!arg ||
+        msu_strncpy_from_user_sleepable(stage, (u64)(unsigned long)arg, sizeof(stage)-1) < 0 ||
+        strcmp(stage, "selinux_setup")) return false;
     /* The runner's own original-init exec passes through unmodified. */
     file = xchg(&runner, NULL);
     if (!file) return false;
@@ -125,8 +133,14 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     length = snprintf(fd_path, sizeof fd_path, "/proc/self/fd/%d", fd);
     if (kern_path(fd_path, LOOKUP_FOLLOW, &resolved)) goto close;
     path_put(&resolved);
-    stack = (unsigned long)untagged_addr(native->sp) - ALIGN(length + 1, 16);
-    if (copy_to_user((void __user *)stack, fd_path, length + 1)) goto close;
+    {
+        unsigned long untagged_sp = (unsigned long)untagged_addr(native->sp);
+        unsigned long step = ALIGN(length + 1, 16);
+        if (!untagged_sp || untagged_sp <= step || (untagged_sp & (1UL << 55)))
+            goto close;
+        stack = native->sp - step;
+    }
+    if (msu_copy_to_user_sleepable(stack, fd_path, length + 1)) goto close;
     redirect = *native;
     redirect.regs[0] = stack;
     *result = original(&redirect);

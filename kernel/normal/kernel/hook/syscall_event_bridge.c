@@ -9,6 +9,7 @@
 #include <linux/static_key.h>
 
 #include "arch.h"
+#include "util.h"
 #include "klog.h" // IWYU pragma: keep
 #include "hook/tp_marker.h"
 #include "feature/sucompat.h"
@@ -24,16 +25,12 @@
 static int ksu_handle_init_mark_tracker(const char __user **filename_user)
 {
     char path[64];
-    unsigned long addr;
-    const char __user *fn;
     long ret;
 
     if (unlikely(!filename_user))
         return 0;
 
-    addr = untagged_addr((unsigned long)*filename_user);
-    fn = (const char __user *)addr;
-    ret = strncpy_from_user(path, fn, sizeof(path));
+    ret = ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path));
     if (ret < 0)
         return 0;
 

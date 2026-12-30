@@ -357,8 +357,8 @@ static int msu_uid_prepare(u64 session, struct msu_uid_controller_slot *controll
     size_t bytes;
     int error;
     if (!msu_uid_user_range(operation->data_user, sizeof(descriptor)) ||
-        copy_from_user_nofault(&descriptor,
-            msu_uid_user_pointer(operation->data_user), sizeof(descriptor))) return -EFAULT;
+        msu_copy_from_user_sleepable(&descriptor,
+            operation->data_user, sizeof(descriptor))) return -EFAULT;
     if (descriptor.schema != MSU_UID_SNAPSHOT_SCHEMA || descriptor.reserved || !descriptor.expected_revision ||
         descriptor.record_bytes != sizeof(*records) ||
         descriptor.count > MSU_UID_SNAPSHOT_MAX_RECORDS) return -EINVAL;
@@ -367,8 +367,8 @@ static int msu_uid_prepare(u64 session, struct msu_uid_controller_slot *controll
     if (bytes) {
         records = kvmalloc(bytes, GFP_KERNEL);
         if (!records) return -ENOMEM;
-        if (copy_from_user_nofault(records,
-            msu_uid_user_pointer(descriptor.records_user), bytes)) {
+        if (msu_copy_from_user_sleepable(records,
+            descriptor.records_user, bytes)) {
             error = -EFAULT;
             goto out;
         }
@@ -456,8 +456,8 @@ static int msu_uid_readback(struct msu_uid_controller_slot *controller,
     size_t bytes;
     int error;
     if (!msu_uid_user_range(operation->data_user, sizeof(descriptor)) ||
-        copy_from_user_nofault(&descriptor,
-            msu_uid_user_pointer(operation->data_user), sizeof(descriptor))) return -EFAULT;
+        msu_copy_from_user_sleepable(&descriptor,
+            operation->data_user, sizeof(descriptor))) return -EFAULT;
     if (descriptor.reserved || descriptor.capacity > MSU_UID_SNAPSHOT_MAX_RECORDS ||
         !msu_uid_user_range(descriptor.destination_user, sizeof(maplesu_uid_metadata_v3) +
             (size_t)descriptor.capacity * sizeof(maplesu_uid_record_v3))) return -EINVAL;
@@ -483,7 +483,7 @@ static int msu_uid_readback(struct msu_uid_controller_slot *controller,
     if (error) goto out;
     /* Failure may have copied a user prefix. No successful completion or byte
      * count is inferred; the SDK publishes only its fully validated candidate. */
-    if (copy_to_user_nofault(msu_uid_user_pointer(descriptor.destination_user), buffer, bytes)) {
+    if (msu_copy_to_user_sleepable(descriptor.destination_user, buffer, bytes)) {
         error = -EFAULT;
         goto out;
     }

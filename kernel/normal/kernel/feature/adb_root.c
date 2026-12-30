@@ -12,6 +12,7 @@
 
 #include "adb_root.h"
 #include "arch.h"
+#include "util.h"
 #include "policy/feature.h"
 #include "selinux/selinux.h"
 
@@ -25,12 +26,10 @@ static long is_exec_adbd(const char __user *filename_user)
     static const size_t kAdbdLen = sizeof(kAdbd) - 1;
     // should be bigger than `/apex/com.android.adbd/bin/adbd`
     char buf[40];
-    char __user *fn;
     long ret;
-    fn = (char __user *)untagged_addr((unsigned long)filename_user);
     memset(buf, 0, sizeof(buf));
 
-    ret = strncpy_from_user(buf, fn, sizeof(buf));
+    ret = ksu_strncpy_from_user_retry(buf, filename_user, sizeof(buf));
     if (ret < 0) {
         pr_warn("Access filename when adb_root_handle_execve failed: %ld\n", ret);
         return ret;
@@ -76,17 +75,19 @@ static long setup_ld_preload(struct pt_regs *regs, unsigned long *envp_p)
     size_t env_count = 0, total_size;
     long ret;
 
-    envp = (char __user **)untagged_addr((unsigned long)*envp_p);
+    envp = *envp_p;
+    if (!untagged_addr(envp))
+        return -EFAULT;
 
     ld_preload_p = stackp = ALIGN_DOWN(stackp - sizeof(kLdPreload), 8);
-    ret = copy_to_user(ld_preload_p, kLdPreload, sizeof(kLdPreload));
+    ret = ksu_copy_to_user_retry((void __user *)ld_preload_p, kLdPreload, sizeof(kLdPreload));
     if (ret != 0) {
         pr_warn("write ld_preload when adb_root_handle_execve failed: %ld\n", ret);
         return -EFAULT;
     }
 
     ld_library_path_p = stackp = ALIGN_DOWN(stackp - sizeof(kLdLibraryPath), 8);
-    ret = copy_to_user(ld_library_path_p, kLdLibraryPath, sizeof(kLdLibraryPath));
+    ret = ksu_copy_to_user_retry((void __user *)ld_library_path_p, kLdLibraryPath, sizeof(kLdLibraryPath));
     if (ret != 0) {
         pr_warn("write ld_library_path when adb_root_handle_execve failed: %ld\n", ret);
         return -EFAULT;
@@ -100,13 +101,15 @@ static long setup_ld_preload(struct pt_regs *regs, unsigned long *envp_p)
             goto out_release_env_p;
         }
         tmp_env_p = tmp_env_p2;
-        ret = copy_from_user(&tmp_env_p[env_count], envp + env_count * kPtrSize, kReadEnvBatch * kPtrSize);
-        if (ret < 0) {
+        ret = (long)ksu_copy_from_user_retry(&tmp_env_p[env_count],
+                                             (const void __user *)(envp + env_count * kPtrSize),
+                                             kReadEnvBatch * kPtrSize);
+        if (ret < 0 || (size_t)ret >= kReadEnvBatch * kPtrSize) {
             pr_warn("Access envp when adb_root_handle_execve failed: %ld\n", ret);
             ret = -EFAULT;
             goto out_release_env_p;
         }
-        size_t read_count = kReadEnvBatch * kPtrSize - ret;
+        size_t read_count = kReadEnvBatch * kPtrSize - (size_t)ret;
         size_t max_new_env_count = read_count / kPtrSize, new_env_count = 0;
         bool meet_zero = false;
         for (; new_env_count < max_new_env_count; new_env_count++) {
@@ -139,7 +142,7 @@ static long setup_ld_preload(struct pt_regs *regs, unsigned long *envp_p)
     total_size = env_count * kPtrSize;
 
     stackp -= total_size;
-    ret = copy_to_user(stackp, tmp_env_p, total_size);
+    ret = ksu_copy_to_user_retry((void __user *)stackp, tmp_env_p, total_size);
     if (ret != 0) {
         pr_err("copy new env failed: %ld\n", ret);
         ret = -EFAULT;

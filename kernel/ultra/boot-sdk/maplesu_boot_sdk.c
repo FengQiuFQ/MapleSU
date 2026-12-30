@@ -884,6 +884,32 @@ static MSU_PH_NOCFI void request_v2_close(struct sdk_legacy_scope *scope,
     if (response) response->metadata_length |= closed.metadata_length;
 }
 
+static MSU_PH_NOCFI int sdk_copy_from_user(void *to, uptr raw_user, unsigned long bytes)
+{
+    uptr untagged = sdk_untag_user(raw_user);
+    if (!untagged || (untagged & (1ULL << 55)) ||
+        (bytes && (u64)(bytes - 1) > MSU_SDK_U64_MAX - (u64)untagged))
+        return -14;
+#ifdef MSU_BOOT_SDK_NATIVE
+    return msu_copy_from_user_sleepable(to, (u64)raw_user, bytes) ? -14 : 0;
+#else
+    return copy_in(to, (const void *)untagged, bytes) ? -14 : 0;
+#endif
+}
+
+static MSU_PH_NOCFI int sdk_copy_to_user(uptr raw_user, const void *from, unsigned long bytes)
+{
+    uptr untagged = sdk_untag_user(raw_user);
+    if (!untagged || (untagged & (1ULL << 55)) ||
+        (bytes && (u64)(bytes - 1) > MSU_SDK_U64_MAX - (u64)untagged))
+        return -14;
+#ifdef MSU_BOOT_SDK_NATIVE
+    return msu_copy_to_user_sleepable((u64)raw_user, from, bytes) ? -14 : 0;
+#else
+    return copy_out((void *)untagged, from, bytes) ? -14 : 0;
+#endif
+}
+
 /* Key/v2 uses the same native resources without borrowing Owner authority or
  * credential reply storage. OPEN returns only the native host instance; the
  * public immutable metadata descriptor remains unchanged. */
@@ -893,13 +919,13 @@ static MSU_PH_NOCFI void request_v2_management(const maplesu_request_v2 *request
     typedef int (*dispatch_call)(u64, u32, const maplesu_management_v3 *, maplesu_response_owner_v3 *);
     maplesu_management_v3 operation;
     maplesu_response_owner_v3 native;
-    u64 output = 0;
+    u64 output = 0, raw_output = 0;
     u64 required = MAPLESU_CAP_SESSION;
     int closing = request->command == MAPLESU_REQUEST_SESSION_CLOSE;
     int error;
     if (request->arg0) return;
     response->status = MAPLESU_REQUEST_STATUS_FAULT;
-    if (copy_in(&operation, (const void *)sdk_untag_user((uptr)request->arg1), sizeof operation)) return;
+    if (sdk_copy_from_user(&operation, (uptr)request->arg1, sizeof operation)) return;
     response->status = MAPLESU_REQUEST_STATUS_INVALID;
     if (request->command == MAPLESU_REQUEST_SESSION_OPEN) {
         u64 untagged_out = sdk_untag_user((uptr)operation.data_user);
@@ -909,6 +935,7 @@ static MSU_PH_NOCFI void request_v2_management(const maplesu_request_v2 *request
             (untagged_out & (1ULL << 55)) ||
             untagged_out > MSU_SDK_U64_MAX - (sizeof(maplesu_host_instance) - 1)) return;
         output = untagged_out;
+        raw_output = operation.data_user;
         operation.data_user = 0;
         operation.length = 0;
         required |= MAPLESU_CAP_ALLOC | MAPLESU_CAP_WRITE | MAPLESU_CAP_EXEC | MAPLESU_CAP_RELEASE;
@@ -947,7 +974,7 @@ static MSU_PH_NOCFI void request_v2_management(const maplesu_request_v2 *request
     response->metadata_length = native.metadata_length;
     response->metadata_version = native.metadata_version;
     if (output && !response->status &&
-        copy_out((void *)(uptr)output, &scope->provider->host, sizeof(maplesu_host_instance))) {
+        sdk_copy_to_user((uptr)raw_output, &scope->provider->host, sizeof(maplesu_host_instance))) {
         response->status = MAPLESU_REQUEST_STATUS_FAULT;
         request_v2_close(scope, response);
     }
@@ -955,7 +982,7 @@ static MSU_PH_NOCFI void request_v2_management(const maplesu_request_v2 *request
 
 /* This authenticated path never prepares credentials or enters the legacy
  * staging lock. A failed user copy is not replayed through the old protocol. */
-static MSU_PH_NOCFI long request_v2(uptr user)
+static MSU_PH_NOCFI long request_v2(uptr raw_user)
 {
     maplesu_request_v2 request;
     maplesu_response_v2 response;
@@ -963,12 +990,14 @@ static MSU_PH_NOCFI long request_v2(uptr user)
     struct sdk_legacy_scope scope;
     unsigned char data[MAPLESU_READ_MAX_BYTES];
     u32 completion = MAPLESU_RESPONSE_MAGIC;
-    uptr response_user;
-    user = sdk_untag_user(user);
-    if (!user || (user & (1ULL << 55)) || copy_in(&request, (const void *)user, sizeof request))
+    uptr user = sdk_untag_user(raw_user);
+    uptr raw_response_user, response_user;
+    if (!user || (user & (1ULL << 55)) || sdk_copy_from_user(&request, raw_user, sizeof request))
         return MAPLESU_REQUEST_STATUS_FAULT;
-    response_user = sdk_untag_user((uptr)request.response_user);
-    if (!response_user || (response_user & (1ULL << 55)))
+    raw_response_user = (uptr)request.response_user;
+    response_user = sdk_untag_user(raw_response_user);
+    if (!response_user || (response_user & (1ULL << 55)) ||
+        (u64)(sizeof(response) - 1) > MSU_SDK_U64_MAX - (u64)response_user)
         return MAPLESU_REQUEST_STATUS_FAULT;
     zero(&response, sizeof response);
     zero(&scope, sizeof scope);
@@ -1008,12 +1037,14 @@ static MSU_PH_NOCFI long request_v2(uptr user)
         response.result = request.arg0;
         break;
     case MAPLESU_REQUEST_READ: {
-        uptr read_user = sdk_untag_user((uptr)request.arg1);
-        uptr dest_user;
+        uptr raw_read_user = (uptr)request.arg1;
+        uptr read_user = sdk_untag_user(raw_read_user);
+        uptr raw_dest_user, dest_user;
         response.status = MAPLESU_REQUEST_STATUS_FAULT;
         if (!read_user || (read_user & (1ULL << 55)) ||
-            copy_in(&read, (const void *)read_user, sizeof read)) goto respond;
-        dest_user = sdk_untag_user((uptr)read.destination_user);
+            sdk_copy_from_user(&read, raw_read_user, sizeof read)) goto respond;
+        raw_dest_user = (uptr)read.destination_user;
+        dest_user = sdk_untag_user(raw_dest_user);
         response.status = MAPLESU_REQUEST_STATUS_INVALID;
         if (read.reserved || !read.length || read.length > sizeof data ||
             !(request.arg0 & (UINT64_C(1) << 55)) ||
@@ -1023,7 +1054,7 @@ static MSU_PH_NOCFI long request_v2(uptr user)
             (u64)(read.length - 1) > MSU_SDK_U64_MAX - dest_user) goto respond;
         response.status = MAPLESU_REQUEST_STATUS_FAULT;
         if (read_kernel(data, (const void *)sdk_untag_kernel((uptr)request.arg0), read.length) ||
-            copy_out((void *)dest_user, data, read.length)) goto respond;
+            sdk_copy_to_user(raw_dest_user, data, read.length)) goto respond;
         response.result = read.length;
         break;
     }
@@ -1041,9 +1072,9 @@ respond:
             request_v2_close(&scope, &response);
         }
     }
-    if (copy_out((void *)response_user, &response, sizeof response)) goto delivery_failed;
+    if (sdk_copy_to_user(raw_response_user, &response, sizeof response)) goto delivery_failed;
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    if (copy_out((void *)response_user, &completion, sizeof completion)) goto delivery_failed;
+    if (sdk_copy_to_user(raw_response_user, &completion, sizeof completion)) goto delivery_failed;
     if (scope.lease) legacy_provider_put(scope.lease);
     return -2;
 delivery_failed:
@@ -1929,7 +1960,8 @@ int msu_su_compat_uid_authorized(u32 uid)
 static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *args)
 {
     const uptr *syscall = args;
-    uptr filename = syscall[0];
+    const uptr raw_filename = syscall[0];
+    uptr filename = raw_filename;
 #ifndef MSU_BOOT_SDK_NATIVE
     unsigned char packet[MSU_BOOT_SDK_PACKET_BYTES];
     unsigned int n, bound_difference = 0, original_difference = 0;
@@ -1969,7 +2001,8 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
 #ifdef MSU_BOOT_SDK_NATIVE
     /* Current-task v3 only; short native names do not
      * require an 86-byte readable user mapping. */
-    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY) {
+    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY &&
+        filename && !(filename & (1ULL << 55))) {
         unsigned int length = 0, copied = 0;
         while (copied < sizeof(owner_name)) {
             unsigned int chunk = (unsigned int)sizeof(owner_name) - copied;
@@ -1977,7 +2010,7 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
             unsigned int idx;
             int found_nul = 0;
             if (chunk > page_rem) chunk = page_rem;
-            if (copy_in(owner_name + copied, (const void *)(filename + copied), chunk)) break;
+            if (sdk_copy_from_user(owner_name + copied, raw_filename + copied, chunk)) break;
             for (idx = 0; idx < chunk; ++idx) {
                 if (!owner_name[copied + idx]) {
                     length = copied + idx;
@@ -2757,7 +2790,7 @@ failed:
     return error;
 }
 
-MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
+MSU_PH_NOCFI long msu_boot_sdk_control(uptr raw_user)
 {
     struct msu_boot_sdk_request request;
     struct msu_boot_sdk_layout layout;
@@ -2767,13 +2800,13 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
 #if MSU_MODULE_UMOUNT
     struct msu_boot_sdk_module_umount umount;
 #endif
+    uptr user = sdk_untag_user(raw_user);
     unsigned int n;
     int error;
     if (!root_subject || !root_subject()) return -1;
-    user = sdk_untag_user(user);
     if (!user || (user & (1ULL << 55))) return -14;
     if (!take(&control_busy)) return -16;
-    error = copy_in(&request, (const void *)user, sizeof request) ? -14 : 0;
+    error = sdk_copy_from_user(&request, raw_user, sizeof request) ? -14 : 0;
     if (error) goto out;
 #if MSU_SU_COMPAT && MSU_MODULE_UMOUNT
     if (request.version != MSU_BOOT_SDK_VERSION || request.reserved ||
@@ -2792,7 +2825,7 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
     for (n = 0; n < sizeof request.padding; ++n)
         if (request.padding[n]) error = -22;
     if (!error && request.command == MSU_BOOT_SDK_CONFIGURE) {
-        if (copy_in(&layout, (const void *)(user + sizeof request), sizeof layout)) error = -14;
+        if (sdk_copy_from_user(&layout, raw_user + sizeof request, sizeof layout)) error = -14;
         else error = configure(&layout);
         zero(&layout, sizeof layout);
     }
@@ -2801,7 +2834,7 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
         zero(&compat, sizeof compat);
         if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY) {
             error = -11; /* EAGAIN: the resident gate is not bootstrapped yet */
-        } else if (copy_in(&compat, (const void *)(user + sizeof request), sizeof compat)) {
+        } else if (sdk_copy_from_user(&compat, raw_user + sizeof request, sizeof compat)) {
             error = -14;
         } else {
             error = msu_su_compat_control(&compat);
@@ -2814,7 +2847,7 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
         zero(&umount, sizeof umount);
         if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY) {
             error = -11; /* EAGAIN: the resident gate is not bootstrapped yet */
-        } else if (copy_in(&umount, (const void *)(user + sizeof request), sizeof umount)) {
+        } else if (sdk_copy_from_user(&umount, raw_user + sizeof request, sizeof umount)) {
             error = -14;
         } else {
             error = msu_module_umount_control(&umount);
@@ -2853,7 +2886,7 @@ MSU_PH_NOCFI long msu_boot_sdk_control(uptr user)
     if (!error && request.state == MSU_BOOT_SDK_READY)
         for (n = 0; n < sizeof root_key; ++n) request.key[n] = root_key[n];
 #endif
-    error = copy_out((void *)user, &request, sizeof request) ? -14 : 0;
+    error = sdk_copy_to_user(raw_user, &request, sizeof request) ? -14 : 0;
     zero(&request, sizeof request);
 out:
     __atomic_store_n(&control_busy, 0, __ATOMIC_RELEASE);

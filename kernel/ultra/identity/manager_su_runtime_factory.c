@@ -597,10 +597,8 @@ static void uid_path(char output[40], u32 uid)
 static bool user_su(const char __user *path)
 {
     static const char expected[] = "/system/bin/su";
-    char value[sizeof(expected)] = {0};
-    return path && access_ok(path, sizeof(value)) &&
-        !copy_from_user_nofault(value, untagged_addr(path), sizeof(value)) &&
-        !memcmp(value, expected, sizeof(expected));
+    return path && msu_match_user_cstr_sleepable((u64)(unsigned long)path,
+        expected, sizeof(expected));
 }
 /* A scheduling hint only. The callback reads the original syscall result and
  * reacquires the current registry; no borrowed pointer survives the syscall. */
@@ -792,7 +790,7 @@ exec_error:
      * No user argument is changed unless its complete copy succeeded. */
     user_destination = regs.regs[entry->target.result_register];
     if (is_compat_task()) user_destination = (u32)user_destination;
-    if (!user_destination || copy_to_user((void __user *)(unsigned long)user_destination,
+    if (!user_destination || msu_copy_to_user_sleepable(user_destination,
         replacement, bytes)) goto out;
     ((struct pt_regs *)(unsigned long)frame->x[0])->regs[entry->target.argument_register] = user_destination;
 out:
