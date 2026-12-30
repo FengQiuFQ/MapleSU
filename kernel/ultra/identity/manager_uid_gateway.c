@@ -10,6 +10,7 @@
 #include <linux/smp.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
+#include "manager_dynamic_layout.h"
 #include "manager_uid_gateway.h"
 #include "manager_uid_snapshot.h"
 
