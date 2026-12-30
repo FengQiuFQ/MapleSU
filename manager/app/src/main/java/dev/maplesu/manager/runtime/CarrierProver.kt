@@ -186,10 +186,13 @@ object CarrierProver {
         val boot = status.bootId
         if (attempt.isNullOrBlank() || boot.isNullOrBlank()) return Result.Rejected("attempt_or_boot_missing")
         val modules = runCatching { File("/proc/modules").readText() }.getOrDefault("")
-        val loaded = modules.lineSequence().any { it.startsWith("kernelsu ") }
         val ksud = "/data/adb/ksud"
         val executable = exec("test -x $ksud && echo ok")?.out?.contains("ok") == true
         val version = exec("$ksud -V")?.out?.trim()
+        val loaded = modules.lineSequence().any { it.startsWith("kernelsu ") } ||
+            runCatching { com.maplesu.core.Natives.getVersion() > 0 }.getOrDefault(false) ||
+            exec("$ksud debug version 2>/dev/null")?.out
+                ?.contains(Regex("Kernel Version:\\s*[1-9]\\d*")) == true
         val probe = exec("id -u")?.let { result ->
             val uid = result.out.trim().toIntOrNull() ?: -1
             ProbeResult("/system/bin/sh -c 'id -u'", result.code, result.out.trim(), uid)

@@ -4125,13 +4125,22 @@ static int handover_gate_armed(const char *attempt, const char *boot) {
 
 static int handover_module_loaded(const char *name) {
     char text[8192];
-    if (handover_read_text("/proc/modules", text, sizeof(text)) <= 0) return 0;
-    const size_t length = strlen(name);
-    for (char *line = text; line != NULL && *line != '\0';) {
-        if (!strncmp(line, name, length) && line[length] == ' ') return 1;
-        char *next = strchr(line, '\n');
-        if (next == NULL) break;
-        line = next + 1;
+    if (handover_read_text("/proc/modules", text, sizeof(text)) > 0) {
+        const size_t length = strlen(name);
+        for (char *line = text; line != NULL && *line != '\0';) {
+            if (!strncmp(line, name, length) && line[length] == ' ') return 1;
+            char *next = strchr(line, '\n');
+            if (next == NULL) break;
+            line = next + 1;
+        }
+    }
+    if (!strcmp(name, "kernelsu") && geteuid() == 0) {
+        int driver_fd = -1;
+        (void)syscall(__NR_reboot, 0xDEADBEEFU, 0xCAFEBABEU, 0, &driver_fd);
+        if (driver_fd >= 0) {
+            close(driver_fd);
+            return 1;
+        }
     }
     return 0;
 }

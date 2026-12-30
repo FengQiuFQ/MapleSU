@@ -93,39 +93,56 @@ fn retire_legacy_install_recovery() {
     let dest_not_link = std::fs::symlink_metadata(dest)
         .map(|m| !m.file_type().is_symlink() && m.is_dir())
         .unwrap_or(true);
-    if adb_valid && root_not_link && dest_not_link && std::fs::create_dir_all(dest).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{PermissionsExt, lchown};
-            let _ = std::fs::set_permissions(maplesu_root, std::fs::Permissions::from_mode(0o700));
-            let _ = lchown(maplesu_root, Some(0), Some(0));
-            let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o700));
-            let _ = lchown(dest, Some(0), Some(0));
+    if !adb_valid || !root_not_link || !dest_not_link || std::fs::create_dir_all(dest).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, lchown};
+        let _ = std::fs::set_permissions(maplesu_root, std::fs::Permissions::from_mode(0o700));
+        let _ = lchown(maplesu_root, Some(0), Some(0));
+        let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o700));
+        let _ = lchown(dest, Some(0), Some(0));
+    }
+    let Ok(entries) = std::fs::read_dir(legacy) else {
+        return;
+    };
+    let mut all_ok = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            all_ok = false;
+            continue;
+        };
+        let name = entry.file_name();
+        if name == "writer-lock" {
+            continue;
         }
-        if let Ok(entries) = std::fs::read_dir(legacy) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if name == "writer-lock" {
-                    continue;
-                }
-                let Ok(ft) = entry.file_type() else {
-                    continue;
-                };
-                if ft.is_symlink() {
-                    continue;
-                }
-                let dst_item = dest.join(&name);
-                if std::fs::symlink_metadata(&dst_item).is_ok() {
-                    continue;
-                }
-                let src_item = entry.path();
-                if std::fs::rename(&src_item, &dst_item).is_err() {
-                    let _ = copy_recovery_tree(&src_item, &dst_item);
-                }
+        let Ok(ft) = entry.file_type() else {
+            all_ok = false;
+            continue;
+        };
+        if ft.is_symlink() {
+            if std::fs::remove_file(entry.path()).is_err() {
+                all_ok = false;
             }
+            continue;
+        }
+        let dst_item = dest.join(&name);
+        if std::fs::symlink_metadata(&dst_item).is_ok() {
+            continue;
+        }
+        let src_item = entry.path();
+        if std::fs::rename(&src_item, &dst_item).is_err()
+            && copy_recovery_tree(&src_item, &dst_item).is_err()
+        {
+            let _ = std::fs::remove_dir_all(&dst_item);
+            let _ = std::fs::remove_file(&dst_item);
+            all_ok = false;
         }
     }
-    let _ = std::fs::remove_dir_all(legacy);
+    if all_ok {
+        let _ = std::fs::remove_dir_all(legacy);
+    }
 }
 
 pub fn on_post_fs_data() -> Result<()> {

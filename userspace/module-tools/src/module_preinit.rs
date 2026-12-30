@@ -388,6 +388,7 @@ fn sync_candidates(
     let preinit_dir = ksu_dir.join(defs::PREINIT_SUBDIR);
 
     // ksud runs with umask 0, tighten what was created by earlier versions
+    ensure_dir_exists(ksu_dir)?;
     secure(ksu_dir, 0o700, con)?;
     ensure_dir_exists(&preinit_dir)?;
     secure(&preinit_dir, 0o700, con)?;

@@ -14,8 +14,6 @@
 //
 // 改写规则：
 //   androidboot.selinux = "permissive"            -> "enforcing"
-//   androidboot.vbmeta.device_state = "unlocked"  -> "locked"
-//   androidboot.verifiedbootstate = orange/yellow/red -> "green"
 //   msm_kgsl.preempt_enable 的值不是 0/1 时丢弃
 //   value 里内嵌 androidboot.<x>=... 的行丢弃
 #define SymbolLookupSilentGuard_8dfccc5cf454087c7314725d3487e703 \
@@ -250,17 +248,6 @@ KModErr init() {
                                 } else if (key_lower == "androidboot.selinux") {
                                     if (value_lower == "permissive") {
                                         replacement_text = "enforcing";
-                                        action = 2;
-                                    }
-                                } else if (key_lower == "androidboot.vbmeta.device_state") {
-                                    if (value_lower == "unlocked") {
-                                        replacement_text = "locked";
-                                        action = 2;
-                                    }
-                                } else if (key_lower == "androidboot.verifiedbootstate") {
-                                    if (value_lower == "orange" || value_lower == "yellow" ||
-                                        value_lower == "red") {
-                                        replacement_text = "green";
                                         action = 2;
                                     }
                                 } else {

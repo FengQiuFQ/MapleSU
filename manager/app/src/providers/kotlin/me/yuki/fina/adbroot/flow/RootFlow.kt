@@ -184,8 +184,13 @@ class RootFlow(
                 }
             }
         }
-        val mod = sh.exec("grep -c kernelsu /proc/modules 2>/dev/null", 10_000)
+        var mod = sh.exec("grep -c kernelsu /proc/modules 2>/dev/null", 10_000)
             .stdout.trim().toIntOrNull() ?: 0
+        if (mod == 0 && (moduleLoadedNow() ||
+                sh.exec("/data/adb/ksud debug version 2>/dev/null", 10_000)
+                    .stdout.contains(Regex("Kernel Version:\\s*[1-9]\\d*")))) {
+            mod = 1
+        }
         if (mod == 0) {
             say("[!] 模块未加载 · 勿杀进程 · 重启后再试")
             return false
@@ -601,19 +606,27 @@ class RootFlow(
               # ksud 返回即视为完成（用户要求）：RC 直接写进 App 自己的目录，
               # 这是 App 唯一稳定可读的位置（/proc/modules 被 SELinux 拦，/data/local/tmp 也不稳）。
               K="${'$'}{P:-${'$'}OWN}"
+              ksu_resident() {
+                grep -q kernelsu /proc/modules 2>/dev/null && return 0
+                [ -n "${'$'}K" ] && "${'$'}K" debug version 2>/dev/null | grep -qE 'Kernel Version:[[:space:]]*[1-9]' && return 0
+                /data/adb/ksud debug version 2>/dev/null | grep -qE 'Kernel Version:[[:space:]]*[1-9]' && return 0
+                return 1
+              }
               if [ -n "${'$'}K" ]; then
                 timeout -s KILL 25 "${'$'}K" late-load --allow-shell --kmi $kmi --package-name "$pkg" > /data/local/tmp/auto/ks1.log 2>&1
                 RC=${'$'}?
                 echo KS1_RC=${'$'}RC
                 sed 's/^/KS: /' /data/local/tmp/auto/ks1.log 2>/dev/null
                 publish "KS1_RC=${'$'}RC" "PKG=$pkg" || echo PUBLISH_RC_FAIL
-                # ksud 返回 0 时模块往往还没注册进 /proc/modules：给 30 秒窗口，每 500ms 看一次，
-                # 一出现就把真实模块行覆盖写回去（LOAD_HAS=0 不再是最终结论）。
+                # ksud 返回 0 时模块可能还在注册或已从 /proc/modules 自隐藏：同时核对 /proc/modules 与 ksud debug version。
                 if [ "${'$'}RC" = "0" ]; then
                   i=0
                   while [ ${'$'}i -lt 60 ]; do
                     L=${'$'}(grep kernelsu /proc/modules 2>/dev/null | grep ' Live ' | head -1)
                     [ -z "${'$'}L" ] && L=${'$'}(grep -m1 kernelsu /proc/modules 2>/dev/null)
+                    if [ -z "${'$'}L" ] && ksu_resident; then
+                      L="kernelsu 0 0 - Live 0x0000000000000000"
+                    fi
                     if [ -n "${'$'}L" ]; then
                       publish "${'$'}L" "PKG=$pkg" || echo PUBLISH_LIVE_FAIL
                       echo KSU_LOAD_OK
@@ -624,7 +637,7 @@ class RootFlow(
                   done
                 fi
               fi
-              if [ -f /data/local/tmp/auto/drv.ko ] && ! grep -q kernelsu /proc/modules; then
+              if [ -f /data/local/tmp/auto/drv.ko ] && ! ksu_resident; then
                 echo "KO=/data/local/tmp/auto/drv.ko"
                 "${'$'}K" insmod /data/local/tmp/auto/drv.ko manager_package="$pkg" > /data/local/tmp/auto/ki.log 2>&1
                 echo KI_RC=${'$'}?
@@ -632,11 +645,15 @@ class RootFlow(
               fi
             fi
             # ksud 有时会立刻把管理器切到前台；模块刚出现就先把工具箱带回前台继续收尾。
-            if grep -q kernelsu /proc/modules; then
+            if grep -q kernelsu /proc/modules 2>/dev/null || /data/adb/ksud debug version 2>/dev/null | grep -qE 'Kernel Version:[[:space:]]*[1-9]'; then
               am start --user 0 -f 0x10000000 -n ${'$'}APP_ID/me.yuki.fina.adbroot.MainActivity >/dev/null 2>&1
               echo TOOLBOX_RETURN_RC=${'$'}?
             fi
-            echo -n "LOAD_HAS="; grep -c kernelsu /proc/modules
+            if grep -q kernelsu /proc/modules 2>/dev/null || /data/adb/ksud debug version 2>/dev/null | grep -qE 'Kernel Version:[[:space:]]*[1-9]'; then
+              echo "LOAD_HAS=1"
+            else
+              echo -n "LOAD_HAS="; grep -c kernelsu /proc/modules
+            fi
             grep -m1 kernelsu /proc/modules 2>/dev/null
             MSIZE=${'$'}(grep kernelsu /proc/modules 2>/dev/null | head -1 | awk '{print ${'$'}2}')
             echo "MOD_SIZE=${'$'}{MSIZE:-0}"

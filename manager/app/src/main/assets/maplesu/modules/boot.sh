@@ -795,7 +795,7 @@ properties_and_mount() {
       "$busybox" awk '{print $1}' /proc/1/mountinfo > "$before_mounts" 2>/dev/null || :
     fi
     launch "$meta" metamount 0
-    if [ -n "$before_mounts" ] && [ -f "$before_mounts" ] &&
+    if [ -n "$before_mounts" ] && [ -s "$before_mounts" ] &&
        [ ! -L "$mount_state/ledger" ] && [ ! -L "$mount_state/umount.lst" ] && [ ! -L "$mount_state/boot" ]; then
       if [ ! -f "$mount_state/ledger" ] ||
          ! "$busybox" awk 'NF == 2 && $1 == "0" { found = 1 } END { exit(found ? 0 : 1) }' "$mount_state/ledger" 2>/dev/null; then
@@ -804,13 +804,22 @@ properties_and_mount() {
         ledger_tmp=$(umask 077; mktemp "$mount_state/.meta-ledger.XXXXXX") || ledger_tmp=
         if [ -n "$ledger_tmp" ]; then
           if "$busybox" awk '
+            function valid(id, path) {
+              return id ~ /^[1-9][0-9]*$/ && id + 0 <= 2147483647 && path ~ /^\// &&
+                path != "/" && path !~ /[\\[:space:]]/ && path !~ /\/\// && path !~ /\/$/ &&
+                path !~ /\/(\.|\.\.)(\/|$)/
+            }
             FILENAME == ARGV[1] { old[$1] = 1; next }
             FILENAME == ARGV[2] {
-              if (NF == 2 && !seen[$1]++) print $1, $2
+              if (NF == 2 && valid($1, $2) && !seen[$1]++) {
+                if (++total > 1024) exit 7
+                print $1, $2
+              }
               next
             }
-            !old[$1] && !seen[$1] && ($5 ~ /^\/(system|vendor|product|system_ext|odm|oem)(\/|$)/) {
+            !old[$1] && !seen[$1] && ($5 ~ /^\/(system|vendor|product|system_ext|odm|oem)(\/|$)/) && valid($1, $5) {
               seen[$1] = 1
+              if (++total > 1024) exit 7
               print $1, $5
             }
           ' "$before_mounts" "$ledger_in" /proc/1/mountinfo > "$ledger_tmp" 2>/dev/null; then
@@ -866,20 +875,33 @@ properties_and_mount() {
   fi
 }
 retire_legacy_install_recovery() {
-  local legacy=/data/local/maplesu-recovery dest=$working/install-recovery item name
+  local legacy=/data/local/maplesu-recovery dest=$working/install-recovery item name all_ok=1
   [ -e "$legacy" ] || [ -L "$legacy" ] || return 0
-  if [ -d "$legacy" ] && [ ! -L "$legacy" ] && [ "$(stat -c '%u' "$legacy" 2>/dev/null)" = 0 ] && [ ! -L "$dest" ]; then
-    mkdir -p "$dest" && chmod 0700 "$dest" && chown 0:0 "$dest" || return 0
-    for item in "$legacy"/*; do
-      [ -e "$item" ] || continue
-      [ ! -L "$item" ] || continue
-      name=${item##*/}
-      [ "$name" != writer-lock ] || continue
-      [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ] || continue
-      mv "$item" "$dest/$name" 2>/dev/null || cp -a "$item" "$dest/$name" 2>/dev/null || :
-    done
+  if [ -L "$legacy" ] || [ ! -d "$legacy" ]; then
+    rm -f -- "$legacy" 2>/dev/null || :
+    return 0
   fi
-  rm -rf -- "$legacy" 2>/dev/null || :
+  if [ "$(stat -c '%u' "$legacy" 2>/dev/null)" != 0 ]; then
+    rm -rf -- "$legacy" 2>/dev/null || :
+    return 0
+  fi
+  [ ! -L "$working" ] && [ ! -L "$dest" ] || return 0
+  mkdir -p "$dest" && chmod 0700 "$dest" && chown 0:0 "$dest" || return 0
+  for item in "$legacy"/*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    if [ -L "$item" ]; then
+      rm -f -- "$item" 2>/dev/null || all_ok=0
+      continue
+    fi
+    name=${item##*/}
+    [ "$name" != writer-lock ] || continue
+    [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ] || continue
+    mv "$item" "$dest/$name" 2>/dev/null || cp -a "$item" "$dest/$name" 2>/dev/null || {
+      rm -rf -- "$dest/$name" 2>/dev/null || :
+      all_ok=0
+    }
+  done
+  [ "$all_ok" != 1 ] || rm -rf -- "$legacy" 2>/dev/null || :
 }
 case "$event" in
   prepare-pending)
