@@ -40,8 +40,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 ROOT_LOADER = ROOT / "kernel" / "providers" / "root-loader"
 BUILDER_PATH = ROOT_LOADER / "build_root_module.py"
-CONTRACTS = sorted((ROOT_LOADER / "contracts").glob("6.6.89-*.json"))
-CONTRACT = CONTRACTS[0] if CONTRACTS else ROOT_LOADER / "contracts" / "missing.json"
+CONTRACTS_DIR = ROOT_LOADER / "contracts"
+if not CONTRACTS_DIR.is_dir():
+    CONTRACTS_DIR = ROOT / "kernel" / "ultra" / "policy-hook" / "contracts"
+CONTRACTS = sorted(CONTRACTS_DIR.glob("6.6.89-*.json"))
+CONTRACT = CONTRACTS[0] if CONTRACTS else CONTRACTS_DIR / "missing.json"
 # The historical analysis fixture, or (on a clean checkout) the image the
 # contract itself names. The builder always uses the contract image; this
 # fallback only keeps the test runnable where .analysis/ is not present.
@@ -232,7 +235,8 @@ class L3BuildTest(unittest.TestCase):
         self.assertEqual(["0x36183889", "0x6e21b9c7", "0xa6be5dd9"],
                          facts["kprobe"]["cfiTypeIds"])
         self.assertEqual({"preHandler": "0xa6be5dd9",
-                          "postHandler": "0x6e21b9c7"}, facts["callbackPins"])
+                          "postHandler": "0x6e21b9c7",
+                          "traceEnter": "0x4877830c"}, facts["callbackPins"])
         self.assertEqual({"preHandler": "0xa6be5dd9",
                           "postHandler": "0x6e21b9c7"},
                          facts["contractCallbacks"])
@@ -242,10 +246,11 @@ class L3BuildTest(unittest.TestCase):
         self.assertEqual("kernel/cred.c", facts["credSource"]["nullBranch"]["file"])
         self.assertEqual("0x80", facts["callbackSize"])
         self.assertEqual({"credSource": 1, "preKcfiId": 0xA6BE5DD9,
+                          "traceEnterKcfiId": 0x4877830C, "niScno": 295,
                           "kprobeSize": 0x80}, facts["injectedFlags"])
         self.assertEqual(["module"],
                          self.record["gateResult"]["contractView"]["changedFields"])
-        self.assertEqual("kprobe", self.record["abi"]["entry"])
+        self.assertEqual("tracepoint", self.record["abi"]["entry"])
         # ABI v4, restated against the published record: the v2/v3 numbers are
         # unchanged, op 5 is the additive APP_SU grant and op 6 the escaped-exec
         # caller-identity claim, each with its own two public tag words and no
@@ -298,17 +303,19 @@ class L3BuildTest(unittest.TestCase):
 
     # -- each gate can be red ---------------------------------------------- #
     def test_05_l3_1_handler_prefix_must_be_the_reference_id(self):
-        target = self._mutated("bad-prefix")
-        data = bytearray(target.read_bytes())
-        elf = BUILDER.Elf(target)
-        offset = elf.symbol_file_offset(elf.symbol("maplesu_l3_pre"))
-        data[offset - 4:offset] = (0xDEADBEEF).to_bytes(4, "little")
-        target.write_bytes(bytes(data))
-        self.assertIn("L3-1", self._red(target))
-        # The -D the compiler saw is a second, independent statement.
-        cflags = [flag for flag in self.record["cflags"]
-                  if not flag.startswith("-DMAPLESU_L3_PRE_KCFI_ID=")]
-        self.assertIn("L3-1", self._red(self.module, cflags=cflags))
+        for sym_name in ("maplesu_ni_pre", "maplesu_l3_sys_enter"):
+            target = self._mutated("bad-prefix-" + sym_name)
+            data = bytearray(target.read_bytes())
+            elf = BUILDER.Elf(target)
+            offset = elf.symbol_file_offset(elf.symbol(sym_name))
+            data[offset - 4:offset] = (0xDEADBEEF).to_bytes(4, "little")
+            target.write_bytes(bytes(data))
+            self.assertIn("L3-1", self._red(target))
+        for flag_prefix in ("-DMAPLESU_L3_PRE_KCFI_ID=",
+                            "-DMAPLESU_L3_TRACE_ENTER_KCFI_ID="):
+            cflags = [flag for flag in self.record["cflags"]
+                      if not flag.startswith(flag_prefix)]
+            self.assertIn("L3-1", self._red(self.module, cflags=cflags))
 
     def test_06_l3_2_a_fourth_import_is_red(self):
         target = self._mutated("fourth-import")
@@ -343,7 +350,7 @@ class L3BuildTest(unittest.TestCase):
     def test_09_l3_4_handler_must_not_be_in_init_text(self):
         target = self._mutated("handler-in-init")
         elf = BUILDER.Elf(target)
-        index, at = self._symbol_entry_offset(elf, "maplesu_l3_pre")
+        index, at = self._symbol_entry_offset(elf, "maplesu_l3_sys_enter")
         init_index = next(section["index"] for section in elf.sections
                           if section["name"] == ".init.text")
         data = bytearray(target.read_bytes())
@@ -365,13 +372,10 @@ class L3BuildTest(unittest.TestCase):
 
     def test_11_l3_6_cleanup_must_unregister_the_kprobe(self):
         source = BUILDER.L3_SOURCE.read_text(encoding="utf-8")
-        # Mutate the *cleanup* body only: init_module carries the same statement on
-        # its failure paths, and a mutation that hits those would not be testing the
-        # gate at all.
         body = BUILDER.function_body(source, "cleanup_module")
         self.assertTrue(body)
         mutated_body = body.replace(
-            "unregister_kprobe(&maplesu_probe);",
+            "unregister_kprobe(&maplesu_ni_probe);",
             "/* the unregister was removed */", 1)
         self.assertNotEqual(body, mutated_body)
         mutated = source.replace(body, mutated_body, 1)
@@ -490,11 +494,10 @@ class L3BuildTest(unittest.TestCase):
             "\toption = (u32)argp->regs[0];\n\targp->regs[0] = (u64)option;\n", 1)
         self.assertNotEqual(source, storer)
         self.assertIn("L3-11", self._red(self.module, source=storer))
-        # (d) Both frame pointers are const; dropping one `const` is the write
-        # one store away.
+        # (d) Gate frame pointer is const; dropping `const` is rejected.
         non_const = source.replace(
-            "frame = (const struct maplesu_pt_regs *)(const void *)regs;",
-            "frame = (struct maplesu_pt_regs *)(const void *)regs;", 1)
+            "int maplesu_l3_gate(const struct maplesu_pt_regs *argp)",
+            "int maplesu_l3_gate(struct maplesu_pt_regs *argp)", 1)
         self.assertNotEqual(source, non_const)
         self.assertIn("L3-11", self._red(self.module, source=non_const))
         # (e) The callback never hands the syscall a different value.
@@ -522,7 +525,7 @@ class L3BuildTest(unittest.TestCase):
         target = self._mutated("post-id-prefix")
         data = bytearray(target.read_bytes())
         elf = BUILDER.Elf(target)
-        offset = elf.symbol_file_offset(elf.symbol("maplesu_l3_pre"))
+        offset = elf.symbol_file_offset(elf.symbol("maplesu_ni_pre"))
         data[offset - 4:offset] = (0x6E21B9C7).to_bytes(4, "little")
         target.write_bytes(bytes(data))
         self.assertIn("L3-1", self._red(target))

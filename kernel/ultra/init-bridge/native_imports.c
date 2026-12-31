@@ -211,6 +211,8 @@ IMPORT_RETURN(struct user_struct *, alloc_uid, (kuid_t uid), (uid))
 IMPORT_RETURN(int, set_cred_ucounts, (struct cred *cred), (cred))
 #endif
 IMPORT_RETURN(int, core_kernel_text, (unsigned long address), (address))
+IMPORT_RETURN(int, disable_kprobe, (struct kprobe *kp), (kp))
+IMPORT_RETURN(int, enable_kprobe, (struct kprobe *kp), (kp))
 /* Preserve the native address/length or start/end ABI used by the caller. */
 IMPORT_VOID(sync_icache_aliases,
     (typeof(__builtin_choose_expr(
@@ -429,6 +431,17 @@ int msu_init_bridge_imports_init(void)
     IMPORT(set_cred_ucounts);
 #endif
     IMPORT(core_kernel_text);
+#if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
+    IMPORT(disable_kprobe);
+    IMPORT(enable_kprobe);
+#else
+    msu_native_disable_kprobe = NULL;
+    if (!msu_init_bridge_resolve_cfi("disable_kprobe", (void *)ref_disable_kprobe, &address))
+        msu_native_disable_kprobe = (typeof(msu_native_disable_kprobe))address;
+    msu_native_enable_kprobe = NULL;
+    if (!msu_init_bridge_resolve_cfi("enable_kprobe", (void *)ref_enable_kprobe, &address))
+        msu_native_enable_kprobe = (typeof(msu_native_enable_kprobe))address;
+#endif
     IMPORT(sync_icache_aliases);
 #if defined(CONFIG_SECCOMP_FILTER)
     IMPORT(seccomp_filter_release);
@@ -530,6 +543,8 @@ static const char msu_direct_calls[] __used __section(".msu_direct_calls") =
     "msu_direct_target_copy_to_kernel_nofault\0copy_to_kernel_nofault\0"
     "msu_direct_target_copy_to_user_nofault\0copy_to_user_nofault\0"
     "msu_direct_target_core_kernel_text\0core_kernel_text\0"
+    "msu_direct_target_disable_kprobe\0disable_kprobe\0"
+    "msu_direct_target_enable_kprobe\0enable_kprobe\0"
 #if __has_include(<linux/execmem.h>) && !MSU_MANAGEMENT_EXECMEM_ALLOC_RW
     "msu_direct_target_execmem_alloc\0execmem_alloc\0"
 #endif

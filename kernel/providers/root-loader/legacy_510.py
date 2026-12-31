@@ -113,7 +113,9 @@ def gate_struct_shim(b, ctx, gate):
             gate.require(asserted["offsetof"].get(shim, {}).get(member) == offset,
                          shim + "." + member + " agrees with measured ABI")
     if ctx.is_l3:
-        for name in ("maplesu_probe", "maplesu_avc_probe"):
+        for name in ("maplesu_ni_probe", "maplesu_avc_probe",
+                     "maplesu_tp_reg_probe", "maplesu_tp_reg_exist_probe",
+                     "maplesu_tp_unreg_probe"):
             gate.require(ctx.elf.symbol(name)["size"] == layouts["kprobe"]["size"],
                          name + " allocates the full measured kprobe")
     gate.extras["instructionAbi"] = layouts

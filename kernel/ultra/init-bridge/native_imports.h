@@ -160,6 +160,8 @@ extern typeof(&alloc_uid) msu_native_alloc_uid;
 extern typeof(&set_cred_ucounts) msu_native_set_cred_ucounts;
 #endif
 extern typeof(&core_kernel_text) msu_native_core_kernel_text;
+extern typeof(&disable_kprobe) msu_native_disable_kprobe;
+extern typeof(&enable_kprobe) msu_native_enable_kprobe;
 extern typeof(&sync_icache_aliases) msu_native_sync_icache_aliases;
 extern struct tracepoint *msu_native_trace_exec, *msu_native_trace_exit;
 #ifdef CONFIG_SECCOMP_FILTER
@@ -280,6 +282,8 @@ static inline void msu_init_bridge_put_nsproxy(struct nsproxy *ns)
 #define set_cred_ucounts (*msu_native_set_cred_ucounts)
 #endif
 #define core_kernel_text (*msu_native_core_kernel_text)
+#define disable_kprobe (*msu_native_disable_kprobe)
+#define enable_kprobe (*msu_native_enable_kprobe)
 #define sync_icache_aliases (*msu_native_sync_icache_aliases)
 #define __tracepoint_sched_process_exec (*msu_native_trace_exec)
 #define __tracepoint_sched_process_exit (*msu_native_trace_exit)

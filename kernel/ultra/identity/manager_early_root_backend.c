@@ -138,8 +138,15 @@ static u64 root_before(struct msu_su_gate_frame *frame, const void *context)
     u32 i, length;
     char name[ROOT_NAME_BYTES];
     if (!frame || entry < root_native.entries ||
-        entry >= root_native.entries + ROOT_TARGETS ||
-        !READ_ONCE(root_native.initialized) || READ_ONCE(root_native.closed)) return 0;
+        entry >= root_native.entries + ROOT_TARGETS) return 0;
+#ifdef MSU_BOOT_SDK_NATIVE
+    if (entry->target == MSU_EARLY_ROOT_TARGET_AVC &&
+        msu_native_root_avc_subject_current()) {
+        frame->x[0] = 0;
+        return 1;
+    }
+#endif
+    if (!READ_ONCE(root_native.initialized) || READ_ONCE(root_native.closed)) return 0;
     if (entry->target == MSU_EARLY_ROOT_TARGET_AVC ||
         entry->target == MSU_EARLY_ROOT_TARGET_AUDIT) {
         if (!root_eligible()) return 0;
@@ -205,10 +212,16 @@ static int root_read_word(void *context, u64 address, u32 *word)
 {
     u32 i;
     if (context != &root_native || !word) return -EINVAL;
-    for (i = 0; i < ROOT_TARGETS; ++i)
-        if (root_native.entries[i].symbol == address && address)
+    for (i = 0; i < ROOT_TARGETS; ++i) {
+        if (root_native.entries[i].symbol == address && address) {
+#ifdef MSU_BOOT_SDK_NATIVE
+            if (root_native.entries[i].target == MSU_EARLY_ROOT_TARGET_AVC)
+                return msu_native_root_avc_read_word(address, word);
+#endif
             return copy_from_kernel_nofault(word, (void *)(unsigned long)address,
                 sizeof(*word)) ? -EFAULT : 0;
+        }
+    }
     return -EPERM;
 }
 static bool root_prefix(u32 word)
@@ -312,25 +325,43 @@ static int root_patch(void *context, u32 target, const u64 *addresses,
     if (error) goto out;
     if (entry->published) { *value = entry->publication; error = 0; goto out; }
 #ifdef MSU_BOOT_SDK_NATIVE
-    if (target == MSU_EARLY_ROOT_TARGET_AVC) {
-        error = msu_native_root_avc_subscribe(&root_native, root_native.generation,
-            root_avc_eligible, &entry->publication);
-        if (error) entry->error = error;
-        else { entry->published = true; *value = entry->publication; }
-        goto out;
-    }
+    if (target == MSU_EARLY_ROOT_TARGET_AVC)
+        msu_native_root_avc_suspend_for_inline();
 #endif
     error = root_publish(entry);
     if (error) {
-        entry->error = error;
         if (entry->service) {
             cleanup = entry->publish_attempted ?
                 msu_runtime_service_revoke(&root_native.host, entry->service, &effects) :
                 msu_runtime_service_abort_unexposed(&root_native.host, entry->service, &root_native, &effects);
-            if (!cleanup) entry->service = 0;
-            else root_native.quarantined = cleanup != -EINPROGRESS;
+            if (!cleanup) {
+                entry->service = 0;
+                entry->publish_attempted = false;
+            } else {
+                root_native.quarantined = cleanup != -EINPROGRESS;
+            }
         }
-    } else *value = entry->publication;
+#ifdef MSU_BOOT_SDK_NATIVE
+        if (target == MSU_EARLY_ROOT_TARGET_AVC && !entry->service && !root_native.quarantined) {
+            msu_native_root_avc_confirm_inline(false);
+            entry->publication = 0;
+            error = msu_native_root_avc_subscribe(&root_native, root_native.generation,
+                root_avc_eligible, &entry->publication);
+            if (error) entry->error = error;
+            else { entry->published = true; *value = entry->publication; }
+            goto out;
+        }
+        if (target == MSU_EARLY_ROOT_TARGET_AVC)
+            msu_native_root_avc_confirm_inline(false);
+#endif
+        entry->error = error;
+    } else {
+#ifdef MSU_BOOT_SDK_NATIVE
+        if (target == MSU_EARLY_ROOT_TARGET_AVC)
+            msu_native_root_avc_confirm_inline(true);
+#endif
+        *value = entry->publication;
+    }
 out:
     mutex_unlock(&root_native_lock);
     return error;
@@ -344,7 +375,8 @@ static int root_revoke(void *context, u32 *effects)
     mutex_lock(&root_native_lock);
     WRITE_ONCE(root_native.closed, true);
 #ifdef MSU_BOOT_SDK_NATIVE
-    if (root_native.entries[MSU_EARLY_ROOT_TARGET_AVC - 1U].published) {
+    if (root_native.entries[MSU_EARLY_ROOT_TARGET_AVC - 1U].published &&
+        !root_native.entries[MSU_EARLY_ROOT_TARGET_AVC - 1U].service) {
         struct root_native_entry *entry = &root_native.entries[MSU_EARLY_ROOT_TARGET_AVC - 1U];
         result = msu_native_root_avc_unsubscribe(&root_native, root_native.generation,
             entry->publication);
@@ -360,8 +392,15 @@ static int root_revoke(void *context, u32 *effects)
             msu_runtime_service_revoke(&root_native.host, entry->service, &local) :
             msu_runtime_service_abort_unexposed(&root_native.host, entry->service, &root_native, &local);
         if (effects) *effects |= local;
-        if (!result) entry->service = 0;
-        else if (!error || error == -EINPROGRESS) error = result;
+        if (!result) {
+            entry->service = 0;
+            entry->published = false;
+            entry->publication = 0;
+#ifdef MSU_BOOT_SDK_NATIVE
+            if (entry->target == MSU_EARLY_ROOT_TARGET_AVC)
+                msu_native_root_avc_release_inline();
+#endif
+        } else if (!error || error == -EINPROGRESS) error = result;
         if (result && result != -EINPROGRESS) root_native.quarantined = true;
     }
     if (root_native.quarantined) {

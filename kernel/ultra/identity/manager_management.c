@@ -66,6 +66,7 @@
 #include "legacy_module_credential.h"
 #ifdef MSU_BOOT_SDK_NATIVE
 #include "native_sdk.h"
+#include "manager_early_root_backend.h"
 #endif
 #if defined(MSU_LEGACY_RAW_OWNER)
 #include "native_lookup.h"
@@ -1244,6 +1245,11 @@ bool msu_management_has_current_task_fast(void)
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
     return found;
 }
+
+bool msu_management_has_live_sessions(void)
+{
+    return READ_ONCE(management.ready) && READ_ONCE(management.live_sessions) != 0U;
+}
 #endif
 
 static bool msu_management_task_matches(struct msu_management_session *session)
@@ -1985,6 +1991,9 @@ void msu_management_cleanup(struct work_struct *work)
     if (session->helper) --session->service->helper_sessions;
     --management.live_sessions;
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+#ifdef MSU_BOOT_SDK_NATIVE
+    msu_native_root_avc_schedule_sync();
+#endif
     kfree(session);
 }
 
@@ -2304,6 +2313,9 @@ static int msu_management_open(const maplesu_request_owner_v3 *request,
     management.sessions[slot] = session;
     management.ever_opened = true;
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+#ifdef MSU_BOOT_SDK_NATIVE
+    msu_native_root_avc_sync();
+#endif
     mutex_lock(&session->operation);
     error = msu_management_open_output(session, operation, response);
     mutex_unlock(&session->operation);

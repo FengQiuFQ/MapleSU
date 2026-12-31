@@ -110,6 +110,9 @@ extern unsigned char msu_sdk_call_template[];
 #define MSU_SDK_CODE_START msu_sdk_call_template
 #define MSU_SDK_CODE_ENTRY 0UL
 #endif
+#ifdef MAPLESU_L3_BOOT_SDK
+extern void msu_l3_refresh_task_marks(void);
+#endif
 #ifdef MAPLESU_L3_LEGACY_PROVIDER
 int msu_boot_sdk_exit_pre(struct kprobe *p, struct pt_regs *regs);
 #endif
@@ -210,7 +213,9 @@ static uptr native_execve, kernel_base, arena, avc_result;
 static void *arena_raw;
 #if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
 static uptr native_execveat;
+#ifndef MAPLESU_L3_BOOT_SDK
 static unsigned char execveat_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+#endif
 static u32 execveat_probe_installed;
 #endif
 #if MSU_SU_COMPAT
@@ -224,14 +229,18 @@ static void (*sdk_task_dead)(int);
 #if MSU_BS_ENVIRONMENT
 static uptr native_avc;
 #endif
+#ifndef MAPLESU_L3_BOOT_SDK
 static unsigned char probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+#endif
 #if MSU_MODULE_UMOUNT
 /* Per-application module-mount hiding: a third probe object sharing the same
  * measured pre-handler callback type (the handler dispatches on probe identity,
  * so the kernel still sees one KCFI callback type). The boundary symbols are
  * resolved by kallsyms at bootstrap; the initial mount namespace is read from
  * `init_nsproxy.mnt_ns`. */
+#ifndef MAPLESU_L3_BOOT_SDK
 static unsigned char setresuid_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+#endif
 static u32 setresuid_probe_installed;
 static u32 msu_umount_initialized;
 static uptr native_setresuid;
@@ -1407,6 +1416,9 @@ static int msu_su_compat_control(const struct msu_boot_sdk_su_compat *request)
         __atomic_store_n(&msu_su_active, msu_su_building & 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&msu_su_enabled, msu_su_building_count ? 1u : 0u, __ATOMIC_RELEASE);
         __atomic_add_fetch(&msu_su_published, 1u, __ATOMIC_RELAXED);
+#ifdef MAPLESU_L3_BOOT_SDK
+        msu_l3_refresh_task_marks();
+#endif
         MSU_SU_TRACE("maplesu_l3: sucompat control action=commit total=%u enabled=%u\n",
             (unsigned)msu_su_building_count,
             (unsigned)__atomic_load_n(&msu_su_enabled, __ATOMIC_ACQUIRE));
@@ -2184,6 +2196,73 @@ static MSU_PH_NOCFI void msu_umount_restore_creds_direct(uptr saved)
     (void)write_kernel((void *)(task + MSU_BS_TASK_CRED), &saved, sizeof saved);
 }
 #endif
+#ifdef MAPLESU_L3_BOOT_SDK
+int msu_boot_sdk_tp_want_execve(void)
+{
+    return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY &&
+        probe_installed != 0;
+}
+
+int msu_boot_sdk_tp_want_execveat(const void *args)
+{
+#if MSU_SU_COMPAT
+    const uptr *syscall = args;
+    if (!syscall ||
+        __atomic_load_n(&state, __ATOMIC_ACQUIRE) != MSU_BOOT_SDK_READY ||
+        !execveat_probe_installed || !msu_su_hooks_ready ||
+        !__atomic_load_n(&msu_su_enabled, __ATOMIC_ACQUIRE))
+        return 0;
+    return (int)(u32)syscall[0] == MSU_SU_AT_FDCWD && (u32)syscall[4] == 0;
+#else
+    (void)args;
+    return 0;
+#endif
+}
+
+int msu_boot_sdk_tp_want_setresuid(void)
+{
+#if MSU_MODULE_UMOUNT
+    return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY &&
+        setresuid_probe_installed != 0 && msu_module_umount_capability() != 0;
+#else
+    return 0;
+#endif
+}
+
+int msu_boot_sdk_avc_needed(void)
+{
+#if MSU_BS_ENVIRONMENT
+    return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY &&
+        sdk_layout.environment != 0;
+#else
+    return 0;
+#endif
+}
+
+MSU_PH_NOCFI long msu_boot_sdk_ni_execve(const void *args)
+{
+    return sdk_execve(args);
+}
+
+MSU_PH_NOCFI long msu_boot_sdk_ni_execveat(const void *args)
+{
+#if MSU_SU_COMPAT
+    return sdk_execveat(args);
+#else
+    return msu_sdk_call_original(native_execve, args);
+#endif
+}
+
+MSU_PH_NOCFI long msu_boot_sdk_ni_setresuid(const void *args)
+{
+#if MSU_MODULE_UMOUNT
+    return sdk_setresuid(args);
+#else
+    (void)args;
+    return -38;
+#endif
+}
+#else
 __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_regs *regs)
 {
     uptr *frame = (void *)regs;
@@ -2221,6 +2300,7 @@ __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_r
 #endif
     return 1;
 }
+#endif
 
 #ifdef MAPLESU_L3_LEGACY_PROVIDER
 /*
@@ -2653,6 +2733,59 @@ static MSU_PH_NOCFI int bootstrap(void)
 #endif
     if (error) goto failed;
 #endif
+#ifdef MAPLESU_L3_BOOT_SDK
+    if (!native_execve) { error = -2; goto failed; }
+    probe_installed = 1;
+#if MSU_SU_COMPAT
+    msu_su_hooks_ready = 0;
+    native_execveat = lookup_name("__arm64_sys_execveat");
+    if (native_execveat) {
+        execveat_probe_installed = 1;
+        msu_su_hooks_ready = 1;
+    }
+    MSU_SU_TRACE("maplesu_l3: sucompat hooks execve=1 execveat=%u\n",
+        (unsigned)execveat_probe_installed);
+#endif
+#if MSU_MODULE_UMOUNT
+    if (!msu_umount_initialized) {
+        if (native_setresuid && umount_kern_path && umount_path_umount &&
+            umount_path_put && umount_init_nsproxy && umount_init_task &&
+            umount_prepare_kernel_cred) {
+            uptr init_mnt_ns = 0;
+            msu_umount_take_creds_fn umount_take = msu_umount_take_creds_direct;
+            msu_umount_restore_creds_fn umount_restore = msu_umount_restore_creds_direct;
+            if (umount_override_creds && umount_revert_creds) {
+                umount_take = msu_umount_take_creds_override;
+                umount_restore = msu_umount_restore_creds_override;
+            } else if (!read_kernel || !write_kernel) {
+                umount_take = (msu_umount_take_creds_fn)0;
+                umount_restore = (msu_umount_restore_creds_fn)0;
+            }
+            if (umount_take && umount_restore &&
+                !read_kernel(&init_mnt_ns,
+                    (const void *)(umount_init_nsproxy + MSU_BS_NSPROXY_MNT_NS),
+                    sizeof init_mnt_ns) && init_mnt_ns) {
+                if (!umount_root_cred)
+                    umount_root_cred = (uptr)((void *(*)(void *))umount_prepare_kernel_cred)
+                        ((void *)umount_init_task);
+                if (umount_root_cred) {
+                    setresuid_probe_installed = 1;
+                    msu_module_umount_configure(
+                        (msu_umount_kern_path_fn)umount_kern_path,
+                        (msu_umount_path_umount_fn)umount_path_umount,
+                        (msu_umount_path_put_fn)umount_path_put,
+                        umount_take, umount_restore,
+                        umount_root_cred, init_mnt_ns);
+                }
+            }
+        }
+        if (setresuid_probe_installed) msu_umount_initialized = 1;
+    }
+    MSU_UMOUNT_TRACE("maplesu_l3: umount hooks setresuid=%u ready=%u\n",
+        (unsigned)setresuid_probe_installed,
+        (unsigned)msu_module_umount_capability());
+#endif
+#else
     *(const char **)(probe + MSU_BS_KP_NAME) = "__arm64_sys_execve";
     *(uptr *)(probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
     error = register_kprobe(probe);
@@ -2782,6 +2915,7 @@ static MSU_PH_NOCFI int bootstrap(void)
         (unsigned)setresuid_probe_installed,
         (unsigned)msu_module_umount_capability());
 #endif
+#endif
     request_v2_init(audit_published);
 #ifdef MAPLESU_L3_LEGACY_PROVIDER
     /* Session-owner exit retirement. Best-effort: if this vendor image hides
@@ -2795,6 +2929,17 @@ static MSU_PH_NOCFI int bootstrap(void)
     __atomic_store_n(&state, MSU_BOOT_SDK_READY, __ATOMIC_RELEASE);
     return 0;
 failed:
+#ifdef MAPLESU_L3_BOOT_SDK
+    probe_installed = 0;
+#if MSU_SU_COMPAT
+    execveat_probe_installed = 0;
+    msu_su_hooks_ready = 0;
+#endif
+#if MSU_MODULE_UMOUNT
+    msu_module_umount_retire();
+    setresuid_probe_installed = 0;
+#endif
+#else
     if (probe_installed) { unregister_kprobe(probe); probe_installed = 0; }
 #if MSU_MODULE_UMOUNT
     msu_module_umount_retire();
@@ -2802,6 +2947,7 @@ failed:
         unregister_kprobe(setresuid_probe);
         setresuid_probe_installed = 0;
     }
+#endif
 #endif
 #ifdef MSU_BOOT_SDK_NATIVE
     if (native_host_started) {
@@ -3197,7 +3343,9 @@ MSU_PH_NOCFI void msu_boot_sdk_cleanup(void)
      * borrowed. A later setresuid must not reach a half-retired boundary. */
     msu_module_umount_retire();
     if (setresuid_probe_installed) {
+#ifndef MAPLESU_L3_BOOT_SDK
         unregister_kprobe(setresuid_probe);
+#endif
         setresuid_probe_installed = 0;
     }
     if (umount_root_cred && umount_put_cred) {
@@ -3217,9 +3365,16 @@ MSU_PH_NOCFI void msu_boot_sdk_cleanup(void)
 #endif
 #if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
     if (execveat_probe_installed) {
+#ifndef MAPLESU_L3_BOOT_SDK
         unregister_kprobe(execveat_probe);
+#endif
         execveat_probe_installed = 0;
     }
 #endif
-    if (probe_installed) unregister_kprobe(probe);
+    if (probe_installed) {
+#ifndef MAPLESU_L3_BOOT_SDK
+        unregister_kprobe(probe);
+#endif
+        probe_installed = 0;
+    }
 }

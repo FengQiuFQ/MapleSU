@@ -80,6 +80,9 @@ const unsigned int msu_resolver_compiled_layout[] __attribute__((section(".msu.l
  * BTF layout and embedded target configuration must both match before load. */
 #include "msu_resolver_build_config.h"
 #include "manager_dynamic_layout.h"
+#ifdef MSU_BOOT_SDK_NATIVE
+#include "manager_early_root_backend.h"
+#endif
 #define MSU_RESOLVER_FIELD(type, member) \
     offsetof(type, member), sizeof(((type *)0)->member), sizeof(type)
 #define MSU_RESOLVER_TYPE(type) 0, sizeof(type), sizeof(type)
@@ -284,8 +287,12 @@ static int msu_io_enter_subject(struct msu_io_scope *scope, bool root_write)
     if (msu_dynamic_current_cred() != rcu_access_pointer(MSU_DYN_FIELD(current, task_struct, real_cred)))
         return -EOPNOTSUPP;
 #ifdef MSU_BOOT_SDK_NATIVE
+    msu_native_root_io_begin();
     scope->io_cred = msu_pid1_io_cred(root_write);
-    if (IS_ERR(scope->io_cred)) return PTR_ERR(scope->io_cred);
+    if (IS_ERR(scope->io_cred)) {
+        msu_native_root_io_end();
+        return PTR_ERR(scope->io_cred);
+    }
     scope->old_cred = override_creds(scope->io_cred);
 #else
     msu_dynamic_task_lock(current);
@@ -313,6 +320,7 @@ static void msu_io_leave(struct msu_io_scope *scope)
     revert_creds(scope->old_cred);
 #ifdef MSU_BOOT_SDK_NATIVE
     msu_dynamic_put_cred(scope->io_cred);
+    msu_native_root_io_end();
 #endif
     scope->active = false;
 }

@@ -226,6 +226,7 @@ struct msu_su_lease {
  * and validate the full lease/Profile in session_prepare before any mutation. */
 u64 msu_su_read_current(const void *context);
 bool msu_su_uid_may_be_granted(u32 full_uid);
+bool msu_su_any_uid_granted(void);
 int msu_su_lease_begin(const void *context, struct msu_su_lease *lease);
 /* Checks only this fullUID's current row, preserving leases across unrelated
  * publications. Any observed loss is sticky for that lease; an ABA table or

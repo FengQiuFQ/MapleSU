@@ -31,12 +31,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import native_toolchain  # noqa: E402
 ROOT_LOADER = ROOT / "kernel" / "providers" / "root-loader"
 BUILDER = ROOT_LOADER / "build_root_module.py"
-CONTRACTS = sorted((ROOT_LOADER / "contracts").glob("*.json"))
-CONTRACT = CONTRACTS[0] if CONTRACTS else ROOT_LOADER / "contracts" / "missing.json"
+CONTRACTS_DIR = ROOT_LOADER / "contracts"
+if not CONTRACTS_DIR.is_dir():
+    CONTRACTS_DIR = ROOT / "kernel" / "ultra" / "policy-hook" / "contracts"
+CONTRACTS = sorted(CONTRACTS_DIR.glob("*.json"))
+CONTRACT = CONTRACTS[0] if CONTRACTS else CONTRACTS_DIR / "missing.json"
 GOOD = ROOT_LOADER / "build" / "maplesu_root.ko"
 IMAGE = ROOT / ".analysis" / "ace6-20261025" / "boot" / "kernel"
 NDK = native_toolchain.provider_ndk()

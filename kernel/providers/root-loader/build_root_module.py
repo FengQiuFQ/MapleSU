@@ -493,9 +493,10 @@ L3_APP_SU_ACCESSOR = "msu_su_compat_uid_authorized"
 # helper would be a new dependency nobody reviewed, and `put_cred` (the failure
 # path's free) is a kallsyms lookup rather than a fourth import.
 L3_EXPECTED_IMPORTS = {"_printk", "register_kprobe", "unregister_kprobe"}
-# The function the kprobe is registered on, by name. There is no syscall index
-# in this design: the loader resolves the name, the image has to carry it.
+# The function the prctl gate intercepts via __tracepoint_sys_enter, and the
+# single cold-path process-context carrier kprobe target.
 L3_PRCTL_SYMBOL = "__arm64_sys_prctl"
+L3_CARRIER_SYMBOL = "__arm64_sys_ni_syscall"
 # The image function that is preferred as the primary dispatch anchor: it is the
 # one every 6.6/6.1/6.12 image carries, and it is where `kprobe_breakpoint_handler`
 # calls `p->pre_handler` (and, before 6.1, `p->post_handler`). It is *not* required
@@ -536,19 +537,24 @@ L3_MEMBER_LOAD_WINDOW = 0x80
 # two images compare 0xc073bc77 / 0x02bb4397 for the same prototypes. Which id the
 # *artifact* carries is the image's dispatch id (L3-1), and the builder writes it
 # into the callback's prefix (`patch_kcfi_prefixes`).
-L3_CALLBACK_PINS = {"preHandler": 0xA6BE5DD9, "postHandler": 0x6E21B9C7}
+L3_CALLBACK_PINS = {"preHandler": 0xA6BE5DD9, "postHandler": 0x6E21B9C7,
+                    "traceEnter": 0x4877830C}
 # The contract value that opts a family into writing the image's dispatch id into
-# `maplesu_l3_pre`'s prefix. Without it the builder fails when the image id and the
+# the callbacks' prefixes. Without it the builder fails when the image id and the
 # emitted bytes differ, so the design change is never silent.
 L3_PREFIX_POLICY_PATCHED = "image-dispatch-id"
 L3_PREFIX_POLICY_NONE = "none"
-# The exact spelling of the two callback prototypes. `pre` is the one the module
-# must use verbatim: clang hashes the spelling it sees, and the kernel compares
-# the hash of `int (*)(struct kprobe *, struct pt_regs *)`.
-L3_PRE_PROTOTYPE = "int maplesu_l3_pre(struct kprobe *p, struct pt_regs *regs)"
+# The exact spelling of the callback prototypes. clang hashes the spelling it
+# sees, and the kernel compares the hash of `int (*)(struct kprobe *, struct pt_regs *)`
+# and `void (*)(void *, struct pt_regs *, long)`.
+L3_PRE_PROTOTYPE = "int maplesu_ni_pre(struct kprobe *p, struct pt_regs *regs)"
+L3_TRACE_ENTER_PROTOTYPE = ("void maplesu_l3_sys_enter(void *data, "
+                            "struct pt_regs *regs, long id)")
 L3_REF_PRE_PROTOTYPE = "int maplesu_l3_ref_pre(struct kprobe *p, struct pt_regs *regs)"
 L3_REF_POST_PROTOTYPE = ("void maplesu_l3_ref_post(struct kprobe *p, "
                          "struct pt_regs *regs, unsigned long flags)")
+L3_REF_TRACE_ENTER_PROTOTYPE = ("void maplesu_l3_ref_sys_enter(void *data, "
+                                "struct pt_regs *regs, long id)")
 # Every kernel symbol *name* the module may carry in .rodata for a runtime
 # lookup. A new lookup is a design change: it has to appear here and in the
 # source, and G5's L3 body fails on anything else that resolves in this image.
@@ -561,8 +567,15 @@ L3_LOOKUP_WHITELIST = {
     "init_task",              # cred source when NULL is rejected by the image
     "selinux_state",          # READ ONLY: the ARM gate's enforcing byte
     "avc_denied",              # root-subject-only SELinux return gate
+    "disable_kprobe", "enable_kprobe", # on-demand avc_denied gating (0 BRK idle)
     "groups_alloc", "groups_free", "set_groups", # private credential marker
-    "__arm64_sys_prctl",      # the kprobe's target, registered by name
+    "__arm64_sys_prctl",      # resolved for native passthrough after cold AVC sync
+    "__arm64_sys_ni_syscall", # single cold-path process-context carrier
+    "__tracepoint_sys_enter", "__tracepoint_sys_exit",
+    "tracepoint_probe_register_prio",
+    "tracepoint_probe_register_prio_may_exist",
+    "tracepoint_probe_unregister",
+    "__rcu_read_lock", "__rcu_read_unlock", "rcu_barrier",
     "vm_map_ram", "vm_unmap_ram", "mutex_lock", "mutex_unlock", "try_module_get",
     "selinux_kernel_status_page", "simple_read_from_buffer",
     "copy_from_user_nofault", "copy_to_user_nofault", "sel_read_handle_status",
@@ -584,7 +597,7 @@ L3_LOOKUP_WHITELIST = {
     # mutex and the sysfs teardown an unload performs. No kernel-text hook,
     # no new import; `derive_l3_identity_hide` decides whether a family
     # carries them before the -D turns the path on.
-    "module_mutex", "kobject_del",
+    "module_mutex", "kobject_del", "tainted_mask",
 }
 # Strings that must not appear in the L3 artifact at all (L3-3): the data-path
 # and policy shape of the root module, plus every kernel-image write primitive.
@@ -1736,16 +1749,10 @@ def patch_kcfi_prefixes(module_path, image_path, contract, log,
     return [name for name, _old, _new in rewritten]
 
 
-def emitted_handler_prefix(module_path) -> int | None:
-    """The 4 bytes in front of `maplesu_l3_pre` in the module as it stands.
-
-    The builder reads it twice: before `patch_kcfi_prefixes` (that value is the
-    compiler's own hash of the kernel prototype, and it must equal the reference TU's)
-    and after (that value is what ships, and it must equal the image's dispatch id).
-    L3-1 states the same fact about the published artifact.
-    """
+def emitted_handler_prefix(module_path, symbol_name: str = "maplesu_ni_pre") -> int | None:
+    """The 4 bytes in front of `symbol_name` in the module as it stands."""
     elf = Elf(module_path)
-    symbol = elf.symbol("maplesu_l3_pre")
+    symbol = elf.symbol(symbol_name)
     if symbol is None or symbol["shndx"] == 0:
         return None
     offset = elf.symbol_file_offset(symbol)
@@ -1802,6 +1809,10 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
         injected = ["-DMAPLESU_CRED_SOURCE=%d" % l3_facts["credSource"]["source"],
                     "-DMAPLESU_L3_PRE_KCFI_ID=%s" % pre_dispatch,
                     "-DMAPLESU_L3_KPROBE_SIZE=0x%x" % l3_facts["callbackSize"]]
+        injected += ["-D%s=%s" % (key, ("0x%08x" % value
+                                        if key == "MAPLESU_L3_TRACE_ENTER_KCFI_ID"
+                                        else "%d" % value))
+                     for key, value in l3_facts["tracepoint"]["defines"].items()]
         injected += ["-D%s=%d" % (key, value) for key, value in
                      l3_facts["rootSubject"]["defines"].items()]
         injected += ["-D%s=%d" % (key, value) for key, value in
@@ -2597,6 +2608,215 @@ def derive_l3_policy_bridge(image: bytes, symbols: SymbolTable, probe_size: int)
     return policy_build.derive(inputs, image, symbols, probe_size)
 
 
+def decode_sub_imm(word: int) -> tuple[int, int, int] | None:
+    """SUB Xd, Xn, #imm{12}: return (rd, rn, imm) or None."""
+    if (word & 0xFF800000) != 0xD1000000:
+        return None
+    return (word & 0x1F, (word >> 5) & 0x1F,
+            ((word >> 10) & 0xFFF) << (12 if (word >> 22) & 1 else 0))
+
+
+def derive_l3_tracepoint_facts(image: bytes, symbols: SymbolTable,
+                               contract: dict) -> dict:
+    """Derive per-task SYSCALL_TRACEPOINT, task-walk and ni-carrier facts."""
+    for req in ("__tracepoint_sys_enter", "__tracepoint_sys_exit",
+                "__traceiter_sys_enter", "syscall_regfunc",
+                "tracepoint_probe_register_prio",
+                "tracepoint_probe_register_prio_may_exist",
+                "tracepoint_probe_unregister",
+                "__rcu_read_lock", "__rcu_read_unlock", "rcu_barrier",
+                "disable_kprobe", "enable_kprobe",
+                L3_CARRIER_SYMBOL, "sys_call_table", "init_task"):
+        if symbols.address(req) is None:
+            raise GateFailure("missing required tracepoint/carrier symbol: " + req)
+
+    ti_start = symbols.address("__traceiter_sys_enter")
+    ti_end = symbols.next_address(ti_start, limit=0x100)
+    tp_enter = symbols.address("__tracepoint_sys_enter")
+    pages: dict[int, int] = {}
+    tp_funcs_off = None
+    for off in range(0, min(ti_end - ti_start, 0x40), 4):
+        addr = ti_start + off
+        w = read_uint32(image, addr)
+        adrp = decode_adrp(w)
+        if adrp is not None:
+            pages[adrp[0]] = (addr & ~0xFFF) + adrp[1]
+            continue
+        add = decode_add_imm(w)
+        if add is not None and add[1] in pages:
+            val = pages[add[1]] + add[2]
+            if tp_enter <= val < tp_enter + 0x100:
+                tp_funcs_off = val - tp_enter
+                break
+        if (w & 0xFFC00000) == 0xF9400000:
+            rn = (w >> 5) & 0x1F
+            imm = ((w >> 10) & 0xFFF) * 8
+            if rn in pages and tp_enter <= pages[rn] + imm < tp_enter + 0x100:
+                tp_funcs_off = (pages[rn] + imm) - tp_enter
+                break
+    if tp_funcs_off is None:
+        raise GateFailure("cannot decode tracepoint.funcs offset from __traceiter_sys_enter")
+
+    ti_blob = image[ti_start:ti_end]
+    if legacy_cfi.enabled(contract):
+        slow = symbols.address((contract.get("cfi") or {}).get("slowpath", "__cfi_slowpath_diag"))
+        for off in range(0, len(ti_blob), 4):
+            bl = decode_bl(read_uint32(ti_blob, off))
+            if bl is not None and ti_start + off + bl == slow:
+                raise GateFailure("legacy __traceiter_sys_enter calls __cfi_slowpath_diag")
+        trace_enter_kcfi = 0
+    else:
+        sites = kcfi_type_ids(ti_blob)
+        ids = sorted({int(s["typeId"], 16) if isinstance(s["typeId"], str)
+                      else int(s["typeId"]) for s in sites})
+        if len(ids) != 1:
+            raise GateFailure("__traceiter_sys_enter KCFI sites ambiguous: %s" % sites)
+        trace_enter_kcfi = ids[0]
+
+    srf_start = symbols.address("syscall_regfunc")
+    srf_end = symbols.next_address(srf_start, limit=0x200)
+    init_addr = symbols.address("init_task")
+    srf_pages: dict[int, int] = {}
+    init_regs: set[int] = set()
+    tasks_off = None
+    pos_reg = None
+    signal_off = None
+    sig_reg = None
+    thread_head_off = None
+    thread_node_off = None
+    tif_movz: set[int] = set()
+    tif_orr: set[int] = set()
+
+    for off in range(0, srf_end - srf_start, 4):
+        addr = srf_start + off
+        w = read_uint32(image, addr)
+        adrp = decode_adrp(w)
+        if adrp is not None:
+            srf_pages[adrp[0]] = (addr & ~0xFFF) + adrp[1]
+            continue
+        add = decode_add_imm(w)
+        if add is not None:
+            rd, rn, imm = add
+            if rn in srf_pages and srf_pages[rn] + imm == init_addr:
+                init_regs.add(rd)
+                continue
+            if rn in init_regs and tasks_off is None and 0x100 <= imm <= 0x1000:
+                tasks_off = imm
+                pos_reg = rd
+                continue
+            if sig_reg is not None and rn == sig_reg and thread_head_off is None and imm <= 0x80:
+                thread_head_off = imm
+                continue
+        if (w & 0xFFC00000) == 0xF9400000:
+            rd = w & 0x1F
+            rn = (w >> 5) & 0x1F
+            imm = ((w >> 10) & 0xFFF) * 8
+            if rn in init_regs and tasks_off is None and 0x100 <= imm <= 0x1000:
+                tasks_off = imm
+                pos_reg = rd
+                continue
+            if (pos_reg is not None and rn == pos_reg and tasks_off is not None
+                    and signal_off is None and 0x80 <= imm <= 0x1000):
+                signal_off = tasks_off + imm
+                sig_reg = rd
+                continue
+        if (w & 0xFFE00C00) == 0xF8400C00:
+            rn = (w >> 5) & 0x1F
+            simm9 = (w >> 12) & 0x1FF
+            if simm9 & 0x100:
+                simm9 -= 0x200
+            if sig_reg is not None and rn == sig_reg and thread_head_off is None and 0 <= simm9 <= 0x80:
+                thread_head_off = simm9
+                continue
+        sub = decode_sub_imm(w)
+        if sub is not None:
+            _rd, rn, imm = sub
+            if tasks_off is not None and imm == tasks_off:
+                pos_reg = rn
+            elif tasks_off is not None and imm != tasks_off and thread_node_off is None and 0x100 <= imm <= 0x1200:
+                thread_node_off = imm
+        movz = decode_movz(w)
+        if movz is not None and (w >> 31) == 0:
+            val = movz[1] << (movz[2] * 16)
+            if val and (val & (val - 1)) == 0 and val >= 0x100:
+                tif_movz.add(val)
+        if (w & 0xFF800000) == 0xB2000000:
+            try:
+                val = boot_sdk_build._logical_immediate(w)
+                if val and (val & (val - 1)) == 0 and val >= 0x100:
+                    tif_orr.add(val)
+            except ValueError:
+                pass
+
+    tif_masks = tif_movz & tif_orr if (tif_movz & tif_orr) else tif_orr
+    if None in (tasks_off, signal_off, thread_head_off, thread_node_off) or len(tif_masks) != 1:
+        raise GateFailure(
+            "syscall_regfunc decode incomplete: tasks=%r sig=%r head=%r node=%r masks=%r"
+            % (tasks_off, signal_off, thread_head_off, thread_node_off, tif_masks))
+    tif_mask = next(iter(tif_masks))
+
+    btf_block = contract.get("btf") or {}
+    if btf_block.get("magicOffset") is not None:
+        btf = Btf(image, btf_block["magicOffset"])
+        ts = btf.struct("task_struct")
+        ss = btf.struct("signal_struct")
+        tp = btf.struct("tracepoint")
+        for label, got, exp in (
+            ("tracepoint.funcs", tp_funcs_off, btf.member(tp, "funcs")["byte"]),
+            ("task_struct.tasks", tasks_off, btf.member(ts, "tasks")["byte"]),
+            ("task_struct.signal", signal_off, btf.member(ts, "signal")["byte"]),
+            ("signal_struct.thread_head", thread_head_off, btf.member(ss, "thread_head")["byte"]),
+            ("task_struct.thread_node", thread_node_off, btf.member(ts, "thread_node")["byte"]),
+        ):
+            if got != exp:
+                raise GateFailure("%s: decoded %d != BTF %d" % (label, got, exp))
+
+    ni_scno = 295
+    sct = symbols.address("sys_call_table")
+    ni_addr = symbols.address(L3_CARRIER_SYMBOL)
+    prctl_addr = symbols.address(L3_PRCTL_SYMBOL)
+    slot_va = struct.unpack_from("<Q", image, sct + ni_scno * 8)[0]
+    prctl_va = struct.unpack_from("<Q", image, sct + 167 * 8)[0]
+    if not legacy_cfi.enabled(contract):
+        image_va_base = prctl_va - prctl_addr
+        target_off = slot_va - image_va_base
+    else:
+        image_va_base = 0xFFFFFFC008000000
+        jt_off = slot_va - image_va_base
+        w0 = read_uint32(image, jt_off)
+        w1 = read_uint32(image, jt_off + 4)
+        if (w0 & 0xFFFFFF3F) != 0xD503241F or (w1 >> 26) != 0b000101:
+            raise GateFailure("legacy sys_call_table[%d] is not a CFI jump table entry" % ni_scno)
+        imm26 = w1 & 0x3FFFFFF
+        if imm26 & 0x2000000:
+            imm26 -= 0x4000000
+        target_off = (jt_off + 4) + imm26 * 4
+    if target_off != ni_addr:
+        raise GateFailure("sys_call_table[%d] -> 0x%x, expected %s @ 0x%x"
+                          % (ni_scno, target_off, L3_CARRIER_SYMBOL, ni_addr))
+    ni_insn = read_uint32(image, ni_addr)
+    if ni_insn not in (0xD503245F, 0xD503233F, 0xD503201F):
+        raise GateFailure("%s entry needs audit: 0x%08x" % (L3_CARRIER_SYMBOL, ni_insn))
+
+    return {
+        "niScno": ni_scno,
+        "carrierSymbol": L3_CARRIER_SYMBOL,
+        "carrierAddress": "0x%x" % ni_addr,
+        "carrierEntryInstruction": "0x%08x" % ni_insn,
+        "traceEnterKcfiId": "0x%08x" % trace_enter_kcfi,
+        "defines": {
+            "MAPLESU_L3_NI_SCNO": ni_scno,
+            "MAPLESU_L3_TRACE_ENTER_KCFI_ID": trace_enter_kcfi,
+            "MAPLESU_TIF_SYSCALL_TP_MASK": tif_mask,
+            "MAPLESU_TP_FUNCS_OFF": tp_funcs_off,
+            "MAPLESU_TASK_TASKS_OFF": tasks_off,
+            "MAPLESU_TASK_SIGNAL_OFF": signal_off,
+            "MAPLESU_SIGNAL_THREAD_HEAD_OFF": thread_head_off,
+            "MAPLESU_TASK_THREAD_NODE_OFF": thread_node_off,
+        },
+    }
+
+
 def derive_l3_boot_sdk(image: bytes, symbols: SymbolTable, probe_size: int, bridge: dict) -> dict:
     inputs = SimpleNamespace(Btf=Btf)
     return boot_sdk_build.derive(inputs, image, symbols, probe_size, bridge)
@@ -2643,7 +2863,8 @@ def derive_l3_facts(image: bytes, symbols: SymbolTable, contract: dict) -> dict:
     return {
         "kprobe": kprobe,
         "callbackPins": {"preHandler": "0x%08x" % L3_CALLBACK_PINS["preHandler"],
-                         "postHandler": "0x%08x" % L3_CALLBACK_PINS["postHandler"]},
+                         "postHandler": "0x%08x" % L3_CALLBACK_PINS["postHandler"],
+                         "traceEnter": "0x%08x" % L3_CALLBACK_PINS["traceEnter"]},
         "callbackDispatch": {key: {"typeId": kprobe["dispatch"][key]["typeId"],
                                    "member": kprobe["dispatch"][key]["member"],
                                    "anchorsPresent": kprobe["dispatch"][key]
@@ -2661,6 +2882,7 @@ def derive_l3_facts(image: bytes, symbols: SymbolTable, contract: dict) -> dict:
                     "enforcingOffset": selinux.get("enforcingOffset"),
                     "writtenByModule": False},
         "credSource": cred,
+        "tracepoint": derive_l3_tracepoint_facts(image, symbols, contract),
         "rootSubject": derive_l3_subject_facts(image, symbols),
         "statusView": derive_l3_status_view(image, symbols, contract),
         "identityHide": derive_l3_identity_hide(image, symbols, contract),
@@ -2973,17 +3195,7 @@ def derive_l3_identity_hide(image: bytes, symbols: SymbolTable, contract: dict) 
 # the emitted bytes).
 L3_REFERENCE_TU = """\
 /*
- * The kprobe callback prototypes, compiled with the same flags as the module.
- *
- * Nothing here is linked into maplesu_l3.ko: this translation unit exists so the
- * builder can ask the pinned toolchain what KCFI type id it derives for
- * `int (*)(struct kprobe *, struct pt_regs *)` and
- * `void (*)(struct kprobe *, struct pt_regs *, unsigned long)` -- the two callback
- * types the kernel's kprobe dispatch points check.
- *
- * The addresses are taken (the array below) because a prefix is emitted for
- * address-taken functions; without that, a future clang could legitimately emit
- * no prefix here and the comparison would be vacuous.
+ * The kprobe and tracepoint callback prototypes, compiled with module flags.
  */
 struct kprobe;
 struct pt_regs;
@@ -3002,34 +3214,40 @@ struct pt_regs;
 \t(void)flags;
 }
 
-void *maplesu_l3_ref_taken[2] = {
+%(TRACE_ENTER_PROTOTYPE)s
+{
+\t(void)data;
+\t(void)regs;
+\t(void)id;
+}
+
+void *maplesu_l3_ref_taken[3] = {
 \t(void *)maplesu_l3_ref_pre,
 \t(void *)maplesu_l3_ref_post,
+\t(void *)maplesu_l3_ref_sys_enter,
 };
 """
 
 
 def derive_kprobe_callback_ids(clang: Path, out_dir: Path) -> dict:
-    """Compile the reference TU and read the two KCFI type ids it emits.
-
-    Returns the ids (as ints), the source/object digests and the command, so a
-    build record can name exactly what was compiled. The caller is responsible for
-    checking the ids against the image's `kprobe_breakpoint_handler` set; this
-    function only measures the toolchain.
-    """
+    """Compile the reference TU and read the KCFI type ids it emits."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     source = out_dir / "l3-kcfi-reference.c"
     object_path = out_dir / "l3-kcfi-reference.o"
-    text = L3_REFERENCE_TU % {"PRE_PROTOTYPE": L3_REF_PRE_PROTOTYPE,
-                              "POST_PROTOTYPE": L3_REF_POST_PROTOTYPE}
+    text = L3_REFERENCE_TU % {
+        "PRE_PROTOTYPE": L3_REF_PRE_PROTOTYPE,
+        "POST_PROTOTYPE": L3_REF_POST_PROTOTYPE,
+        "TRACE_ENTER_PROTOTYPE": L3_REF_TRACE_ENTER_PROTOTYPE,
+    }
     source.write_text(text, encoding="utf-8", newline=chr(10))
     runner = Runner()
     record = runner([clang, *CLANG_FLAGS, source, "-o", object_path])
     elf = Elf(object_path)
     ids = {}
     for key, symbol_name in (("preHandler", "maplesu_l3_ref_pre"),
-                             ("postHandler", "maplesu_l3_ref_post")):
+                             ("postHandler", "maplesu_l3_ref_post"),
+                             ("traceEnter", "maplesu_l3_ref_sys_enter")):
         symbol = elf.symbol(symbol_name)
         if symbol is None:
             raise GateFailure("the reference TU has no %s symbol" % symbol_name)
@@ -3041,15 +3259,18 @@ def derive_kprobe_callback_ids(clang: Path, out_dir: Path) -> dict:
     return {
         "preHandler": ids["preHandler"],
         "postHandler": ids["postHandler"],
+        "traceEnter": ids["traceEnter"],
         "preHandlerHex": "0x%08x" % ids["preHandler"],
         "postHandlerHex": "0x%08x" % ids["postHandler"],
+        "traceEnterHex": "0x%08x" % ids["traceEnter"],
         "source": {"path": rel(source), "sha256": sha256_file(source),
                    "bytes": source.stat().st_size},
         "object": {"path": rel(object_path), "sha256": sha256_file(object_path),
                    "bytes": object_path.stat().st_size},
         "commands": record["argv"],
         "flags": list(CLANG_FLAGS),
-        "prototypes": [L3_REF_PRE_PROTOTYPE, L3_REF_POST_PROTOTYPE],
+        "prototypes": [L3_REF_PRE_PROTOTYPE, L3_REF_POST_PROTOTYPE,
+                       L3_REF_TRACE_ENTER_PROTOTYPE],
     }
 
 
@@ -5398,6 +5619,10 @@ def l3_injected_flags(cflags) -> dict:
                 out["credSource"] = int(value, 0)
             elif key == "MAPLESU_L3_PRE_KCFI_ID":
                 out["preKcfiId"] = int(value, 0)
+            elif key == "MAPLESU_L3_TRACE_ENTER_KCFI_ID":
+                out["traceEnterKcfiId"] = int(value, 0)
+            elif key == "MAPLESU_L3_NI_SCNO":
+                out["niScno"] = int(value, 0)
             elif key == "MAPLESU_L3_KPROBE_SIZE":
                 out["kprobeSize"] = int(value, 0)
         except ValueError:
@@ -5530,9 +5755,11 @@ def gate_patch_plan_l3(ctx: VerifyContext, gate: Gate) -> None:
     present = sorted(resolvable)
     gate.extras["lookupNames"] = present
     gate.require("kallsyms_lookup_name" in literals
-                 and L3_PRCTL_SYMBOL in literals,
-                 "the resolver bootstrap and the registration target are carried "
-                 "by the module",
+                 and L3_PRCTL_SYMBOL in literals
+                 and L3_CARRIER_SYMBOL in literals
+                 and "__tracepoint_sys_enter" in literals,
+                 "the resolver bootstrap, prctl passthrough, ni carrier and "
+                 "sys_enter tracepoint are carried by the module",
                  "lookups found: %s" % present)
 
     stripped = strip_c_comments(ctx.source)
@@ -5559,9 +5786,13 @@ def gate_patch_plan_l3(ctx: VerifyContext, gate: Gate) -> None:
              "source": ("init_task" if facts["credSource"]["source"]
                         == L3_CRED_INIT_TASK else "NULL"),
              "absoluteAddress": None},
-            {"step": 4, "action": "install a kprobe on the syscall handler",
-             "via": "register_kprobe(symbol_name=%s)" % L3_PRCTL_SYMBOL,
-             "symbol": L3_PRCTL_SYMBOL, "newSymbol": "maplesu_l3_pre",
+            {"step": 4, "action": "register per-task sys_enter tracepoint and "
+                                  "cold-path ni-syscall carrier",
+             "via": "tracepoint_probe_register_prio(__tracepoint_sys_enter) + "
+                    "register_kprobe(symbol_name=%s)" % L3_CARRIER_SYMBOL,
+             "symbol": L3_PRCTL_SYMBOL, "carrierSymbol": L3_CARRIER_SYMBOL,
+             "newSymbol": "maplesu_l3_sys_enter",
+             "carrierCallback": "maplesu_ni_pre",
              "kcfiPreHandler": facts["kprobe"]["dispatch"]["preHandler"]["typeId"],
              "kcfiPreHandlerSource": "image pre_handler dispatch site",
              "absoluteAddress": None},
@@ -5695,35 +5926,53 @@ def gate_l3_handler_prefix(ctx: VerifyContext, gate: Gate) -> None:
                      % (callbacks[key], pin))
 
     # -- the artifact -------------------------------------------------------- #
-    symbol = elf.symbol("maplesu_l3_pre")
+    symbol = elf.symbol("maplesu_ni_pre")
     gate.require(symbol is not None and symbol["shndx"] != 0,
-                 "maplesu_l3_pre is defined")
+                 "maplesu_ni_pre is defined")
     if symbol is None or symbol["shndx"] == 0:
         return
     offset = elf.symbol_file_offset(symbol)
     gate.require(offset is not None and offset >= 4,
-                 "maplesu_l3_pre has room for its 4-byte KCFI prefix")
+                 "maplesu_ni_pre has room for its 4-byte KCFI prefix")
     if offset is None or offset < 4:
         return
     prefix = read_uint32(elf.raw, offset - 4)
     gate.require(prefix == int(image_pre, 16),
                  "the artifact's prefix == the id the image's pre-handler "
                  "dispatch site compares",
-                 "artifact 0x%08x, image %s@%s (this is the assertion the prefix "
-                 "write exists for: a mismatch here is a panic on the first "
-                 "prctl())" % (prefix, image_pre,
-                               ", ".join("%s:%s" % (site["function"], site["site"])
-                                         for site in pre["attributedSites"])))
+                 "artifact 0x%08x, image %s@%s"
+                 % (prefix, image_pre,
+                    ", ".join("%s:%s" % (site["function"], site["site"])
+                              for site in pre["attributedSites"])))
     gate.require(prefix != int(post["typeId"], 16),
                  "the artifact's prefix is not the post-handler id",
                  "artifact 0x%08x, post %s" % (prefix, post["typeId"]))
 
+    tp_symbol = elf.symbol("maplesu_l3_sys_enter")
+    gate.require(tp_symbol is not None and tp_symbol["shndx"] != 0,
+                 "maplesu_l3_sys_enter is defined")
+    if tp_symbol is None or tp_symbol["shndx"] == 0:
+        return
+    tp_offset = elf.symbol_file_offset(tp_symbol)
+    gate.require(tp_offset is not None and tp_offset >= 4,
+                 "maplesu_l3_sys_enter has room for its 4-byte KCFI prefix")
+    if tp_offset is None or tp_offset < 4:
+        return
+    tp_prefix = read_uint32(elf.raw, tp_offset - 4)
+    image_tp = facts["tracepoint"]["traceEnterKcfiId"]
+    gate.require(tp_prefix == int(image_tp, 16),
+                 "maplesu_l3_sys_enter prefix == __traceiter_sys_enter KCFI id",
+                 "artifact 0x%08x, image %s" % (tp_prefix, image_tp))
+
     injected = l3_injected_flags(ctx.cflags)
     gate.require(injected.get("preKcfiId") == prefix,
                  "-DMAPLESU_L3_PRE_KCFI_ID is the id the artifact carries",
-                 "flags say %r, artifact carries 0x%08x (the module's own "
-                 "load-time check compares the two)" % (injected.get("preKcfiId"),
-                                                         prefix))
+                 "flags say %r, artifact carries 0x%08x"
+                 % (injected.get("preKcfiId"), prefix))
+    gate.require(injected.get("traceEnterKcfiId") == tp_prefix,
+                 "-DMAPLESU_L3_TRACE_ENTER_KCFI_ID is the id maplesu_l3_sys_enter carries",
+                 "flags say %r, artifact carries 0x%08x"
+                 % (injected.get("traceEnterKcfiId"), tp_prefix))
 
     measurement = ctx.l3_prefix_measurement
     if measurement:
@@ -5748,16 +5997,22 @@ def gate_l3_handler_prefix(ctx: VerifyContext, gate: Gate) -> None:
 
     normalized = " ".join(ctx.source.split())
     gate.require(" ".join(L3_PRE_PROTOTYPE.split()) in normalized,
-                 "the callback is declared with the kernel's own prototype",
-                 "expected %r with opaque `struct kprobe`/`struct pt_regs` "
-                 "forward declarations (clang hashes the spelling)" % L3_PRE_PROTOTYPE)
-    gate.require(not nocfi_covers(ctx.source, "maplesu_l3_pre"),
-                 "the callback is not marked MAPLESU_NOCFI",
-                 "its prefix is mandatory and is the kernel-checked 4 bytes")
+                 "the carrier callback is declared with the kernel's kprobe prototype",
+                 "expected %r" % L3_PRE_PROTOTYPE)
+    gate.require(" ".join(L3_TRACE_ENTER_PROTOTYPE.split()) in normalized,
+                 "the sys_enter callback is declared with the kernel's tracepoint prototype",
+                 "expected %r" % L3_TRACE_ENTER_PROTOTYPE)
+    for cb_name in ("maplesu_l3_sys_enter", "maplesu_ni_pre",
+                    "maplesu_tp_reg_pre", "maplesu_tp_unreg_pre"):
+        gate.require(not nocfi_covers(ctx.source, cb_name),
+                     cb_name + " is not marked MAPLESU_NOCFI")
     gate.extras["prefix"] = {
         "handler": "0x%08x" % prefix,
+        "traceEnter": "0x%08x" % tp_prefix,
         "image": image_pre,
+        "traceEnterImage": image_tp,
         "reference": "0x%08x" % callbacks["preHandler"],
+        "traceEnterReference": "0x%08x" % callbacks["traceEnter"],
         "postImage": post["typeId"],
         "postReference": "0x%08x" % callbacks["postHandler"],
         "imageSet": sorted(facts["kprobe"]["cfiTypeIds"]),
@@ -5773,6 +6028,7 @@ def gate_l3_handler_prefix(ctx: VerifyContext, gate: Gate) -> None:
         "policy": facts["callbackPrefixPolicy"],
         "measurement": measurement,
         "prototype": L3_PRE_PROTOTYPE,
+        "traceEnterPrototype": L3_TRACE_ENTER_PROTOTYPE,
     }
 
 
@@ -5842,13 +6098,13 @@ def gate_l3_handler_text(ctx: VerifyContext, gate: Gate) -> None:
     symbol lands in is the fact, so it is checked by name and by flags.
     """
     elf = ctx.elf
-    symbol = elf.symbol("maplesu_l3_pre")
+    symbol = elf.symbol("maplesu_l3_sys_enter")
     gate.require(symbol is not None and symbol["shndx"] != 0,
-                 "maplesu_l3_pre is defined")
+                 "maplesu_l3_sys_enter is defined")
     if symbol is None or symbol["shndx"] == 0:
         return
     section = elf.symbol_section(symbol)
-    gate.require(section is not None, "maplesu_l3_pre lives in a section")
+    gate.require(section is not None, "maplesu_l3_sys_enter lives in a section")
     if section is None:
         return
     gate.require(section["name"] == ".text",
@@ -5867,11 +6123,19 @@ def gate_l3_handler_text(ctx: VerifyContext, gate: Gate) -> None:
     gate.require(extent[0] <= address < extent[1],
                  "the callback's address is inside its section",
                  "value 0x%x, section [0x%x, 0x%x)" % (address, extent[0], extent[1]))
+    for cb_name in ("maplesu_ni_pre", "maplesu_tp_reg_pre",
+                    "maplesu_tp_unreg_pre", "maplesu_l3_gate"):
+        cb_sym = elf.symbol(cb_name)
+        gate.require(cb_sym is not None and cb_sym["shndx"] != 0,
+                     cb_name + " is defined")
+        if cb_sym is not None and cb_sym["shndx"] != 0:
+            gate.require(elf.symbol_section(cb_sym)["name"] == ".text",
+                         cb_name + " is resident .text")
     gate.extras["handlerSection"] = {"name": section["name"], "offset": "0x%x"
                                      % (address - extent[0]),
                                      "size": "0x%x" % section["size"]}
     if (ctx.l3_facts or {}).get("policyBridge"):
-        for name in ("maplesu_policy_control_pre", "msu_policy_pre", "msu_policy_ioctl"):
+        for name in ("msu_policy_pre", "msu_policy_ioctl"):
             callback = elf.symbol(name)
             gate.require(callback is not None and callback["shndx"] != 0, name + " is defined")
             gate.require(elf.symbol_section(callback)["name"] == ".text", name + " is resident")
@@ -5881,7 +6145,7 @@ def gate_l3_handler_text(ctx: VerifyContext, gate: Gate) -> None:
                              name + " carries the measured native KCFI prefix")
     sdk = (ctx.l3_facts or {}).get("bootSdk")
     if sdk:
-        callbacks = ["msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre",
+        callbacks = ["msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre",
                      "msu_boot_sdk_control", "sdk_execve",
                      "msu_sdk_call_template", "msu_sdk_call_original"]
         if sdk.get("environmentAbi"):
@@ -5893,7 +6157,7 @@ def gate_l3_handler_text(ctx: VerifyContext, gate: Gate) -> None:
             if callback is None or callback["shndx"] == 0:
                 continue
             gate.require(elf.symbol_section(callback)["name"] == ".text", name + " is resident")
-            if name in ("msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre"):
+            if name in ("msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre"):
                 at = elf.symbol_file_offset(callback)
                 gate.require(read_uint32(elf.raw, at - 4) == int(ctx.l3_facts["callbackDispatch"]["preHandler"]["typeId"], 16),
                              name + " carries the measured native KCFI prefix")
@@ -5955,48 +6219,42 @@ def gate_l3_cleanup_restore(ctx: VerifyContext, gate: Gate) -> None:
     gate.require(bool(install), "init_module has a definition in the source")
     normalized_install = " ".join(install.split())
     normalized_cleanup = " ".join(cleanup.split())
-    gate.require("register_kprobe(&maplesu_probe)" in normalized_install,
-                 "init_module registers the gate's kprobe",
-                 "the registration statement is the one the kernel's dispatch "
-                 "depends on")
-    gate.require("maplesu_probe.symbol_name = MAPLESU_L3_SYMBOL" in
+    gate.require("register_kprobe(&maplesu_ni_probe)" in normalized_install,
+                 "init_module registers the cold-path carrier kprobe")
+    gate.require("maplesu_ni_probe.symbol_name = MAPLESU_L3_CARRIER_SYMBOL" in
                  normalized_install,
-                 "the registration is by symbol name, not by address",
-                 "no syscall index and no address is a build input")
-    gate.require("maplesu_probe.pre_handler = maplesu_l3_pre" in normalized_install,
-                 "init_module installs maplesu_l3_pre as the pre handler")
-    gate.require("unregister_kprobe(&maplesu_probe)" in normalized_cleanup,
-                 "cleanup_module unregisters the kprobe",
+                 "the carrier registration is by symbol name")
+    gate.require("maplesu_ni_probe.pre_handler = maplesu_ni_pre" in normalized_install,
+                 "init_module installs maplesu_ni_pre as the carrier pre handler")
+    gate.require("maplesu_call_tp_reg_prio(maplesu_tp_sys_enter," in normalized_install,
+                 "init_module registers __tracepoint_sys_enter")
+    gate.require("maplesu_call_tp_unreg(maplesu_tp_sys_enter," in normalized_cleanup
+                 and "maplesu_rcu_barrier_wait()" in normalized_cleanup,
+                 "cleanup_module unregisters __tracepoint_sys_enter and waits on RCU")
+    gate.require("unregister_kprobe(&maplesu_ni_probe)" in normalized_cleanup,
+                 "cleanup_module unregisters the carrier kprobe",
                  "body: %s" % normalized_cleanup[:220])
-    unregister_at = normalized_cleanup.find("unregister_kprobe(&maplesu_probe)")
+    tp_unreg_at = normalized_cleanup.find("maplesu_call_tp_unreg(maplesu_tp_sys_enter,")
+    unregister_at = normalized_cleanup.find("unregister_kprobe(&maplesu_ni_probe)")
     guard_at = normalized_cleanup.find("if (!maplesu_registered)")
     clear_at = normalized_cleanup.find("maplesu_registered = 0")
-    gate.require(guard_at >= 0, "cleanup does nothing when the hook is not installed",
-                 "an unregister of a probe this module never registered is not an "
-                 "undo")
-    gate.require(0 <= guard_at < unregister_at < clear_at,
-                 "the cleanup order is guard -> unregister -> clear",
-                 "offsets guard=%d unregister=%d clear=%d"
-                 % (guard_at, unregister_at, clear_at))
+    gate.require(guard_at >= 0, "cleanup does nothing when the hook is not installed")
+    gate.require(0 <= guard_at < tp_unreg_at < unregister_at < clear_at,
+                 "the cleanup order is guard -> tp_unreg -> ni_unreg -> clear",
+                 "offsets guard=%d tp=%d ni=%d clear=%d"
+                 % (guard_at, tp_unreg_at, unregister_at, clear_at))
     gate.require("maplesu_pool_release(" in normalized_cleanup,
-                 "cleanup gives the untaken creds back",
-                 "the pool is kernel heap, not module data")
-    # `unregister_kprobe(` contains `register_kprobe(`, so the two counts are
-    # separated by a lookbehind rather than by substring arithmetic.
+                 "cleanup gives the untaken creds back")
     registrations = len(re.findall(r"(?<!un)register_kprobe\(&", normalized_install))
     unregistrations = len(re.findall(r"unregister_kprobe\(&", normalized_install))
-    gate.require(registrations == 3,
-                 "init_module registers resolver, root-subject data path and gate",
-                 "%d found; all are `register_kprobe(&<object>)` statements" 
-                 % registrations)
-    gate.require(unregistrations == 4,
-                 "init_module undoes resolver and both gate failure paths",
-                 "%d `unregister_kprobe(&<object>)` found" % unregistrations)
-    gate.require(len(re.findall(r"unregister_kprobe\(&", normalized_cleanup)) == 2,
-                 "cleanup unregisters exactly two resident probes",
+    gate.require(registrations == 6,
+                 "init_module registers resolver, avc, ni carrier and three cold-path tp trackers",
+                 "%d found" % registrations)
+    gate.require(len(re.findall(r"unregister_kprobe\(&", normalized_cleanup)) == 5,
+                 "cleanup unregisters avc, ni carrier and three cold-path tp trackers",
                  "%d found" % len(re.findall(r"unregister_kprobe\(&",
                                              normalized_cleanup)))
-    symbol = ctx.elf.symbol("maplesu_probe")
+    symbol = ctx.elf.symbol("maplesu_ni_probe")
     gate.require(symbol is not None and symbol["shndx"] != 0,
                  "the registration object is a defined symbol")
     if symbol is not None and symbol["shndx"] != 0:
@@ -6007,7 +6265,7 @@ def gate_l3_cleanup_restore(ctx: VerifyContext, gate: Gate) -> None:
                      % (section["name"] if section else None))
         gate.extras["probeObject"] = {"section": section["name"],
                                       "size": "0x%x" % section["size"]}
-    gate.extras["cleanup"] = {"order": ["guard", "unregister_kprobe", "clear"],
+    gate.extras["cleanup"] = {"order": ["guard", "tp_unreg", "unregister_kprobe", "clear"],
                               "registrations": registrations,
                               "unregistrations": {"init": unregistrations,
                                                   "cleanup": len(re.findall(
@@ -6160,7 +6418,7 @@ def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
                  "a refusal instead of an undefined symbol")
     # The dispatch shape: op 5 AND both tag halves, in the callback. A single
     # reordered/`||`'d comparison would be a different (weaker) ABI match.
-    handler = " ".join(function_body(source, "maplesu_l3_pre").split())
+    handler = " ".join(function_body(source, "maplesu_l3_gate").split())
     for needle, label in (
             ("op == MAPLESU_L3_OP_APP_SU &&", "the op-5 dispatch tests the op"),
             ("(u32)argp->regs[2] == MAPLESU_L3_APP_SU_TAG_LO &&",
@@ -6213,14 +6471,9 @@ def gate_l3_abi(ctx: VerifyContext, gate: Gate) -> None:
                  "the kprobe size is inside the range a struct copy can land in",
                  "0x%x" % facts["callbackSize"])
     literals = l3_rodata_literals(elf)
-    if facts["credSource"]["source"] == L3_CRED_INIT_TASK:
-        gate.require("init_task" in literals,
-                     "the module carries the init_task lookup it was built for",
-                     "literals: %s" % sorted(literals))
-    else:
-        gate.require("init_task" not in literals or "init_task" in (facts.get("policyBridge") or {}).get("lookupSymbols", []),
-                     "the module does not carry a lookup it was not built for",
-                     "literals: %s" % sorted(literals))
+    gate.require("init_task" in literals,
+                 "the module carries the init_task lookup for task-list marking",
+                 "literals: %s" % sorted(literals))
     selinux = facts["selinux"]
     gate.require(selinux.get("enforcingOffset") == 0,
                  "the enforcing byte is the first byte of selinux_state",
@@ -6331,27 +6584,42 @@ def gate_l3_registration_name(ctx: VerifyContext, gate: Gate) -> None:
     gate.require(match.group(1) == L3_PRCTL_SYMBOL,
                  "MAPLESU_L3_SYMBOL is %r" % L3_PRCTL_SYMBOL,
                  "source says %r" % match.group(1))
+    carrier_match = re.search(r'#define\s+MAPLESU_L3_CARRIER_SYMBOL\s+"([^"]+)"', source)
+    gate.require(carrier_match is not None and carrier_match.group(1) == L3_CARRIER_SYMBOL,
+                 "MAPLESU_L3_CARRIER_SYMBOL is %r" % L3_CARRIER_SYMBOL)
     stripped = strip_c_comments(source)
     assignments = re.findall(r"symbol_name\s*=\s*([A-Za-z_0-9\"][^;\n]*)", stripped)
-    gate.require(sorted(assignments) == ['"avc_denied"', '"kallsyms_lookup_name"', "MAPLESU_L3_SYMBOL"],
-                 "the source registers exactly resolver, avc_denied and credential gate",
+    expected_kprobes = [
+        '"avc_denied"',
+        '"kallsyms_lookup_name"',
+        '"tracepoint_probe_register_prio"',
+        '"tracepoint_probe_register_prio_may_exist"',
+        '"tracepoint_probe_unregister"',
+        "MAPLESU_L3_CARRIER_SYMBOL",
+    ]
+    gate.require(sorted(assignments) == expected_kprobes,
+                 "zero kprobes on hot syscalls; only resolver, on-demand avc, "
+                 "ni carrier and cold-path tp trackers use kprobes",
                  "%d found: %s" % (len(assignments), assignments))
-    gate.require(any("MAPLESU_L3_SYMBOL" in value for value in assignments),
-                 "the gate's registration names MAPLESU_L3_SYMBOL",
-                 "assignments: %s" % assignments)
     literals = l3_rodata_literals(ctx.elf)
-    gate.require(L3_PRCTL_SYMBOL in literals,
-                 "the artifact carries %r in .rodata" % L3_PRCTL_SYMBOL,
-                 "literals: %s" % sorted(literals))
+    for required_lit in (L3_PRCTL_SYMBOL, L3_CARRIER_SYMBOL, "__tracepoint_sys_enter"):
+        gate.require(required_lit in literals,
+                     "the artifact carries %r in .rodata" % required_lit,
+                     "literals: %s" % sorted(literals))
     address = ctx.symbols.address(L3_PRCTL_SYMBOL)
     kind = ctx.symbols.kind(L3_PRCTL_SYMBOL)
-    gate.require(address is not None,
-                 "this image has a symbol named %r" % L3_PRCTL_SYMBOL,
-                 "a name that does not resolve is a module that cannot register")
-    gate.require((kind or "") == "TEXT",
-                 "%r is a TEXT symbol in this image" % L3_PRCTL_SYMBOL,
-                 "kind is %r (a data symbol would not be probeable)" % kind)
+    carrier_address = ctx.symbols.address(L3_CARRIER_SYMBOL)
+    carrier_kind = ctx.symbols.kind(L3_CARRIER_SYMBOL)
+    tp_address = ctx.symbols.address("__tracepoint_sys_enter")
+    gate.require(address is not None and (kind or "") == "TEXT",
+                 "%r is a TEXT symbol in this image" % L3_PRCTL_SYMBOL)
+    gate.require(carrier_address is not None and (carrier_kind or "") == "TEXT",
+                 "%r is a TEXT symbol in this image" % L3_CARRIER_SYMBOL)
+    gate.require(tp_address is not None,
+                 "__tracepoint_sys_enter exists in this image")
     gate.extras["registration"] = {"symbol": L3_PRCTL_SYMBOL,
+                                   "carrierSymbol": L3_CARRIER_SYMBOL,
+                                   "tracepoint": "__tracepoint_sys_enter",
                                    "imageAddress": "0x%x" % (address or 0),
                                    "imageKind": kind,
                                    "assignments": assignments}
@@ -6368,7 +6636,7 @@ def gate_l3_arm_gate(ctx: VerifyContext, gate: Gate) -> None:
     helper's job.
     """
     source = ctx.source
-    handler = function_body(source, "maplesu_l3_pre")
+    handler = function_body(source, "maplesu_l3_gate")
     gate.require(bool(handler), "the callback has a definition in the source")
     if not handler:
         return
@@ -6377,7 +6645,7 @@ def gate_l3_arm_gate(ctx: VerifyContext, gate: Gate) -> None:
                  "ARM requires the permissive window (enforcing == 0)",
                  "the deny is taken when the byte is not 0; the byte is read, never "
                  "written")
-    gate.require("maplesu_caller_uid(frame)" in normalized and "uid != 0" in normalized,
+    gate.require("maplesu_caller_uid(argp)" in normalized and "uid != 0" in normalized,
                  "ARM requires the caller to be uid 0",
                  "the uid comes from the kernel's own __arm64_sys_getuid, so no "
                  "struct offset can be wrong")
@@ -6458,8 +6726,8 @@ def gate_l3_no_frame_write(ctx: VerifyContext, gate: Gate) -> None:
         so a native PR_SET_DUMPABLE never enters the gate at all.
     """
     source = ctx.source
-    handler = function_body(source, "maplesu_l3_pre")
-    gate.require(bool(handler), "the callback has a definition in the source")
+    handler = function_body(source, "maplesu_l3_gate")
+    gate.require(bool(handler), "the gate has a definition in the source")
     if not handler:
         return
     normalized = " ".join(handler.split())
@@ -6508,27 +6776,24 @@ def gate_l3_no_frame_write(ctx: VerifyContext, gate: Gate) -> None:
                  "the token must be %s(argp->regs[2], argp->regs[3])"
                  % token_name)
 
-    # 2. Both frame pointers are const, and no non-const view exists.
-    gate.require(re.search(r"frame\s*=\s*\(const struct maplesu_pt_regs \*\)",
-                           stripped_handler) is not None,
-                 "the task's register file is read through a const pointer",
-                 "`const` is what makes a write a compile error, not a code review")
-    gate.require(re.search(r"argp\s*=\s*\(const struct maplesu_pt_regs \*\)",
-                           stripped_handler) is not None,
-                 "the syscall frame is read through a const pointer",
-                 "`const` is what makes a write a compile error, not a code review")
+    # 2. The gate's syscall frame pointer is const, and no non-const view exists
+    #    outside the explicit AVC/carrier/sys_enter redirect functions.
+    gate.require(re.search(r"int\s+maplesu_l3_gate\s*\(\s*const struct maplesu_pt_regs\s*\*\s*argp\s*\)",
+                           collapsed) is not None,
+                 "maplesu_l3_gate takes const struct maplesu_pt_regs *argp")
+    scrubbed = source
+    for fn_name in ("maplesu_avc_pre", "maplesu_ni_pre", "maplesu_l3_sys_enter"):
+        fn_body = function_body(scrubbed, fn_name)
+        if fn_body:
+            scrubbed = scrubbed.replace(fn_body, "")
     non_const = re.findall(r"\(\s*struct maplesu_pt_regs\s*\*\)",
-                           strip_c_comments(source.replace(
-                               function_body(source, "maplesu_avc_pre"), "")))
+                           strip_c_comments(scrubbed))
     gate.require(not non_const,
-                 "no non-const cast of the pt_regs layout exists in the module",
-                 "found: %s -- a single non-const cast would put the frame's "
-                 "arguments and return slot one store away" % non_const)
+                 "no non-const cast of the pt_regs layout exists in the credential gate",
+                 "found: %s" % non_const)
 
-    # 3. No store reaches a frame field, by any spelling. The one pointer cast
-    #    the handler needs is the const-qualifying `(const void *)regs`; any
-    #    other cast applied straight to a frame pointer is the cast-away route to
-    #    a store, and is refused here so the two checks below mean something.
+    # 3. No store reaches a frame field inside maplesu_l3_gate, and no pointer
+    #    cast strips const from argp.
     patterns = (
         r"(?:->|\.)\s*regs\s*\[[^\]]*\]\s*(?:[-+*/%&|^]|<<|>>|\+\+|--)?=(?!=)",
         r"\b(?:regs|frame|argp)\s*->\s*[A-Za-z_]\w*\s*"
@@ -6544,11 +6809,9 @@ def gate_l3_no_frame_write(ctx: VerifyContext, gate: Gate) -> None:
                  "found: %s -- the frame is observed, never written" % offenders)
     casts = re.findall(r"\(\s*[^()]*\*+\s*\)\s*(?:regs|frame|argp)\b",
                        stripped_handler)
-    gate.require(casts == ["(const void *)regs"],
-                 "the only pointer cast applied to a frame pointer is the "
-                 "const-qualifying (const void *)regs",
-                 "casts applied to the frame: %s -- stripping const is how a "
-                 "store gets past the compiler" % casts)
+    gate.require(casts == [],
+                 "no pointer cast is applied to argp inside maplesu_l3_gate",
+                 "casts applied to the frame: %s" % casts)
 
     # 4. Every return is 0 (or a deny that returns 0): no return value rewrite.
     returns = [" ".join(match.group(1).split()) for match in
@@ -6623,9 +6886,12 @@ def gate_l3_root_subject(ctx: VerifyContext, gate: Gate) -> None:
     init = function_body(ctx.source, "init_module")
     gate.require("maplesu_set_groups((void *)cred, (void *)maplesu_groups)" in init,
                  "each pooled root cred owns the marker reference")
+    gate.require("maplesu_kp_disable(&maplesu_avc_probe)" in init,
+                 "avc_denied kprobe is disabled immediately on load (0 BRK idle)")
     gate.require(init.index("register_kprobe(&maplesu_avc_probe)") <
-                 init.index("register_kprobe(&maplesu_probe)"),
-                 "data path is registered before credential gate")
+                 init.index("register_kprobe(&maplesu_ni_probe)") <
+                 init.index("maplesu_call_tp_reg_prio(maplesu_tp_sys_enter,"),
+                 "data path and carrier are registered before sys_enter tracepoint")
     cleanup = function_body(ctx.source, "cleanup_module")
     gate.require("unregister_kprobe(&maplesu_avc_probe)" in cleanup,
                  "cleanup removes the data-path callback")
@@ -7382,7 +7648,7 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
             "evidenceAppSuFormat": L3_ABI["evidenceAppSuFormat"],
             "imports": sorted(L3_EXPECTED_IMPORTS),
             "lookupWhitelist": sorted(L3_LOOKUP_WHITELIST),
-            "entry": "kprobe",
+            "entry": "tracepoint",
             "frameSafety": gate_extras.get("L3-11", {}).get("frameSafety"),
         },
         "imageFacts": {
@@ -7393,6 +7659,7 @@ def _l3_build_record(outcome: dict, context: VerifyContext, contract: dict,
             "callbackPins": context.l3_facts["callbackPins"],
             "contractCallbacks": context.l3_facts["contractCallbacks"],
             "probedSymbol": context.l3_facts["probedSymbol"],
+            "tracepoint": context.l3_facts.get("tracepoint"),
             "selinux": context.l3_facts["selinux"],
             "credSource": context.l3_facts["credSource"],
             "rootSubject": context.l3_facts["rootSubject"],
@@ -7559,7 +7826,7 @@ def run_l3(args) -> int:
             log("verify-only: no compile, no link")
             log("  artifact   %s" % rel(module))
             emitted = emitted_handler_prefix(module)
-            log("  kcfi       artifact carries 0x%08x in front of maplesu_l3_pre "
+            log("  kcfi       artifact carries 0x%08x in front of maplesu_ni_pre "
                 "(L3-1 judges it)"
                 % (emitted if emitted is not None else 0))
         else:
@@ -7583,63 +7850,72 @@ def run_l3(args) -> int:
             #      from the emitted bytes without that opt-in is a design change
             #      nobody recorded, so it stops the build.
             extra_elf = Elf(module)
-            extra_callback = extra_elf.symbol("maplesu_avc_pre")
-            if not extra_callback:
-                raise BuildError("root-subject callback is missing")
-            extra_section = extra_elf.sections[extra_callback["shndx"]]
-            extra_prefix = struct.unpack_from("<I", extra_elf.section_bytes(extra_section),
-                                              extra_callback["value"] - 4)[0]
-            if extra_prefix != reference["preHandler"]:
-                raise BuildError("root-subject callback KCFI differs from reference TU")
+            for cb_sym_name in ("maplesu_avc_pre", "maplesu_tp_reg_pre",
+                                "maplesu_tp_unreg_pre"):
+                extra_callback = extra_elf.symbol(cb_sym_name)
+                if not extra_callback:
+                    raise BuildError("kprobe callback is missing: " + cb_sym_name)
+                extra_section = extra_elf.sections[extra_callback["shndx"]]
+                extra_prefix = struct.unpack_from(
+                    "<I", extra_elf.section_bytes(extra_section),
+                    extra_callback["value"] - 4)[0]
+                if extra_prefix != reference["preHandler"]:
+                    raise BuildError(cb_sym_name + " KCFI differs from reference TU")
+            emitted_tp = emitted_handler_prefix(module, "maplesu_l3_sys_enter")
+            if emitted_tp != reference["traceEnter"]:
+                raise BuildError(
+                    "maplesu_l3_sys_enter emits KCFI prefix %s but reference TU "
+                    "derives %s" % ("0x%08x" % emitted_tp if emitted_tp is not None
+                                    else "none", reference["traceEnterHex"]))
             emitted = emitted_handler_prefix(module)
-            log("  kcfi       maplesu_l3_pre emits 0x%08x (before the image write)"
+            log("  kcfi       maplesu_ni_pre emits 0x%08x (before the image write)"
                 % (emitted if emitted is not None else 0))
             if emitted != reference["preHandler"]:
                 raise BuildError(
-                    "maplesu_l3_pre emits KCFI prefix %s but the reference TU "
+                    "maplesu_ni_pre emits KCFI prefix %s but the reference TU "
                     "derives %s; the callback is not being compiled with the "
                     "kernel's prototype spelling"
                     % ("0x%08x" % emitted if emitted is not None else "none",
                        reference["preHandlerHex"]))
             dispatch_pre = int(kprobe_facts["dispatch"]["preHandler"]["typeId"], 16)
+            dispatch_tp = int(l3_facts["tracepoint"]["traceEnterKcfiId"], 16)
             policy = l3_facts["callbackPrefixPolicy"]
-            if dispatch_pre != emitted and policy != L3_PREFIX_POLICY_PATCHED:
+            if (dispatch_pre != emitted or dispatch_tp != emitted_tp) and \
+                    policy != L3_PREFIX_POLICY_PATCHED:
                 raise BuildError(
-                    "maplesu_l3_pre emits 0x%08x but this image's pre-handler "
-                    "dispatch compares 0x%08x, and the contract's "
-                    "l3.callbackPrefixPolicy is %r (expected %r): the prefix write "
-                    "is a design change that has to be recorded for this family"
-                    % (emitted, dispatch_pre, policy, L3_PREFIX_POLICY_PATCHED))
-            # init_module/cleanup_module are the module's own entry points; the
-            # callback is the function the kernel's kprobe machinery checks, so it
-            # gets the same image-aligned treatment (a no-op where they agree).
-            callbacks = {"maplesu_l3_pre": dispatch_pre, "maplesu_avc_pre": dispatch_pre}
-            # The status view installs no kprobe: there is no status callback to
-            # patch. Its normalization runs inside the policy listener above.
+                    "callback KCFI prefix differs from image dispatch and "
+                    "l3.callbackPrefixPolicy is %r (expected %r)"
+                    % (policy, L3_PREFIX_POLICY_PATCHED))
+            callbacks = {
+                "maplesu_ni_pre": dispatch_pre,
+                "maplesu_avc_pre": dispatch_pre,
+                "maplesu_tp_reg_pre": dispatch_pre,
+                "maplesu_tp_unreg_pre": dispatch_pre,
+                "maplesu_l3_sys_enter": dispatch_tp,
+            }
             if l3_facts.get("policyBridge"):
-                callbacks.update({name: dispatch_pre for name in ("maplesu_policy_control_pre", "msu_policy_pre")})
+                callbacks["msu_policy_pre"] = dispatch_pre
             if l3_facts.get("bootSdk"):
                 callbacks.update({name: dispatch_pre for name in (
-                    "msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre")})
+                    "msu_boot_sdk_allocator_pre", "msu_boot_sdk_exit_pre")})
             patch_kcfi_prefixes(module, image_path, contract, log, extra_prefixes=callbacks)
             shipped = emitted_handler_prefix(module)
+            shipped_tp = emitted_handler_prefix(module, "maplesu_l3_sys_enter")
             measured = {"emittedPrefix": emitted, "shippedPrefix": shipped,
+                        "emittedTraceEnterPrefix": emitted_tp,
+                        "shippedTraceEnterPrefix": shipped_tp,
                         "referencePre": reference["preHandler"],
+                        "referenceTraceEnter": reference["traceEnter"],
                         "imagePre": dispatch_pre,
+                        "imageTraceEnter": dispatch_tp,
                         "prefixPolicy": policy,
-                        "rewritten": shipped != emitted}
+                        "rewritten": (shipped != emitted or shipped_tp != emitted_tp)}
             l3_facts["prefixMeasurement"] = measured
-            log("  kcfi       maplesu_l3_pre ships 0x%08x (image dispatch id %s; "
-                "policy %s; rewritten=%s)"
+            log("  kcfi       maplesu_ni_pre ships 0x%08x, maplesu_l3_sys_enter ships 0x%08x"
                 % (shipped if shipped is not None else 0,
-                   kprobe_facts["dispatch"]["preHandler"]["typeId"], policy,
-                   shipped != emitted))
-            if shipped != dispatch_pre:
-                raise BuildError(
-                    "the shipped prefix is %s but the image's pre-handler dispatch "
-                    "compares %s; nothing is published"
-                    % ("0x%08x" % shipped if shipped is not None else "none",
-                       kprobe_facts["dispatch"]["preHandler"]["typeId"]))
+                   shipped_tp if shipped_tp is not None else 0))
+            if shipped != dispatch_pre or shipped_tp != dispatch_tp:
+                raise BuildError("shipped KCFI prefixes do not match image dispatch")
 
         log("")
         log("module     %s (%d bytes, sha256 %s)"

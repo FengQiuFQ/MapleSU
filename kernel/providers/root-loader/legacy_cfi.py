@@ -93,13 +93,10 @@ def l3_facts(b, contract, image, symbols, cfi, layouts=None):
             "probedSymbol": {"symbol": b.L3_PRCTL_SYMBOL, "address": hex(target),
                              "entryInstruction": hex(b.read_uint32(image, target))},
             "credSource": b.derive_cred_source(image, symbols),
+            "tracepoint": b.derive_l3_tracepoint_facts(image, symbols, contract),
             "rootSubject": b.derive_l3_subject_facts(image, symbols),
             "selinux": {**contract["selinuxState"], "writtenByModule": False},
             "statusView": b.derive_l3_status_view(image, symbols, contract),
-            # Visible-surface removal: same derivation the modern path uses. Legacy
-            # CFI families keep the identity-hide proof identical (the image order
-            # and struct module offsets are read the same way; 5.10 has no BTF blob so
-            # its contract carries the measured offsets).
             "identityHide": b.derive_l3_identity_hide(image, symbols, contract),
             "policyBridge": b.derive_l3_policy_bridge(image, symbols, probe["size"])}
 
@@ -183,11 +180,17 @@ def cfi_checks(b, context, ld, directory):
     executor = CheckExecutor(b, context.module, ld, directory)
     pairs = [("init_module", "initCheckSite"), ("cleanup_module", "exitCheckSite")]
     if context.is_l3:
-        pairs += [("maplesu_l3_pre", "preHandler"), ("maplesu_avc_pre", "preHandler")]
-        # The status view installs no kprobe and has no callback to check.
-        for name in ("maplesu_policy_control_pre", "msu_policy_pre", "msu_boot_sdk_pre", "msu_boot_sdk_allocator_pre"):
+        pairs += [("maplesu_ni_pre", "preHandler"),
+                  ("maplesu_avc_pre", "preHandler"),
+                  ("maplesu_tp_reg_pre", "preHandler"),
+                  ("maplesu_tp_unreg_pre", "preHandler")]
+        for name in ("msu_policy_pre", "msu_boot_sdk_allocator_pre",
+                     "msu_boot_sdk_exit_pre"):
             if elf.symbol(name):
                 pairs.append((name, "preHandler"))
+        tp_body = elf.symbol("maplesu_l3_sys_enter.cfi")
+        if tp_body is None or elf.symbol_section(tp_body)["name"] != ".text":
+            raise b.GateFailure("resident CFI implementation missing: maplesu_l3_sys_enter")
     checks = []
     for name, label in pairs:
         type_id = int(context.image_facts[label]["typeId"], 16)
@@ -231,7 +234,8 @@ def gate_cfi(b, ctx, gate):
                              "trap is confined to compiler CFI failure handler")
     gate.require(traps == 1, "one compiler-generated CFI failure trap")
     if ctx.is_l3:
-        for name in ("maplesu_l3_pre", "maplesu_avc_pre"):
+        for name in ("maplesu_l3_sys_enter", "maplesu_ni_pre", "maplesu_avc_pre",
+                     "maplesu_tp_reg_pre", "maplesu_tp_unreg_pre"):
             gate.require(not b.nocfi_covers(ctx.source, name), name + " retains CFI")
 
 

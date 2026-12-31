@@ -21,6 +21,9 @@
 #include "manager_uid_gateway.h"
 #include "manager_uid_snapshot.h"
 #include "manager_management.h"
+#ifdef MSU_BOOT_SDK_NATIVE
+#include "manager_early_root_backend.h"
+#endif
 
 struct msu_su_install_entry {
     u32 full_uid, users;
@@ -80,6 +83,9 @@ static inline u32 msu_su_uid_bloom_bit(u32 uid)
 static void msu_su_rebuild_bloom_locked(const struct msu_su_registry *registry)
 {
     u64 next[16] = {0};
+#ifdef MSU_BOOT_SDK_NATIVE
+    u64 prev_any = 0, next_any = 0;
+#endif
     u32 i;
     if (registry && !registry->closed && !registry->gateway_retired) {
         for (i = 0; i < registry->count; ++i) {
@@ -91,14 +97,31 @@ static void msu_su_rebuild_bloom_locked(const struct msu_su_registry *registry)
             }
         }
     }
-    for (i = 0; i < 16U; ++i)
+    for (i = 0; i < 16U; ++i) {
+#ifdef MSU_BOOT_SDK_NATIVE
+        prev_any |= READ_ONCE(msu_su_uid_bloom[i]);
+        next_any |= next[i];
+#endif
         WRITE_ONCE(msu_su_uid_bloom[i], next[i]);
+    }
+#ifdef MSU_BOOT_SDK_NATIVE
+    if (!!prev_any != !!next_any)
+        msu_native_root_avc_schedule_sync();
+#endif
 }
 
 bool msu_su_uid_may_be_granted(u32 full_uid)
 {
     const u32 bit = msu_su_uid_bloom_bit(full_uid);
     return (READ_ONCE(msu_su_uid_bloom[bit >> 6]) & (1ULL << (bit & 63U))) != 0ULL;
+}
+
+bool msu_su_any_uid_granted(void)
+{
+    u32 i;
+    for (i = 0; i < 16U; ++i)
+        if (READ_ONCE(msu_su_uid_bloom[i])) return true;
+    return false;
 }
 
 /* Slow-producer projection only. The explicit name was checked against these

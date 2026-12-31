@@ -76,6 +76,7 @@ int msu_management_authorize(u32 *principal_uid, u32 *epoch);
 /* Atomic/kprobe-safe read-only query: true when current holds an attached
  * management session (never takes a mutex or sleeps). */
 bool msu_management_has_current_task_fast(void);
+bool msu_management_has_live_sessions(void);
 #endif
 /* Same current-task protocol, with a bounded operation list for real init-user-
  * namespace root. Root may synchronize/read the existing durable factory mirror

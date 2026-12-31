@@ -37,7 +37,9 @@ constexpr char kAdbSecureProp[] = "ro.adb.secure";                              
 constexpr char kPropertyOne[] = "1";                                              // .str.20
 constexpr char kPropertyZero[] = "0";                                             // .str.22
 constexpr char kPropertyEmpty[] = "";                                             // .str.15
-constexpr char kSelinuxEnforceText[] = "enforce";                                 // .str.17
+constexpr char kSelinuxEnforceText[] = "enforcing";                               // .str.17
+constexpr char kSelinuxEnforceAltText[] = "enforce";
+constexpr char kSelinuxPermissiveText[] = "permissive";
 
 constexpr char kSelinuxEnforcePath[] = "/sys/fs/selinux/enforce";                 // .str.155
 constexpr char kSelinuxStateSymbol[] = "selinux_state";                           // .str.37
@@ -714,13 +716,18 @@ static void CVE2026_43499_fix_selinux() {
     puts(kCveFixDoneText);
 }
 
-//   ro.boot.selinux  模式 EqualsThenSet("", "")         —— 当前空则写空（跳过）
+//   already_enforcing == false 时才把显式 permissive / 0 修正为 enforcing，
+//   绝不在已 Enforcing 设备或原本缺省的属性上运行 resetprop 置空（避免创建空的 bootloader_prop 节点）。
 //   ro.debuggable    模式 EqualsThenSet("1", "")        —— 是 1 才清空
 //   ro.secure        模式 EqualsThenSet("0", "1")       —— 是 0 才改 1
 //   ro.adb.secure    模式 EqualsThenSet("0", "1")       —— 是 0 才改 1
-static void enforce_property_baseline() {
-    resetprop::check_and_set_property(kBootSelinuxProp, kPropertyEmpty, kPropertyEmpty,
-                                      PropertyCheckMode::EqualsThenSet);
+static void enforce_property_baseline(bool already_enforcing) {
+    if (!already_enforcing) {
+        resetprop::check_and_set_property(kBootSelinuxProp, kSelinuxPermissiveText,
+                                          kSelinuxEnforceText, PropertyCheckMode::EqualsThenSet);
+        resetprop::check_and_set_property(kBootSelinuxProp, kPropertyZero,
+                                          kSelinuxEnforceText, PropertyCheckMode::EqualsThenSet);
+    }
     resetprop::check_and_set_property(kDebuggableProp, kPropertyOne, kPropertyEmpty,
                                       PropertyCheckMode::EqualsThenSet);
     resetprop::check_and_set_property(kSecureProp, kPropertyZero, kPropertyOne,
@@ -777,9 +784,12 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
     };
 
     const SelinuxState selinux_state = read_selinux_state();
+    const bool already_enforcing = (selinux_state.status == 1);
     const bool already_expected =
-        (selinux_state.status == 1) &&
-        (selinux_state.boot_selinux.empty() || selinux_state.boot_selinux == kSelinuxEnforceText);
+        already_enforcing &&
+        (selinux_state.boot_selinux.empty() ||
+         selinux_state.boot_selinux == kSelinuxEnforceText ||
+         selinux_state.boot_selinux == kSelinuxEnforceAltText);
 
     if (!already_expected) {
         if (!helper && exploit_method == maplesu::sdk::ExploitMethod::CVE2026_43499) {
@@ -790,10 +800,10 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
             }
         }
 
-        enforce_property_baseline();
+        enforce_property_baseline(already_enforcing);
         RETURN_IF_ERROR(commit_selinux_enforcing_state());
 
-        if (exploit_method != maplesu::sdk::ExploitMethod::CVE2026_43499) {
+        if (!already_enforcing && exploit_method != maplesu::sdk::ExploitMethod::CVE2026_43499) {
             const pid_t pid = fork();
             if (pid == 0) {
                 // 子进程切到 init 域恢复属性文件 label，避免 adbd 重新读取被隐藏的属性。
@@ -844,8 +854,8 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
         }
     }
 
-    //   "/data/<dir>/adb_forced_disabled" 不存在时：立刻 close_adbd()，
-    //   再 fork 子进程 sleep(10) 后 close_adbd() 一次（_exit(127)）。
+    //   仅当 "/data/<dir>/adb_forced_disabled" 显式存在时才执行 close_adbd()，
+    //   默认不触碰 service.adb.tcp.port / adbd_config_prop。
     {
         char adb_marker_dir_buf[1024] = {0};
         std::string dir_name;
@@ -860,7 +870,7 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
         std::error_code exists_ec;
         const bool marker_exists = std::filesystem::exists(
             std::filesystem::path(adb_marker_path_text), exists_ec);
-        if (!marker_exists) {
+        if (marker_exists) {
             close_adbd();
             const pid_t pid = fork();
             if (pid < 0) {
@@ -873,15 +883,19 @@ KModErr init(maplesu::sdk::InstallMode install_mode, maplesu::sdk::ExploitMethod
         }
     }
 
-    // native module's normalization is required even when enforcing was already correct.
-    // Leave policyload and the live access-decision generation untouched.
+    // 正常 Enforcing 启动（already_enforcing）保留内核原生 sequence，不将多阶段
+    // policyload >= 2 压写为 0；仅从 Permissive 切换时按真实 policyload 归整。
     selinux_kernel_status status{};
     RETURN_IF_ERROR(read_selinux_kernel_status(status));
-    const uint32_t sequence = status.policyload == 1 ? 4 : 0;
-    if (status.sequence != sequence)
-        RETURN_IF_ERROR(write_selinux_kernel_status_sequence(sequence));
-    RETURN_IF_ERROR(read_selinux_kernel_status(status));
-    if (status.sequence != sequence || get_selinux_enforce_status() != 1)
+    if (!already_enforcing) {
+        const uint32_t sequence = status.policyload ? (2u * status.policyload + 2u) : 0u;
+        if (status.sequence != sequence)
+            RETURN_IF_ERROR(write_selinux_kernel_status_sequence(sequence));
+        RETURN_IF_ERROR(read_selinux_kernel_status(status));
+        if (status.sequence != sequence)
+            return static_cast<KModErr>(kUltraErrSetSelinuxEnforce);
+    }
+    if (status.enforcing != 1 || get_selinux_enforce_status() != 1)
         return static_cast<KModErr>(kUltraErrSetSelinuxEnforce);
     RETURN_IF_ERROR(enable_selinux_status_hooks(kernel_switch));
 

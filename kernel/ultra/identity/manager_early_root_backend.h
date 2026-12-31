@@ -18,5 +18,14 @@ int msu_native_root_avc_subscribe(const void *owner,
     const unsigned char generation[16], bool (*eligible)(const void *), u64 *lease);
 int msu_native_root_avc_unsubscribe(const void *owner,
     const unsigned char generation[16], u64 lease);
+bool msu_native_root_avc_subject_current(void);
+int msu_native_root_avc_read_word(u64 address, u32 *word);
+void msu_native_root_avc_suspend_for_inline(void);
+void msu_native_root_avc_confirm_inline(bool published);
+void msu_native_root_avc_release_inline(void);
+void msu_native_root_avc_sync(void);
+void msu_native_root_avc_schedule_sync(void);
+void msu_native_root_io_begin(void);
+void msu_native_root_io_end(void);
 #endif
 #endif
