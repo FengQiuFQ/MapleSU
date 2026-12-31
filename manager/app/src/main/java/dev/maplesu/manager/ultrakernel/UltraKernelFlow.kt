@@ -102,11 +102,10 @@ internal class UltraKernelFlow internal constructor(
         /** Current-device default; an offline image for another device supplies its selected KMI. */
         fun initBootArtifact(context: Context): UltraInitBootProducer.Artifact? {
             val target = android.system.Os.uname()
-            val kmi = matchInitBootKmi(context, target.release)
+            val open: (String) -> InputStream = { path -> context.assets.open(path) }
+            val kmi = UltraInitBootCatalog.matchKmi(open, target.release)
                 ?: dev.maplesu.image.KernelIdentity.kmiOfRelease(target.release).takeIf(String::isNotBlank)
-                ?: dev.maplesu.manager.installer.KsuKmiDetector.detectFromVendorModules()?.let {
-                    matchInitBootKmi(context, it) ?: it
-                }
+                ?: UltraInitBootCatalog.detectVendorModulesKmi(open)
                 ?: return null
             return initBootArtifactForDevice(context, kmi, target)
         }

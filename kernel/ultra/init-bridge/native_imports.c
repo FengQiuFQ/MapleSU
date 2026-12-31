@@ -302,7 +302,7 @@ static noinline __maybe_unused ssize_t msu_native_procattr_type(struct file *fil
 int msu_init_bridge_imports_init(void)
 {
     unsigned long address;
-    int error;
+    int __maybe_unused error;
 
 #define RESOLVE_TYPED(pointer, name, prototype) do { \
     error = msu_init_bridge_resolve_cfi(name, (void *)prototype, &address); \

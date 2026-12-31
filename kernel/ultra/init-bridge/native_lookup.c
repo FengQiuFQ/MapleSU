@@ -54,7 +54,7 @@ struct msu_kallsyms_suffix_ctx {
     unsigned long found;
 };
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 static int msu_kallsyms_suffix_cb(void *data, const char *name, unsigned long addr)
 #else
 static int msu_kallsyms_suffix_cb(void *data, const char *name,
@@ -63,7 +63,7 @@ static int msu_kallsyms_suffix_cb(void *data, const char *name,
 {
     struct msu_kallsyms_suffix_ctx *ctx = data;
     char next;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)
     if (mod)
         return 0;
 #endif
@@ -82,7 +82,7 @@ extern int msu_direct_target_kallsyms_on_each_symbol(
     int (*fn)(void *, const char *, struct module *, unsigned long), void *data);
 #endif
 static noinline int native_each_symbol_prototype(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
     int (*fn)(void *, const char *, unsigned long),
 #else
     int (*fn)(void *, const char *, struct module *, unsigned long),

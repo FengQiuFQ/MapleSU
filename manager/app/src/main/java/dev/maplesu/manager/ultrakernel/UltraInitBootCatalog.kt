@@ -20,8 +20,52 @@ internal object UltraInitBootCatalog {
     private data class ComponentEntry(val kmi: String, val architecture: String, val page: Int,
         val cfi: String, val manifest: String, val prefix: String, val generation: String)
 
+    private val VENDOR_MODULE_DIRS = listOf(
+        "/vendor/lib/modules",
+        "/vendor_dlkm/lib/modules",
+        "/system_dlkm/lib/modules",
+        "/odm/lib/modules",
+    )
+
     private fun normalizeKmi(value: String): String =
         value.trim().replace(Regex("-kg[0-9]+$"), "")
+
+    fun detectVendorModulesKmi(open: (String) -> InputStream, dirs: List<String> = VENDOR_MODULE_DIRS): String? {
+        val marker = "vermagic=".toByteArray(Charsets.US_ASCII)
+        for (dirPath in dirs) {
+            val files = runCatching {
+                File(dirPath).listFiles()?.filter { it.isFile && it.name.endsWith(".ko") }
+            }.getOrNull().orEmpty()
+            for (ko in files.take(12)) {
+                val matched = runCatching {
+                    val bytes = ko.readBytes()
+                    var idx = 0
+                    var found: String? = null
+                    outer@ while (idx <= bytes.size - marker.size) {
+                        for (j in marker.indices) {
+                            if (bytes[idx + j] != marker[j]) {
+                                idx++
+                                continue@outer
+                            }
+                        }
+                        val start = idx + marker.size
+                        var end = start
+                        while (end < bytes.size && end - start < 160 && bytes[end] != 0.toByte()) end++
+                        val token = String(bytes, start, end - start, Charsets.US_ASCII).trim().substringBefore(' ')
+                        val parsed = dev.maplesu.image.KernelIdentity.kmiOfRelease(token)
+                        if (parsed.isNotEmpty()) {
+                            found = matchKmi(open, parsed) ?: normalizeKmi(parsed)
+                            break@outer
+                        }
+                        idx = end + 1
+                    }
+                    found
+                }.getOrNull()
+                if (!matched.isNullOrEmpty()) return matched
+            }
+        }
+        return null
+    }
 
     @Suppress("UNUSED_PARAMETER")
     fun availableKmis(filesDir: File, open: (String) -> InputStream): List<String> =

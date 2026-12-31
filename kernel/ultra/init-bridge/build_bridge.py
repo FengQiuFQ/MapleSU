@@ -340,7 +340,7 @@ def stage_sources(
         pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;[^}]*?)(\n\};)"
         updated, count = re.subn(
             pattern,
-            r"\1\n\tANDROID_OEM_DATA(1);\2\n_Static_assert(sizeof(struct work_struct) == 56, \"work56 size\");",
+            r'\1\n\tANDROID_OEM_DATA(1);\2\n_Static_assert(sizeof(struct work_struct) == 56, "work56 size");',
             wq_src,
             count=1,
             flags=re.S,
@@ -349,7 +349,7 @@ def stage_sources(
             pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bwork_func_t\s+func\s*;[^}]*?)(\n\};)"
             updated, count = re.subn(
                 pattern,
-                r"\1\n\tunsigned long msu_oem_work56_pad[3];\2\n_Static_assert(sizeof(struct work_struct) == 56, \"work56 size\");",
+                r'\1\n\tunsigned long msu_oem_work56_pad[3];\2\n_Static_assert(sizeof(struct work_struct) == 56, "work56 size");',
                 wq_src,
                 count=1,
                 flags=re.S,
