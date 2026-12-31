@@ -225,26 +225,46 @@ static bool msu_seccomp_release_locks_task(void)
         }
     }
 
-    for (off = 0; off < scan_bytes; off += 4ULL) {
-        u32 insn = 0;
-        u64 pc = entry + off;
-        if (copy_from_kernel_nofault(&insn, (const void *)(unsigned long)pc, sizeof(insn)))
-            break;
-        if (msu_seccomp_branch_hits(pc, insn, lock_irq) ||
-            msu_seccomp_branch_hits(pc, insn, lock_irqsave) ||
-            /* Inlined spin_lock_irq / local_irq_disable: MSR DAIFSet, #imm */
-            ((insn & 0xfffff0ffU) == 0xd50340dfU) ||
-            /* Post-bfafe5efa975 WARN_ON((tsk->flags & PF_EXITING) == 0) bit-2 test:
-             * TBZ/TBNZ wN, #2 or TST wN, #4 (absent from pre-backport body). */
-            ((insn & 0xfef80000U) == 0x36100000U) ||
-            ((insn & 0xfffffc1fU) == 0x721e001fU)) {
-            locks = true;
-            break;
+    {
+        u64 max_fwd_target = entry;
+        for (off = 0; off < scan_bytes; off += 4ULL) {
+            u32 insn = 0;
+            u64 pc = entry + off;
+            if (copy_from_kernel_nofault(&insn, (const void *)(unsigned long)pc, sizeof(insn)))
+                break;
+            if (msu_seccomp_branch_hits(pc, insn, lock_irq) ||
+                msu_seccomp_branch_hits(pc, insn, lock_irqsave) ||
+                /* Inlined spin_lock_irq / local_irq_disable: MSR DAIFSet, #imm */
+                ((insn & 0xfffff0ffU) == 0xd50340dfU) ||
+                /* Post-bfafe5efa975 WARN_ON((tsk->flags & PF_EXITING) == 0) bit-2 test:
+                 * TBZ/TBNZ wN, #2 or TST wN, #4 (absent from pre-backport body). */
+                ((insn & 0xfef80000U) == 0x36100000U) ||
+                ((insn & 0xfffffc1fU) == 0x721e001fU)) {
+                locks = true;
+                break;
+            }
+            /* Track forward intra-function branch targets (B.cond / CBZ / CBNZ / TBZ / TBNZ / B). */
+            if ((insn & 0xff000010U) == 0x54000000U || (insn & 0x7e000000U) == 0x34000000U) {
+                s64 imm19 = (s64)((insn >> 5) & 0x7ffffU);
+                if (imm19 & 0x40000LL) imm19 -= 0x80000LL;
+                if (imm19 > 0 && (u64)(imm19 * 4) < scan_bytes && pc + (u64)(imm19 * 4) > max_fwd_target)
+                    max_fwd_target = pc + (u64)(imm19 * 4);
+            } else if ((insn & 0x7e000000U) == 0x36000000U) {
+                s64 imm14 = (s64)((insn >> 5) & 0x3fffU);
+                if (imm14 & 0x2000LL) imm14 -= 0x4000LL;
+                if (imm14 > 0 && (u64)(imm14 * 4) < scan_bytes && pc + (u64)(imm14 * 4) > max_fwd_target)
+                    max_fwd_target = pc + (u64)(imm14 * 4);
+            } else if ((insn & 0xfc000000U) == 0x14000000U) {
+                s64 imm26 = (s64)(insn & 0x03ffffffU);
+                if (imm26 & 0x02000000LL) imm26 -= 0x04000000LL;
+                if (imm26 > 0 && (u64)(imm26 * 4) < scan_bytes && pc + (u64)(imm26 * 4) > max_fwd_target)
+                    max_fwd_target = pc + (u64)(imm26 * 4);
+            }
+            /* Stop at final return when no forward branch reaches past pc. */
+            if (!exact_size && pc >= max_fwd_target &&
+                (insn == 0xd65f03c0U || insn == 0xd65f0bffU || insn == 0xd65f0fffU))
+                break;
         }
-        /* Stop at final return (ret / retaa / retab) past early guard returns. */
-        if (!exact_size && off >= 64ULL &&
-            (insn == 0xd65f03c0U || insn == 0xd65f0bffU || insn == 0xd65f0fffU))
-            break;
     }
 
     WRITE_ONCE(msu_seccomp_locks_cached, locks ? 1 : 0);
