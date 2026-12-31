@@ -322,18 +322,57 @@ static int vr_kprobe_pre(struct kprobe *probe, struct pt_regs *regs)
     return 1;
 }
 
-static bool vr_valid_entry_landing(const struct kprobe *kp, const char *symbol)
+static void vr_reset_kprobe(struct kprobe *kp, size_t total_bytes, const char *symbol)
 {
-    unsigned long entry = msu_init_bridge_lookup(symbol);
+    memset(kp, 0, total_bytes);
+    kp->symbol_name = symbol;
+    kp->pre_handler = vr_kprobe_pre;
+}
+
+static bool vr_valid_entry_landing(const struct kprobe *kp, unsigned long entry)
+{
     unsigned long landed = (unsigned long)kp->addr;
+    unsigned long cur;
 
     if (!entry || !landed)
         return false;
     entry = msu_untag_kernel_va(entry);
     landed = msu_untag_kernel_va(landed);
-    if (landed == entry)
-        return true;
-    return landed == entry + 4 && *(const u32 *)entry == 0xd503245fU;
+    if (landed < entry || ((landed - entry) & 3UL) || (landed - entry) > 16UL)
+        return false;
+    for (cur = entry; cur < landed; cur += 4UL) {
+        u32 word = 0;
+        if (copy_from_kernel_nofault(&word, (const void *)cur, sizeof(word)))
+            return false;
+        if (word != 0xd503201fU && (word & 0xffffff3fU) != 0xd503241fU)
+            return false;
+    }
+    return true;
+}
+
+static int vr_register_one(struct kprobe *kp, size_t total_bytes, const char *symbol)
+{
+    unsigned long entry = msu_init_bridge_lookup(symbol);
+    int error;
+
+    vr_reset_kprobe(kp, total_bytes, symbol);
+    error = register_kprobe(kp);
+    if ((error == -ENOENT || error == -EINVAL) && entry) {
+        memset(kp, 0, total_bytes);
+        kp->addr = (kprobe_opcode_t *)entry;
+        kp->pre_handler = vr_kprobe_pre;
+        error = register_kprobe(kp);
+    }
+    if (error) {
+        vr_reset_kprobe(kp, total_bytes, symbol);
+        return error;
+    }
+    if (!vr_valid_entry_landing(kp, entry)) {
+        unregister_kprobe(kp);
+        vr_reset_kprobe(kp, total_bytes, symbol);
+        return -EOPNOTSUPP;
+    }
+    return 0;
 }
 
 int msu_vr_filter_start(void)
@@ -350,33 +389,22 @@ int msu_vr_filter_start(void)
         error = 0;
         goto out;
     }
-    error = register_kprobe(&vr_state.init_kp);
+    error = vr_register_one(&vr_state.init_kp,
+        sizeof(vr_state.init_kp) + sizeof(vr_state.init_kp_oem_pad),
+        "__arm64_sys_init_module");
     if (error)
         goto out;
-    if (!vr_valid_entry_landing(&vr_state.init_kp, "__arm64_sys_init_module")) {
-        unregister_kprobe(&vr_state.init_kp);
-        memset(&vr_state.init_kp, 0, sizeof(vr_state.init_kp));
-        vr_state.init_kp.symbol_name = "__arm64_sys_init_module";
-        vr_state.init_kp.pre_handler = vr_kprobe_pre;
-        error = -EOPNOTSUPP;
-        goto out;
-    }
     vr_state.init_registered = true;
 
-    error = register_kprobe(&vr_state.finit_kp);
+    error = vr_register_one(&vr_state.finit_kp,
+        sizeof(vr_state.finit_kp) + sizeof(vr_state.finit_kp_oem_pad),
+        "__arm64_sys_finit_module");
     if (error) {
         unregister_kprobe(&vr_state.init_kp);
+        vr_reset_kprobe(&vr_state.init_kp,
+            sizeof(vr_state.init_kp) + sizeof(vr_state.init_kp_oem_pad),
+            "__arm64_sys_init_module");
         vr_state.init_registered = false;
-        goto out;
-    }
-    if (!vr_valid_entry_landing(&vr_state.finit_kp, "__arm64_sys_finit_module")) {
-        unregister_kprobe(&vr_state.finit_kp);
-        memset(&vr_state.finit_kp, 0, sizeof(vr_state.finit_kp));
-        vr_state.finit_kp.symbol_name = "__arm64_sys_finit_module";
-        vr_state.finit_kp.pre_handler = vr_kprobe_pre;
-        unregister_kprobe(&vr_state.init_kp);
-        vr_state.init_registered = false;
-        error = -EOPNOTSUPP;
         goto out;
     }
     vr_state.finit_registered = true;

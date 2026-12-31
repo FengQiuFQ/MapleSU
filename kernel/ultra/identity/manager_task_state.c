@@ -27,6 +27,9 @@
 #include "manager_task_state.h"
 #include "request_protocol.h"
 #include "manager_dynamic_layout.h"
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+#include "native_lookup.h"
+#endif
 #if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && defined(MSU_INIT_BRIDGE_RUNTIME_FACTS)
 #include "manager_task_profile_runtime.h"
 #endif
@@ -120,6 +123,127 @@ const unsigned int msu_task_state_compiled_layout[MSU_TASK_STATE_LAYOUT_WORDS]
 #undef MSU_LAYOUT_FIELD
 #undef MSU_LAYOUT_TYPE
 
+#ifdef CONFIG_SECCOMP_FILTER
+static int msu_seccomp_locks_cached = -1;
+
+/*
+ * Upstream commit bfafe5efa975 ("seccomp: Fix task_struct->seccomp.filter
+ * release race", 6.11+) replaced WARN_ON(tsk->sighand != NULL) with
+ * WARN_ON((tsk->flags & PF_EXITING) == 0) + spin_lock_irq(&tsk->sighand->siglock)
+ * inside seccomp_filter_release(), and LTS kernels (5.10/5.15/6.1/6.6, e.g.
+ * 6.6.139-android15-8) backported it after the DDK headers were frozen.
+ * Inspect the live kernel's seccomp_filter_release body once at runtime
+ * (matching KernelSU app_profile.c) so release_task->sighand is populated
+ * whenever the running kernel locks sighand->siglock, and left NULL on older
+ * kernels that still assert WARN_ON(tsk->sighand != NULL).
+ */
+static bool msu_seccomp_branch_hits(u64 pc, u32 insn, u64 target)
+{
+    s64 imm26;
+    u64 dest;
+    u32 stub;
+    if (!target || ((insn & 0x7c000000U) != 0x14000000U))
+        return false;
+    imm26 = (s64)(insn & 0x03ffffffU);
+    if (imm26 & 0x02000000LL)
+        imm26 -= 0x04000000LL;
+    dest = pc + (u64)(imm26 * 4);
+    if (dest >= target && dest <= target + 16ULL)
+        return true;
+    /* Follow one .cfi_jt direct B stub on 5.10/5.15 legacy-CFI kernels. */
+    if (!copy_from_kernel_nofault(&stub, (const void *)(unsigned long)dest, sizeof(stub)) &&
+        ((stub & 0xfc000000U) == 0x14000000U)) {
+        s64 stub_imm = (s64)(stub & 0x03ffffffU);
+        u64 stub_dest;
+        if (stub_imm & 0x02000000LL)
+            stub_imm -= 0x04000000LL;
+        stub_dest = dest + (u64)(stub_imm * 4);
+        if (stub_dest >= target && stub_dest <= target + 16ULL)
+            return true;
+    }
+    return false;
+}
+
+static bool msu_seccomp_release_locks_task(void)
+{
+    int cached = READ_ONCE(msu_seccomp_locks_cached);
+    u64 entry, scan_bytes = 192ULL, lock_irq = 0, lock_irqsave = 0, off;
+    u32 first = 0;
+    bool locks = (MSU_TASK_SECCOMP_RELEASE_LOCKS_TASK != 0);
+
+    if (cached >= 0)
+        return cached != 0;
+    if (locks) {
+        WRITE_ONCE(msu_seccomp_locks_cached, 1);
+        return true;
+    }
+
+    entry = msu_untag_kernel_va((u64)(unsigned long)&seccomp_filter_release);
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+    {
+        unsigned long sym_addr = 0, sym_size = 0;
+        if (!msu_init_bridge_lookup_size("seccomp_filter_release.cfi", &sym_addr, &sym_size) && sym_addr) {
+            entry = msu_untag_kernel_va((u64)sym_addr);
+            if (sym_size >= 16UL && sym_size < 512UL)
+                scan_bytes = (u64)sym_size;
+        } else if (!msu_init_bridge_lookup_size("seccomp_filter_release", &sym_addr, &sym_size) && sym_addr) {
+            entry = msu_untag_kernel_va((u64)sym_addr);
+            if (sym_size >= 16UL && sym_size < 512UL)
+                scan_bytes = (u64)sym_size;
+        }
+        lock_irq = msu_untag_kernel_va((u64)msu_init_bridge_lookup("_raw_spin_lock_irq"));
+        lock_irqsave = msu_untag_kernel_va((u64)msu_init_bridge_lookup("_raw_spin_lock_irqsave"));
+    }
+#endif
+    if (!msu_is_kernel_va(entry) || (entry & 3ULL)) {
+        WRITE_ONCE(msu_seccomp_locks_cached, 0);
+        return false;
+    }
+    /* Follow a .cfi_jt jump-table B stub (with optional BTI C) into the real body. */
+    if (!copy_from_kernel_nofault(&first, (const void *)(unsigned long)entry, sizeof(first))) {
+        u64 probe_pc = entry;
+        if ((first & 0xffffff3fU) == 0xd503241fU &&
+            !copy_from_kernel_nofault(&first, (const void *)(unsigned long)(entry + 4ULL), sizeof(first))) {
+            probe_pc = entry + 4ULL;
+        }
+        if ((first & 0xfc000000U) == 0x14000000U) {
+            s64 imm26 = (s64)(first & 0x03ffffffU);
+            u64 target;
+            if (imm26 & 0x02000000LL)
+                imm26 -= 0x04000000LL;
+            target = probe_pc + (u64)(imm26 * 4);
+            if (msu_is_kernel_va(target) && !(target & 3ULL)) {
+                entry = target;
+                scan_bytes = 192ULL;
+            }
+        }
+    }
+
+    for (off = 0; off < scan_bytes; off += 4ULL) {
+        u32 insn = 0;
+        u64 pc = entry + off;
+        if (copy_from_kernel_nofault(&insn, (const void *)(unsigned long)pc, sizeof(insn)))
+            break;
+        if (msu_seccomp_branch_hits(pc, insn, lock_irq) ||
+            msu_seccomp_branch_hits(pc, insn, lock_irqsave) ||
+            /* Inlined spin_lock_irq / local_irq_disable: MSR DAIFSet, #imm */
+            ((insn & 0xfffff0ffU) == 0xd50340dfU) ||
+            /* Post-bfafe5efa975 WARN_ON((tsk->flags & PF_EXITING) == 0) bit-2 test:
+             * TBZ/TBNZ wN, #2 or TST wN, #4 (absent from pre-backport body). */
+            ((insn & 0xfef80000U) == 0x36100000U) ||
+            ((insn & 0xfffffc1fU) == 0x721e001fU)) {
+            locks = true;
+            break;
+        }
+        if (insn == 0xd65f03c0U || insn == 0xd65f0fffU)
+            break;
+    }
+
+    WRITE_ONCE(msu_seccomp_locks_cached, locks ? 1 : 0);
+    return locks;
+}
+#endif
+
 int msu_task_state_release_current(int (*validate)(void *context), void *context,
     u32 *effects, u64 *previous_mode)
 {
@@ -190,9 +314,8 @@ int msu_task_state_release_current(int (*validate)(void *context), void *context
 #ifdef CONFIG_SECCOMP_FILTER
         detached = MSU_DYN_FIELD(&MSU_DYN_FIELD(current, task_struct, seccomp), seccomp, filter);
         MSU_DYN_FIELD(release_task, task_struct, flags) = PF_EXITING;
-#if MSU_TASK_SECCOMP_RELEASE_LOCKS_TASK
-        MSU_DYN_FIELD(release_task, task_struct, sighand) = sighand;
-#endif
+        if (msu_seccomp_release_locks_task())
+            MSU_DYN_FIELD(release_task, task_struct, sighand) = sighand;
         MSU_DYN_FIELD(&MSU_DYN_FIELD(release_task, task_struct, seccomp), seccomp, filter) = detached;
 #endif
         WRITE_ONCE(MSU_DYN_FIELD(&MSU_DYN_FIELD(current, task_struct, seccomp), seccomp, filter), NULL);

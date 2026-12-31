@@ -315,7 +315,8 @@ object UltraEnvironmentProbe {
             val confirmedResult = if (current()) client.queryManagerOwnerIdentity() else null
             val confirmed = confirmedResult?.identity
             val measured = healthSnapshot(receipt, root, owner, confirmed, activation,
-                installationKnown = UltraEnvironmentUpgrade.installedKernelKnown(app) || UltraEnvironmentUpgrade.inProgress)
+                installationKnown = UltraEnvironmentUpgrade.installedKernelKnown(app) || UltraEnvironmentUpgrade.inProgress,
+                ownerReceipt = ownerResult.receipt)
                 .copy(observedBootId = boot, ownerProbeDetail = listOfNotNull(ownerProbeDetail,
                     confirmedResult?.receipt?.raw?.takeIf { confirmed == null }?.let {
                         ownerProbeDiagnostic(it, boot, activation)
@@ -356,6 +357,14 @@ object UltraEnvironmentProbe {
     private fun isKernelChannelAbsent(receipt: NativeReceipt?): Boolean = receipt != null &&
         !receipt.succeeded && receipt.sdkError == "ERR_MODULE_NO_BOOT" && receipt.sdkErrorCode == -19998
 
+    private fun isRootProbeChannelAbsent(root: ManagerOwnerRootResult?): Boolean {
+        val receipt = root?.receipt ?: return false
+        if (isKernelChannelAbsent(receipt)) return true
+        if (receipt.succeeded || root.verified) return false
+        val data = runCatching { org.json.JSONObject(receipt.raw).optJSONObject("data") }.getOrNull() ?: return false
+        return data.opt("ownerBound") == false && (data.opt("channelError") as? String) == "-19998"
+    }
+
     internal fun legacyHealthSnapshot(
         receipt: NativeReceipt,
         root: NativeReceipt?,
@@ -394,15 +403,20 @@ object UltraEnvironmentProbe {
         confirmed: UltraRuntimeClient.ManagerOwnerIdentity?,
         activation: ModeActivation = ModeRuntime.activation,
         installationKnown: Boolean = false,
+        ownerReceipt: NativeReceipt? = null,
     ): Snapshot {
         val retained = confirmed ?: owner
         val sameOwner = owner != null && owner == confirmed
         val ownerChanged = owner != null && confirmed != null && owner != confirmed
         val rootVerified = sameOwner && root?.proof?.owner == retained
-        // Interpret the actual environment and Root replies together; retained local
-        // credentials alone do not turn an absent kernel channel into pending work.
-        val absent = owner == null && confirmed == null && isKernelChannelAbsent(receipt) &&
-            isKernelChannelAbsent(root?.receipt) && !installationKnown
+        // Interpret the actual environment, Owner, and Root replies together;
+        // get_maplesu_environment_state returns ok=true + state="Unknown" when no kernel channel exists.
+        val envAbsentOrUnknown = isKernelChannelAbsent(receipt) ||
+            (receipt.succeeded && receipt.string("state") == "Unknown" &&
+                (ownerReceipt == null || isKernelChannelAbsent(ownerReceipt)))
+        val rootAbsent = isRootProbeChannelAbsent(root)
+        val absent = owner == null && confirmed == null && envAbsentOrUnknown &&
+            rootAbsent && !installationKnown
         // The SDK authenticates this environment read. A separate Owner query failure
         // does not invalidate its reply; an observed identity change still does.
         val state = if (absent) State.NotInstalled else if (ownerChanged || !receipt.succeeded) State.Unknown else when (receipt.string("state")) {
@@ -417,10 +431,11 @@ object UltraEnvironmentProbe {
             observedAtWallClockMs = System.currentTimeMillis(),
             detail = (if (ownerChanged) "ULTRA_PROBE_OWNER_CHANGED:" else "") + observationDetail(receipt),
             kernelRootVerified = rootVerified,
-            kernelChannelAbsent = isKernelChannelAbsent(receipt) || isKernelChannelAbsent(root?.receipt),
+            kernelChannelAbsent = isKernelChannelAbsent(receipt) || isKernelChannelAbsent(ownerReceipt) || rootAbsent,
             managerOwnerIdentity = retained,
             modeActivation = activation,
-            sdkChannelAvailable = !ownerChanged && (receipt.succeeded || rootVerified),
+            sdkChannelAvailable = !ownerChanged && (rootVerified ||
+                (receipt.succeeded && (retained != null || receipt.string("state") != "Unknown"))),
             rootProbeDetail = root?.receipt?.raw?.takeUnless { rootVerified },
             environmentProbeDetail = receipt.raw,
         )

@@ -6,7 +6,9 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/preempt.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
 #include "native_cfi.h"
 #include "native_lookup.h"
 #if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MSU_LEGACY_RAW_OWNER)
@@ -39,13 +41,114 @@ static typeof(&kallsyms_lookup_name) native_lookup;
 _Static_assert(__builtin_types_compatible_p(typeof(&msu_init_bridge_lookup),
     typeof(&kallsyms_lookup_name)), "target kallsyms lookup prototype");
 
+#if !MSU_INIT_BRIDGE_CFI_LEGACY || (defined(MODULE) && defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS)
+#define MSU_HAS_KALLSYMS_SUFFIX_FALLBACK 1
+#else
+#define MSU_HAS_KALLSYMS_SUFFIX_FALLBACK 0
+#endif
+
+#if MSU_HAS_KALLSYMS_SUFFIX_FALLBACK
+struct msu_kallsyms_suffix_ctx {
+    const char *target;
+    size_t target_len;
+    unsigned long found;
+};
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+static int msu_kallsyms_suffix_cb(void *data, const char *name, unsigned long addr)
+#else
+static int msu_kallsyms_suffix_cb(void *data, const char *name,
+    struct module *mod, unsigned long addr)
+#endif
+{
+    struct msu_kallsyms_suffix_ctx *ctx = data;
+    char next;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
+    if (mod)
+        return 0;
+#endif
+    if (!name || !addr || strncmp(name, ctx->target, ctx->target_len) != 0)
+        return 0;
+    next = name[ctx->target_len];
+    if (next == '$' || !strncmp(name + ctx->target_len, ".llvm.", 6)) {
+        ctx->found = addr;
+        return 1;
+    }
+    return 0;
+}
+
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+extern int msu_direct_target_kallsyms_on_each_symbol(
+    int (*fn)(void *, const char *, struct module *, unsigned long), void *data);
+#endif
+static noinline int native_each_symbol_prototype(
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+    int (*fn)(void *, const char *, unsigned long),
+#else
+    int (*fn)(void *, const char *, struct module *, unsigned long),
+#endif
+    void *data)
+{
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+    return msu_direct_target_kallsyms_on_each_symbol(fn, data);
+#else
+    (void)fn;
+    (void)data;
+    return 0;
+#endif
+}
+_Static_assert(__builtin_types_compatible_p(typeof(&native_each_symbol_prototype),
+    typeof(&kallsyms_on_each_symbol)), "target kallsyms_on_each_symbol prototype");
+
+#if !MSU_INIT_BRIDGE_CFI_LEGACY
+static typeof(&kallsyms_on_each_symbol) native_each_symbol;
+static int native_each_symbol_checked;
+#endif
+#endif
+
 /* This real forwarding function also supplies the compiler's own CFI hash for
  * exactly the native lookup prototype. No separately computed type ID is used. */
 noinline unsigned long msu_init_bridge_lookup(const char *name)
 {
     typeof(native_lookup) lookup = READ_ONCE(native_lookup);
+    unsigned long addr;
 
-    return lookup && name ? lookup(name) : 0;
+    if (!lookup || !name || !*name)
+        return 0;
+    addr = lookup(name);
+#if MSU_HAS_KALLSYMS_SUFFIX_FALLBACK
+    if (!addr && in_task() && !in_atomic() && !irqs_disabled()) {
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+        typeof(&kallsyms_on_each_symbol) each = native_each_symbol_prototype;
+#else
+        typeof(native_each_symbol) each = READ_ONCE(native_each_symbol);
+        if (!each && !READ_ONCE(native_each_symbol_checked)) {
+            unsigned long each_addr = lookup("kallsyms_on_each_symbol");
+#if MSU_INIT_BRIDGE_CFI_KCFI
+            u32 expected = msu_native_cfi_hash((const void *)native_each_symbol_prototype);
+            if (expected && each_addr && msu_native_cfi_hash((const void *)each_addr) == expected)
+                each = (typeof(each))each_addr;
+#else
+            if (each_addr && !(each_addr & 3UL))
+                each = (typeof(each))each_addr;
+#endif
+            if (each)
+                WRITE_ONCE(native_each_symbol, each);
+            WRITE_ONCE(native_each_symbol_checked, 1);
+        }
+#endif
+        if (each) {
+            struct msu_kallsyms_suffix_ctx ctx = {
+                .target = name,
+                .target_len = strlen(name),
+                .found = 0,
+            };
+            each(msu_kallsyms_suffix_cb, &ctx);
+            addr = ctx.found;
+        }
+    }
+#endif
+    return addr;
 }
 
 int msu_init_bridge_resolve_cfi(const char *name, const void *prototype,

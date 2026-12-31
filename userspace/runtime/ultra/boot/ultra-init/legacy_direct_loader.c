@@ -122,6 +122,9 @@ static char *symbol_fallback_alias(const char *name)
     if (!strcmp(name, "sized_strscpy")) return strdup("strscpy");
     if (!strcmp(name, "strscpy")) return strdup("sized_strscpy");
     if (!strcmp(name, "__kmalloc_cache_noprof")) return strdup("kmalloc_trace");
+    if (!strcmp(name, "kmalloc_trace")) return strdup("__kmalloc_cache_noprof");
+    if (!strcmp(name, "__cfi_slowpath")) return strdup("__cfi_slowpath_diag");
+    if (!strcmp(name, "__cfi_slowpath_diag")) return strdup("__cfi_slowpath");
     const size_t len = strlen(name);
     if (len > 7 && !strcmp(name + len - 7, "_noprof")) {
         char *stripped = malloc(len - 6);

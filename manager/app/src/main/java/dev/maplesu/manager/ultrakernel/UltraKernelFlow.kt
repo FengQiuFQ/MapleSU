@@ -103,14 +103,27 @@ internal class UltraKernelFlow internal constructor(
         fun initBootArtifact(context: Context): UltraInitBootProducer.Artifact? {
             val target = android.system.Os.uname()
             val kmi = matchInitBootKmi(context, target.release)
-                ?: dev.maplesu.image.KernelIdentity.kmiOfRelease(target.release)
-            if (!kmi.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) return null
+                ?: dev.maplesu.image.KernelIdentity.kmiOfRelease(target.release).takeIf(String::isNotBlank)
+                ?: dev.maplesu.manager.installer.KsuKmiDetector.detectFromVendorModules()?.let {
+                    matchInitBootKmi(context, it) ?: it
+                }
+                ?: return null
+            return initBootArtifactForDevice(context, kmi, target)
+        }
+
+        fun initBootArtifactForDevice(
+            context: Context,
+            kmi: String,
+            target: android.system.StructUtsname = android.system.Os.uname(),
+        ): UltraInitBootProducer.Artifact? {
+            val normalized = kmi.trim().replace(Regex("-kg[0-9]+$"), "")
+            if (!normalized.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) return null
             val architecture = if (target.machine == "aarch64") "arm64" else target.machine
             val page = try { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
                 .takeIf { it in setOf(4096, 16384, 65536) }
             } catch (_: android.system.ErrnoException) { null }
             return UltraInitBootCatalog.resolveKmi(context.filesDir, { path -> context.assets.open(path) },
-                kmi, architecture, page)
+                normalized, architecture, page)
         }
 
         fun initBootArtifact(context: Context, pairedBoot: File): UltraInitBootProducer.Artifact? =

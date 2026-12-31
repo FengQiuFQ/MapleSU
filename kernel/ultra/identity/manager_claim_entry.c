@@ -96,8 +96,8 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
 {
     struct msu_install_monitor monitor;
     u32 epoch, candidate = ~0U;
-    bool cacheable = false;
-    int error;
+    unsigned int attempt;
+    int error = 0;
     if (!owner || !appid) return -EINVAL;
     *appid = ~0U;
     epoch = msu_manager_owner_epoch(owner);
@@ -107,18 +107,21 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
         return 0;
     }
     mutex_lock(&msu_discovered_appid_lock);
-    epoch = msu_manager_owner_epoch(owner);
-    if (!epoch) {
-        mutex_unlock(&msu_discovered_appid_lock);
-        return -ESTALE;
-    }
-    if (msu_discovered_appid_epoch == epoch) {
-        *appid = msu_discovered_appid_value;
-        mutex_unlock(&msu_discovered_appid_lock);
-        return 0;
-    }
-    error = msu_manager_owner_watch_monitor(owner, &monitor);
-    if (!error) {
+    for (attempt = 0; attempt < 4; ++attempt) {
+        bool cacheable = false;
+        candidate = ~0U;
+        epoch = msu_manager_owner_epoch(owner);
+        if (!epoch) {
+            mutex_unlock(&msu_discovered_appid_lock);
+            return -ESTALE;
+        }
+        if (msu_discovered_appid_epoch == epoch) {
+            *appid = msu_discovered_appid_value;
+            mutex_unlock(&msu_discovered_appid_lock);
+            return 0;
+        }
+        error = msu_manager_owner_watch_monitor(owner, &monitor);
+        if (error) break;
         error = msu_kernel_discover_manager_appid_watched(&msu_manager_policy, &candidate, &monitor);
         if (!error && candidate != ~0U) {
             cacheable = true;
@@ -129,13 +132,16 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
             candidate = ~0U;
             cacheable = true;
         }
+        if (msu_manager_owner_epoch(owner) != epoch || error == -EAGAIN)
+            continue;
+        if (cacheable) {
+            WRITE_ONCE(msu_discovered_appid_value, candidate);
+            smp_store_release(&msu_discovered_appid_epoch, epoch);
+        }
+        if (!error && candidate != ~0U)
+            *appid = candidate;
+        break;
     }
-    if (cacheable && msu_manager_owner_epoch(owner) == epoch) {
-        WRITE_ONCE(msu_discovered_appid_value, candidate);
-        smp_store_release(&msu_discovered_appid_epoch, epoch);
-    }
-    if (!error && candidate != ~0U && msu_manager_owner_epoch(owner) == epoch)
-        *appid = candidate;
     mutex_unlock(&msu_discovered_appid_lock);
     return 0;
 }

@@ -2013,45 +2013,25 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
 #endif
 #endif
 #ifdef MSU_BOOT_SDK_NATIVE
-    /* Current-task v3 only; step by 16-byte MTE granules and stop immediately
-     * at NUL so short PROT_MTE heap paths never overread into neighbor chunks. */
+    /* Current-task v3 only; use strncpy_from_user (stops cleanly at NUL without
+     * overreading past NUL into adjacent MTE granules, matching KernelSU). */
     if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == MSU_BOOT_SDK_READY &&
         filename && !(filename & (1ULL << 55))) {
-        unsigned int length = 0, copied = 0;
-        while (copied < sizeof(owner_name)) {
-            unsigned int chunk = (unsigned int)sizeof(owner_name) - copied;
-            unsigned int gran_rem = 16u - ((unsigned int)(filename + copied) & 15u);
-            unsigned int idx;
-            int found_nul = 0;
-            if (chunk > gran_rem) chunk = gran_rem;
-            if (sdk_copy_from_user(owner_name + copied, raw_filename + copied, chunk)) break;
-            for (idx = 0; idx < chunk; ++idx) {
-                if (!owner_name[copied + idx]) {
-                    length = copied + idx;
-                    found_nul = 1;
-                    break;
-                }
-            }
-            copied += chunk;
-            if (found_nul) {
-                int owner_request = length == 84 &&
-                    !memcmp(owner_name, MAPLESU_OWNER_ENVELOPE_PREFIX, MAPLESU_OWNER_ENVELOPE_PREFIX_BYTES);
-                if (owner_request) {
-                    int result = msu_manager_resident_dispatch(owner_name);
+        long length = msu_strncpy_from_user_sleepable(owner_name, (u64)raw_filename, sizeof(owner_name));
+        if (length == 84) {
+            int owner_request = !memcmp(owner_name, MAPLESU_OWNER_ENVELOPE_PREFIX,
+                MAPLESU_OWNER_ENVELOPE_PREFIX_BYTES);
+            if (owner_request) {
+                int result = msu_manager_resident_dispatch(owner_name);
+                zero(owner_name, sizeof owner_name);
+                if (result) return result;
+            } else if (!legacy_credential_error) {
+                int matched = msu_sdk_decode((unsigned char *)owner_name, root_key);
+                if (matched == 1) {
+                    long result = native_legacy_request((unsigned char *)owner_name);
                     zero(owner_name, sizeof owner_name);
                     if (result) return result;
-                    break;
                 }
-                if (length == 84 && !legacy_credential_error) {
-                    int matched = msu_sdk_decode((unsigned char *)owner_name, root_key);
-                    if (matched == 1) {
-                        long result = native_legacy_request((unsigned char *)owner_name);
-                        zero(owner_name, sizeof owner_name);
-                        if (result) return result;
-                        break;
-                    }
-                }
-                break;
             }
         }
         zero(owner_name, sizeof owner_name);
@@ -2113,20 +2093,21 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
 #endif
 }
 #if MSU_SU_COMPAT
-/*
- * The execveat entry of the standard-su hook (ABI v2).
- *
- * `args` is the syscall's `struct pt_regs`, exactly as for execve. execveat's
- * filename is x1 (x0 is the dirfd, x4 the flags); only the path-based spelling
- * (AT_FDCWD, flags 0) can name a standard `su` path, so everything else keeps the
- * original syscall. No credential packet is decoded here: that channel is the
- * execve spelling's, and execveat is only the second spelling of the same
- * standard-su redirect.
- */
+#ifdef MSU_BOOT_SDK_NATIVE
+static MSU_PH_NOCFI long preinit_original_execveat(const void *args)
+{
+    return msu_sdk_call_original(native_execveat, args);
+}
+#endif
 static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execveat(const void *args)
 {
     const uptr *syscall = args;
     uptr filename = syscall[1];
+#ifdef MSU_BOOT_SDK_NATIVE
+    long preinit_result;
+    if (msu_preinit_execveat(args, preinit_original_execveat, &preinit_result))
+        return preinit_result;
+#endif
     if ((int)(u32)syscall[0] != MSU_SU_AT_FDCWD || (u32)syscall[4] != 0)
         return msu_sdk_call_original(native_execveat, args);
     /* Preserve raw user tag [59:56] on filename; msu_su_name_matches validates

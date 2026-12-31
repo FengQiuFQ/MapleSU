@@ -273,6 +273,7 @@ int msu_runtime_btf_field(const char *structure, const char *member,
         t = btf_type(resolved);
         if (!t || (msu_btf_kind(t) != 4 && msu_btf_kind(t) != 5) || !btf_word(t + 8)) continue;
         error = btf_field(id, member, 0, 0, &candidate);
+        if (error == -ENOENT) continue;
         if (error) return error;
         candidate.owner_bytes = btf_word(t + 8);
         if (!candidate.bytes || candidate.offset > candidate.owner_bytes ||

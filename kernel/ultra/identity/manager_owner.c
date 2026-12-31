@@ -102,35 +102,55 @@ int msu_manager_owner_claim(struct msu_manager_owner *owner,
 {
     const struct cred *caller;
     u32 uid;
-    const u32 epoch = msu_manager_owner_epoch(owner);
     struct msu_install_monitor monitor;
-    u32 bound_epoch = 0, apk_generation = 0;
-    int error;
+    unsigned int attempt;
+    int error = -EAGAIN;
     if (out_epoch) *out_epoch = 0;
     if (!msu_runtime_layout_ready()) return -EPROTO;
     caller = msu_dynamic_current_cred();
     uid = __kuid_val(msu_dynamic_current_uid());
-    if (!out_epoch || !policy || !epoch || !msu_owner_uid_valid(uid)) return -EPERM;
-    if (msu_manager_owner_allowed(owner, uid, &bound_epoch)) {
-        if (bound_epoch != epoch || msu_dynamic_current_cred() != caller ||
-            __kuid_val(msu_dynamic_current_uid()) != uid ||
-            msu_manager_owner_epoch(owner) != epoch) return -EAGAIN;
+    if (!out_epoch || !policy || !msu_owner_uid_valid(uid)) return -EPERM;
+    for (attempt = 0; attempt < 4; ++attempt) {
+        const u32 epoch = msu_manager_owner_epoch(owner);
+        u32 bound_epoch = 0, apk_generation = 0;
+        if (!epoch) return -EPERM;
+        if (msu_dynamic_current_cred() != caller ||
+            __kuid_val(msu_dynamic_current_uid()) != uid) return -EAGAIN;
+        if (msu_manager_owner_allowed(owner, uid, &bound_epoch)) {
+            if (bound_epoch != epoch || msu_dynamic_current_cred() != caller ||
+                __kuid_val(msu_dynamic_current_uid()) != uid ||
+                msu_manager_owner_epoch(owner) != epoch) {
+                error = -EAGAIN;
+                continue;
+            }
+            *out_epoch = epoch;
+            return 0;
+        }
+        error = msu_manager_owner_watch_monitor(owner, &monitor);
+        if (error) return error;
+        error = msu_kernel_verify_manager_installation_watched(policy, &apk_generation, &monitor);
+        if (error == -EAGAIN) continue;
+        if (error) return error;
+        if (apk_generation < policy->pin.minimum_generation) return -EPERM;
+        if (msu_dynamic_current_cred() != caller || __kuid_val(msu_dynamic_current_uid()) != uid)
+            return -EAGAIN;
+        if (msu_manager_owner_epoch(owner) != epoch) {
+            error = -EAGAIN;
+            continue;
+        }
+        error = msu_owner_bind(owner, uid, epoch);
+        if (error == -EAGAIN) continue;
+        if (error) return error;
+        if (msu_dynamic_current_cred() != caller || __kuid_val(msu_dynamic_current_uid()) != uid)
+            return -EAGAIN;
+        if (msu_manager_owner_epoch(owner) != epoch) {
+            error = -EAGAIN;
+            continue;
+        }
         *out_epoch = epoch;
         return 0;
     }
-    error = msu_manager_owner_watch_monitor(owner, &monitor);
-    if (error) return error;
-    error = msu_kernel_verify_manager_installation_watched(policy, &apk_generation, &monitor);
-    if (error) return error;
-    if (apk_generation < policy->pin.minimum_generation) return -EPERM;
-    if (msu_dynamic_current_cred() != caller || __kuid_val(msu_dynamic_current_uid()) != uid ||
-        msu_manager_owner_epoch(owner) != epoch) return -EAGAIN;
-    error = msu_owner_bind(owner, uid, epoch);
-    if (error) return error;
-    if (msu_dynamic_current_cred() != caller || __kuid_val(msu_dynamic_current_uid()) != uid ||
-        msu_manager_owner_epoch(owner) != epoch) return -EAGAIN;
-    *out_epoch = epoch;
-    return 0;
+    return error;
 }
 
 bool msu_manager_owner_allowed(const struct msu_manager_owner *owner,

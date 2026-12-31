@@ -294,7 +294,8 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     const char *user_paths[] = {main,backup,reserve};
     struct kstat after;
     struct file *check = NULL;
-    u32 i, kept = 0;
+    u32 i, kept = 0, doc_limit = 1;
+    bool used_xml_records = false;
     int error;
     *output = NULL;
     pin = kvzalloc(sizeof(*pin) + sizeof(pin->members[0]) * MSU_SU_INSTALL_MAX_MEMBERS,GFP_KERNEL);
@@ -307,29 +308,30 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     pin->full_uid = uid;
     error = msu_observed_document(list_paths,1,false,&docs[0]);
     if (error) goto out;
-    error = msu_observed_document(global_paths,3,true,&docs[1]);
-    if (error) goto out;
+    if (msu_observed_document(global_paths,3,true,&docs[1]))
+        msu_observed_drop_document(&docs[1]);
     snprintf(userdir,sizeof(userdir),"/data/system/users/%u",uid / 100000U);
-    error = msu_kernel_stat_protected_path(userdir,true,&check,&after);
-    if (error) goto out;
-    fput(check); check = NULL;
-    snprintf(backup,sizeof(backup),"%s/package-restrictions-backup.xml",userdir);
-    snprintf(main,sizeof(main),"%s/package-restrictions.xml",userdir);
-    snprintf(reserve,sizeof(reserve),"%s/package-restrictions.xml.reservecopy",userdir);
-    error = msu_observed_document(user_paths,3,true,&docs[2]);
-    if (error) goto out;
+    if (!msu_kernel_stat_protected_path(userdir,true,&check,&after)) {
+        fput(check); check = NULL;
+        snprintf(backup,sizeof(backup),"%s/package-restrictions-backup.xml",userdir);
+        snprintf(main,sizeof(main),"%s/package-restrictions.xml",userdir);
+        snprintf(reserve,sizeof(reserve),"%s/package-restrictions.xml.reservecopy",userdir);
+        if (msu_observed_document(user_paths,3,true,&docs[2]))
+            msu_observed_drop_document(&docs[2]);
+    }
     error = msu_observed_members(&docs[0],uid,pin);
     if (error) goto out;
     for (i = 0; i < 3; ++i) { data[i].data = docs[i].bytes; data[i].length = docs[i].length; }
     for (i = 0; i < pin->count; ++i) {
         error = data[1].length ? msu_read_observed_install_records(data[0],data[1],data[2],uid,
             pin->members[i].name.package,workspace,record) : -1;
+        if (!error) used_xml_records = true;
         if (error == -3) continue; /* Explicitly uninstalled for this user. */
         if (error && uid % 100000U >= 10000U && uid % 100000U <= 19999U) {
             int fallback_rc = msu_read_observed_list_and_user(data[0],data[2],uid,
                 pin->members[i].name.package,workspace);
             if (fallback_rc == -3) continue;
-            if (!fallback_rc &&
+            if (fallback_rc != -2 &&
                 !msu_kernel_find_protected_data_app_code_path(pin->members[i].name.package,
                     record->apk_path)) {
                 record->full_uid = uid;
@@ -347,6 +349,7 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
         pin->members[kept].identity_error = data[1].length ? msu_read_observed_record_identity(data[1],data[2],
             uid % 100000U,pin->members[kept].name.package,identity_workspace,
             msu_observed_sha256,&pin->members[kept].identity) : -ENOENT;
+        if (!pin->members[kept].identity_error) used_xml_records = true;
         pin->names[kept] = pin->members[kept].name;
         ++kept;
     }
@@ -361,9 +364,10 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
         }
         fput(check); check = NULL;
     }
-    /* Re-resolve each selected document to detect replacement/partial scans.
-     * Unrelated package changes never become part of an app's identity. */
-    for (i = 0; i < 3; ++i) {
+    /* Re-resolve each relied-on document to detect replacement/partial scans.
+     * Unrelated package XML writes do not invalidate fallback /data/app pins. */
+    doc_limit = used_xml_records ? 3U : 1U;
+    for (i = 0; i < doc_limit; ++i) {
         if (!docs[i].file) continue;
         error = msu_kernel_stat_protected_path(docs[i].path,false,&check,&after);
         if (error || msu_dynamic_file_inode(check) != msu_dynamic_file_inode(docs[i].file) ||

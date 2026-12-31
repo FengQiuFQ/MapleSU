@@ -107,25 +107,15 @@ class ModeBootstrapPipeline(
                 null
             }
         } else null
-        val currentUltraOwner = overridden?.takeIf {
-            it.state == ModeState.MODE_A_INSTALLED_UNBOUND &&
-                it.rule == DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY && it.bootId.isNotBlank()
-        }
-        // An owner proves Ultra identity, not usable Root. Keep the existing live
-        // detector reachable; a health failure does not erase that current identity.
-        val checkExistingChannel = currentUltraOwner != null ||
-            (overridden?.state == ModeState.NOT_INSTALLED && request.allowJailbreakProbe)
+        val checkExistingChannel =
+            overridden?.state == ModeState.NOT_INSTALLED && request.allowJailbreakProbe
         val result = overridden?.takeUnless { checkExistingChannel } ?: run {
             val checked = probeRunner.run(request.timeoutMillis) {
                 runBlocking { detector.detect(request) }
             }
             when (checked) {
                 is EnvironmentProbeResult.Completed ->
-                    currentUltraOwner?.takeIf {
-                        checked.value.bootId == it.bootId && checked.value.state.activeMode == null
-                    }?.let { owner ->
-                        owner.copy(trace = owner.trace + checked.value.trace, recovery = checked.value.recovery)
-                    } ?: overridden?.takeIf {
+                    overridden?.takeIf {
                         it.state == ModeState.NOT_INSTALLED && checkExistingChannel &&
                             checked.value.rule == DetectionRules.Rule.R12_INDETERMINATE
                     }?.let { fallback ->
@@ -133,9 +123,9 @@ class ModeBootstrapPipeline(
                         // the completed S1 probe for pending boot-image setup and pairing.
                         fallback.copy(trace = fallback.trace + checked.value.trace)
                     } ?: checked.value
-                EnvironmentProbeResult.TimedOut -> return failed("MODE_DETECT_TIMEOUT", "environment probe timed out", currentUltraOwner)
-                EnvironmentProbeResult.Busy -> return failed("MODE_DETECT_BUSY", "previous environment probe is still stopping", currentUltraOwner)
-                is EnvironmentProbeResult.Failed -> return failed("MODE_DETECT_FAILED", checked.cause.message.orEmpty(), currentUltraOwner)
+                EnvironmentProbeResult.TimedOut -> return failed("MODE_DETECT_TIMEOUT", "environment probe timed out")
+                EnvironmentProbeResult.Busy -> return failed("MODE_DETECT_BUSY", "previous environment probe is still stopping")
+                is EnvironmentProbeResult.Failed -> return failed("MODE_DETECT_FAILED", checked.cause.message.orEmpty())
             }
         }
         currentCoroutineContext().ensureActive()
@@ -164,6 +154,7 @@ class ModeBootstrapPipeline(
             DetectionRules.Rule.R6_A_ULTRA -> "ultra:running"
             DetectionRules.Rule.R6_A_ULTRA_SAFE_MODE -> "ultra:fault"
             DetectionRules.Rule.R6_A_ULTRA_KERNEL_ONLY -> "ultra:kernel"
+            DetectionRules.Rule.R6_A_ULTRA_OWNER_ONLY -> "ultra:owner"
             DetectionRules.Rule.R7_A_JAILBREAK -> "hook:ready"
             else -> null
         }

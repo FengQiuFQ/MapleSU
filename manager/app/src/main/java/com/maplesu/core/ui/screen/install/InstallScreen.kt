@@ -663,10 +663,8 @@ fun InstallScreen(
         },
         onNext = {
             if (!installInFlight && !WorkModeSwitchSession.executing) {
-                val needsKmiChoice = targetMode == InstallTargetMode.NORMAL &&
-                    customLkmUri == null &&
-                    initBootKmi == null &&
-                    when (installMethod) {
+                val needsKmiChoice = initBootKmi == null && when (targetMode) {
+                    InstallTargetMode.NORMAL -> customLkmUri == null && when (installMethod) {
                         is InstallMethod.SelectFile -> if (partition == InstallPartition.BOOT) {
                             selectedImageKmi.isNullOrBlank()
                         } else {
@@ -675,6 +673,15 @@ fun InstallScreen(
                         is InstallMethod.DownloadFile -> false
                         else -> currentDeviceKmi.isBlank()
                     }
+                    InstallTargetMode.ULTRA -> partition == InstallPartition.INIT_BOOT &&
+                        when (installMethod) {
+                            is InstallMethod.SelectFile -> true
+                            is InstallMethod.DownloadFile -> false
+                            else -> currentDeviceKmi.isBlank() &&
+                                dev.maplesu.manager.ultrakernel.UltraKernelFlow
+                                    .matchInitBootKmi(context, deviceKernelRelease.orEmpty()) == null
+                        }
+                }
                 if (needsKmiChoice) {
                     showChooseKmiDialog = true
                 } else {

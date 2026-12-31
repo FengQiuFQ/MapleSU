@@ -80,7 +80,8 @@ void msu_preinit_release(void)
     if (file) fput(file);
 }
 
-bool msu_preinit_execve(const void *args, long (*original)(const void *), long *result)
+static bool msu_preinit_handle(const void *args, unsigned int path_reg,
+    unsigned int argv_reg, long (*original)(const void *), long *result)
 {
     const struct pt_regs *native = args;
     struct pt_regs redirect;
@@ -92,11 +93,11 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     int fd, length;
     if (!READ_ONCE(runner) || READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1 || !args) return false;
     memset(path, 0, sizeof path); memset(stage, 0, sizeof stage);
-    if (msu_strncpy_from_user_sleepable(path, native->regs[0], sizeof(path)-1) < 0 ||
-        strcmp(path, INIT_PATH) || !native->regs[1]) return false;
-    if (get_user(arg, (const char __user *const __user *)native->regs[1] + 1)) {
-        if (!msu_is_non_mte_tbi_user(native->regs[1]) ||
-            get_user(arg, (const char __user *const __user *)untagged_addr(native->regs[1]) + 1))
+    if (msu_strncpy_from_user_sleepable(path, native->regs[path_reg], sizeof(path)-1) < 0 ||
+        strcmp(path, INIT_PATH) || !native->regs[argv_reg]) return false;
+    if (get_user(arg, (const char __user *const __user *)native->regs[argv_reg] + 1)) {
+        if (!msu_is_non_mte_tbi_user(native->regs[argv_reg]) ||
+            get_user(arg, (const char __user *const __user *)untagged_addr(native->regs[argv_reg]) + 1))
             return false;
     }
     if (!arg ||
@@ -140,7 +141,7 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
     }
     if (msu_copy_to_user_sleepable(stack, fd_path, length + 1)) goto close;
     redirect = *native;
-    redirect.regs[0] = stack;
+    redirect.regs[path_reg] = stack;
     *result = original(&redirect);
     if (*result < 0) {
         pr_warn("MapleSU preinit exec: %ld; continuing original init\n", *result);
@@ -151,4 +152,17 @@ bool msu_preinit_execve(const void *args, long (*original)(const void *), long *
 close:
     runner_close_fd(fd);
     return false;
+}
+
+bool msu_preinit_execve(const void *args, long (*original)(const void *), long *result)
+{
+    return msu_preinit_handle(args, 0, 1, original, result);
+}
+
+bool msu_preinit_execveat(const void *args, long (*original)(const void *), long *result)
+{
+    const struct pt_regs *native = args;
+    if (!native || (int)(u32)native->regs[0] != AT_FDCWD || (u32)native->regs[4] != 0)
+        return false;
+    return msu_preinit_handle(args, 1, 2, original, result);
 }

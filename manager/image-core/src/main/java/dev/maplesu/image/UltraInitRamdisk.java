@@ -236,13 +236,17 @@ final class UltraInitRamdisk {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (RamdiskInspector.Entry item : report.entries) {
             String name = canonical(item.path);
-            if (owned(name) || name.equals("init") || name.equals(".backup") || name.startsWith(".backup/")) {
+            if (owned(name) || name.equals("init") || name.equals(".backup") || name.startsWith(".backup/") ||
+                    name.equals("kernelsu.ko") || name.equals("sevenk.ko") || name.equals("ksu_config") ||
+                    name.equals("maplesu_id") || name.equals("init.magisk.rc") || name.equals("overlay/init.magisk.rc")) {
                 continue;
             }
             append(out, cpio, item.headerOffset, item.endOffset - item.headerOffset);
         }
         byte[] preservedOrig;
-        if (chosen != null) {
+        boolean foreignMagiskInit = chosen == lastInit && (report.hasMagiskMarker ||
+                report.has("init.magisk.rc") || report.has("overlay/init.magisk.rc"));
+        if (chosen != null && !foreignMagiskInit) {
             if (chosen == initReal && chosen.isRegularFile()) {
                 preservedOrig = entry(ORIGINAL, 0120777, "init.real".getBytes(StandardCharsets.US_ASCII), report.trailerCrc);
             } else if (chosen.isSymbolicLink()) {

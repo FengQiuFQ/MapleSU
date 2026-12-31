@@ -20,34 +20,43 @@ internal object UltraInitBootCatalog {
     private data class ComponentEntry(val kmi: String, val architecture: String, val page: Int,
         val cfi: String, val manifest: String, val prefix: String, val generation: String)
 
+    private fun normalizeKmi(value: String): String =
+        value.trim().replace(Regex("-kg[0-9]+$"), "")
+
     @Suppress("UNUSED_PARAMETER")
     fun availableKmis(filesDir: File, open: (String) -> InputStream): List<String> =
         componentEntries(open).map { it.kmi }.distinct().sorted()
 
     fun matchKmi(open: (String) -> InputStream, releaseOrKmi: String): String? {
-        if (releaseOrKmi.isBlank()) return null
+        val normalized = normalizeKmi(releaseOrKmi)
+        if (normalized.isBlank()) return null
         val available = componentEntries(open).map { it.kmi }.distinct()
         if (available.isEmpty()) return null
-        if (releaseOrKmi.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) {
-            if (releaseOrKmi in available) return releaseOrKmi
-            val series = releaseOrKmi.substringAfter('-')
+        if (normalized.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) {
+            if (normalized in available) return normalized
+            val series = normalized.substringAfter('-')
             return available.filter { it.substringAfter('-') == series }.singleOrNull()
         }
-        val parsed = dev.maplesu.image.KernelIdentity.kmiOfRelease(releaseOrKmi)
-        if (parsed.isNotEmpty() && parsed in available) return parsed
-        return available.filter { KernelSeries.same(releaseOrKmi, it.substringAfter('-')) }.singleOrNull()
+        val parsed = normalizeKmi(dev.maplesu.image.KernelIdentity.kmiOfRelease(normalized))
+        if (parsed.isNotEmpty()) {
+            if (parsed in available) return parsed
+            val series = parsed.substringAfter('-')
+            available.filter { it.substringAfter('-') == series }.singleOrNull()?.let { return it }
+        }
+        return available.filter { KernelSeries.same(normalized, it.substringAfter('-')) }.singleOrNull()
     }
 
     fun resolveKmi(filesDir: File, open: (String) -> InputStream, kmi: String,
         architecture: String? = null, pageSize: Int? = null, cfiMode: String? = null): UltraInitBootProducer.Artifact? {
-        check(kmi.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) { "ULTRA_INIT_KMI_INVALID:$kmi" }
+        val normalized = normalizeKmi(kmi)
+        check(normalized.matches(Regex("android[0-9]+-[0-9]+\\.[0-9]+"))) { "ULTRA_INIT_KMI_INVALID:$kmi" }
         val entries = componentEntries(open).filter {
             (architecture == null || it.architecture == architecture) &&
             (pageSize == null || it.page == pageSize) && (cfiMode == null || it.cfi == cfiMode)
         }
-        val exact = entries.filter { it.kmi == kmi }
+        val exact = entries.filter { it.kmi == normalized }
         val matches = exact.ifEmpty {
-            val series = kmi.substringAfter('-')
+            val series = normalized.substringAfter('-')
             entries.filter { it.kmi.substringAfter('-') == series }
         }
         check(matches.size <= 1) { "ULTRA_INIT_KMI_COMPONENT_AMBIGUOUS:$kmi" }

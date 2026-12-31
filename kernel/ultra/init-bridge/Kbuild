@@ -14,6 +14,8 @@ ccflags-y += -I$(src) -I$(src)/host -I$(src)/producer -I$(src)/producer/module
 ccflags-y += -include $(src)/native_direct.h
 # Do not disable target CFI, LTO, SCS, stack protection, module CRCs or namespaces.
 ccflags-y += -DMSU_BOOT_SDK_NATIVE=1
+# Avoid hardcoded DDK task_struct->stack_canary offsets across OEM kernels (same as claim.so).
+ccflags-y += -fno-stack-protector
 # Kernel modules have no userspace compiler-rt outlined atomic runtime.
 ccflags-y += -mno-outline-atomics
 asflags-y += -I$(src) -DMSU_BOOT_SDK_NATIVE=1

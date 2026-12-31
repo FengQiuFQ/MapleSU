@@ -107,6 +107,13 @@ static int msu_root_subject_start(void)
     msu_root_avc_probe.symbol_name = "avc_denied";
     msu_root_avc_probe.pre_handler = msu_root_avc_pre;
     error = register_kprobe(&msu_root_avc_probe);
+    if (error == -ENOENT || error == -EINVAL) {
+        /* ThinLTO kernels may rename avc_denied to avc_denied.llvm.<hash>. */
+        memset(&msu_root_avc_probe, 0, sizeof(msu_root_avc_probe));
+        msu_root_avc_probe.addr = (kprobe_opcode_t *)entry;
+        msu_root_avc_probe.pre_handler = msu_root_avc_pre;
+        error = register_kprobe(&msu_root_avc_probe);
+    }
     if (error) goto unlock;
     /* Return before the entry instruction executes. ARM64 may skip BTI landing
      * pads and ftrace NOP slots, as long as no PAC or stack-changing opcode

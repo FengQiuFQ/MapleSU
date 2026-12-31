@@ -38,17 +38,17 @@ static void bridge_hide_module_identity(void)
 {
     unsigned long addr;
 
-    (void)xchg(&THIS_MODULE->mkobj.kobj.name, NULL);
-    addr = msu_init_bridge_checked_lookup("module_mutex");
-    if (addr) {
+    addr = msu_init_bridge_lookup("module_mutex");
+    if (addr && !(addr % __alignof__(struct mutex))) {
         struct mutex *mod_lock = (struct mutex *)addr;
+        (void)xchg(&THIS_MODULE->mkobj.kobj.name, NULL);
         mutex_lock(mod_lock);
         list_del_rcu(&THIS_MODULE->list);
         mutex_unlock(mod_lock);
+        kobject_del(&THIS_MODULE->mkobj.kobj);
     }
-    kobject_del(&THIS_MODULE->mkobj.kobj);
-    addr = msu_init_bridge_checked_lookup("tainted_mask");
-    if (addr) {
+    addr = msu_init_bridge_lookup("tainted_mask");
+    if (addr && !(addr % __alignof__(unsigned long))) {
         unsigned long *mask = (unsigned long *)addr;
         clear_bit(TAINT_OOT_MODULE, mask);
         clear_bit(TAINT_UNSIGNED_MODULE, mask);
@@ -155,7 +155,11 @@ static int __init msu_init_bridge_start(void)
     /* Publish complete layouts before any consumer runs. Native modules use
      * their selected DDK ABI on kernels that do not supply BTF. */
     error = msu_runtime_btf_init(msu_init_bridge_lookup);
-    if (error == -ENOENT) {
+    if (error) {
+        if (error != -ENOENT) {
+            pr_warn("MapleSU runtime BTF initialization fallback (%d)\n", error);
+            msu_runtime_btf_release();
+        }
         error = msu_runtime_accessor_init(msu_init_bridge_lookup, msu_init_bridge_resolve_cfi);
 #ifdef MODULE
         if (error) {
@@ -165,11 +169,21 @@ static int __init msu_init_bridge_start(void)
 #else
         if (error) pr_err("MapleSU runtime native accessor initialization: %d\n", error);
 #endif
-    } else if (error) pr_err("MapleSU runtime BTF initialization: %d\n", error);
+    }
     if (error) goto clear;
     error = msu_runtime_layout_init(msu_runtime_facts_field);
-    if (error) goto clear;
-    error = msu_init_bridge_native_layout_init(msu_runtime_facts_field);
+    if (!error)
+        error = msu_init_bridge_native_layout_init(msu_runtime_facts_field);
+#ifdef MODULE
+    if (error && msu_runtime_btf_available()) {
+        pr_warn("MapleSU runtime BTF layout fallback to DDK layout (%d)\n", error);
+        msu_runtime_btf_release();
+        (void)msu_runtime_accessor_init(msu_init_bridge_lookup, msu_init_bridge_resolve_cfi);
+        error = msu_runtime_layout_init(msu_runtime_facts_field);
+        if (!error)
+            error = msu_init_bridge_native_layout_init(msu_runtime_facts_field);
+    }
+#endif
     if (error) goto clear;
     if (!msu_runtime_layout_ready()) { error = -EPROTO; goto clear; }
     if (READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1) { error = -EPERM; goto clear; }
@@ -189,12 +203,12 @@ static int __init msu_init_bridge_start(void)
     /* Preserve the native producer's environment facts in the SDK append.
      * Publishing those fields grants no helper or application authority. */
     if (deployment_namespace[0]) {
-        events_attempted = true;
         error = msu_preinit_start();
         if (error) pr_warn("MapleSU preinit staging skipped: %d\n", error);
-        /* Optional preinit staging failure must not block native SU/events. */
+        /* Optional preinit/boot-event hook failure must not kill the resident channel. */
         error = msu_boot_events_start(&deployment);
-        if (error) goto failed;
+        if (!error) events_attempted = true;
+        else pr_warn("MapleSU boot events skipped (%d); continuing resident channel\n", error);
     }
     vr_attempted = true;
     error = msu_vr_filter_start();

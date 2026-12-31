@@ -178,7 +178,12 @@ object UltraEnvironmentInstaller {
             deadline?.let { it - System.nanoTime() <= 0 } == true -> "MAPLESU_SDK_DEADLINE_EXCEEDED"
             bootId?.let { expected -> UltraEnvironmentAutoSetup.currentBootId()?.let { it != expected } } == true ->
                 "INSTALL_BOOT_CHANGED"
-            ModeRuntime.activation !== activation -> "INSTALL_MODE_CHANGED"
+            ModeRuntime.activation !== activation &&
+                !(activation === dev.maplesu.manager.workmode.ModeActivation.Unresolved &&
+                    (ModeRuntime.activation as? dev.maplesu.manager.workmode.ModeActivation.Active)?.let { active ->
+                        active.mode == dev.maplesu.manager.workmode.WorkMode.LITE &&
+                            (bootId == null || active.bootId == bootId)
+                    } == true) -> "INSTALL_MODE_CHANGED"
             LiteImplantQuiesceGate.isBlocked() || WorkModeSwitchSession.executing -> "INSTALL_SWITCH_PENDING"
             !sourceCurrent() || !current() -> "INSTALL_IDENTITY_CHANGED"
             else -> null

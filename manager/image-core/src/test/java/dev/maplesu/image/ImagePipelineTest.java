@@ -89,6 +89,18 @@ public final class ImagePipelineTest {
         }
         byte[] overlap = KernelCompression.decode(legacy(new byte[]{0x1f, 'a', 1, 0, 10, 0x50, 'b', 'c', 'd', 'e', 'f'}), "LZ4_LEGACY", 64);
         check(overlap.length == 35 && overlap[29] == 'a' && overlap[30] == 'b', "overlapping LZ4 match");
+        byte[] partA = "maplesu-lz4-part-a".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] partB = "-part-b-concatenated".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] encA = KernelCompression.encode(partA, "LZ4_LEGACY");
+        byte[] encB = KernelCompression.encode(partB, "LZ4_LEGACY");
+        byte[] concat = Arrays.copyOf(encA, encA.length + encB.length + 8);
+        System.arraycopy(encB, 0, concat, encA.length, encB.length);
+        byte[] expectedConcat = Arrays.copyOf(partA, partA.length + partB.length);
+        System.arraycopy(partB, 0, expectedConcat, partA.length, partB.length);
+        check(Arrays.equals(expectedConcat, KernelCompression.decode(concat, "LZ4_LEGACY", 128)),
+                "concatenated and zero-padded LZ4_LEGACY decode");
+        concat[concat.length - 1] = 1;
+        rejected(concat, "LZ4_LEGACY", 128, "INVALID_LZ4_BLOCK_SIZE");
         rejected(new byte[4], "LZ4_LEGACY", 64, "INVALID_LZ4_MAGIC");
         rejected(new byte[]{2, 33, 76, 24, 1}, "LZ4_LEGACY", 64, "TRUNCATED_LZ4_BLOCK_HEADER");
         rejected(new byte[]{2, 33, 76, 24, -1, -1, -1, -1}, "LZ4_LEGACY", 64, "INVALID_LZ4_BLOCK_SIZE");

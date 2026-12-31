@@ -333,14 +333,23 @@ def stage_sources(
     )
 
     if work56_overlay:
-        wq_src = (ksrc / "include/linux/workqueue.h").read_text(encoding="utf-8")
-        pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;)"
-        updated, count = re.subn(pattern, r"\1\n\tANDROID_OEM_DATA(1);", wq_src, count=1, flags=re.S)
+        wq_path = find_workqueue_header(ksrc)
+        if wq_path is None:
+            raise RuntimeError("ULTRA_BRIDGE_WORK56_OVERLAY_ANCHOR_MISSING")
+        wq_src = wq_path.read_text(encoding="utf-8")
+        pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;[^}]*?)(\n\};)"
+        updated, count = re.subn(
+            pattern,
+            r"\1\n\tANDROID_OEM_DATA(1);\2\n_Static_assert(sizeof(struct work_struct) == 56, \"work56 size\");",
+            wq_src,
+            count=1,
+            flags=re.S,
+        )
         if count != 1:
             pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bwork_func_t\s+func\s*;[^}]*?)(\n\};)"
             updated, count = re.subn(
                 pattern,
-                r"\1\n\tunsigned long msu_oem_work56_pad[3];\2",
+                r"\1\n\tunsigned long msu_oem_work56_pad[3];\2\n_Static_assert(sizeof(struct work_struct) == 56, \"work56 size\");",
                 wq_src,
                 count=1,
                 flags=re.S,
@@ -349,7 +358,7 @@ def stage_sources(
             raise RuntimeError("ULTRA_BRIDGE_WORK56_OVERLAY_ANCHOR_MISSING")
         if "#include <linux/android_vendor.h>" not in updated and "ANDROID_OEM_DATA" in updated:
             updated = "#include <linux/android_vendor.h>\n" + updated
-        overlay_hdr = stage_dir / "overlay/include/linux/workqueue.h"
+        overlay_hdr = stage_dir / "overlay" / wq_path.relative_to(ksrc)
         overlay_hdr.parent.mkdir(parents=True, exist_ok=True)
         overlay_hdr.write_text(updated, encoding="utf-8")
         (stage_dir / "work-layout-variant.mk").write_text(
@@ -441,14 +450,21 @@ def compile_ko(stage_dir: Path, kdir: Path, strip_bin: str, objcopy_bin: str) ->
     return ko_path.read_bytes()
 
 
+def find_workqueue_header(ksrc: Path) -> Path | None:
+    for rel in ("include/linux/workqueue.h", "include/linux/workqueue_types.h"):
+        wq_path = ksrc / rel
+        if not wq_path.is_file():
+            continue
+        wq_src = wq_path.read_text(encoding="utf-8")
+        if re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;", wq_src, flags=re.S):
+            return wq_path
+        if re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bwork_func_t\s+func\s*;[^}]*?\n\};", wq_src, flags=re.S):
+            return wq_path
+    return None
+
+
 def has_work56_anchor(ksrc: Path) -> bool:
-    wq_path = ksrc / "include/linux/workqueue.h"
-    if not wq_path.is_file():
-        return False
-    wq_src = wq_path.read_text(encoding="utf-8")
-    if re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;", wq_src, flags=re.S):
-        return True
-    return re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bwork_func_t\s+func\s*;[^}]*?\n\};", wq_src, flags=re.S) is not None
+    return find_workqueue_header(ksrc) is not None
 
 
 def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path, handoff_path: Path | None) -> None:

@@ -293,7 +293,7 @@ int msu_native_patch_text(void **addresses, u32 *instructions, int count)
 
 #endif
 
-static noinline ssize_t msu_native_procattr_type(struct file *file,
+static noinline __maybe_unused ssize_t msu_native_procattr_type(struct file *file,
     const char __user *buffer, size_t bytes, loff_t *position)
 {
     return msu_native_procattr_marker(file, buffer, bytes, position);
@@ -443,7 +443,10 @@ int msu_init_bridge_imports_init(void)
 #endif
 #undef IMPORT
 #if defined(CONFIG_PROC_FS) && defined(CONFIG_SECURITY)
-    RESOLVE_TYPED(msu_native_procattr_marker, "proc_pid_attr_write", msu_native_procattr_type);
+    msu_native_procattr_marker = NULL;
+    if (!msu_init_bridge_resolve_cfi("proc_pid_attr_write",
+            (void *)msu_native_procattr_type, &address))
+        msu_native_procattr_marker = (typeof(msu_native_procattr_marker))address;
 #endif
 #undef RESOLVE_TYPED
 #ifdef MSU_SU_NONROOT_NATIVE
@@ -577,6 +580,7 @@ static const char msu_direct_calls[] __used __section(".msu_direct_calls") =
 #if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS
     "msu_direct_target_kallsyms_lookup_name\0kallsyms_lookup_name\0"
     "msu_direct_target_kallsyms_lookup_size_offset\0kallsyms_lookup_size_offset\0"
+    "msu_direct_target_kallsyms_on_each_symbol\0kallsyms_on_each_symbol\0"
 #endif
     "msu_direct_target_kernel_read\0kernel_read\0"
 #if !__has_include(<linux/execmem.h>)

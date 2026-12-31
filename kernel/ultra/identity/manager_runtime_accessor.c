@@ -262,12 +262,16 @@ int msu_runtime_facts_field(const char *owner, const char *member,
     if (!msu_runtime_btf_available()) return module_compiled_field(owner, member, output);
 #endif
     error = msu_runtime_btf_field(owner, member, output);
-    if (error != -ENOENT) return error;
+    if (error != -ENOENT && error != -ENOTUNIQ) return error;
     if (!strcmp(owner, "filename") && !strcmp(member, "name")) {
         extern int msu_su_runtime_filename_field(struct msu_runtime_btf_field *);
         return msu_su_runtime_filename_field(output);
     }
     fallback = msu_runtime_accessor_field(owner, member, output);
+#ifdef MODULE
+    if (fallback == -ENOENT || fallback == -EAGAIN)
+        return module_compiled_field(owner, member, output);
+#endif
     return fallback == -EAGAIN ? error : fallback;
 }
 

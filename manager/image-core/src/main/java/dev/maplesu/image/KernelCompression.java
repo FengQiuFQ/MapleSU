@@ -225,6 +225,15 @@ public final class KernelCompression {
             long size = (input[position] & 255L) | ((input[position + 1] & 255L) << 8)
                     | ((input[position + 2] & 255L) << 16) | ((input[position + 3] & 255L) << 24);
             position += 4;
+            if (count > 0 && size == 0x184C2102L) {
+                continue;
+            }
+            if (count > 0 && size == 0) {
+                for (int i = position; i < input.length; i++) {
+                    if (input[i] != 0) throw new IOException("INVALID_LZ4_BLOCK_SIZE");
+                }
+                break;
+            }
             if (size == 0 || size > BLOCK_SIZE + BLOCK_SIZE / 255 + 16
                     || size > input.length - position) throw new IOException("INVALID_LZ4_BLOCK_SIZE");
             int decoded = decodeBlock(input, position, (int) size, Math.min(BLOCK_SIZE, limit - count),

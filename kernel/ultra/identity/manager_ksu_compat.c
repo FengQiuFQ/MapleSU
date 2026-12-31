@@ -180,23 +180,25 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     if (error) return error;
     if (command == MSU_KSU_COMPAT_GET_INFO || command == MSU_KSU_COMPAT_GET_INFO_LEGACY) {
         size = command == MSU_KSU_COMPAT_GET_INFO ? sizeof(info) : 3 * sizeof(u32);
-        return copy_to_user(output, &info, size) ? -EFAULT : 0;
+        return msu_copy_to_user_sleepable((u64)(unsigned long)output, &info, size);
     }
     if (command == MSU_KSU_COMPAT_CHECK_SAFEMODE) {
         safemode.in_safe_mode = msu_boot_events_check_safemode() ? 1 : 0;
-        return copy_to_user(output, &safemode, sizeof(safemode)) ? -EFAULT : 0;
+        return msu_copy_to_user_sleepable((u64)(unsigned long)output, &safemode, sizeof(safemode));
     }
     if (command == MSU_KSU_COMPAT_GET_FEATURE) {
-        if (copy_from_user(&feature, output, sizeof(feature))) return -EFAULT;
+        if (msu_copy_from_user_sleepable(&feature, (u64)(unsigned long)output, sizeof(feature)))
+            return -EFAULT;
         feature.value = 0;
         feature.supported = 0;
-        return copy_to_user(output, &feature, sizeof(feature)) ? -EFAULT : 0;
+        return msu_copy_to_user_sleepable((u64)(unsigned long)output, &feature, sizeof(feature));
     }
     error = msu_manager_resident_ksu_appid(&appid);
     if (error) return error;
     if (command == MSU_KSU_COMPAT_GET_MANAGER_APPID)
-        return copy_to_user(output, &appid, sizeof(appid)) ? -EFAULT : 0;
-    if (copy_from_user(&uid, output, sizeof(uid))) return -EFAULT;
+        return msu_copy_to_user_sleepable((u64)(unsigned long)output, &appid, sizeof(appid));
+    if (msu_copy_from_user_sleepable(&uid, (u64)(unsigned long)output, sizeof(uid)))
+        return -EFAULT;
     error = msu_su_runtime_ksu_query(descriptor->fence, uid.uid, &granted, &policy);
     if (error) return error;
     if (appid != MSU_KSU_COMPAT_INVALID_APPID && uid.uid % 100000U == appid) {
@@ -220,7 +222,7 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     }
     error = msu_su_runtime_ksu_validate(descriptor->fence);
     if (error) return error;
-    return copy_to_user(output, &uid, sizeof(uid)) ? -EFAULT : 0;
+    return msu_copy_to_user_sleepable((u64)(unsigned long)output, &uid, sizeof(uid));
 }
 #ifdef CONFIG_COMPAT
 static long msu_ksu_compat_ioctl(struct file *file, unsigned int command, unsigned long argument)
@@ -290,12 +292,14 @@ static void msu_ksu_install_resume(struct callback_head *callback)
         error = PTR_ERR(file); put_unused_fd(fd); msu_ksu_put(); kfree(descriptor); goto report;
     }
     error = msu_su_runtime_ksu_validate(work->fence);
-    if (!error && copy_to_user(work->output, &fd, sizeof(fd))) error = -EFAULT;
+    if (!error && msu_copy_to_user_sleepable((u64)(unsigned long)work->output, &fd, sizeof(fd)))
+        error = -EFAULT;
     if (error) { put_unused_fd(fd); fput(file); goto out; }
     fd_install(fd, file);
     goto out;
 report:
-    if (copy_to_user(work->output, &error, sizeof(error))) goto out;
+    if (msu_copy_to_user_sleepable((u64)(unsigned long)work->output, &error, sizeof(error)))
+        goto out;
 out:
     msu_dynamic_put_cred(work->cred);
     msu_dynamic_mmdrop(work->mm);
