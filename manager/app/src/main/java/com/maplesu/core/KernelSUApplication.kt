@@ -478,11 +478,16 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         var startupKind = "unconfirmed"
         try {
         ensureActive()
-        // Detection consumes this@KernelSUApplication same live SDK evidence. Waiting for its completion
-        // here makes the identity/Root handshake depend on its own consumer.
-        stage("live-observation") {
-            runCatching { dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.refresh(this@KernelSUApplication, force = false) }
-                .onFailure { failed("Ultra live observation pending", it) }
+        // Wait only for local-only Phase 1 (S1 KSU detection) so an active Normal/LKM boot
+        // resolves WorkMode.KSU before background Ultra warmup forks JNI probes or auto-setup.
+        // Never wait on Phase 2, which consumes this same live SDK evidence.
+        dev.maplesu.manager.workmode.boot.ModeBootstrap.awaitFirstPhase()
+        ensureActive()
+        if (ModeRuntime.active != WorkMode.KSU) {
+            stage("live-observation") {
+                runCatching { dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.refresh(this@KernelSUApplication, force = false) }
+                    .onFailure { failed("Ultra live observation pending", it) }
+            }
         }
         val live = dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.currentSnapshot(this@KernelSUApplication)
         val detection = ModeRuntime.latestDetection

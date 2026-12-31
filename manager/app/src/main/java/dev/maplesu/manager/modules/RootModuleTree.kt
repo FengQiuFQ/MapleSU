@@ -9,6 +9,11 @@ internal class RootModuleTree(
     private val root: String = ModuleTree.ROOT,
     private val transactions: String = "/data/adb/maplesu/module-transactions",
 ) {
+    data class SdkStageReceipt(
+        val status: String,
+        val exitCode: Int? = null,
+    )
+
     data class Snapshot(
         val directory: Boolean = false,
         val files: Set<String> = emptySet(),
@@ -21,6 +26,8 @@ internal class RootModuleTree(
         val pendingTransaction: Boolean = false,
         val pending: Snapshot? = null,
         val present: Boolean = directory || legacyTarget.isNotEmpty(),
+        val sdkBootStages: Map<String, SdkStageReceipt> = emptyMap(),
+        val sdkPropsStatus: String? = null,
     ) {
         val enabled get() = "disable" !in files
         val removed get() = "remove" in files
@@ -43,9 +50,30 @@ internal class RootModuleTree(
             appendLine("else")
             appendLine("  snapshot_line() { printf '%s\\n' \"\$1\"; }")
             appendLine("fi")
+            appendLine("boot_root=${q("${root.substringBeforeLast('/')}/maplesu/module-boot")}")
+            appendLine("mount_root=${q("${root.substringBeforeLast('/')}/maplesu/module-mounts")}")
+            appendLine("cur_boot=\$(tr -d '\\r\\n' < /proc/sys/kernel/random/boot_id 2>/dev/null || :)")
+            appendLine("sdk_owns_boot=0; ev_pfsd_code=; ev_pfsd_state=; ev_pol_code=; ev_pol_state=; ev_mnt_code=; ev_mnt_state=; mnt_boot_match=0")
+            appendLine("if [ -n \"\$cur_boot\" ] && [ -d \"\$boot_root/events\" ] && [ ! -L \"\$boot_root/events\" ]; then")
+            appendLine("  for ev in post-fs-data post-mount service boot-completed policy mount; do")
+            appendLine("    ef=\"\$boot_root/events/\$ev\"")
+            appendLine("    [ -f \"\$ef\" ] && [ ! -L \"\$ef\" ] || continue")
+            appendLine("    sb=; sc=; ss=; st=; read -r sb sc ss st < \"\$ef\" 2>/dev/null || :")
+            appendLine("    [ \"\$sb\" = \"\$cur_boot\" ] || continue")
+            appendLine("    case \"\$ev\" in post-fs-data|post-mount|service|boot-completed) sdk_owns_boot=1 ;; esac")
+            appendLine("    case \"\$ev\" in")
+            appendLine("      post-fs-data) ev_pfsd_code=\$sc; ev_pfsd_state=\$ss ;;")
+            appendLine("      policy) ev_pol_code=\$sc; ev_pol_state=\$ss ;;")
+            appendLine("      mount) ev_mnt_code=\$sc; ev_mnt_state=\$ss ;;")
+            appendLine("    esac")
+            appendLine("  done")
+            appendLine("fi")
+            appendLine("if [ \"\$sdk_owns_boot\" = 1 ] && [ -f \"\$mount_root/boot\" ] && [ ! -L \"\$mount_root/boot\" ]; then")
+            appendLine("  if [ \"\$(tr -d '\\r\\n' < \"\$mount_root/boot\" 2>/dev/null || :)\" = \"\$cur_boot\" ]; then mnt_boot_match=1; fi")
+            appendLine("fi")
             appendLine("set --")
             appendLine("read_module() {")
-            appendLine("d=\$1; id=\${d##*/}; metadata_path=; i=\$2; tag=")
+            appendLine("d=\$1; id=\${d##*/}; metadata_path=; i=\$2; tag=; r=")
             appendLine("case \$d in ${q(root + "_update")}/*) tag=P ;; esac")
             appendLine("if [ -e \"\$d\" ] || [ -L \"\$d\" ]; then snapshot_line \"\${tag}E\t\$id\"; fi")
             appendLine("if [ -d \"\$d\" ]; then snapshot_line \"\${tag}D\t\$id\"; snapshot_line \"\${tag}I\t\$id\t\$i\"; fi")
@@ -74,6 +102,21 @@ internal class RootModuleTree(
             appendLine("    v=\$(cat \"\$o\"); case \"\$v\" in *[!0-9a-f]*) ;; *) if [ \"\${#v}\" -eq 64 ]; then r=\$v; fi ;; esac")
             appendLine("  fi")
             appendLine("  snapshot_line \"\${tag}R\t\$id\t\$r\"")
+            appendLine("fi")
+            appendLine("if [ -z \"\$tag\" ] && [ \"\$sdk_owns_boot\" = 1 ] && [ -n \"\$i\" ] && [ -n \"\$r\" ] && [ \"\$r\" != INVALID_OWNER ]; then")
+            appendLine("  mr=\"\$boot_root/\${i%:*}-\${i##*:}\"")
+            appendLine("  if [ -d \"\$mr\" ] && [ ! -L \"\$mr\" ]; then")
+            appendLine("    for st in post-fs-data post-mount service boot-completed policy mount metamount props; do")
+            appendLine("      rf=\"\$mr/\$st\"")
+            appendLine("      [ -f \"\$rf\" ] && [ ! -L \"\$rf\" ] || continue")
+            appendLine("      sb=; sc=; ss=; read -r sb sc ss < \"\$rf\" 2>/dev/null || :")
+            appendLine("      if [ \"\$sb\" = \"\$cur_boot\" ]; then snapshot_line \"K\t\$id\t\$st:\$sc:\$ss\"; fi")
+            appendLine("    done")
+            appendLine("  fi")
+            appendLine("  if [ -n \"\$ev_pol_state\" ]; then snapshot_line \"K\t\$id\t_ev_policy:\$ev_pol_code:\$ev_pol_state\"; fi")
+            appendLine("  if [ -n \"\$ev_mnt_state\" ]; then snapshot_line \"K\t\$id\t_ev_mount:\$ev_mnt_code:\$ev_mnt_state\"; fi")
+            appendLine("  if [ -n \"\$ev_pfsd_state\" ]; then snapshot_line \"K\t\$id\t_ev_pfsd:\$ev_pfsd_code:\$ev_pfsd_state\"; fi")
+            appendLine("  if [ \"\$mnt_boot_match\" = 1 ]; then snapshot_line \"K\t\$id\t_mnt_boot:0:done\"; fi")
             appendLine("fi")
             appendLine("if [ -f \"\$d/module.prop\" ] && [ ! -L \"\$d/module.prop\" ]; then metadata_path=\"\$d/module.prop\"; fi")
             appendLine("}")
@@ -164,6 +207,7 @@ internal class RootModuleTree(
                 }
                 "I" -> current.copy(identity = value)
                 "T" -> current.copy(pendingTransaction = true)
+                "K" -> parseSdkReceipt(current, value)
                 else -> current
             }
             result[id] = if (pending) outer.copy(pending = updated) else updated
@@ -658,6 +702,54 @@ internal class RootModuleTree(
 
     companion object {
         const val OWNER = ".maplesu-ultra"
+        private fun parseSdkReceipt(current: Snapshot, raw: String): Snapshot {
+            val parts = raw.split(':', limit = 3)
+            if (parts.size != 3) return current
+            val stage = parts[0]
+            val code = parts[1].toIntOrNull()?.takeIf { it in 0..255 } ?: return current
+            val state = parts[2]
+            return when (stage) {
+                "post-fs-data", "post-mount", "service", "boot-completed", "metamount" -> {
+                    val receipt = when {
+                        code == 0 && state == "started" -> SdkStageReceipt("started", null)
+                        code == 0 && state in setOf("ok", "done") -> SdkStageReceipt("ok", 0)
+                        code == 137 -> SdkStageReceipt("interrupted", 137)
+                        code != 0 -> SdkStageReceipt("failed", code)
+                        else -> return current
+                    }
+                    current.copy(sdkBootStages = current.sdkBootStages + (stage to receipt))
+                }
+                "policy" -> {
+                    val status = LiteModuleRuntimeState.policyStageStatus(code)
+                    current.copy(sdkBootStages = current.sdkBootStages + (stage to SdkStageReceipt(status, code)))
+                }
+                "mount" -> {
+                    val receipt = if (code == 0) SdkStageReceipt("ok", 0) else SdkStageReceipt("failed", code)
+                    current.copy(sdkBootStages = current.sdkBootStages + (stage to receipt))
+                }
+                "props" -> current.copy(sdkPropsStatus = if (code == 0) "ok" else "failed")
+                "_ev_policy" -> {
+                    val receipt = if (state == "started") SdkStageReceipt("running", null)
+                    else SdkStageReceipt(LiteModuleRuntimeState.policyStageStatus(code), code)
+                    current.copy(sdkBootStages = current.sdkBootStages + (stage to receipt))
+                }
+                "_ev_mount" -> {
+                    val receipt = if (state == "started") SdkStageReceipt("running", null)
+                    else if (code == 0) SdkStageReceipt("ok", 0) else SdkStageReceipt("failed", code)
+                    current.copy(sdkBootStages = current.sdkBootStages + (stage to receipt))
+                }
+                "_ev_pfsd" -> {
+                    val receipt = when {
+                        state == "started" -> SdkStageReceipt("running", null)
+                        state == "done" && code == 0 -> SdkStageReceipt("ok", 0)
+                        else -> return current
+                    }
+                    current.copy(sdkBootStages = current.sdkBootStages + (stage to receipt))
+                }
+                "_mnt_boot" -> current.copy(sdkBootStages = current.sdkBootStages + (stage to SdkStageReceipt("ok", 0)))
+                else -> current
+            }
+        }
         private fun q(value: String) = "'" + value.replace("'", "'\\''") + "'"
         private fun decodeHex(value: String): String? {
             if (value.length > 131072 || value.length % 2 != 0) return null

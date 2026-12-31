@@ -474,11 +474,12 @@ object UltraEnvironmentUpgrade {
         if (!initialized.succeeded || !current()) return Result.FAILED
         val migrated = dev.maplesu.manager.runtime.authorization.SuperuserControl.migrate(context, scope)
         if (!migrated.succeeded || !current()) return Result.FAILED
-        if (!UltraSelfWhitelist.onEnvironmentInstalled(context, client, ::lifecycleCurrent).succeeded || !current())
+        val whitelist = UltraSelfWhitelist.onEnvironmentInstalled(context, client, ::lifecycleCurrent)
+        if ((!whitelist.succeeded && !whitelist.policyPreserved) || !current())
             return Result.FAILED
         val modules = client.moduleList()
         if (!modules.succeeded || modules.array("modules") == null || !current()) return Result.FAILED
-        if (!UltraManagerRoot.isManagerRoot(context) || !current()) return Result.FAILED
+        if ((!whitelist.policyPreserved && !UltraManagerRoot.isManagerRoot(context)) || !current()) return Result.FAILED
         if (!UltraInstalledIdentityProbe.persist(context, observation.identity) || !current()) return Result.FAILED
         publishUpgradedVersion(context, transactionCurrent = ::lifecycleCurrent)
         if (!current()) return Result.FAILED
@@ -546,6 +547,7 @@ object UltraEnvironmentUpgrade {
             .remove(KEY_FULL_INSTALL_STAGE).commit()) {
             "SDK_UPGRADE_CONTINUATION_STORE_FAILED"
         }
+        UltraEnvironmentAutoSetup.onFullInstallVerified(context)
         UltraEnvironmentProbe.invalidateAvailability()
     }
 

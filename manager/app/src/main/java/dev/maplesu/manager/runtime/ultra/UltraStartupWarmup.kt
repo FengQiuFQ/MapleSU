@@ -36,13 +36,14 @@ internal object UltraStartupWarmup {
         bootSessionReady: () -> Boolean? = { null },
         reconcileInstallation: () -> Unit = {},
     ): Result {
-        if (input.activeMode == WorkMode.KSU) return Result(false, false, "MODE_KSU")
+        if (input.activeMode == WorkMode.KSU || input.ksuResponded == true) return Result(false, false, "MODE_KSU")
+        if (input.conflictingRoot) return Result(false, false, "CONFLICTING_ROOT")
         if (input.suspended) return Result(false, false, "SUSPENDED")
         if (input.quiescing) return Result(false, false, "QUIESCING")
         if (input.switchPending && !input.postBootUltraSwitchRecovery) return Result(false, false, "SWITCH_PENDING")
         if (input.liveEnvironmentReady) {
-            val paired = pairEnvironment()
             reconcileInstallation()
+            val paired = pairEnvironment()
             if (paired && input.activeMode == null) retryDetection()
             return Result(true, paired, if (paired) "RUNNING" else "MANAGER_SU_UNVERIFIED")
         }

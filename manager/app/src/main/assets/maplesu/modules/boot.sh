@@ -604,9 +604,12 @@ meta_path() {
   case "$path" in "$modules"/*) active "$path" && printf '%s\n' "$path" ;; esac
 }
 launch() {
+  local launch_code
   # The event lock must never survive in a script or a module daemon.
   "$busybox" sh "$runner" "$@" 9>&-
-  record "$?" "script:$1:$2"
+  launch_code=$?
+  record "$launch_code" "script:$1:$2"
+  return "$launch_code"
 }
 common() {
   local stage=$1 directory file
@@ -710,8 +713,19 @@ repair_module_contexts() {
     done
   done
 }
+module_stage_receipt() {
+  local directory=$1 stage=$2 code=$3 stage_state=$4 identity receipts temporary
+  identity=$(stat -Lc '%d-%i' "$directory" 2>/dev/null) || return 1
+  receipts=$working/module-boot/$identity
+  [ ! -L "$receipts" ] || return 73
+  mkdir -p "$receipts" && chmod 0700 "$receipts" || return 73
+  [ ! -L "$receipts/$stage" ] || return 73
+  temporary=$(mktemp "$receipts/.stage.XXXXXX") || return 73
+  printf '%s %s %s\n' "$boot" "$code" "$stage_state" > "$temporary" &&
+    chmod 0600 "$temporary" && mv -f "$temporary" "$receipts/$stage"
+}
 policies() {
-  local directory domain_rules= compatibility= active_modules=0 zygisk=0 code=0 domain_tmp=
+  local directory domain_rules= compatibility= active_modules=0 zygisk=0 code=0 policy_code=0 policy_state= domain_tmp=
   local policy_dir=/data/adb/maplesu/module-policy hide_active=0
   rm -f -- "$state/module-domain"
   set --
@@ -785,13 +799,24 @@ allow init adb_data_file file { execute execute_no_trans getattr map open read r
 allow init adb_data_file lnk_file { getattr read }
 allow init { tmpfs system_data_file } file { relabelfrom relabelto }
 allow init unshare_lock_file file { create getattr setattr open read write lock unlink relabelfrom relabelto }
+allow shell adb_data_file dir { getattr open read search write add_name remove_name }
+allow shell adb_data_file file { create getattr setattr map open read write unlink rename execute execute_no_trans }
+allow shell adb_data_file lnk_file { create getattr read unlink }
+allow zygote_next zygote_next process execmem
+allow zygote_next zygote_next capability sys_chroot
+allow zygote_next unlabeled file { open read getattr }
+allow zygote_next su dir search
+allow zygote_next su lnk_file read
+allow zygote_next su file { open read getattr }
+allow zygote_next unshare_lock_file file { read write lock }
 allow { zygote zygote_next } init dir search
 allow { zygote zygote_next } init lnk_file read
 allow { zygote zygote_next } init file { getattr open read }
-allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init fd use
-allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init unix_stream_socket { connectto getattr getopt read setopt write }
-allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init memfd_file { execute getattr map read write }
-allow { zygote zygote_next webview_zygote app_zygote system_server appdomain } init fifo_file { getattr open read write }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain shell } init fd use
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain shell } init unix_stream_socket { connectto getattr getopt read setopt write }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain shell } init unix_dgram_socket { sendto getattr getopt read setopt write }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain shell } init memfd_file { execute getattr map read write }
+allow { zygote zygote_next webview_zygote app_zygote system_server appdomain shell } init fifo_file { getattr open read write }
 allow { zygote zygote_next } adb_data_file dir search
 MAPLESU_ZYGISK_COMPAT_RULES
       code=$?
@@ -811,7 +836,18 @@ MAPLESU_ZYGISK_COMPAT_RULES
         }
     fi
   fi
-  record "$code" policy
+  policy_code=$code
+  policy_state=failed
+  if [ "$policy_code" = 0 ]; then policy_state=ok
+  elif [ "$policy_code" = 77 ]; then policy_state=skipped; fi
+  receipt policy "$policy_code" done || :
+  for directory in "$modules"/*; do
+    active "$directory" || continue
+    if [ -f "$directory/sepolicy.rule" ] && [ ! -L "$directory/sepolicy.rule" ]; then
+      module_stage_receipt "$directory" policy "$policy_code" "$policy_state" || :
+    fi
+  done
+  record "$policy_code" policy
   if [ -n "$domain_rules" ]; then
     rm -f -- "$domain_rules"
     code=$?
@@ -824,11 +860,15 @@ MAPLESU_ZYGISK_COMPAT_RULES
   fi
 }
 properties_and_mount() {
-  local directory meta mount_code mount_state=/data/adb/maplesu/module-mounts before_mounts=
+  local directory meta mount_code prop_code prop_state mount_item_state meta_code=0 mount_state=/data/adb/maplesu/module-mounts before_mounts=
   for directory in "$modules"/*; do
     active "$directory" && [ -f "$directory/system.prop" ] && [ ! -L "$directory/system.prop" ] || continue
     "$bin/resetprop" -n -f "$directory/system.prop" 9>&-
-    record "$?" "properties:$directory"
+    prop_code=$?
+    prop_state=failed
+    [ "$prop_code" != 0 ] || prop_state=ok
+    module_stage_receipt "$directory" props "$prop_code" "$prop_state" || :
+    record "$prop_code" "properties:$directory"
   done
   meta=$(meta_path)
   set --
@@ -846,6 +886,13 @@ properties_and_mount() {
   if [ -f "$mount_state/boot" ] && [ ! -L "$mount_state/boot" ]; then
     chmod 0600 "$mount_state/boot" 2>/dev/null || :
   fi
+  mount_item_state=failed
+  [ "$mount_code" != 0 ] || mount_item_state=ok
+  while [ "$#" -ge 2 ]; do
+    module_stage_receipt "$2" mount "$mount_code" "$mount_item_state" || :
+    shift 2
+  done
+  receipt mount "$mount_code" done || :
   record "$mount_code" mount
   # Do not overwrite a failed reset/unknown predecessor with a metamount success.
   [ "$mount_code" = 0 ] || return "$mount_code"
@@ -856,7 +903,21 @@ properties_and_mount() {
     if [ -n "$before_mounts" ]; then
       "$busybox" awk '{print $1}' /proc/1/mountinfo > "$before_mounts" 2>/dev/null || :
     fi
-    launch "$meta" metamount 0
+    meta_code=0
+    launch "$meta" metamount 0 || meta_code=$?
+    mount_item_state=failed
+    [ "$meta_code" != 0 ] || mount_item_state=ok
+    module_stage_receipt "$meta" metamount "$meta_code" "$mount_item_state" || :
+    for directory in "$modules"/*; do
+      active "$directory" && [ ! -e "$directory/skip_mount" ] || continue
+      for tree in system vendor product system_ext odm oem; do
+        if [ -d "$directory/$tree" ]; then
+          module_stage_receipt "$directory" mount "$meta_code" "$mount_item_state" || :
+          break
+        fi
+      done
+    done
+    receipt mount "$meta_code" done || :
     if [ -n "$before_mounts" ] && [ -s "$before_mounts" ] &&
        [ ! -L "$mount_state/ledger" ] && [ ! -L "$mount_state/umount.lst" ] && [ ! -L "$mount_state/boot" ]; then
       if [ ! -f "$mount_state/ledger" ] ||

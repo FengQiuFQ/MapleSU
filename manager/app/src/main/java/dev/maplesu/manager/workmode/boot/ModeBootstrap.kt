@@ -174,6 +174,11 @@ object ModeBootstrap {
 
     fun pendingEnvironmentDetection(): Deferred<Unit>? = secondPhaseRetry.pendingCompletion()
 
+    /** Wait only for local non-root Phase 1 (S1 KSU check), never Phase 2 SDK consumers. */
+    suspend fun awaitFirstPhase() {
+        if (started.get()) withTimeoutOrNull(2_000L) { firstPhaseComplete.await() }
+    }
+
     private fun schedulePhaseTwo(delayMillis: Long) {
         if (delayMillis <= 0L) {
             executePhaseTwo()

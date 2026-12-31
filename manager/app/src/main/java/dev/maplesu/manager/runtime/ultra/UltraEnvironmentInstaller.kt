@@ -347,7 +347,8 @@ object UltraEnvironmentInstaller {
         scopeFailure(attachments)?.let { return submittedUnverified(it) }
         attachments.refreshProbe()
         scopeFailure(attachments)?.let { return submittedUnverified(it) }
-        val authorizationFailure = if (completeUpgrade && authorization?.succeeded != true)
+        val authorizationFailure = if (completeUpgrade && authorization?.succeeded != true &&
+            authorization?.policyPreserved != true)
             authorization?.failure ?: "SU_AUTH_APPLY_PENDING" else null
         val result = outcome.copy(
             verified = verified.verified && authorityFailure == null && authorizationFailure == null,

@@ -294,11 +294,19 @@ class UltraEnvSuAuth internal constructor(
             if (ManagerAuthorizations.usesManagerAuthority(context)) {
                 val uid = runCatching { context.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
                 if (uid == null) {
-                    val snapshot = runCatching { UltraSdkCredentials.client(context, isCurrent).suAuthSnapshot() }.getOrNull()
-                    if (snapshot != null && snapshot.receipt.succeeded && snapshot.receipt.array("packages") != null) {
-                        snapshot.packages.contains(pkg)
+                    val scope = (SuperuserControl.resolve(context) as? SuperuserControl.Resolution.OwnerSdk)?.scope
+                    val profiles = runCatching {
+                        (scope?.client ?: UltraSdkCredentials.client(context, isCurrent)).suUidProfiles()
+                    }.getOrNull()
+                    if (profiles != null && profiles.ok) {
+                        profiles.profiles.any { it.allow && it.packageName == pkg }
                     } else {
-                        null
+                        val snapshot = runCatching { UltraSdkCredentials.client(context, isCurrent).suAuthSnapshot() }.getOrNull()
+                        if (snapshot != null && snapshot.receipt.succeeded && snapshot.receipt.array("packages") != null) {
+                            snapshot.packages.contains(pkg)
+                        } else {
+                            null
+                        }
                     }
                 } else {
                     val identity = checkNotNull(AndroidApplicationIdentities(context).read(uid)) {
@@ -337,10 +345,20 @@ class UltraEnvSuAuth internal constructor(
                     val targets = (listOfNotNull(uid) +
                         snapshot.grants.values.filter { pkg in it.members }.map { it.uid } +
                         snapshot.tombs.filter { it.packageName == pkg }.map { it.uid }).distinct()
-                    targets.forEach { SuperuserControl.revoke(context, it).requireApplied() }
-                    if (targets.isEmpty()) {
-                        val attempt = UltraAuthorization.setGrantedExplicit(context, pkg, false)
-                        check(attempt.succeeded) { attempt.diagnosticSummary }
+                    val hasActiveAuthorityGrant = snapshot.grants.values.any { record ->
+                        (pkg in record.members || record.uid in targets) && !snapshot.revoked(record.uid)
+                    }
+                    val scope = (SuperuserControl.resolve(context) as? SuperuserControl.Resolution.OwnerSdk)?.scope
+                    val liveProfiles = runCatching { scope?.client?.suUidProfiles() }.getOrNull()
+                    val alreadyAbsentEverywhere = !hasActiveAuthorityGrant &&
+                        liveProfiles != null && liveProfiles.ok &&
+                        liveProfiles.profiles.none { it.allow && (it.packageName == pkg || it.uid in targets) }
+                    if (!alreadyAbsentEverywhere) {
+                        targets.forEach { SuperuserControl.revoke(context, it).requireApplied() }
+                        if (targets.isEmpty()) {
+                            val attempt = UltraAuthorization.setGrantedExplicit(context, pkg, false)
+                            check(attempt.succeeded) { attempt.diagnosticSummary }
+                        }
                     }
                     true
                 }

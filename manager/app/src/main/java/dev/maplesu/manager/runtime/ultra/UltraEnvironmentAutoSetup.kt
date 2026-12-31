@@ -350,11 +350,12 @@ object UltraEnvironmentAutoSetup {
                 if (!initialized.succeeded || !originalCurrent()) return@withPageDeadline false
                 val migrated = dev.maplesu.manager.runtime.authorization.SuperuserControl.migrate(context, scope)
                 if (!migrated.succeeded || !originalCurrent()) return@withPageDeadline false
-                if (!UltraSelfWhitelist.onEnvironmentInstalled(context, client, ::originalCurrent).succeeded ||
+                val whitelist = UltraSelfWhitelist.onEnvironmentInstalled(context, client, ::originalCurrent)
+                if ((!whitelist.succeeded && !whitelist.policyPreserved) ||
                     !originalCurrent()) return@withPageDeadline false
                 val modules = client.moduleList()
                 if (!modules.succeeded || modules.array("modules") == null || !originalCurrent()) return@withPageDeadline false
-                if (!UltraManagerRoot.isManagerRoot(context) || !originalCurrent()) return@withPageDeadline false
+                if ((!whitelist.policyPreserved && !UltraManagerRoot.isManagerRoot(context)) || !originalCurrent()) return@withPageDeadline false
             }
             if (!originalCurrent() ||
                 !UltraInstalledIdentityProbe.persist(context, observation.identity) || !originalCurrent()) return@withPageDeadline false
@@ -369,6 +370,21 @@ object UltraEnvironmentAutoSetup {
         val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.all[KEY_SUBMITTED_BOOT] != expected) return false
         return prefs.edit().putString(KEY_COMPLETED_BOOT, bootId).remove(KEY_SUBMITTED_BOOT).commit()
+    }
+
+    internal fun onFullInstallVerified(context: Context) {
+        runCatching {
+            val bootId = currentBootId() ?: return
+            val prefs = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
+            val last = prefs.getString("lastResult", null).orEmpty()
+            if (last.endsWith("reason=SDK_UPGRADE_FAILED") || last.endsWith("reason=SDK_UPGRADE_PENDING")) {
+                prefs.edit()
+                    .putString("lastObservedBoot", bootId)
+                    .putLong("lastObservedAt", System.currentTimeMillis())
+                    .putString("lastResult", "attempted=false installed=true reason=SDK_UPGRADE_SUBMITTED")
+                    .apply()
+            }
+        }
     }
 
     internal fun resumedInstallResult(resumed: UltraEnvironmentUpgrade.Result?, pendingThisBoot: Boolean,

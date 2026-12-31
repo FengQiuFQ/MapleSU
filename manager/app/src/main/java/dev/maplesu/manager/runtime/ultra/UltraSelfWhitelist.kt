@@ -82,6 +82,11 @@ object UltraSelfWhitelist {
         val succeeded: Boolean get() = failure == null &&
             (listVerified || (hookRouteApplied && mirrorPending))
 
+        /** An explicit disabled/revoked authority decision is preserved, not an install fault. */
+        val policyPreserved: Boolean get() =
+            failure == dev.maplesu.manager.runtime.authorization.SuCodes.AUTH_DISABLED ||
+                failure == dev.maplesu.manager.runtime.authorization.SuCodes.AUTH_NOT_GRANTED
+
         /** 单行可日志摘要（包名之外不含任何敏感信息）。 */
         val summary: String
             get() = "inList=$inList added=$added already=$alreadyPresent " +

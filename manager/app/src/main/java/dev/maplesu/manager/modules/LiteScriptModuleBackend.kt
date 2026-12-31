@@ -104,25 +104,54 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             currentEntries.filter { it.report.type == ModuleType.KERNEL_SU }.forEach { entry ->
                 val report = entry.report
                 val display = entry.pendingReport ?: report
-                val pending = snapshot(report).pending?.takeIf { it.directory && it.revision.matches(Regex("[0-9a-f]{64}")) }
+                val snap = snapshot(report)
+                val pending = snap.pending?.takeIf { it.directory && it.revision.matches(Regex("[0-9a-f]{64}")) }
                 val tree = tree(report)
                 val state = if (receipt(report).isFile) state(report) else null
-                val enabled = snapshot(report).enabled
+                val enabled = snap.enabled
                 // An existing KSU tree is installed even without our private execution receipt.
                 // Merely listing it never grants boot execution or changes its ownership.
                 val retained = entry.disk && !owns(report)
                 val installed = regular(File(tree, "module.prop")) && (entry.disk || state != null && owns(report))
-                val currentStages = state?.stages?.filterValues { it.bootId == boot }.orEmpty()
-                val missingOwner = currentStages.any { (stage, value) ->
-                    value.status in setOf("queued", "running") && taskKey(report, stage) !in scheduled
-                }
                 val lateScripts = bootScripts.filter { regular(File(tree, "$it.sh")) }
                 val hasProps = regular(File(tree, "system.prop"))
                 val hasMount = needsMount(tree) ||
                     (Feature.METAMODULE in report.features && regular(File(tree, "metamount.sh")))
                 val hasPolicy = regular(File(tree, "sepolicy.rule"))
+                val ceCurrentStages = state?.stages?.filterValues { it.bootId == boot }.orEmpty()
+                val sdkEligible = installed && enabled && !retained && !snap.removed &&
+                    "update" !in snap.files && state?.installedBootId != boot
+                val hasExplicitSdkReceipts = "_ev_policy" in snap.sdkBootStages || "_ev_mount" in snap.sdkBootStages
+                val sdkStages = if (!sdkEligible || snap.sdkBootStages.isEmpty()) emptyMap() else buildMap {
+                    lateScripts.forEach { stage ->
+                        snap.sdkBootStages[stage]?.let {
+                            put(stage, LiteModuleRuntimeState.Stage(boot, it.status, it.exitCode))
+                        }
+                    }
+                    if (hasPolicy) {
+                        val policyReceipt = snap.sdkBootStages[POLICY_STAGE]
+                            ?: if (!hasExplicitSdkReceipts) snap.sdkBootStages["_ev_pfsd"] else null
+                        policyReceipt?.let {
+                            put(POLICY_STAGE, LiteModuleRuntimeState.Stage(boot, it.status, it.exitCode))
+                        }
+                    }
+                    if (hasMount) {
+                        val mountReceipt = snap.sdkBootStages["metamount"]
+                            ?: snap.sdkBootStages[MOUNT_STAGE]
+                            ?: if (!hasExplicitSdkReceipts) (snap.sdkBootStages["_mnt_boot"] ?: snap.sdkBootStages["_ev_pfsd"]) else null
+                        mountReceipt?.let {
+                            put(MOUNT_STAGE, LiteModuleRuntimeState.Stage(boot, it.status, it.exitCode))
+                        }
+                    }
+                }
+                val currentStages = sdkStages + ceCurrentStages
+                val sdkPropsStatus = if (!sdkEligible) null else snap.sdkPropsStatus
+                    ?: if (hasProps && !hasExplicitSdkReceipts && snap.sdkBootStages["_ev_pfsd"]?.status == "ok") "ok" else null
+                val missingOwner = ceCurrentStages.any { (stage, value) ->
+                    value.status in setOf("queued", "running") && taskKey(report, stage) !in scheduled
+                }
                 val status = when {
-                    snapshot(report).removed -> "remove_pending"
+                    snap.removed -> "remove_pending"
                     !installed -> "stored"
                     !enabled -> "disabled"
                     retained -> ""
@@ -130,20 +159,22 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                     currentStages.any { it.value.status in setOf("failed", "interrupted") } -> "failed"
                     currentStages.any { it.value.status == "running" } -> "running"
                     state?.propsBootId == boot && state.propsFailed.isNotEmpty() -> "failed"
+                    state?.propsBootId != boot && sdkPropsStatus == "failed" -> "failed"
                     lateScripts.isEmpty() && !hasProps && !hasMount && !hasPolicy -> "installed"
                     lateScripts.all { currentStages[it]?.status in setOf("ok", "started") } &&
-                        (!hasProps || state?.propsBootId == boot) &&
+                        (!hasProps || state?.propsBootId == boot || sdkPropsStatus == "ok") &&
                         (!hasMount || currentStages[MOUNT_STAGE]?.status == "ok") &&
                         (!hasPolicy || currentStages[POLICY_STAGE]?.status in setOf("ok", "skipped")) -> "late_completed"
                     else -> "late_pending"
                 }
                 val errorCode = currentStages.values.firstOrNull { it.status in setOf("failed", "interrupted") }?.exitCode
                 if (report.id in setOf("zygisksu", "rezygisk") &&
-                    installed && enabled && !snapshot(report).removed && status != "failed") {
+                    installed && enabled && !snap.removed && status != "failed") {
                     providesZygisk = true
                 }
                 val usesZygisk = hasZygisk(report)
                 if (usesZygisk) zygiskRows += length()
+                val reportedStages = state?.stages.orEmpty() + currentStages
                 put(JSONObject().apply {
                     display.properties.forEach { (name, value) -> put(name, value) }
                     put("id", externalId(report))
@@ -151,8 +182,8 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                     put("versionCode", display.versionCode)
                     put("enabled", installed && enabled)
                     // Pending is a root fact, independent of this Manager's CE receipt.
-                    put("update", pending != null && "update" in snapshot(report).files)
-                    put("remove", snapshot(report).removed)
+                    put("update", pending != null && "update" in snap.files)
+                    put("remove", snap.removed)
                     put("web", installed && regular(File(tree, "webroot/index.html")))
                     put("action", installed && regular(File(tree, "action.sh")))
                     // T5: metamodule is a declared fact, never inferred from a name.
@@ -161,12 +192,12 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                     put("needsReboot", pending != null || (!retained && state?.needsReboot(boot, enabled,
                         lateScripts.isNotEmpty() || hasProps || hasMount || hasPolicy || hasZygisk(report)) == true))
                     catalogReadError?.let { put("archiveError", it) }
-                    put("canToggle", installed && canManage(entry) && !snapshot(report).removed)
+                    put("canToggle", installed && canManage(entry) && !snap.removed)
                     put("runtimeExitCode", errorCode ?: JSONObject.NULL)
                     // T4: a module can be installable and still have no working consumer
                     // for these capabilities. They are reported, never silently ignored.
                     put("stages", JSONObject().apply {
-                        state?.stages?.forEach { (name, value) ->
+                        reportedStages.forEach { (name, value) ->
                             put(name, JSONObject().apply {
                                 put("status", value.status)
                                 value.exitCode?.let { put("code", it) }

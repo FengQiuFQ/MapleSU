@@ -122,7 +122,7 @@ object RootManagement {
         try {
             shell = Shell.Builder.create().setContext(context.applicationContext).setTimeout(10).build(process)
             check(shell.isRoot && shell.isAlive) { "MANAGEMENT_SHELL_NOT_READY" }
-            prepareShell(shell, globalMnt)
+            prepareShell(shell, globalMnt, ultraCompat = true)
             return shell
         } catch (error: Exception) {
             runCatching { shell?.close() }
@@ -133,13 +133,18 @@ object RootManagement {
     }
 
     /** Post-open contract shared by all transports (PATH + global-mount validation). */
-    private fun prepareShell(shell: Shell, globalMnt: Boolean) {
+    private fun prepareShell(shell: Shell, globalMnt: Boolean, ultraCompat: Boolean = false) {
         // Mirror KSU `su.rs:318-319` (add_path_to_env(BINARY_DIR)): append the
         // module tool directory so module-facing commands such as `resetprop`
         // resolve MapleSU's own copy. Appended, not prepended, so platform
         // binaries keep priority.
-        check(shell.newJob().add(
-            "export PATH=\"\$PATH:${ModuleToolDeployment.BINARY_DIR}\"").exec().isSuccess) {
+        val setup = if (ultraCompat) {
+            "export PATH=\"\$PATH:${ModuleToolDeployment.BINARY_DIR}:/data/adb/ksu/bin\" " +
+                "KSU=true KSU_UAPI_VER=7 KSU_KERNEL_VER_CODE=32704"
+        } else {
+            "export PATH=\"\$PATH:${ModuleToolDeployment.BINARY_DIR}\""
+        }
+        check(shell.newJob().add(setup).exec().isSuccess) {
             "MANAGEMENT_SHELL_PATH_FAILED"
         }
         if (globalMnt) {

@@ -34,8 +34,26 @@ data class RecoveryRestoreReport(
             ?: if (ok) "OK" else "UNSPECIFIED"
         val safeSteps = steps.map { it.substringBefore('(') }
             .filter { it.matches(Regex("^[a-z0-9_]+:(ok|pending|failed)$")) }
+        val safeDiag = extractDiagnosticScalars(detail)
         return "MAPLESU_RESTORE phase=${if (confirmation) "confirm" else "install"} " +
-            "ok=$ok awaiting=$awaitingConfirmation code=$safeCode steps=${safeSteps.joinToString(",")}"
+            "ok=$ok awaiting=$awaitingConfirmation code=$safeCode steps=${safeSteps.joinToString(",")}" +
+            if (safeDiag.isNotEmpty()) " diag=$safeDiag" else ""
+    }
+
+    companion object {
+        private val DIAGNOSTIC_SCALAR_TOKEN = Regex(
+            """\b(already_absent|(?:authority|sdk|sdkError|error|code|sdkCode|sdkErrorCode|nativeCode|errno|systemErrno|primary|phase|result|actionStage|actionCode|actionErrno|syncCode|syncErrno|managementStatus|managementEffects|closeCode|closeErrno|business|exit|uid|rev)=[A-Za-z0-9_:-]{1,64})\b""",
+        )
+
+        internal fun extractDiagnosticScalars(detail: String): String {
+            if (detail.isBlank()) return ""
+            return DIAGNOSTIC_SCALAR_TOKEN.findAll(detail)
+                .map { it.value }
+                .distinct()
+                .take(16)
+                .joinToString(",")
+                .take(256)
+        }
     }
 }
 

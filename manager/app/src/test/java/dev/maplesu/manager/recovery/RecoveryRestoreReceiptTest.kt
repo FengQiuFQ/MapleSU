@@ -155,4 +155,22 @@ class RecoveryRestoreReceiptTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun diagnosticLinePreservesNativeErrorAndErrnoWithoutLeakingSecretsOrPaths() {
+        val report = RecoveryRestoreReport(
+            ok = false,
+            code = "HIDDEN_SU_AUTH_REVOKE_FAILED",
+            steps = listOf("restore_host_so:ok", "remove_loader:ok", "revoke_su_auth:failed(HIDDEN_SU_AUTH_REVOKE_FAILED)"),
+            detail = "revoke_su_auth: authority=failed;uid=10123;sdk=ERR_MODULE_TEST_CHANNEL;code=-19999;errno=95;" +
+                "token=0123456789abcdef0123456789abcdef;nonce=01234567-89ab-cdef-0123-456789abcdef;path=/data/secret1234567890",
+            awaitingConfirmation = true,
+        )
+        val line = report.diagnosticLine(confirmation = true)
+        assertTrue(line, line.contains("phase=confirm ok=false awaiting=true code=HIDDEN_SU_AUTH_REVOKE_FAILED"))
+        assertTrue(line, line.contains("diag=authority=failed,uid=10123,sdk=ERR_MODULE_TEST_CHANNEL,code=-19999,errno=95"))
+        assertFalse(line, line.contains("token="))
+        assertFalse(line, line.contains("nonce="))
+        assertFalse(line, line.contains("/data/"))
+    }
 }

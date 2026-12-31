@@ -138,8 +138,9 @@ internal object UltraIdleEnvironmentRecovery {
                 UltraEnvironmentProbe.refresh(context, force = true) == UltraEnvironmentProbe.State.Running && allowed()
             override fun functionalityVerified(): Boolean {
                 if (UltraIdentityRecovery.uid(client) != 0 || !allowed()) return false
-                if (!UltraSelfWhitelist.onEnvironmentInstalled(context, client).succeeded ||
-                    !allowed() || !UltraManagerRoot.isManagerRoot(context) || !allowed()) return false
+                val whitelist = UltraSelfWhitelist.onEnvironmentInstalled(context, client)
+                if ((!whitelist.succeeded && !whitelist.policyPreserved) ||
+                    !allowed() || (!whitelist.policyPreserved && !UltraManagerRoot.isManagerRoot(context)) || !allowed()) return false
                 val modules = client.moduleList()
                 val policy = client.modulePolicySettings()
                 val effective = policy.data?.opt("effective")

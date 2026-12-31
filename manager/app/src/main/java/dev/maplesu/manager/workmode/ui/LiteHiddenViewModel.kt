@@ -417,6 +417,7 @@ class LiteHiddenViewModel : ViewModel() {
             if (result != null && result.success) {
                 rememberCompletedOperation("activate:$host", _uiState.value.hostPicker.progress)
                 tokenOf(result.recoveryUrl)?.let { webUiToken = it }
+                prefixOf(result.recoveryUrl)?.let { webUiPrefix = it }
                 _uiState.update {
                     it.copy(
                         status = LiteHiddenStatus.ON,
@@ -616,9 +617,10 @@ class LiteHiddenViewModel : ViewModel() {
                         _uiState.update { it.copy(recoveryProgress = it.recoveryProgress?.copy(stageRes = R.string.lite_hidden_step_webui_ping)) }
                         val existing = controller.url().orEmpty()
                         val existingToken = tokenOf(existing)
+                        val existingPrefix = prefixOf(existing) ?: dev.maplesu.manager.litehidden.ParasitePaths.WEBUI_PATH_PREFIX
                         val existingPort = runCatching { Uri.parse(existing).port }.getOrDefault(-1)
                         if (existingPort == requestedPort && existingToken != null &&
-                            HttpHiddenDaemonProbe().ping(existingPort, existingToken)) {
+                            HttpHiddenDaemonProbe().ping(existingPort, existingToken, existingPrefix)) {
                             return@runCatching existing to existingPort
                         }
                         // The hidden transaction reuses only the recovery daemon. Kernel RootService
@@ -648,9 +650,10 @@ class LiteHiddenViewModel : ViewModel() {
                         repeat(6) {
                             val link = controller.url().orEmpty()
                             val token = tokenOf(link)
+                            val prefix = prefixOf(link) ?: dev.maplesu.manager.litehidden.ParasitePaths.WEBUI_PATH_PREFIX
                             val port = runCatching { Uri.parse(link).port }.getOrDefault(info.port)
                             if (port == requestedPort && token != null && LiteHiddenRecoveryLinkPolicy.isReady(started, actualPort, port,
-                                    HttpHiddenDaemonProbe().ping(port, token))) return@runCatching link to port
+                                    HttpHiddenDaemonProbe().ping(port, token, prefix))) return@runCatching link to port
                             delay(150)
                         }
                         null
@@ -672,6 +675,7 @@ class LiteHiddenViewModel : ViewModel() {
                 }
                 val (link, port) = prepared
                 webUiToken = tokenOf(link)
+                prefixOf(link)?.let { webUiPrefix = it }
                 val portSaved = withContext(Dispatchers.IO) {
                     runCatching { LiteHiddenRuntimeProxy.setPreferredPort(port) }
                         .onFailure { if (it is CancellationException) throw it }

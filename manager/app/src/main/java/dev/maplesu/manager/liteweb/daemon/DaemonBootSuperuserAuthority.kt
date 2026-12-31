@@ -18,6 +18,7 @@ internal class DaemonBootSuperuserAuthority(
     private val uidOfPackage: (String) -> Int?,
     private val mirror: SuperuserMirror,
     private val mirrorForTarget: (Int) -> SuperuserMirror = { mirror },
+    private val liveUidProfiles: () -> UltraRuntimeClient.SuUidProfilesSnapshot? = { null },
 ) {
     private fun snapshot(): AuthorizationSnapshot? = runCatching {
         val wire = execute("snapshot", emptyList()).substringAfter("wire=", "").substringBefore(' ')
@@ -52,10 +53,24 @@ internal class DaemonBootSuperuserAuthority(
                     before.grants.values.filter { packageName in it.members }.map { it.uid } +
                     before.tombs.filter { it.packageName == packageName }.map { it.uid }).distinct()
             }
+            val authorityHasActiveGrant = before.grants.values.any { record ->
+                (packageName in record.members || record.uid in targets) && !before.revoked(record.uid)
+            }
+            if (!allowed && !authorityHasActiveGrant) {
+                val runtimeProfiles = runCatching { liveUidProfiles() }.getOrNull()
+                if (runtimeProfiles != null && runtimeProfiles.ok &&
+                    runtimeProfiles.profiles.none { it.allow && (it.packageName == packageName || it.uid in targets) }) {
+                    return@runCatching MirrorOutcome(
+                        ok = true,
+                        detail = "already_absent;rev=${before.rev};sdk=ok;code=${runtimeProfiles.receipt.sdkErrorCode}",
+                    )
+                }
+            }
             var current = before
             var applied = MirrorOutcome.success()
             for (uid in targets) {
-                val reply = execute(if (allowed) "grant" else "revoke", listOf(uid.toString()))
+                val opArgs = if (allowed) listOf(uid.toString()) else listOf(uid.toString(), packageName)
+                val reply = execute(if (allowed) "grant" else "revoke", opArgs)
                 receipts += "uid=$uid authorityReceipt=$reply"
                 val result = SuperuserControl.parseOutcome(reply)
                 if (!result.ok) return failed("AUTHORITY_DECISION_FAILED")
@@ -114,11 +129,16 @@ internal class DaemonBootSuperuserAuthority(
             }.getOrNull() ?: DaemonManagerUninstall.retainedUid("$root/manager-uninstall.receipt")
                 ?: return null
             val user = resolvedUid / 100000
-            val primaryStore = Paths.get("/data/user/$user/$managerPackage/no_backup/authorizations.bin")
-            val mirrorStore = Paths.get("/data_mirror/data_ce/null/$user/$managerPackage/no_backup/authorizations.bin")
+            val primaryAppDir = Paths.get("/data/user/$user/$managerPackage")
+            val mirrorAppDir = Paths.get("/data_mirror/data_ce/null/$user/$managerPackage")
+            val primaryStore = primaryAppDir.resolve("no_backup/authorizations.bin")
+            val mirrorStore = mirrorAppDir.resolve("no_backup/authorizations.bin")
+            val rootAuthorityDir = Paths.get("/data/adb/maplesu/authorization")
             val authStore = when {
                 primaryStore.parent.toFile().isDirectory -> primaryStore
                 mirrorStore.parent.toFile().isDirectory -> mirrorStore
+                mirrorAppDir.toFile().isDirectory -> mirrorStore
+                primaryAppDir.toFile().isDirectory || rootAuthorityDir.toFile().isDirectory -> primaryStore
                 else -> return null
             }
             val identities = PackageIdentityReader(SystemPackageSnapshotSource(resolvedUid))
@@ -177,6 +197,7 @@ internal class DaemonBootSuperuserAuthority(
                 },
                 mirror = UltraAllowlistMirror(port, protectedPackages),
                 mirrorForTarget = { UltraAllowlistMirror(port, protectedPackages, targetUid = it) },
+                liveUidProfiles = client::suUidProfiles,
             )
         }
     }

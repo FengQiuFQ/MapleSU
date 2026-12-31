@@ -114,9 +114,12 @@ internal object SuperuserOps {
             operation == "initialize-installation" && args.isEmpty() -> {
                 val snapshot = AuthorizationsSnapshot.load(storePath, journalFile)
                 val decision = ManagerSuperuserPolicy.decide(snapshot, managerUid, identities.read(managerUid))
-                outcome(SuperuserTransaction.Outcome(decision.allowed, snapshot.rev,
-                    code = decision.reason.takeUnless { decision.allowed }, pendingApply = snapshot.pendingApply(),
-                    detail = "installation-authority-verified"))
+                val preserved = !snapshot.corrupt && !snapshot.switchPending &&
+                    (decision.reason == SuCodes.AUTH_DISABLED || decision.reason == SuCodes.AUTH_NOT_GRANTED)
+                val ok = decision.allowed || preserved
+                outcome(SuperuserTransaction.Outcome(ok, snapshot.rev,
+                    code = decision.reason.takeUnless { ok }, pendingApply = snapshot.pendingApply(),
+                    detail = if (decision.allowed) "installation-authority-verified" else "installation-authority-preserved"))
             }
             operation == "snapshot" -> snapshotLine(storePath, journalFile, transaction())
             operation == "status" -> statusLine(storePath, journalFile)
@@ -145,9 +148,9 @@ internal object SuperuserOps {
                     outcome(transaction().saveProfile(verified, profile, origin = "manager"))
                 }
             }
-            operation == "revoke" && args.size == 1 -> {
+            operation == "revoke" && args.size in 1..2 -> {
                 val uid = args[0].toInt()
-                val packageName = identities.packageNameForUid(uid)
+                val packageName = args.getOrNull(1)?.takeIf { it.isNotBlank() } ?: identities.packageNameForUid(uid)
                 outcome(transaction().revoke(uid, packageName, origin = "manager"))
             }
             operation.startsWith("set-enabled:") -> {
