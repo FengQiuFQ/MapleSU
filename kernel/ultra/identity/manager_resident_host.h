@@ -21,4 +21,7 @@ int msu_manager_resident_resolve_appid(u32 *appid);
 int msu_manager_resident_helper_metadata(u32 principal_uid, u32 epoch,
     maplesu_metadata_owner_v3 *output, u64 *descriptor);
 int msu_manager_resident_dispatch(const char *name);
+#ifdef MSU_BOOT_SDK_NATIVE
+bool msu_manager_resident_caller_may_enter_fast(void);
+#endif
 #endif

@@ -145,3 +145,27 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
     mutex_unlock(&msu_discovered_appid_lock);
     return 0;
 }
+
+#ifdef MSU_BOOT_SDK_NATIVE
+bool msu_manager_owner_appid_may_match_fast(const struct msu_manager_owner *owner, u32 appid)
+{
+    u32 owner_epoch, cached_epoch, cached_appid, bound_appid = ~0U;
+
+    if (!owner)
+        return true;
+    owner_epoch = msu_manager_owner_epoch(owner);
+    if (!owner_epoch)
+        return true;
+    if (!msu_manager_owner_bound_appid(owner, &bound_appid) &&
+        bound_appid != ~0U && bound_appid == appid)
+        return true;
+    cached_epoch = smp_load_acquire(&msu_discovered_appid_epoch);
+    if (cached_epoch != owner_epoch)
+        return true;
+    cached_appid = READ_ONCE(msu_discovered_appid_value);
+    if (msu_manager_owner_epoch(owner) != owner_epoch ||
+        READ_ONCE(msu_discovered_appid_epoch) != owner_epoch)
+        return true;
+    return cached_appid == appid;
+}
+#endif

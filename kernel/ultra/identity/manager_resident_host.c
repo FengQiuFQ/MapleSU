@@ -782,6 +782,37 @@ static bool msu_resident_caller_admitted(void)
     return false;
 }
 
+#ifdef MSU_BOOT_SDK_NATIVE
+/* Atomic/kprobe-safe fast pre-filter for init_boot sdk_execve entry. Never
+ * sleeps, acquires a mutex, or touches VFS; fails open on uninitialized host
+ * or stale/unpopulated fsnotify-watched appid cache. */
+bool msu_manager_resident_caller_may_enter_fast(void)
+{
+    const struct cred *cred;
+    u32 caller_uid, appid;
+
+    if (!msu_runtime_layout_ready())
+        return true;
+    cred = msu_dynamic_current_cred();
+    if (!cred)
+        return true;
+    caller_uid = __kuid_val(MSU_DYN_FIELD(cred, cred, uid));
+    if (MSU_DYN_FIELD(cred, cred, user_ns) == &init_user_ns &&
+        (!caller_uid || !__kuid_val(MSU_DYN_FIELD(cred, cred, euid))))
+        return true;
+    if (!smp_load_acquire(&host.initialized))
+        return true;
+    if (msu_management_has_current_task_fast())
+        return true;
+    if (caller_uid <= 2147483647U) {
+        appid = caller_uid % 100000U;
+        if (appid >= 10000U && appid <= 19999U)
+            return msu_manager_owner_appid_may_match_fast(&host.owner, appid);
+    }
+    return false;
+}
+#endif
+
 int msu_manager_resident_dispatch(const char *name)
 {
     unsigned char frame[18];

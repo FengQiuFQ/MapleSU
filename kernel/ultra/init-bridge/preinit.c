@@ -80,6 +80,13 @@ void msu_preinit_release(void)
     if (file) fput(file);
 }
 
+bool msu_preinit_pending_current(void)
+{
+    return READ_ONCE(runner) != NULL &&
+        (!msu_runtime_layout_ready() ||
+         READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) == 1);
+}
+
 static bool msu_preinit_handle(const void *args, unsigned int path_reg,
     unsigned int argv_reg, long (*original)(const void *), long *result)
 {

@@ -2198,6 +2198,15 @@ __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_r
         return 1;
     }
 #endif
+#if defined(MSU_BOOT_SDK_NATIVE) && !MSU_SU_COMPAT
+    if ((void *)p == (void *)execveat_probe) {
+        if (!msu_preinit_pending_current())
+            return 0;
+    } else if (!msu_preinit_pending_current() &&
+               !msu_manager_resident_caller_may_enter_fast()) {
+        return 0;
+    }
+#endif
     frame[(MSU_BS_REGS_PC / sizeof(uptr)) + 1] &= ~(uptr)0x00000c00ULL;
 #if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
     /* Two probes share this one callback (one measured KCFI type); the probe

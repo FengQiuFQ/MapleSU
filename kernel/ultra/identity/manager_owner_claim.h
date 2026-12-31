@@ -11,5 +11,8 @@
  * the epoch and publishes its own versioned response before returning. */
 int msu_manager_owner_claim_entry(struct msu_manager_owner *owner, u32 *epoch);
 int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid);
+#ifdef MSU_BOOT_SDK_NATIVE
+bool msu_manager_owner_appid_may_match_fast(const struct msu_manager_owner *owner, u32 appid);
+#endif
 
 #endif

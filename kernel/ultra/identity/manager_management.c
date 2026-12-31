@@ -1224,6 +1224,28 @@ static struct msu_management_session *msu_management_get(u64 id)
     return session;
 }
 
+#ifdef MSU_BOOT_SDK_NATIVE
+bool msu_management_has_current_task_fast(void)
+{
+    unsigned long flags;
+    unsigned int i;
+    bool found = false;
+
+    if (!READ_ONCE(management.ready) || !READ_ONCE(management.live_sessions))
+        return false;
+    raw_spin_lock_irqsave(&msu_management_lock, flags);
+    for (i = 0; i < MSU_MANAGEMENT_SLOTS; ++i) {
+        struct msu_management_session *value = management.sessions[i];
+        if (value && value->task == current) {
+            found = true;
+            break;
+        }
+    }
+    raw_spin_unlock_irqrestore(&msu_management_lock, flags);
+    return found;
+}
+#endif
+
 static bool msu_management_task_matches(struct msu_management_session *session)
 {
     return current == session->task && MSU_DYN_FIELD(current, task_struct, mm) == session->mm &&
