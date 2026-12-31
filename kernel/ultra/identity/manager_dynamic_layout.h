@@ -301,7 +301,9 @@ static inline int msu_copy_user_chunk_atomic(void *to, u64 user_addr,
             (const void __user *)untagged_addr_val, bytes) ? -EFAULT : 0;
     if (access_ok(raw, bytes)) {
         unsigned long rem;
-        bool bump = msu_runtime_layout_ready();
+        bool bump = msu_runtime_layout_ready() &&
+            msu_runtime_layout.values[MSU_DYN_SLOT_INDEX(thread_info, preempt_count)].offset != ~0U &&
+            msu_runtime_layout.values[MSU_DYN_SLOT_INDEX(thread_info, preempt_count)].bytes == sizeof(u32);
         if (bump) {
             u32 *pc = (u32 *)&MSU_DYN_FIELD(
                 msu_dynamic_task_thread_info(current), thread_info, preempt_count);

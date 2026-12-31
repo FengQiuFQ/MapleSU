@@ -169,6 +169,7 @@ static bool msu_seccomp_release_locks_task(void)
     int cached = READ_ONCE(msu_seccomp_locks_cached);
     u64 entry, scan_bytes = 192ULL, lock_irq = 0, lock_irqsave = 0, off;
     u32 first = 0;
+    bool exact_size = false;
     bool locks = (MSU_TASK_SECCOMP_RELEASE_LOCKS_TASK != 0);
 
     if (cached >= 0)
@@ -184,12 +185,16 @@ static bool msu_seccomp_release_locks_task(void)
         unsigned long sym_addr = 0, sym_size = 0;
         if (!msu_init_bridge_lookup_size("seccomp_filter_release.cfi", &sym_addr, &sym_size) && sym_addr) {
             entry = msu_untag_kernel_va((u64)sym_addr);
-            if (sym_size >= 16UL && sym_size < 512UL)
+            if (sym_size >= 16UL && sym_size < 512UL) {
                 scan_bytes = (u64)sym_size;
+                exact_size = true;
+            }
         } else if (!msu_init_bridge_lookup_size("seccomp_filter_release", &sym_addr, &sym_size) && sym_addr) {
             entry = msu_untag_kernel_va((u64)sym_addr);
-            if (sym_size >= 16UL && sym_size < 512UL)
+            if (sym_size >= 16UL && sym_size < 512UL) {
                 scan_bytes = (u64)sym_size;
+                exact_size = true;
+            }
         }
         lock_irq = msu_untag_kernel_va((u64)msu_init_bridge_lookup("_raw_spin_lock_irq"));
         lock_irqsave = msu_untag_kernel_va((u64)msu_init_bridge_lookup("_raw_spin_lock_irqsave"));
@@ -215,6 +220,7 @@ static bool msu_seccomp_release_locks_task(void)
             if (msu_is_kernel_va(target) && !(target & 3ULL)) {
                 entry = target;
                 scan_bytes = 192ULL;
+                exact_size = false;
             }
         }
     }
@@ -235,7 +241,9 @@ static bool msu_seccomp_release_locks_task(void)
             locks = true;
             break;
         }
-        if (insn == 0xd65f03c0U || insn == 0xd65f0fffU)
+        /* Stop at final return (ret / retaa / retab) past early guard returns. */
+        if (!exact_size && off >= 64ULL &&
+            (insn == 0xd65f03c0U || insn == 0xd65f0bffU || insn == 0xd65f0fffU))
             break;
     }
 
@@ -281,6 +289,9 @@ int msu_task_state_release_current(int (*validate)(void *context), void *context
     error = validate(context);
     if (error) goto out;
 #ifdef CONFIG_SECCOMP
+#ifdef CONFIG_SECCOMP_FILTER
+    (void)msu_seccomp_release_locks_task();
+#endif
     sighand = READ_ONCE(MSU_DYN_FIELD(current, task_struct, sighand));
     if (!sighand) { error = -ESTALE; goto out; }
     spin_lock_irqsave(&MSU_DYN_FIELD(sighand, sighand_struct, siglock), flags);

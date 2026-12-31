@@ -488,6 +488,7 @@ static const char msu_direct_calls[] __used __section(".msu_direct_calls") =
 #endif
 #if defined(MSU_BOOT_SDK_NATIVE)
     "msu_direct_target___arm64_sys_execve\0__arm64_sys_execve\0"
+    "msu_direct_target___arm64_sys_execveat\0__arm64_sys_execveat\0"
 #endif
     "msu_direct_target___arm64_sys_finit_module\0__arm64_sys_finit_module\0"
     "msu_direct_target___arm64_sys_init_module\0__arm64_sys_init_module\0"

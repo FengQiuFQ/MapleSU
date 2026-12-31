@@ -60,6 +60,7 @@ static noinline void reference_environment_release(const void *address)
 #define reference_cache reference_caches_clean_inval_pou
 #endif
 #define reference_execve reference___arm64_sys_execve
+#define reference_execveat reference___arm64_sys_execveat
 
 /* These real typed forwarding functions supply this compiler's reference CFI
  * IDs; only runtime-resolved matching native addresses enter the producer. */
@@ -113,10 +114,15 @@ SDK_VOID(__put_cred, msu_direct_target___put_cred, (struct cred *cred), (cred))
  * Older ARM64 compilers use a frameless direct branch with the same prototype.
  */
 extern long msu_direct_target___arm64_sys_execve(const struct pt_regs *regs);
+extern long msu_direct_target___arm64_sys_execveat(const struct pt_regs *regs);
 #if !__has_attribute(musttail) && defined(__aarch64__)
 static noinline __used __attribute__((naked)) long reference_execve(const struct pt_regs *regs)
 {
     __asm__ volatile(".inst 0xd503245f\n\tb msu_direct_target___arm64_sys_execve");
+}
+static noinline __used __attribute__((naked)) long reference_execveat(const struct pt_regs *regs)
+{
+    __asm__ volatile(".inst 0xd503245f\n\tb msu_direct_target___arm64_sys_execveat");
 }
 #else
 static noinline __used long reference_execve(const struct pt_regs *regs)
@@ -125,6 +131,13 @@ static noinline __used long reference_execve(const struct pt_regs *regs)
     __attribute__((musttail))
 #endif
     return msu_direct_target___arm64_sys_execve(regs);
+}
+static noinline __used long reference_execveat(const struct pt_regs *regs)
+{
+#if __has_attribute(musttail)
+    __attribute__((musttail))
+#endif
+    return msu_direct_target___arm64_sys_execveat(regs);
 }
 #endif
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
@@ -189,6 +202,7 @@ REF_RETURN(int, commit_creds, (struct cred *cred), (cred))
 REF_RETURN(const struct cred *, get_task_cred, (struct task_struct *task), (task))
 REF_VOID(__put_cred, (struct cred *cred), (cred))
 REF_RETURN(long, execve, (const struct pt_regs *regs), (regs))
+REF_RETURN(long, execveat, (const struct pt_regs *regs), (regs))
 REF_RETURN(int, maplesu_legacy_hook_provider_get,
     (const struct maplesu_legacy_hook_provider **provider, void **lease), (provider, lease))
 REF_VOID(maplesu_legacy_hook_provider_put, (void *lease), (lease))
@@ -257,6 +271,7 @@ static struct msu_native_sdk_symbol sdk_symbols[] = {
     { "get_task_cred", reference_get_task_cred },
     { "__put_cred", reference___put_cred },
     { "__arm64_sys_execve", reference_execve },
+    { "__arm64_sys_execveat", reference_execveat },
     { "maplesu_legacy_hook_provider_get", reference_maplesu_legacy_hook_provider_get },
     { "maplesu_legacy_hook_provider_put", reference_maplesu_legacy_hook_provider_put },
 };
@@ -359,6 +374,7 @@ unsigned long msu_init_bridge_observation_entry(const char *name)
 {
     unsigned long address;
     if (!name || (strcmp(name, "__arm64_sys_execve") &&
+        strcmp(name, "__arm64_sys_execveat") &&
         strcmp(name, "__vmalloc_node_range") && strcmp(name, "__vmalloc_node_range_noprof") &&
         strcmp(name, "___vmalloc_node_range") && strcmp(name, "___vmalloc_node_range_noprof") &&
         strcmp(name, "__vmalloc_init_range"))) return 0;

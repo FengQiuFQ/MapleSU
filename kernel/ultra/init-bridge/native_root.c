@@ -103,13 +103,13 @@ static int msu_root_subject_start(void)
     if (msu_root_groups) { error = 0; goto unlock; }
     entry = msu_init_bridge_lookup("avc_denied");
     if (!entry) { error = -ENOENT; goto unlock; }
-    memset(&msu_root_avc_probe, 0, sizeof(msu_root_avc_probe));
+    memset(&msu_root_avc_probe_holder, 0, sizeof(msu_root_avc_probe_holder));
     msu_root_avc_probe.symbol_name = "avc_denied";
     msu_root_avc_probe.pre_handler = msu_root_avc_pre;
     error = register_kprobe(&msu_root_avc_probe);
     if (error == -ENOENT || error == -EINVAL) {
         /* ThinLTO kernels may rename avc_denied to avc_denied.llvm.<hash>. */
-        memset(&msu_root_avc_probe, 0, sizeof(msu_root_avc_probe));
+        memset(&msu_root_avc_probe_holder, 0, sizeof(msu_root_avc_probe_holder));
         msu_root_avc_probe.addr = (kprobe_opcode_t *)entry;
         msu_root_avc_probe.pre_handler = msu_root_avc_pre;
         error = register_kprobe(&msu_root_avc_probe);

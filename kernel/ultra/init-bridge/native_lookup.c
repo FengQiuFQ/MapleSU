@@ -246,19 +246,21 @@ int msu_init_bridge_lookup_size(const char *name, unsigned long *address,
 static unsigned long native_symbol_entry(unsigned long address)
 {
     char symbol[KSYM_SYMBOL_LEN], trailing;
-    unsigned long offset, size;
+    unsigned long offset, size, cur;
     unsigned int instruction;
 
     /* Use the normal exported formatter before the first private call. Its
-     * real symbol offset distinguishes entry from a kprobe that skipped BTI. */
+     * real symbol offset distinguishes entry from a kprobe that skipped BTI
+     * landing pads and dynamic-ftrace NOP slots. */
     if (sprint_symbol(symbol, address) <= 0 ||
         sscanf(symbol, "kallsyms_lookup_name+%lx/%lx%c", &offset, &size, &trailing) != 2 ||
-        size <= offset || (offset != 0 && offset != 4) || address < offset)
+        size <= offset || (offset & 3UL) || offset > 16UL || address < offset)
         return 0;
-    if (offset && (copy_from_kernel_nofault(&instruction,
-            (void *)(address - offset), sizeof(instruction)) ||
-            (instruction != 0xd503245fU && instruction != 0xd50324dfU)))
-        return 0;
+    for (cur = address - offset; cur < address; cur += 4UL) {
+        if (copy_from_kernel_nofault(&instruction, (void *)cur, sizeof(instruction)) ||
+            (instruction != 0xd503201fU && (instruction & 0xffffff3fU) != 0xd503241fU))
+            return 0;
+    }
     return address - offset;
 }
 #endif
@@ -309,14 +311,22 @@ int msu_init_bridge_lookup_init(void)
 #undef probe
     if (!address || (address & 3)) return -EOPNOTSUPP;
 #if MSU_INIT_BRIDGE_CFI_KCFI
-    /* Reads follow unregister, after the native instruction is restored. */
-    if (msu_native_cfi_hash((void *)address) == expected) entry = address;
-    if (address >= 4 && !copy_from_kernel_nofault(&instruction,
-            (void *)(address - 4), sizeof(instruction)) &&
-        (instruction == 0xd503245fU || instruction == 0xd50324dfU) &&
-        msu_native_cfi_hash((void *)(address - 4)) == expected) {
-        if (entry) return -EOPNOTSUPP;
-        entry = address - 4;
+    /* Reads follow unregister, after the native instruction is restored.
+     * ARM64 arch_adjust_kprobe_addr skips BTI and up to 3 ftrace NOP slots. */
+    {
+        unsigned long back;
+        for (back = 0; back <= 16UL && address >= back; back += 4UL) {
+            unsigned long cand = address - back;
+            if (back > 0) {
+                if (copy_from_kernel_nofault(&instruction, (void *)cand, sizeof(instruction)) ||
+                    (instruction != 0xd503201fU && (instruction & 0xffffff3fU) != 0xd503241fU))
+                    break;
+            }
+            if (msu_native_cfi_hash((void *)cand) == expected) {
+                if (entry) return -EOPNOTSUPP;
+                entry = cand;
+            }
+        }
     }
 #else
     entry = native_symbol_entry(address);

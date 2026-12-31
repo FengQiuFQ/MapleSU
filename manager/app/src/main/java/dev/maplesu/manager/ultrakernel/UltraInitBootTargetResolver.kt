@@ -25,7 +25,8 @@ internal object UltraInitBootTargetResolver {
     private val profileNames = listOf("do_execveat_common", "__arm64_sys_newfstatat", "__arm64_sys_faccessat",
         "__arm64_sys_statx", "__arm64_sys_faccessat2")
     private const val directAliasPrefix = "msu_direct_target_"
-    private val directV2Targets = setOf("__arm64_sys_close", "__arm64_sys_execve", "__arm64_sys_finit_module",
+    private val directV2Targets = setOf("__arm64_sys_close", "__arm64_sys_execve", "__arm64_sys_execveat",
+        "__arm64_sys_finit_module",
         "__arm64_sys_init_module", "__arm64_sys_newfstat", "__arm64_sys_setns", "__arm64_sys_unshare", "__d_path",
         "__flush_icache_range", "__module_address", "__module_text_address", "__put_cred", "__vfs_getxattr",
         "__vmalloc_node_range", "__vmalloc_node_range_noprof", "aarch64_insn_patch_text", "abort_creds", "alloc_uid",

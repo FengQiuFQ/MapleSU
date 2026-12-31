@@ -677,7 +677,11 @@ fun InstallScreen(
                         when (installMethod) {
                             is InstallMethod.SelectFile -> true
                             is InstallMethod.DownloadFile -> false
-                            else -> currentDeviceKmi.isBlank() &&
+                            else -> (partitionTouched ||
+                                installMethod == InstallMethod.DirectInstallToInactiveSlot ||
+                                dev.maplesu.manager.ultrakernel.KernelSeries.of(deviceKernelRelease.orEmpty()) in
+                                    setOf("5.15", "6.1", "6.6", "6.12", "6.18")) &&
+                                currentDeviceKmi.isBlank() &&
                                 dev.maplesu.manager.ultrakernel.UltraKernelFlow
                                     .matchInitBootKmi(context, deviceKernelRelease.orEmpty()) == null
                         }
@@ -736,7 +740,9 @@ fun InstallScreen(
         onSelected = { kmi ->
             showChooseKmiDialog = false
             if (!kmi.isNullOrBlank()) {
-                initBootKmi = kmi
+                initBootKmi = if (targetMode == InstallTargetMode.ULTRA) {
+                    dev.maplesu.manager.ultrakernel.UltraKernelFlow.matchInitBootKmi(context, kmi) ?: kmi
+                } else kmi
                 customLkmUri = null
                 onInstall()
             }

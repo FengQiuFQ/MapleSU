@@ -51,6 +51,21 @@ static uptr ph_untag_kernel(uptr addr)
     return ((addr & (1ULL << 55)) && ((addr >> 56) >= 0xf0ULL))
         ? (addr | (0xffULL << 56)) : addr;
 }
+static int ph_valid_entry_landing(uptr entry, uptr actual)
+{
+    uptr cur;
+    entry = ph_untag_kernel(entry);
+    actual = ph_untag_kernel(actual);
+    if (!entry || !actual || actual < entry || ((actual - entry) & 3UL) ||
+        (actual - entry) > 16UL)
+        return 0;
+    for (cur = entry; cur < actual; cur += 4UL) {
+        u32 word = *(const u32 *)cur;
+        if (word != 0xd503201fU && (word & 0xffffff3fU) != 0xd503241fU)
+            return 0;
+    }
+    return 1;
+}
 static uptr ph_untag_user(uptr addr)
 {
     return (addr & (1ULL << 55)) ? addr : (addr & ~(0xffULL << 56));
@@ -270,9 +285,8 @@ static MSU_PH_NOCFI int install(struct msu_policy_hook_request *r)
     rc = register_kprobe(p);
     if (rc) { dispatches[n].installed = 0; detach(); return rc; }
     actual = *(uptr *)(p + MSU_PH_KP_ADDR);
-    /* Native arm64 may skip a BTI landing pad, but never a PAC/SP prologue. */
-    if (actual != r->address && !(actual == r->address + 4 &&
-            *(const u32 *)(uptr)r->address == 0xd503245f)) {
+    /* Native arm64 may skip BTI landing pads and ftrace NOPs, never PAC/SP. */
+    if (!ph_valid_entry_landing((uptr)r->address, actual)) {
         detach(); return -95;
     }
     ++installed;

@@ -83,32 +83,39 @@ static int msu_legacy_probe_entry(unsigned long probed, const char *name,
     unsigned long *entry)
 {
     char symbol[KSYM_SYMBOL_LEN], prefix[KSYM_NAME_LEN + 1], trailing;
-    unsigned long offset, size;
+    unsigned long offset, size, cur;
     u32 word;
     int length = snprintf(prefix, sizeof(prefix), "%s+", name);
 
     if (length <= 0 || (size_t)length >= sizeof(prefix) ||
         sprint_symbol(symbol, probed) <= 0 || strncmp(symbol, prefix, length) ||
         sscanf(symbol + length, "%lx/%lx%c", &offset, &size, &trailing) != 2 ||
-        (offset != 0 && offset != sizeof(word)) || offset >= size || probed < offset)
+        (offset & 3UL) || offset > 16UL || offset >= size || probed < offset)
         return -ESTALE;
     *entry = probed - offset;
-    if (offset && (msu_legacy_read_word(*entry, &word) ||
-        (word != 0xd503245fU && word != 0xd50324dfU))) return -ESTALE;
+    for (cur = *entry; cur < probed; cur += 4UL) {
+        if (msu_legacy_read_word(cur, &word) ||
+            (word != 0xd503201fU && (word & 0xffffff3fU) != 0xd503241fU))
+            return -ESTALE;
+    }
     return msu_legacy_exact_entry(*entry, name) ? 0 : -ESTALE;
 }
 #endif
 
 bool msu_legacy_probe_matches(unsigned long canonical, unsigned long probed)
 {
-    unsigned long body;
+    unsigned long body, cur;
     u32 word;
 
     if (msu_legacy_jump_target(canonical, &body)) return false;
-    if (probed == body) return true;
-    return body <= ~0UL - sizeof(word) && probed == body + sizeof(word) &&
-        !msu_legacy_read_word(body, &word) &&
-        (word == 0xd503245fU || word == 0xd50324dfU);
+    if (probed < body || ((probed - body) & 3UL) || (probed - body) > 16UL)
+        return false;
+    for (cur = body; cur < probed; cur += 4UL) {
+        if (msu_legacy_read_word(cur, &word) ||
+            (word != 0xd503201fU && (word & 0xffffff3fU) != 0xd503241fU))
+            return false;
+    }
+    return true;
 }
 
 #if defined(MSU_INIT_BRIDGE_RUNTIME_FACTS) && MSU_INIT_BRIDGE_RUNTIME_FACTS

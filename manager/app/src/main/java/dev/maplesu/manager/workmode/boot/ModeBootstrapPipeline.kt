@@ -90,7 +90,7 @@ class ModeBootstrapPipeline(
     /**
      * 当前环境检查；Normal 可解除互锁，未安装仍允许核对既有越狱通道。
      *
-     * 当前 Ultra owner 只确认身份，仍需既有 detector 取 Root / SDK 证据后才激活。
+     * 当前完整 Ultra owner 已确认本轮身份时直接激活 LITE，运行健康由实际操作回执决定。
      * 历史与 UNKNOWN 不覆盖本轮判定；异常同样返回 null。
      */
     private val environmentOverride: (suspend () -> DetectionResult?)? = null,
@@ -178,13 +178,7 @@ class ModeBootstrapPipeline(
         return outcome
     }
 
-    private fun failed(code: String, detail: String, currentIdentity: DetectionResult? = null): BootstrapOutcome.Failed {
-        if (currentIdentity != null) {
-            runtime.recordDetection(currentIdentity)
-            notify(BootstrapStage.RECORDED, null)
-            runtime.completeBootstrap(currentIdentity)
-            notify(BootstrapStage.BOOTSTRAP_COMPLETED, null)
-        }
+    private fun failed(code: String, detail: String): BootstrapOutcome.Failed {
         runtime.failBootstrap(code, detail)
         notify(BootstrapStage.DETECT_FAILED, null)
         return BootstrapOutcome.Failed(code, detail)

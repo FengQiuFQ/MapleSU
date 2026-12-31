@@ -171,19 +171,27 @@ static int __init msu_init_bridge_start(void)
 #endif
     }
     if (error) goto clear;
-    error = msu_runtime_layout_init(msu_runtime_facts_field);
-    if (!error)
-        error = msu_init_bridge_native_layout_init(msu_runtime_facts_field);
+    {
 #ifdef MODULE
-    if (error && msu_runtime_btf_available()) {
-        pr_warn("MapleSU runtime BTF layout fallback to DDK layout (%d)\n", error);
-        msu_runtime_btf_release();
-        (void)msu_runtime_accessor_init(msu_init_bridge_lookup, msu_init_bridge_resolve_cfi);
+        struct msu_runtime_layout_table *saved_ddk_layout =
+            kmemdup(&msu_runtime_layout, sizeof(msu_runtime_layout), GFP_KERNEL);
+#endif
         error = msu_runtime_layout_init(msu_runtime_facts_field);
         if (!error)
             error = msu_init_bridge_native_layout_init(msu_runtime_facts_field);
-    }
+#ifdef MODULE
+        if (error && msu_runtime_btf_available()) {
+            pr_warn("MapleSU runtime BTF layout fallback to DDK layout (%d)\n", error);
+            if (saved_ddk_layout)
+                memcpy(&msu_runtime_layout, saved_ddk_layout, sizeof(msu_runtime_layout));
+            msu_runtime_btf_release();
+            error = msu_runtime_layout_init(msu_runtime_facts_field);
+            if (!error)
+                error = msu_init_bridge_native_layout_init(msu_runtime_facts_field);
+        }
+        kfree(saved_ddk_layout);
 #endif
+    }
     if (error) goto clear;
     if (!msu_runtime_layout_ready()) { error = -EPROTO; goto clear; }
     if (READ_ONCE(MSU_DYN_FIELD(current, task_struct, pid)) != 1) { error = -EPERM; goto clear; }

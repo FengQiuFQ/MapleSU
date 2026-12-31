@@ -4062,7 +4062,7 @@ static int msu_management_procattr_file(struct file *file, const char *name, u32
 #else
     writer = (unsigned long)proc_pid_attr_write;
 #endif
-    if (!inode || !MSU_DYN_FIELD(inode, inode, i_sb) || MSU_DYN_FIELD(MSU_DYN_FIELD(inode, inode, i_sb), super_block, s_magic) != PROC_SUPER_MAGIC ||
+    if (!writer || !inode || !MSU_DYN_FIELD(inode, inode, i_sb) || MSU_DYN_FIELD(MSU_DYN_FIELD(inode, inode, i_sb), super_block, s_magic) != PROC_SUPER_MAGIC ||
         !MSU_DYN_FIELD(file, file, f_op) || (unsigned long)MSU_DYN_FIELD(MSU_DYN_FIELD(file, file, f_op), file_operations, write) != writer || !entry) return -EXDEV;
     parent = READ_ONCE(MSU_DYN_FIELD(entry, dentry, d_parent));
     /* Native proc entries retain their fixed names; this does not establish

@@ -208,13 +208,12 @@ static void *(*hold_cred)(void *);
 #endif
 static uptr native_execve, kernel_base, arena, avc_result;
 static void *arena_raw;
-#if MSU_SU_COMPAT
-/* ABI v2 also covers `__arm64_sys_execveat` (the path-based spelling Android's
- * process-launch paths can use). It is a second probe object; the one
- * pre-handler below dispatches on the probe identity, so the kernel still sees a
- * single measured KCFI callback type. When the symbol or its registration is
- * unavailable the list command is refused instead of covering only execve. */
+#if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
 static uptr native_execveat;
+static unsigned char execveat_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
+static u32 execveat_probe_installed;
+#endif
+#if MSU_SU_COMPAT
 /* The KSU-aligned pre-exec escape terminates a task whose escaped exec failed
  * instead of returning to userspace with a root credential. `make_task_dead` is
  * the kernel's "this task cannot continue" primitive (5.10 - 6.18); `do_exit` is
@@ -226,10 +225,6 @@ static void (*sdk_task_dead)(int);
 static uptr native_avc;
 #endif
 static unsigned char probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
-#if MSU_SU_COMPAT
-static unsigned char execveat_probe[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
-static u32 execveat_probe_installed;
-#endif
 #if MSU_MODULE_UMOUNT
 /* Per-application module-mount hiding: a third probe object sharing the same
  * measured pre-handler callback type (the handler dispatches on probe identity,
@@ -2092,7 +2087,7 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execve(const void *ar
     return error ? error : -2;
 #endif
 }
-#if MSU_SU_COMPAT
+#if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
 #ifdef MSU_BOOT_SDK_NATIVE
 static MSU_PH_NOCFI long preinit_original_execveat(const void *args)
 {
@@ -2101,13 +2096,16 @@ static MSU_PH_NOCFI long preinit_original_execveat(const void *args)
 #endif
 static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execveat(const void *args)
 {
+#if MSU_SU_COMPAT
     const uptr *syscall = args;
     uptr filename = syscall[1];
+#endif
 #ifdef MSU_BOOT_SDK_NATIVE
     long preinit_result;
     if (msu_preinit_execveat(args, preinit_original_execveat, &preinit_result))
         return preinit_result;
 #endif
+#if MSU_SU_COMPAT
     if ((int)(u32)syscall[0] != MSU_SU_AT_FDCWD || (u32)syscall[4] != 0)
         return msu_sdk_call_original(native_execveat, args);
     /* Preserve raw user tag [59:56] on filename; msu_su_name_matches validates
@@ -2117,6 +2115,7 @@ static MSU_PH_NOCFI __attribute__((__noinline__)) long sdk_execveat(const void *
         return msu_su_compat_escaped_exec(native_execveat, args, sdk_task_dead);
 #else
         return msu_sdk_call_original(native_execveat, args);
+#endif
 #endif
     return msu_sdk_call_original(native_execveat, args);
 }
@@ -2200,7 +2199,7 @@ __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_r
     }
 #endif
     frame[(MSU_BS_REGS_PC / sizeof(uptr)) + 1] &= ~(uptr)0x00000c00ULL;
-#if MSU_SU_COMPAT
+#if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
     /* Two probes share this one callback (one measured KCFI type); the probe
      * object tells the two syscall entries apart. */
     if ((void *)p == (void *)execveat_probe)
@@ -2213,7 +2212,6 @@ __attribute__((__noinline__)) int msu_boot_sdk_pre(struct kprobe *p, struct pt_r
 #endif
     return 1;
 }
-
 
 #ifdef MAPLESU_L3_LEGACY_PROVIDER
 /*
@@ -2281,12 +2279,33 @@ MSU_PH_NOCFI __attribute__((__noinline__)) int msu_boot_sdk_allocator_pre(struct
     return 0;
 }
 
+static MSU_PH_NOCFI int sdk_valid_entry_landing(uptr entry, uptr probed)
+{
+    uptr cur;
+    entry = sdk_untag_kernel(entry);
+    probed = sdk_untag_kernel(probed);
+    if (!entry || !probed || probed < entry || ((probed - entry) & 3UL) ||
+        (probed - entry) > 16UL)
+        return 0;
+    for (cur = entry; cur < probed; cur += 4UL) {
+        u32 word = 0;
+        if (read_kernel) {
+            if (read_kernel(&word, (const void *)cur, sizeof word))
+                return 0;
+        } else {
+            word = *(const u32 *)cur;
+        }
+        if (word != 0xd503201fU && (word & 0xffffff3fU) != 0xd503241fU)
+            return 0;
+    }
+    return 1;
+}
+
 static MSU_PH_NOCFI int sample_allocator(const struct msu_boot_sdk_layout *layout,
     uptr allocator, uptr range, unsigned long image_bytes, struct msu_sdk_vm *vm)
 {
     unsigned char observer[MSU_BOOT_SDK_PROBE_BYTES] __attribute__((aligned(8)));
     uptr allocation, entry;
-    u32 instruction;
     int error;
     zero(observer, sizeof observer);
     zero(sdk_allocator_args, sizeof sdk_allocator_args);
@@ -2299,9 +2318,7 @@ static MSU_PH_NOCFI int sample_allocator(const struct msu_boot_sdk_layout *layou
     sdk_config_stage = MSU_BS_CONFIG_PROBE_ENTRY;
     entry = *(const uptr *)(observer + layout->kp_addr);
     error = -95;
-    if (entry != range && (entry != range + 4 ||
-        read_kernel(&instruction, (const void *)range, sizeof instruction) ||
-        (instruction != 0xd503245fU && instruction != 0xd50324dfU)))
+    if (!sdk_valid_entry_landing(range, entry))
         goto out;
     /* CONFIGURE runs in syscall process context, after probe dispatch returns.
      * Registration/unregistration and native vmalloc/vfree may sleep here. */
@@ -2630,56 +2647,69 @@ static MSU_PH_NOCFI int bootstrap(void)
     *(const char **)(probe + MSU_BS_KP_NAME) = "__arm64_sys_execve";
     *(uptr *)(probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
     error = register_kprobe(probe);
+    if (error == -2 || error == -22) {
+#if defined(MSU_BOOT_SDK_NATIVE) && MSU_INIT_BRIDGE_CFI_LEGACY
+        uptr raw_entry = sdk_observation_entry("__arm64_sys_execve");
+#else
+        uptr raw_entry = native_execve;
+#endif
+        if (raw_entry) {
+            zero(probe, sizeof probe);
+            *(uptr *)(probe + MSU_BS_KP_ADDR) = raw_entry;
+            *(uptr *)(probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
+            error = register_kprobe(probe);
+        }
+    }
     if (error) goto failed;
     probe_installed = 1;
 #if defined(MSU_BOOT_SDK_NATIVE) && MSU_INIT_BRIDGE_CFI_LEGACY
-    /* Keep the kernel probe identity separate from the compiler-owned typed
-     * callable entry stored in native_execve. Accept only the exact body/BTI. */
-    {
-        uptr entry = sdk_observation_entry("__arm64_sys_execve");
-        uptr probed = *(uptr *)(probe + MSU_BS_KP_ADDR);
-        u32 instruction;
-        if (!entry || (probed != entry && (probed != entry + 4 ||
-            read_kernel(&instruction, (const void *)entry, sizeof instruction) ||
-            (instruction != 0xd503245fU && instruction != 0xd50324dfU)))) {
-            error = -ESTALE; goto failed;
-        }
+    if (!sdk_valid_entry_landing(sdk_observation_entry("__arm64_sys_execve"),
+            *(uptr *)(probe + MSU_BS_KP_ADDR))) {
+        error = -ESTALE; goto failed;
     }
 #else
-    if (*(uptr *)(probe + MSU_BS_KP_ADDR) != native_execve &&
-        !(*(uptr *)(probe + MSU_BS_KP_ADDR) == native_execve + 4 &&
-          (*(const u32 *)native_execve == 0xd503245fU ||
-           *(const u32 *)native_execve == 0xd50324dfU))) { error = -95; goto failed; }
+    if (!sdk_valid_entry_landing(native_execve, *(uptr *)(probe + MSU_BS_KP_ADDR))) {
+        error = -95; goto failed;
+    }
 #endif
+#if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
 #if MSU_SU_COMPAT
-    /*
-     * The second spelling of the standard-su exec (ABI v2). Best-effort relative
-     * to the boot SDK, fail-closed relative to the SU-compat feature: the list
-     * command is only honoured when both hooks are resident, so a kernel where
-     * this registration fails answers "unsupported" instead of covering only one
-     * spelling. The SU capability bit in the reply follows the same flag.
-     */
     msu_su_hooks_ready = 0;
+#endif
     native_execveat = lookup_name("__arm64_sys_execveat");
     if (native_execveat) {
+#if defined(MSU_BOOT_SDK_NATIVE) && MSU_INIT_BRIDGE_CFI_LEGACY
+        uptr execveat_entry = sdk_observation_entry("__arm64_sys_execveat");
+#else
+        uptr execveat_entry = native_execveat;
+#endif
+        int kp_err;
         zero(execveat_probe, sizeof execveat_probe);
         *(const char **)(execveat_probe + MSU_BS_KP_NAME) = "__arm64_sys_execveat";
         *(uptr *)(execveat_probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
-        if (!register_kprobe(execveat_probe)) {
-            uptr probed = *(uptr *)(execveat_probe + MSU_BS_KP_ADDR);
-            if (probed == native_execveat ||
-                (probed == native_execveat + 4 &&
-                 (*(const u32 *)native_execveat == 0xd503245fU ||
-                  *(const u32 *)native_execveat == 0xd50324dfU))) {
+        kp_err = register_kprobe(execveat_probe);
+        if ((kp_err == -2 || kp_err == -22) && execveat_entry) {
+            zero(execveat_probe, sizeof execveat_probe);
+            *(uptr *)(execveat_probe + MSU_BS_KP_ADDR) = execveat_entry;
+            *(uptr *)(execveat_probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
+            kp_err = register_kprobe(execveat_probe);
+        }
+        if (!kp_err) {
+            if (sdk_valid_entry_landing(execveat_entry, *(uptr *)(execveat_probe + MSU_BS_KP_ADDR))) {
                 execveat_probe_installed = 1;
+#if MSU_SU_COMPAT
                 msu_su_hooks_ready = 1;
+#endif
             } else {
                 unregister_kprobe(execveat_probe);
+                zero(execveat_probe, sizeof execveat_probe);
             }
         }
     }
+#if MSU_SU_COMPAT
     MSU_SU_TRACE("maplesu_l3: sucompat hooks execve=1 execveat=%u\n",
         (unsigned)execveat_probe_installed);
+#endif
 #endif
 #if MSU_MODULE_UMOUNT
     /*
@@ -2719,10 +2749,7 @@ static MSU_PH_NOCFI int bootstrap(void)
                 *(uptr *)(setresuid_probe + MSU_BS_KP_PRE) = (uptr)msu_boot_sdk_pre;
                 if (!register_kprobe(setresuid_probe)) {
                     uptr probed = *(uptr *)(setresuid_probe + MSU_BS_KP_ADDR);
-                    if (probed == native_setresuid ||
-                        (probed == native_setresuid + 4 &&
-                         (*(const u32 *)native_setresuid == 0xd503245fU ||
-                          *(const u32 *)native_setresuid == 0xd50324dfU))) {
+                    if (sdk_valid_entry_landing(native_setresuid, probed)) {
                         setresuid_probe_installed = 1;
                         msu_module_umount_configure(
                             (msu_umount_kern_path_fn)umount_kern_path,
@@ -3179,7 +3206,7 @@ MSU_PH_NOCFI void msu_boot_sdk_cleanup(void)
         exit_probe_installed = 0;
     }
 #endif
-#if MSU_SU_COMPAT
+#if MSU_SU_COMPAT || defined(MSU_BOOT_SDK_NATIVE)
     if (execveat_probe_installed) {
         unregister_kprobe(execveat_probe);
         execveat_probe_installed = 0;

@@ -123,12 +123,27 @@ static MAPLESU_NOCFI void maplesu_policy_init(void)
     maplesu_policy_probe.symbol_name = "__arm64_sys_prctl";
     maplesu_policy_probe.pre_handler = maplesu_policy_control_pre;
     if (register_kprobe(&maplesu_policy_probe) < 0) return;
-    /* Accept only the first instruction, or native arm64's skipped BTI pad.
-     * A vendor probe offset after PAC/SP changes is not a redirectable entry. */
-    if (maplesu_policy_probe.addr != entry &&
-        !(maplesu_policy_probe.addr == entry + 4 && *(const u32 *)entry == 0xd503245f)) {
-        unregister_kprobe(&maplesu_policy_probe);
-        return;
+    /* Accept only the first instruction, or native arm64's skipped BTI / ftrace
+     * NOP pads. A vendor probe offset after PAC/SP changes is rejected. */
+    {
+        uptr landed = (uptr)maplesu_policy_probe.addr;
+        uptr canon_entry = ((entry & (1ULL << 55)) && ((entry >> 56) >= 0xf0ULL))
+            ? (entry | (0xffULL << 56)) : entry;
+        uptr canon_landed = ((landed & (1ULL << 55)) && ((landed >> 56) >= 0xf0ULL))
+            ? (landed | (0xffULL << 56)) : landed;
+        uptr cur;
+        if (!canon_landed || canon_landed < canon_entry ||
+            ((canon_landed - canon_entry) & 3UL) || (canon_landed - canon_entry) > 16UL) {
+            unregister_kprobe(&maplesu_policy_probe);
+            return;
+        }
+        for (cur = canon_entry; cur < canon_landed; cur += 4UL) {
+            u32 word = *(const u32 *)cur;
+            if (word != 0xd503201fU && (word & 0xffffff3fU) != 0xd503241fU) {
+                unregister_kprobe(&maplesu_policy_probe);
+                return;
+            }
+        }
     }
     maplesu_policy_available = 1;
 #ifdef MAPLESU_L3_BOOT_SDK
