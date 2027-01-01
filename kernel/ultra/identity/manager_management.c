@@ -136,7 +136,7 @@ static int msu_resident_check_no_kprobe(void *address)
 #error "select exactly one native-text or resident Legacy provider"
 #endif
 
-#define MSU_MANAGEMENT_SLOTS 128U
+#define MSU_MANAGEMENT_SLOTS 64U
 #ifndef MSU_MANAGEMENT_CRED_UCOUNTS
 #error "management requires target cred field/helper selection"
 #endif

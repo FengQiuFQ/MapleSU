@@ -68,6 +68,11 @@ internal class UltraKernelOriginalRecovery(private val assets: UltraKernelAssetS
         receipt.spec
     }.getOrNull()
 
+    /** Fast local-receipt check that avoids scanning packaged release catalogs when no local receipt matches. */
+    internal fun hasLocalReceipt(currentBoot: File, receiptsDirectory: File): Boolean = runCatching {
+        matchingReceipt(currentBoot, receiptsDirectory, generatedOnly = false) != null
+    }.getOrDefault(false)
+
     /** Keep the signed container binding separate from the unsigned reconstruction proof. */
     fun retainSignedCandidate(unsigned: File, signed: File, receiptsDirectory: File): Boolean = runCatching {
         if (dev.maplesu.image.UltraInitBootProducer.recognizes(unsigned)) {

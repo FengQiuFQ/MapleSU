@@ -23,14 +23,16 @@ class WorkModeViewModel : ViewModel() {
     }
 
     fun refresh() {
-        val current = ModeRuntime.active
+        val current = ModeRuntime.active ?: runCatching {
+            dev.maplesu.manager.installer.InstallTargetModePrefs.store(com.maplesu.core.ksuApp).load().workMode
+        }.getOrDefault(WorkMode.LITE)
         val pendingId = WorkModeSwitchSession.switchId
         val state = WorkModeUiState().reduce(
             WorkModeEvent.Detected(
                 state = ModeRuntime.latestDetection?.state ?: ModeState.INDETERMINATE,
                 capabilities = ModeRuntime.capabilities,
                 current = current,
-                masked = runCatching { currentWorkModeHiddenMask() }.getOrDefault(true),
+                masked = runCatching { currentWorkModeHiddenMask() }.getOrDefault(false),
                 switchSupported = true,
                 jailbreakActive = jailbreakActive,
             ),

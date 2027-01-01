@@ -34,6 +34,9 @@ internal class StockOriginalResolver(
         val sizes = mapOf(partition to snapshot.partitions.getValue(partition).size)
         fun hasIssueOrSdkMarker(image: File, header: BootImageInspector.Report): Boolean {
             if (hasSdkRecoveryMarker(image, header)) return true
+            if (runCatching { dev.maplesu.image.UltraInitBootProducer.recognizes(image) }.getOrDefault(false)) return true
+            if (partition == "boot" && receipts != null && assets != null &&
+                UltraKernelOriginalRecovery(assets).hasLocalReceipt(image, receipts)) return true
             if (header.ramdiskSize <= 0L) return false
             val ramdisk = runCatching { dev.maplesu.image.RamdiskInspector.inspect(image) }.getOrNull()
                 ?: return true
@@ -58,7 +61,7 @@ internal class StockOriginalResolver(
                 UltraKernelSpec.releaseOf(UltraKernelPlan.readKernel(bootImage)) == snapshot.kernelRelease
             }.getOrDefault(true)
         }
-        fun candidate(images: Map<String, File>, slot: String, preferUnpatched: Boolean = true): Resolution? {
+        fun validateSlotInput(images: Map<String, File>, slot: String): Pair<File, BootImageInspector.Report>? {
             val image = images[partition] ?: return null
             if (!image.isFile || Files.isSymbolicLink(image.toPath()) || image.length() != sizes[partition]) return null
             val header = try { BootImageInspector.inspect(image) } catch (error: BootImageInspector.InvalidImageException) {
@@ -69,17 +72,72 @@ internal class StockOriginalResolver(
             if (slot == snapshot.slotSuffix) check(UltraKernelSpec.sha256(image) ==
                 snapshot.partitions.getValue(partition).sha256) { "INSTALLER_IMAGE_CHANGED" }
             if (!slotMatchesRelease(images, slot)) return null
+            return image to header
+        }
+        fun candidate(images: Map<String, File>, slot: String, preferUnpatched: Boolean = true): Resolution? {
+            val (image, header) = validateSlotInput(images, slot) ?: return null
             if (preferUnpatched && hasIssueOrSdkMarker(image, header)) return null
             return publish(mapOf(partition to image), sizes, output, "slot-input", slot)
         }
+        fun recoverOwnedForInstall(images: Map<String, File>, slot: String): Resolution? {
+            val (image, _) = validateSlotInput(images, slot) ?: return null
+            val targetSize = sizes.getValue(partition)
+            val stageDir = File(output, "install-owned-recovery-${slot.ifEmpty { "current" }}")
+            return try {
+                val restoredRaw = when (partition) {
+                    "init_boot" -> {
+                        if (assets == null || !dev.maplesu.image.UltraInitBootProducer.recognizes(image)) return null
+                        check(stageDir.isDirectory || stageDir.mkdirs()) { "INSTALLER_STOCK_BACKUP_MISMATCH" }
+                        dev.maplesu.image.UltraInitBootProducer.restore(image, File(stageDir, "restored-init_boot.img"))
+                    }
+                    "boot" -> {
+                        val recovery = assets?.let(::UltraKernelOriginalRecovery) ?: return null
+                        val receiptDir = receipts ?: File(output, "no-receipts")
+                        (recovery.recover(image, receiptDir, originals, File(stageDir, "gen"), generatedOnly = true)
+                            ?: recovery.recover(image, receiptDir, originals, File(stageDir, "full"), generatedOnly = false))
+                            ?.image ?: return null
+                    }
+                    else -> return null
+                }
+                if (!restoredRaw.isFile || restoredRaw.length() > targetSize) return null
+                val prepared = if (restoredRaw.length() == targetSize) {
+                    restoredRaw
+                } else {
+                    if (AvbFooter.parse(restoredRaw).present) return null
+                    check(stageDir.isDirectory || stageDir.mkdirs()) { "INSTALLER_STOCK_BACKUP_MISMATCH" }
+                    File(stageDir, "padded-$partition.img").also { padded ->
+                        restoredRaw.copyTo(padded, overwrite = true)
+                        RandomAccessFile(padded, "rw").use { raf ->
+                            raf.setLength(targetSize)
+                            raf.fd.sync()
+                        }
+                    }
+                }
+                if (slot == snapshot.slotSuffix) check(UltraKernelSpec.sha256(image) ==
+                    snapshot.partitions.getValue(partition).sha256) { "INSTALLER_IMAGE_CHANGED" }
+                if (partition == "boot" && slot != snapshot.slotSuffix) {
+                    val release = runCatching { UltraKernelSpec.releaseOf(UltraKernelPlan.readKernel(prepared)) }.getOrNull()
+                    if (release != snapshot.kernelRelease) return null
+                }
+                publish(mapOf(partition to prepared), sizes, output, "maplesu-owned", slot)
+            } catch (error: Throwable) {
+                rethrowInstallerCancellation(error)
+                if (error is IllegalStateException && error.message == "INSTALLER_IMAGE_CHANGED") throw error
+                null
+            } finally {
+                stageDir.deleteRecursively()
+            }
+        }
         candidate(live, snapshot.slotSuffix)?.let { return it }
+        recoverOwnedForInstall(live, snapshot.slotSuffix)?.let { return it }
         val other = if (snapshot.slotSuffix in setOf("_a", "_b")) {
             runCatching { alternate(File(output, "alternate")) }.onFailure {
                 rethrowInstallerCancellation(it)
             }.getOrNull()?.takeIf { it.slot == if (snapshot.slotSuffix == "_a") "_b" else "_a" }
         } else null
         other?.let { candidate(it.images, it.slot, preferUnpatched = true) }?.let { return it }
-        // If both slots carry patch markers or structural issues, force-patch the current slot directly.
+        other?.let { recoverOwnedForInstall(it.images, it.slot) }?.let { return it }
+        // If both slots carry unrecoverable foreign patch markers or structural issues, force-patch current directly.
         candidate(live, snapshot.slotSuffix, preferUnpatched = false)?.let { return it }
         other?.let { candidate(it.images, it.slot, preferUnpatched = false) }?.let { return it }
         error("INSTALLER_SOURCE_INVALID")

@@ -14,10 +14,8 @@ internal fun projectModeSwitchStatus(
     knownPending: Boolean = false,
 ): ModeSwitchUiState {
     if (status == null || status.switchId != switchId) {
-        // A route alone is not a running fact. Once execution was observed (or this process
-        // owns a pending operation), missing reads retain the navigation lock indefinitely.
-        return if (previous.phase == ModeSwitchPhase.ATTACHING && !facadeExecuting && !knownPending)
-            previous.copy(phase = ModeSwitchPhase.MISSING) else previous
+        return if (previous.phase == ModeSwitchPhase.ATTACHING && !facadeExecuting)
+            previous.copy(phase = ModeSwitchPhase.MISSING, pending = false) else previous
     }
     val recovery = status.state == "RECOVERY_REQUIRED"
     val phase = when {

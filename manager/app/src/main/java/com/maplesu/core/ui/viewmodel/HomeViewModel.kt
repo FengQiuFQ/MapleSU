@@ -456,7 +456,7 @@ class HomeViewModel(
      */
     private suspend fun publishEntryFacts() {
         val hidden = readHiddenFacts()
-        if (hidden.suppressEntries || _uiState.value.environmentMode == null) {
+        if (hidden.suppressEntries) {
             _entryFacts.value = HomeEntryFacts.beforeFirstRead(hidden)
             return
         }
@@ -468,7 +468,7 @@ class HomeViewModel(
             )
         }
         val latest = readHiddenFacts()
-        _entryFacts.value = if (latest.suppressEntries || _uiState.value.environmentMode == null) {
+        _entryFacts.value = if (latest.suppressEntries) {
             HomeEntryFacts.beforeFirstRead(latest)
         } else {
             facts.copy(hidden = latest)

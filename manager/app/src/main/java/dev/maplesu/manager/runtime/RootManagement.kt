@@ -140,7 +140,7 @@ object RootManagement {
         // binaries keep priority.
         val setup = if (ultraCompat) {
             "export PATH=\"\$PATH:${ModuleToolDeployment.BINARY_DIR}:/data/adb/ksu/bin\" " +
-                "KSU=true KSU_UAPI_VER=7 KSU_KERNEL_VER_CODE=32704"
+                "ASH_STANDALONE=1 KSU=true KSU_VER=v3.0.0 KSU_VER_CODE=32704 KSU_UAPI_VER=7 KSU_KERNEL_VER_CODE=32704"
         } else {
             "export PATH=\"\$PATH:${ModuleToolDeployment.BINARY_DIR}\""
         }

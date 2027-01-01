@@ -33,14 +33,14 @@ internal class RootManagementTasks(
         startInternal(argv, owner, globalMnt, null, directStreams = false)
 
     fun startModule(argv: Array<out String>?, owner: IBinder?, environment: Array<out String>?): IRootTask =
-        startInternal(argv, owner, false, requireNotNull(environment) { "MODULE_ENVIRONMENT_REQUIRED" }.toList(),
+        startInternal(argv, owner, true, requireNotNull(environment) { "MODULE_ENVIRONMENT_REQUIRED" }.toList(),
             directStreams = false)
 
     fun startBuffered(argv: Array<out String>?, owner: IBinder?, globalMnt: Boolean): IRootTask =
         startInternal(argv, owner, globalMnt, null, directStreams = true)
 
     fun startModuleBuffered(argv: Array<out String>?, owner: IBinder?, environment: Array<out String>?): IRootTask =
-        startInternal(argv, owner, false, requireNotNull(environment) { "MODULE_ENVIRONMENT_REQUIRED" }.toList(),
+        startInternal(argv, owner, true, requireNotNull(environment) { "MODULE_ENVIRONMENT_REQUIRED" }.toList(),
             directStreams = true)
 
     private fun startInternal(argv: Array<out String>?, owner: IBinder?, globalMnt: Boolean,

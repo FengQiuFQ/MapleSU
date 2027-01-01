@@ -64,16 +64,17 @@ int maplesu_bootstrap_finish(const char *path, int64_t initialization_error) {
         return 1;
     }
 
-    /* The original pre-load path has already created the one-byte '1' marker.
-     * Update that inode without truncation: a failed write retains protection.
+    /* Update or materialize safe_flag without O_TRUNC so an existing '1'
+     * marker is preserved on write failure, while 0-byte or reset flags (when
+     * no user modules armed '1') still commit '2' and completion receipts.
      */
     int fd = (int)syscall(SYS_openat, AT_FDCWD, path,
-                         O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+                         O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (fd < 0) return failed("open safe flag");
     struct stat st;
     int result = 1;
     if (syscall(SYS_fstat, fd, &st) || !S_ISREG(st.st_mode) ||
-        st.st_uid != 0 || st.st_nlink != 1 || st.st_size != 1) {
+        st.st_uid != 0 || st.st_nlink != 1 || (st.st_size != 0 && st.st_size != 1)) {
         failed("validate safe flag");
         goto done;
     }

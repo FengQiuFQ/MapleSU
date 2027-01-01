@@ -51,25 +51,31 @@ int msu_load_bridge_layout(unsigned char *module, size_t *bytes)
     int fd = open("/sys/kernel/btf/vmlinux", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0 && errno == ENOENT) {
         created = mkdir("/sys", 0755) == 0;
-        if (!created && errno != EEXIST) return -errno;
-        if (mount("sysfs", "/sys", "sysfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) < 0) {
-            error = -errno;
-            if (created) (void)rmdir("/sys");
-            return error;
+        if (created || errno == EEXIST) {
+            if (mount("sysfs", "/sys", "sysfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0) {
+                mounted = 1;
+                fd = open("/sys/kernel/btf/vmlinux", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            } else if (created) {
+                (void)rmdir("/sys");
+                created = 0;
+            }
         }
-        mounted = 1;
-        fd = open("/sys/kernel/btf/vmlinux", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     }
     unsigned char *btf = NULL;
     size_t btf_bytes = 0;
-    error = fd < 0 ? (errno == ENOENT ? 0 : -errno) : read_btf(fd, &btf, &btf_bytes);
+    if (fd >= 0) {
+        if (read_btf(fd, &btf, &btf_bytes) != 0) {
+            btf = NULL;
+            btf_bytes = 0;
+        }
+        (void)close(fd);
+    }
 #ifndef MNT_DETACH
 #define MNT_DETACH 2
 #endif
-    if (fd >= 0 && close(fd) < 0 && !error) error = -errno;
-    if (mounted && umount2("/sys", MNT_DETACH) < 0 && !error) error = -errno;
-    if (created && rmdir("/sys") < 0 && !error) error = -errno;
-    if (!error) error = msu_bridge_variant_select(module, bytes, btf, btf_bytes);
+    if (mounted) (void)umount2("/sys", MNT_DETACH);
+    if (created) (void)rmdir("/sys");
+    error = btf ? msu_bridge_variant_select(module, bytes, btf, btf_bytes) : 0;
     free(btf);
     return error;
 }

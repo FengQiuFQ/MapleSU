@@ -199,6 +199,9 @@ static int __init msu_init_bridge_start(void)
     if (error) pr_warn("MapleSU credential domain initialization: %d\n", error);
 #endif
     if (!msu_init_bridge_checked_lookup("vmalloc")) allocator_flags = MSU_BOOT_SDK_ALLOCATOR_NOPROF;
+    if (msu_init_bridge_checked_lookup((allocator_flags & MSU_BOOT_SDK_ALLOCATOR_NOPROF) ?
+            "vmalloc_user_noprof" : "vmalloc_user"))
+        allocator_flags |= MSU_BOOT_SDK_ALLOCATOR_USER_SAMPLE;
     if (!(allocator_flags & MSU_BOOT_SDK_ALLOCATOR_NOPROF) &&
         msu_init_bridge_checked_lookup("__vmalloc_init_range"))
         allocator_flags |= MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED |

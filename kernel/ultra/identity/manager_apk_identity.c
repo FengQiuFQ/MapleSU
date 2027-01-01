@@ -398,3 +398,188 @@ int msu_manager_apk_identity(const struct msu_apk_source *source,
 int msu_manager_installed_apk_identity(const struct msu_apk_source *source,
     const struct msu_manager_apk_pin *verified_current, msu_apk_u32 *generation)
 { return msu_apk_identity(source, verified_current, generation, 1); }
+
+static __attribute__((__noinline__)) int msu_extract_scheme_signers(
+    const struct msu_apk_source *s, msu_apk_u64 at, msu_apk_u64 end,
+    unsigned int scheme, int *requires_v3,
+    msu_apk_u8 (*out_digests)[32], msu_apk_u32 *out_count)
+{
+    msu_apk_u64 signers_end;
+    msu_apk_u32 parsed_signers = 0, unique_count = 0;
+    if (!msu_length(s, &at, end, &signers_end) || signers_end != end || at == signers_end)
+        return 0;
+    while (at < signers_end) {
+        msu_apk_u64 signer_end, data_end, digests_end, certs_end;
+        msu_apk_u64 cert_end, attrs_end, signatures_at, signatures_end, public_key_end;
+        msu_apk_u64 certificate_size;
+        msu_apk_u8 digest[32], sdk[8], outer_sdk[8];
+        msu_apk_u32 i;
+        int duplicate = 0;
+        if (!msu_length(s, &at, signers_end, &signer_end) ||
+            !msu_length(s, &at, signer_end, &data_end))
+            return 0;
+        if (scheme >= 3 && parsed_signers >= 1)
+            return 0;
+        if (parsed_signers >= MSU_APK_SIGNERS_MAX)
+            return 0;
+        ++parsed_signers;
+        signatures_at = data_end;
+        if (!msu_length(s, &at, data_end, &digests_end) ||
+            !msu_algorithm_records(s, at, digests_end))
+            return 0;
+        at = digests_end;
+        if (!msu_length(s, &at, data_end, &certs_end) ||
+            !msu_length(s, &at, certs_end, &cert_end))
+            return 0;
+        certificate_size = cert_end - at;
+        if (!certificate_size || certificate_size > s->cert_scratch_bytes ||
+            certificate_size > 8192U)
+            return 0;
+        if (!msu_read(s, at, s->cert_scratch, (size_t)certificate_size, cert_end) ||
+            s->sha256(s->context, s->cert_scratch, (size_t)certificate_size, digest))
+            return 0;
+        at = cert_end;
+        while (at < certs_end) {
+            if (!msu_length(s, &at, certs_end, &cert_end) || cert_end == at)
+                return 0;
+            at = cert_end;
+        }
+        if (scheme >= 3) {
+            if (!msu_read(s, at, sdk, sizeof(sdk), data_end) ||
+                msu_le32(sdk) > msu_le32(sdk + 4) ||
+                !msu_read(s, signatures_at, outer_sdk, sizeof(outer_sdk), signer_end) ||
+                !msu_equal(sdk, outer_sdk, sizeof(sdk)))
+                return 0;
+            at += sizeof(sdk);
+            signatures_at += sizeof(sdk);
+        }
+        if (!msu_length(s, &at, data_end, &attrs_end))
+            return 0;
+        while (at < attrs_end) {
+            msu_apk_u64 attr_end;
+            msu_apk_u8 attribute[4];
+            if (!msu_length(s, &at, attrs_end, &attr_end) ||
+                !msu_read(s, at, attribute, sizeof(attribute), attr_end))
+                return 0;
+            if (scheme == 2 && msu_le32(attribute) == MSU_APK_STRIPPING_PROTECTION) {
+                if (!msu_read(s, at + 4, attribute, sizeof(attribute), attr_end))
+                    return 0;
+                if (msu_le32(attribute) == 3)
+                    *requires_v3 = 1;
+            }
+            at = attr_end;
+        }
+        if (at < data_end) {
+            msu_apk_u64 reserved_end;
+            if (scheme != 2 || !msu_length(s, &at, data_end, &reserved_end) ||
+                reserved_end != at || at != data_end)
+                return 0;
+        }
+        at = signatures_at;
+        if (!msu_length(s, &at, signer_end, &signatures_end) ||
+            !msu_algorithm_records(s, at, signatures_end))
+            return 0;
+        at = signatures_end;
+        if (!msu_length(s, &at, signer_end, &public_key_end) ||
+            public_key_end == at || public_key_end != signer_end)
+            return 0;
+        at = signer_end;
+        if (out_digests) {
+            for (i = 0; i < unique_count; ++i) {
+                if (msu_equal(out_digests[i], digest, sizeof(digest))) {
+                    duplicate = 1;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                for (i = 0; i < 32U; ++i)
+                    out_digests[unique_count][i] = digest[i];
+                ++unique_count;
+            }
+        }
+    }
+    if (out_count)
+        *out_count = unique_count;
+    return parsed_signers != 0;
+}
+
+__attribute__((__noinline__))
+int msu_apk_extract_signers(const struct msu_apk_source *source,
+                            struct msu_apk_signers *out)
+{
+    static const msu_apk_u8 magic[16] = {
+        'A', 'P', 'K', ' ', 'S', 'i', 'g', ' ',
+        'B', 'l', 'o', 'c', 'k', ' ', '4', '2',
+    };
+    struct msu_apk_directory cd;
+    msu_apk_u8 footer[24], bytes[12];
+    msu_apk_u64 length, block_start, at, pairs_end;
+    unsigned int v2 = 0, v3 = 0, v31 = 0, i, j;
+    int requires_v3 = 0;
+    if (!out)
+        return 0;
+    out->count = 0;
+    out->v31_count = 0;
+    if (!source || !source->read_at || !source->sha256 ||
+        !source->cert_scratch || source->cert_scratch_bytes < MSU_APK_CERT_LIMIT ||
+        !msu_directory(source, &cd))
+        return 0;
+    if (!msu_read(source, cd.offset - 24, footer, sizeof(footer), cd.offset) ||
+        !msu_equal(footer + 8, magic, sizeof(magic)))
+        return 0;
+    length = msu_le64(footer);
+    if (length < 24 || length > 0x7fffffffU || length > cd.offset - 8)
+        return 0;
+    block_start = cd.offset - length - 8;
+    if (!msu_read(source, block_start, bytes, 8, cd.offset) || msu_le64(bytes) != length)
+        return 0;
+    at = block_start + 8;
+    pairs_end = cd.offset - 24;
+    while (at < pairs_end) {
+        msu_apk_u64 pair_end;
+        msu_apk_u32 id;
+        if (!msu_read(source, at, bytes, 12, pairs_end))
+            return 0;
+        length = msu_le64(bytes);
+        at += 8;
+        if (length < 4 || length > 0x7fffffffU || length > pairs_end - at)
+            return 0;
+        pair_end = at + length;
+        id = msu_le32(bytes + 8);
+        if (id == MSU_APK_V2) {
+            if (++v2 != 1)
+                return 0;
+            if (!msu_extract_scheme_signers(source, at + 4, pair_end, 2, &requires_v3,
+                    v3 ? (msu_apk_u8 (*)[32])0 : out->digests,
+                    v3 ? (msu_apk_u32 *)0 : &out->count))
+                return 0;
+        } else if (id == MSU_APK_V3) {
+            if (++v3 != 1)
+                return 0;
+            out->count = 0;
+            if (!msu_extract_scheme_signers(source, at + 4, pair_end, 3, &requires_v3,
+                    out->digests, &out->count))
+                return 0;
+        } else if (id == MSU_APK_V31) {
+            if (++v31 != 1)
+                return 0;
+            out->v31_count = 0;
+            if (!msu_extract_scheme_signers(source, at + 4, pair_end, 3, &requires_v3,
+                    out->v31_digests, &out->v31_count))
+                return 0;
+        }
+        at = pair_end;
+    }
+    if (at != pairs_end || (!v2 && !v3 && !v31))
+        return 0;
+    if (requires_v3 && !v3 && !v31)
+        return 0;
+    if (!v3 && v31) {
+        for (i = 0; i < out->v31_count; ++i)
+            for (j = 0; j < 32U; ++j)
+                out->digests[i][j] = out->v31_digests[i][j];
+        out->count = out->v31_count;
+        out->v31_count = 0;
+    }
+    return out->count != 0;
+}

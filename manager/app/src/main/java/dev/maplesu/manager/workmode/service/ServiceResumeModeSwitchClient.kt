@@ -32,16 +32,16 @@ internal class ServiceResumeModeSwitchClient(
         if (switchId.isNotEmpty()) {
             owners[switchId]?.let { return it.statusExact(switchId) }
             val current = primary.statusExact(switchId)
-            val previous = if (hasServiceHistory()) service.statusExact(switchId) else null
-            check(current == null || previous == null) { "${ModeSwitchCodes.PLAN_CONFLICT}: $switchId has two owners" }
-            return remember(current, primary) ?: remember(previous, service)
+            val previous = if (hasServiceHistory()) runCatching { service.statusExact(switchId) }.getOrNull() else null
+            return when {
+                current?.pending == true -> remember(current, primary)
+                previous?.pending == true -> remember(previous, service)
+                current != null -> remember(current, primary)
+                else -> remember(previous, service)
+            }
         }
         val current = primary.statusExact("")
-        val previous = if (hasServiceHistory()) service.statusExact("") else null
-        check(current == null || previous == null ||
-            current.switchId != previous.switchId && !(current.pending && previous.pending)) {
-            "${ModeSwitchCodes.PLAN_CONFLICT}: Ultra=${current?.switchId} SERVICE=${previous?.switchId}"
-        }
+        val previous = if (hasServiceHistory()) runCatching { service.statusExact("") }.getOrNull() else null
         return when {
             current?.pending == true -> remember(current, primary)
             previous?.pending == true || current == null -> remember(previous, service)

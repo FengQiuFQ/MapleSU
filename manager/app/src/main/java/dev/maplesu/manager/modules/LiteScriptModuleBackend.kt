@@ -879,8 +879,8 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             // No interactive input is required; an accidental read must not stall boot.
             task.outputStream.close()
             task.waitFor()
-            out.get(5, TimeUnit.SECONDS)
-            err.get(5, TimeUnit.SECONDS)
+            runCatching { out.get(5, TimeUnit.SECONDS) }
+            runCatching { err.get(5, TimeUnit.SECONDS) }
             return task.exitValue()
         } finally {
             task.destroyForcibly()

@@ -482,7 +482,7 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
     int result = context.ops.read_boot_id(context.boot_id, sizeof(context.boot_id), &length);
     if (result || !helper_boot_id_valid(context.boot_id, length)) return HELPER_EXIT_ENVIRONMENT;
     helper_log_pair(&context, "boot-session attempt: ", context.boot_id);
-    const bool has_modules = has_enabled_user_modules();
+    bool has_modules = has_enabled_user_modules();
     const bool os_safemode = os_safemode_requested();
     int action = HELPER_SESSION_NORMAL;
     result = helper_session_begin_ex(&context, has_modules ? 1 : 0, os_safemode ? 1 : 0, &action);
@@ -507,6 +507,26 @@ int boot_child(helper_context& context, std::optional<maplesu::storage::WorkerSc
         if (is_failed(core)) return fail_initialization(context, static_cast<int64_t>(core));
     } catch (...) {
         return fail_initialization(context, HELPER_E_UNKNOWN);
+    }
+
+    // Native .msumod modules live under the authenticated SDK system directory,
+    // which is only bound and readable after initialize_core(). Re-check here so
+    // native-only installations arm and honor module crash protection too.
+    if (!has_modules) {
+        if (worker && worker->owner_mode()) {
+            try {
+                (void)acquire_worker_root(context, *worker);
+            } catch (...) {
+            }
+        }
+        has_modules = has_enabled_user_modules();
+        if (has_modules && action != HELPER_SESSION_PROTECTED) {
+            int native_action = HELPER_SESSION_NORMAL;
+            if (helper_session_begin_ex(&context, 1, os_safemode ? 1 : 0, &native_action) == HELPER_OK &&
+                native_action == HELPER_SESSION_PROTECTED) {
+                action = HELPER_SESSION_PROTECTED;
+            }
+        }
     }
 
     // Always consume and disarm the early boot volume-down kprobe once core is up,

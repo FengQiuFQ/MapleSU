@@ -13,7 +13,7 @@ state=$working/module-boot/events
 busybox=$bin/busybox
 runner=$bin/module-run.sh
 export ASH_STANDALONE=1
-export PATH="${PATH:-/system/bin:/system/xbin}:$bin"
+export PATH="${PATH:-/system/bin:/system/xbin}:$bin:/data/adb/ksu/bin"
 [ "$(id -u)" = 0 ] || exit 77
 [ -x "$busybox" ] && [ -f "$runner" ] && [ ! -L "$runner" ] || exit 69
 for parent in /data/adb "$working" "$working/module-boot" "$state" "$modules" "$owners"; do
@@ -769,7 +769,7 @@ module_stage_receipt() {
 }
 policies() {
   local directory domain_rules= compatibility= active_modules=0 zygisk=0 code=0 policy_code=0 policy_state= domain_tmp=
-  local policy_dir=/data/adb/maplesu/module-policy hide_active=0
+  local policy_dir=/data/adb/maplesu/module-policy hide_active=0 load_active=0 effective_policy=
   rm -f -- "$state/module-domain"
   set --
   for directory in "$modules"/*; do
@@ -781,11 +781,15 @@ policies() {
     case "${directory##*/}" in zygisksu|rezygisk) zygisk=1 ;; esac
   done
   [ "$active_modules" = 1 ] || return 0
-  if [ ! -L "$policy_dir" ] && [ -f "$policy_dir/effective" ] && [ ! -L "$policy_dir/effective" ] &&
-     [ "$(cat "$policy_dir/effective" 2>/dev/null)" = "v1:3:3:$boot" ] &&
-     [ "$(cat "$policy_dir/fallback" 2>/dev/null)" != "v1:$boot" ] &&
-     [ "$(cat "$policy_dir/hook-pending" 2>/dev/null)" != "v1:$boot" ]; then
-    hide_active=1
+  if [ ! -L "$policy_dir" ] && [ -f "$policy_dir/effective" ] && [ ! -L "$policy_dir/effective" ]; then
+    effective_policy=$(cat "$policy_dir/effective" 2>/dev/null || :)
+    if [ "$effective_policy" = "v1:3:3:$boot" ] &&
+       [ "$(cat "$policy_dir/fallback" 2>/dev/null)" != "v1:$boot" ] &&
+       [ "$(cat "$policy_dir/hook-pending" 2>/dev/null)" != "v1:$boot" ]; then
+      hide_active=1
+    elif [ "$effective_policy" = "v1:1:1:$boot" ]; then
+      load_active=1
+    fi
   fi
   # Only create permissive u:r:su:s0 when Mode::Hide (3) owns this boot's clean
   # pre-module policy_view snapshot (making u:r:su:s0 invisible to app UIDs).
@@ -818,6 +822,8 @@ allow domain su unix_stream_socket { read write connectto getopt getattr setopt 
 allow domain su unix_dgram_socket { read write sendto getopt getattr setopt }
 allow domain su memfd_file { execute getattr map read write }
 allow domain su binder *
+allow domain su keystore_key *
+allow domain su keystore2_key *
 allow system_server su process { getpgid sigkill }
 MAPLESU_MODULE_DOMAIN_RULES
       code=$?
@@ -825,9 +831,9 @@ MAPLESU_MODULE_DOMAIN_RULES
     fi
   fi
   # Next, NyaZygisk and NeoZygisk use zygisksu; ReZygisk uses rezygisk.
-  # Their init-child tracers need this across zygote exec. Only active,
-  # SDK-owned providers opt in, never modules that merely consume Zygisk.
-  if [ "$code" = 0 ] && [ "$zygisk" = 1 ]; then
+  # In Mode::Load (1), standalone init-spawned module daemons (e.g. TEESimulator/-RS,
+  # OhMyKeymint, TrickyStore) also run in u:r:init:s0 when Mode::Hide is off.
+  if [ "$code" = 0 ] && { [ "$zygisk" = 1 ] || [ "$load_active" = 1 ]; }; then
     compatibility=$(umask 077; mktemp "$state/.next-policy.XXXXXX")
     code=$?
     if [ "$code" = 0 ]; then
@@ -836,6 +842,12 @@ allow init domain process ptrace
 allow init domain dir { getattr open read search }
 allow init domain file { getattr open read write }
 allow init domain lnk_file { getattr read }
+allow init domain binder *
+allow domain init binder *
+allow domain init keystore_key *
+allow domain init keystore2_key *
+allow init keystore_key * *
+allow init keystore2_key * *
 allow init init process execmem
 allow init adb_data_file dir { getattr open read search }
 allow init adb_data_file file { execute execute_no_trans getattr map open read relabelfrom relabelto }
@@ -1098,6 +1110,7 @@ esac
   deadline=$(( $(now) + 35000 ))
   case "$event" in
     post-fs-data)
+      rm -f -- /data/adb/ksu/module_configs/*/tmp.config 2>/dev/null || :
       retire_legacy_install_recovery
       merge_updates
       clean_hot_trash; record "$?" hot-trash

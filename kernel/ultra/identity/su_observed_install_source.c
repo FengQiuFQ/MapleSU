@@ -43,6 +43,9 @@ struct msu_observed_member {
     struct file *apk;
     struct kstat stat;
     struct msu_observed_record_identity identity;
+    u32 alt_signer_count;
+    u8 alt_signers[MSU_OBSERVED_SIGNERS][32];
+    bool apk_identity_fallback;
     int identity_error;
 };
 struct msu_observed_pin {
@@ -220,6 +223,62 @@ static int msu_observed_sha256(const void *bytes,size_t length,u8 digest[32])
     if (length > 0xffffffffU) return -EOVERFLOW;
     sha256(bytes,(unsigned int)length,digest); return 0;
 }
+static int msu_observed_apk_read(void *opaque, u64 offset, void *bytes, size_t count)
+{
+    struct msu_observed_member *member = opaque;
+    loff_t pos;
+    ssize_t got;
+    if (!member || !member->apk || member->stat.size <= 0) return -EINVAL;
+    if (offset > (u64)member->stat.size || count > (u64)member->stat.size - offset) return -EINVAL;
+    pos = (loff_t)offset;
+    got = kernel_read(member->apk, bytes, count, &pos);
+    return got < 0 ? (int)got : got == (ssize_t)count ? 0 : -EIO;
+}
+static int msu_observed_apk_sha(void *opaque, const void *bytes, size_t count, u8 digest[32])
+{
+    (void)opaque;
+    return msu_observed_sha256(bytes, count, digest);
+}
+static noinline int msu_observed_extract_apk_identity(struct msu_observed_member *member,
+    struct msu_record_bytes per_user,
+    struct msu_observed_identity_workspace *workspace,
+    struct msu_apk_signers *signers,
+    bool *used_user_xml)
+{
+    struct msu_apk_source source;
+    u64 user_install_ms = 0;
+    if (!member || !member->apk || member->stat.size <= 0 || !member->stat.nlink ||
+        !workspace || !signers)
+        return -EOPNOTSUPP;
+    memset(&source, 0, sizeof(source));
+    source.context = member;
+    source.length = (u64)member->stat.size;
+    source.read_at = msu_observed_apk_read;
+    source.sha256 = msu_observed_apk_sha;
+    source.cert_scratch = workspace->certificate;
+    source.cert_scratch_bytes = sizeof(workspace->certificate);
+    if (!msu_apk_extract_signers(&source, signers) ||
+        !signers->count || signers->count > MSU_OBSERVED_SIGNERS ||
+        signers->v31_count > MSU_OBSERVED_SIGNERS)
+        return -EOPNOTSUPP;
+    memset(&member->identity, 0, sizeof(member->identity));
+    member->alt_signer_count = 0;
+    memset(member->alt_signers, 0, sizeof(member->alt_signers));
+    if (per_user.length) {
+        if (used_user_xml) *used_user_xml = true;
+        if (!msu_read_observed_user_install_time(per_user, member->name.package, workspace, &user_install_ms) &&
+            user_install_ms) {
+            member->identity.first_install_ms = user_install_ms;
+        }
+    }
+    member->identity.signer_count = signers->count;
+    memcpy(member->identity.signers, signers->digests, signers->count * 32U);
+    if (signers->v31_count) {
+        member->alt_signer_count = signers->v31_count;
+        memcpy(member->alt_signers, signers->v31_digests, signers->v31_count * 32U);
+    }
+    return 0;
+}
 struct msu_observed_apk_directory {
     struct dir_context context;
     char name[256];
@@ -291,6 +350,7 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     struct msu_observed_document *docs = NULL;
     struct msu_record_workspace *workspace = NULL;
     struct msu_observed_identity_workspace *identity_workspace = NULL;
+    struct msu_apk_signers *apk_signers = NULL;
     struct msu_observed_pin *pin = NULL;
     struct msu_install_record *record = NULL;
     struct msu_record_bytes data[3];
@@ -298,17 +358,18 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     const char *user_paths[] = {main,backup,reserve};
     struct kstat after;
     struct file *check = NULL;
-    u32 i, kept = 0, doc_limit = 1;
-    bool used_xml_records = false;
+    u32 i, kept = 0;
+    bool used_xml_records = false, used_user_xml = false;
     int error;
     *output = NULL;
     pin = kvzalloc(sizeof(*pin) + sizeof(pin->members[0]) * MSU_SU_INSTALL_MAX_MEMBERS,GFP_KERNEL);
     workspace = kvzalloc(sizeof(*workspace),GFP_KERNEL);
     record = kzalloc(sizeof(*record),GFP_KERNEL);
     identity_workspace = kvzalloc(sizeof(*identity_workspace),GFP_KERNEL);
+    apk_signers = kzalloc(sizeof(*apk_signers),GFP_KERNEL);
     docs = kcalloc(3,sizeof(*docs),GFP_KERNEL);
     if (pin) kref_init(&pin->refs);
-    if (!pin || !workspace || !record || !identity_workspace || !docs) { error = -ENOMEM; goto out; }
+    if (!pin || !workspace || !record || !identity_workspace || !apk_signers || !docs) { error = -ENOMEM; goto out; }
     pin->full_uid = uid;
     error = msu_observed_document(list_paths,1,false,&docs[0]);
     if (error) goto out;
@@ -332,7 +393,9 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
         if (!error) used_xml_records = true;
         if (error == -3) continue; /* Explicitly uninstalled for this user. */
         if (error && uid % 100000U >= 10000U && uid % 100000U <= 19999U) {
-            int fallback_rc = msu_read_observed_list_and_user(data[0],data[2],uid,
+            int fallback_rc;
+            if (data[2].length) used_user_xml = true;
+            fallback_rc = msu_read_observed_list_and_user(data[0],data[2],uid,
                 pin->members[i].name.package,workspace);
             if (fallback_rc == -3) continue;
             if (fallback_rc != -2 &&
@@ -353,7 +416,13 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
         pin->members[kept].identity_error = data[1].length ? msu_read_observed_record_identity(data[1],data[2],
             uid % 100000U,pin->members[kept].name.package,identity_workspace,
             msu_observed_sha256,&pin->members[kept].identity) : -ENOENT;
-        if (!pin->members[kept].identity_error) used_xml_records = true;
+        if (!pin->members[kept].identity_error) {
+            used_xml_records = true;
+        } else if (!msu_observed_extract_apk_identity(&pin->members[kept], data[2],
+                       identity_workspace, apk_signers, &used_user_xml)) {
+            pin->members[kept].identity_error = 0;
+            pin->members[kept].apk_identity_fallback = true;
+        }
         pin->names[kept] = pin->members[kept].name;
         ++kept;
     }
@@ -370,8 +439,9 @@ static noinline int msu_observed_capture(u32 uid, struct msu_observed_pin **outp
     }
     /* Re-resolve each relied-on document to detect replacement/partial scans.
      * Unrelated package XML writes do not invalidate fallback /data/app pins. */
-    doc_limit = used_xml_records ? 3U : 1U;
-    for (i = 0; i < doc_limit; ++i) {
+    for (i = 0; i < 3U; ++i) {
+        if (i == 1U && !used_xml_records) continue;
+        if (i == 2U && !used_xml_records && !used_user_xml) continue;
         if (!docs[i].file) continue;
         error = msu_kernel_stat_protected_path(docs[i].path,false,&check,&after);
         if (error || msu_dynamic_file_inode(check) != msu_dynamic_file_inode(docs[i].file) ||
@@ -388,7 +458,7 @@ out:
     if (check) fput(check);
     if (pin) msu_observed_put(pin);
     if (docs) for (i = 0; i < 3; ++i) msu_observed_drop_document(&docs[i]);
-    kfree(docs);
+    kfree(docs); kfree(apk_signers);
     kvfree(workspace); kvfree(identity_workspace); kfree(record);
     return error;
 }
@@ -401,8 +471,23 @@ static bool msu_observed_same(const struct msu_observed_pin *a,const struct msu_
             strcmp(a->members[i].apk_path,b->members[i].apk_path) ||
             msu_dynamic_file_inode(a->members[i].apk) != msu_dynamic_file_inode(b->members[i].apk) ||
             !msu_observed_stat_equal(&a->members[i].stat,&b->members[i].stat) ||
+            a->members[i].apk_identity_fallback != b->members[i].apk_identity_fallback ||
             a->members[i].identity_error != b->members[i].identity_error ||
-            memcmp(&a->members[i].identity,&b->members[i].identity,sizeof(a->members[i].identity))) return false;
+            memcmp(&a->members[i].identity,&b->members[i].identity,sizeof(a->members[i].identity)) ||
+            a->members[i].alt_signer_count != b->members[i].alt_signer_count ||
+            memcmp(a->members[i].alt_signers,b->members[i].alt_signers,sizeof(a->members[i].alt_signers))) return false;
+    return true;
+}
+static bool msu_observed_signers_match(const u8 (*signers)[32], u32 signer_count,
+    const u8 (*expected)[32], u32 expected_count)
+{
+    u32 i, j;
+    if (signer_count != expected_count) return false;
+    for (i = 0; i < signer_count; ++i) {
+        for (j = 0; j < expected_count; ++j)
+            if (!memcmp(signers[i], expected[j], 32)) break;
+        if (j == expected_count) return false;
+    }
     return true;
 }
 int msu_su_observed_match_saved_member(const struct msu_su_verified_install *installation,
@@ -420,15 +505,19 @@ int msu_su_observed_match_saved_member(const struct msu_su_verified_install *ins
         if (!strcmp(pin->members[i].name.package,package)) { member = &pin->members[i]; break; }
     if (!member) return -ENOENT;
     if (member->identity_error) return -EOPNOTSUPP;
-    if (first_install_ms != member->identity.first_install_ms ||
-        signer_count != member->identity.signer_count) return -ENOENT;
-    for (i = 0; i < signer_count; ++i) {
-        for (j = 0; j < i; ++j) if (!memcmp(signers[i],signers[j],32)) return -EINVAL;
-        for (j = 0; j < member->identity.signer_count; ++j)
-            if (!memcmp(signers[i],member->identity.signers[j],32)) break;
-        if (j == member->identity.signer_count) return -ENOENT;
-    }
-    return 0;
+    for (i = 0; i < signer_count; ++i)
+        for (j = 0; j < i; ++j)
+            if (!memcmp(signers[i],signers[j],32)) return -EINVAL;
+    if ((!member->apk_identity_fallback || member->identity.first_install_ms != 0) &&
+        first_install_ms != member->identity.first_install_ms) return -ENOENT;
+    if (msu_observed_signers_match(signers, signer_count,
+            member->identity.signers, member->identity.signer_count))
+        return 0;
+    if (member->apk_identity_fallback && member->alt_signer_count &&
+        msu_observed_signers_match(signers, signer_count,
+            member->alt_signers, member->alt_signer_count))
+        return 0;
+    return -ENOENT;
 }
 static int msu_observed_pin_current(const void *owner,u32 uid,struct msu_su_verified_install *output)
 {

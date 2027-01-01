@@ -25,6 +25,7 @@ RAW_KMIS = ("android14-6.1", "android15-6.6", "android16-6.12", "android17-6.18"
 CLAIM_FLAGS = (
     "-Werror -Wno-declaration-after-statement -fno-lto "
     "-fno-sanitize=cfi,shadow-call-stack -fno-stack-protector "
+    "-fno-asynchronous-unwind-tables -fno-unwind-tables "
     "-ffixed-x18 -fPIC -mbranch-protection=standard -mno-outline-atomics "
     "-ffunction-sections -fdata-sections -Oz"
 )
@@ -727,6 +728,8 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
                 "--entry=msu_manager_claim_entry",
                 "--strip-debug",
                 "-Bsymbolic",
+                "-z",
+                "norelro",
                 "-z",
                 "max-page-size=65536",
                 "-z",

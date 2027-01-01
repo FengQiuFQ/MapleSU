@@ -149,12 +149,11 @@ class SettingsViewModel(
 
     /** 遮蔽优先，且不跨模式读取 Lite 隐藏事实。只能在后台调用。 */
     private fun mustMaskModeUi(): Boolean {
-        val active = dev.maplesu.manager.workmode.ModeRuntime.active
-        if (active == null) return true
+        val active = dev.maplesu.manager.workmode.ModeRuntime.active ?: return false
         if (active == dev.maplesu.manager.workmode.WorkMode.LITE &&
             com.maplesu.core.ui.security.HiddenStartupConfirm.current(ksuApp)
         ) return true
-        return runCatching { currentWorkModeHiddenMask() }.getOrDefault(true)
+        return runCatching { currentWorkModeHiddenMask() }.getOrDefault(false)
     }
 
     /**

@@ -265,6 +265,7 @@ MAPLESU_SEPOLICY_SHIM
             ksud=${quote(BINARY_DIR)}/ksud
             /system/bin/cat > "${'$'}ksud" <<'MAPLESU_KSUD_SHIM'
 #!/system/bin/sh
+bb=/data/adb/maplesu/bin/busybox
 case "${'$'}1" in
   sepolicy)
     shift
@@ -274,6 +275,160 @@ case "${'$'}1" in
     shift
     exec /data/adb/maplesu/bin/resetprop "${'$'}@"
     ;;
+  kernel)
+    shift
+    case "${'$'}1" in
+      notify-module-mounted)
+        exit 0
+        ;;
+      umount)
+        shift
+        mstate=/data/adb/maplesu/module-mounts
+        mkdir -p "${'$'}mstate" && chmod 0700 "${'$'}mstate" || exit 1
+        boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || exit 1
+        printf '%s\n' "${'$'}boot" > "${'$'}mstate/boot" && chmod 0600 "${'$'}mstate/boot" || exit 1
+        touch "${'$'}mstate/umount.lst" "${'$'}mstate/ledger" && chmod 0600 "${'$'}mstate/umount.lst" "${'$'}mstate/ledger" || exit 1
+        case "${'$'}1" in
+          add)
+            target="${'$'}2"
+            [ "${'$'}target" = "/" ] || target="${'$'}{target%/}"
+            case "${'$'}target" in /?*) ;; *) exit 2 ;; esac
+            grep -Fxq "${'$'}target" "${'$'}mstate/umount.lst" 2>/dev/null || printf '%s\n' "${'$'}target" >> "${'$'}mstate/umount.lst"
+            ltmp=$("${'$'}bb" mktemp "${'$'}mstate/.ksud-ledger.XXXXXX") || exit 1
+            "${'$'}bb" awk -v path="${'$'}target" '
+              NR == FNR {
+                if (NF == 2 && $1 != 0) wanted[$1 " " $2] = 1
+                next
+              }
+              ((($1 " " $5) in wanted) || $5 == path || index($5, path "/") == 1) && !seen[$1]++ { print $1, $5 }
+            ' "${'$'}mstate/ledger" /proc/1/mountinfo > "${'$'}ltmp" &&
+              chmod 0600 "${'$'}ltmp" && mv -f "${'$'}ltmp" "${'$'}mstate/ledger" || { rm -f "${'$'}ltmp"; exit 1; }
+            exit 0
+            ;;
+          del)
+            target="${'$'}2"
+            [ "${'$'}target" = "/" ] || target="${'$'}{target%/}"
+            [ -n "${'$'}target" ] || exit 2
+            utmp=$("${'$'}bb" mktemp "${'$'}mstate/.ksud-umount.XXXXXX") &&
+              "${'$'}bb" awk -v p="${'$'}target" '$0 != p' "${'$'}mstate/umount.lst" > "${'$'}utmp" &&
+              chmod 0600 "${'$'}utmp" && mv -f "${'$'}utmp" "${'$'}mstate/umount.lst" || { rm -f "${'$'}utmp"; exit 1; }
+            ltmp=$("${'$'}bb" mktemp "${'$'}mstate/.ksud-ledger.XXXXXX") &&
+              "${'$'}bb" awk -v p="${'$'}target" 'NF == 2 && $2 != p && index($2, p "/") != 1' "${'$'}mstate/ledger" > "${'$'}ltmp" &&
+              chmod 0600 "${'$'}ltmp" && mv -f "${'$'}ltmp" "${'$'}mstate/ledger" || { rm -f "${'$'}ltmp"; exit 1; }
+            exit 0
+            ;;
+          wipe)
+            : > "${'$'}mstate/umount.lst"
+            : > "${'$'}mstate/ledger"
+            exit 0
+            ;;
+        esac
+        exit 2
+        ;;
+    esac
+    exit 2
+    ;;
+  module)
+    shift
+    case "${'$'}1" in
+      preinit)
+        shift
+        exec /data/adb/maplesu/bin/maplesu-tools module-preinit "${'$'}@"
+        ;;
+      list)
+        printf '['
+        first=1
+        for d in /data/adb/modules/*; do
+          [ -d "${'$'}d" ] && [ ! -L "${'$'}d" ] || continue
+          mid="${'$'}{d##*/}"
+          case "${'$'}mid" in .*|'') continue ;; esac
+          name="${'$'}mid"; ver=""; vcode=""; author=""; desc=""
+          if [ -f "${'$'}d/module.prop" ]; then
+            while IFS='=' read -r k v; do
+              case "${'$'}k" in
+                id) [ -n "${'$'}v" ] && mid="${'$'}v" ;;
+                name) name="${'$'}v" ;;
+                version) ver="${'$'}v" ;;
+                versionCode) vcode="${'$'}v" ;;
+                author) author="${'$'}v" ;;
+                description) desc="${'$'}v" ;;
+              esac
+            done < "${'$'}d/module.prop"
+          fi
+          en=true; [ -f "${'$'}d/disable" ] && en=false
+          up=false; [ -f "${'$'}d/update" ] && up=true
+          rmv=false; [ -f "${'$'}d/remove" ] && rmv=true
+          web=false; [ -d "${'$'}d/webroot" ] && web=true
+          act=false; [ -f "${'$'}d/action.sh" ] && act=true
+          esc() { printf '%s' "${'$'}1" | "${'$'}bb" sed 's/\\/\\\\/g; s/"/\\"/g; s/\r//g'; }
+          [ "${'$'}first" -eq 1 ] && first=0 || printf ','
+          printf '{"id":"%s","name":"%s","version":"%s","versionCode":"%s","author":"%s","description":"%s","enabled":"%s","update":"%s","remove":"%s","web":"%s","action":"%s"}' \
+            "$(esc "${'$'}mid")" "$(esc "${'$'}name")" "$(esc "${'$'}ver")" "$(esc "${'$'}vcode")" \
+            "$(esc "${'$'}author")" "$(esc "${'$'}desc")" "${'$'}en" "${'$'}up" "${'$'}rmv" "${'$'}web" "${'$'}act"
+        done
+        printf ']\n'
+        exit 0
+        ;;
+      config)
+        shift
+        mod="${'$'}{KSU_MODULE:-${'$'}{MAPLESU_MODULE:-}}"
+        case "${'$'}mod" in ''|*/*|.|..) echo "ksud: KSU_MODULE is required" >&2; exit 2 ;; esac
+        cdir="/data/adb/ksu/module_configs/${'$'}mod"
+        mkdir -p "${'$'}cdir" && chmod 0700 /data/adb/ksu/module_configs "${'$'}cdir" || exit 1
+        pfile="${'$'}cdir/persist.config"; tfile="${'$'}cdir/tmp.config"
+        op="${'$'}1"; shift
+        file="${'$'}pfile"
+        if [ "${'$'}{1:-}" = "-t" ] || [ "${'$'}{1:-}" = "--temp" ]; then file="${'$'}tfile"; shift; fi
+        case "${'$'}op" in
+          get)
+            key="${'$'}1"; [ -n "${'$'}key" ] || exit 2
+            for f in "${'$'}tfile" "${'$'}pfile"; do
+              [ -f "${'$'}f" ] || continue
+              if "${'$'}bb" awk -F '=' -v k="${'$'}key" '$1 == k { print substr($0, length(k) + 2); found=1; exit } END { exit !found }' "${'$'}f"; then
+                exit 0
+              fi
+            done
+            exit 1
+            ;;
+          set)
+            key="${'$'}1"; shift
+            if [ "${'$'}{1:-}" = "--stdin" ]; then val=$(cat); else val="${'$'}{1:-}"; fi
+            case "${'$'}key" in ''|*=*) exit 2 ;; esac
+            touch "${'$'}file" || exit 1
+            ctmp=$("${'$'}bb" mktemp "${'$'}cdir/.cfg.XXXXXX") || exit 1
+            "${'$'}bb" awk -F '=' -v k="${'$'}key" '$1 != k' "${'$'}file" > "${'$'}ctmp" &&
+              printf '%s=%s\n' "${'$'}key" "${'$'}val" >> "${'$'}ctmp" &&
+              chmod 0600 "${'$'}ctmp" && mv -f "${'$'}ctmp" "${'$'}file" || { rm -f "${'$'}ctmp"; exit 1; }
+            exit 0
+            ;;
+          delete)
+            key="${'$'}1"; [ -n "${'$'}key" ] || exit 2
+            [ -f "${'$'}file" ] || exit 0
+            ctmp=$("${'$'}bb" mktemp "${'$'}cdir/.cfg.XXXXXX") || exit 1
+            "${'$'}bb" awk -F '=' -v k="${'$'}key" '$1 != k' "${'$'}file" > "${'$'}ctmp" &&
+              chmod 0600 "${'$'}ctmp" && mv -f "${'$'}ctmp" "${'$'}file" || { rm -f "${'$'}ctmp"; exit 1; }
+            exit 0
+            ;;
+          list)
+            for f in "${'$'}pfile" "${'$'}tfile"; do [ -f "${'$'}f" ] && cat "${'$'}f"; done
+            exit 0
+            ;;
+          clear)
+            rm -f "${'$'}file"
+            exit 0
+            ;;
+        esac
+        exit 2
+        ;;
+    esac
+    exit 2
+    ;;
+  initrc)
+    if [ "${'$'}2" = "refresh" ]; then
+      exec /data/adb/maplesu/bin/maplesu-tools module-initrc
+    fi
+    exit 2
+    ;;
   feature)
     case "${'$'}2" in
       check)
@@ -282,6 +437,9 @@ case "${'$'}1" in
         ;;
       get)
         exit 1
+        ;;
+      list)
+        exit 0
         ;;
     esac
     exit 2
@@ -304,7 +462,7 @@ case "${'$'}1" in
     exit 0
     ;;
   "")
-    echo "usage: ksud <sepolicy|resetprop|debug|--version>" >&2
+    echo "usage: ksud <sepolicy|resetprop|kernel|module|initrc|feature|debug|--version>" >&2
     exit 2
     ;;
   *)
@@ -318,7 +476,9 @@ MAPLESU_KSUD_SHIM
             /system/bin/chcon ${TOOL_CONTEXT} "${'$'}ksud"
             test -x "${'$'}ksud"
             /system/bin/printf 'MAPLESU_TOOL_KSUD:updated %s\n' "${'$'}(/system/bin/sha256sum "${'$'}ksud" | /system/bin/cut -d ' ' -f 1)"
-            for ksu_entry in su ksud; do
+            /system/bin/mkdir -p /data/adb/ksu/bin
+            /system/bin/chmod 0755 /data/adb/ksu /data/adb/ksu/bin 2>/dev/null || true
+            for ksu_entry in su ksud busybox resetprop; do
                 ksu_link="/data/adb/ksu/bin/${'$'}ksu_entry"
                 /system/bin/rm -f "${'$'}ksu_link"
                 /system/bin/ln -s ${quote(BINARY_DIR)}/"${'$'}ksu_entry" "${'$'}ksu_link"

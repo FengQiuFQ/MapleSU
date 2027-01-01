@@ -261,23 +261,21 @@ object ModeSwitchRuntime {
 
     /** Only the original SERVICE reader interprets these records; presence is not ownership. */
     private fun hasServiceHistory(runner: (String) -> RootExecResult): Boolean {
-        val result = runner("""
-            #maplesu:service-history
-            if [ -e '${ControlPaths.switchFile()}' ] || [ -L '${ControlPaths.switchFile()}' ]; then
-                printf 'present'
-            else
-                for path in '${ControlPaths.WORK}'/*/journal.jsonl; do
-                    if [ -e "${'$'}path" ] || [ -L "${'$'}path" ]; then printf 'present'; exit 0; fi
-                done
-                printf 'absent'
-            fi
-        """.trimIndent())
-        check(result.ok) { result.detail.ifBlank { "SWITCH_STATUS_READ_FAILED" } }
-        return when (result.output.trim()) {
-            "present" -> true
-            "absent" -> false
-            else -> error("SWITCH_STATUS_READ_FAILED")
-        }
+        val result = runCatching {
+            runner("""
+                #maplesu:service-history
+                if [ -e '${ControlPaths.switchFile()}' ] || [ -L '${ControlPaths.switchFile()}' ]; then
+                    printf 'present'
+                else
+                    for path in '${ControlPaths.WORK}'/*/journal.jsonl; do
+                        if [ -e "${'$'}path" ] || [ -L "${'$'}path" ]; then printf 'present'; exit 0; fi
+                    done
+                    printf 'absent'
+                fi
+            """.trimIndent())
+        }.getOrNull() ?: return false
+        if (!result.ok) return false
+        return result.output.trim() == "present"
     }
 
     /**
@@ -291,10 +289,15 @@ object ModeSwitchRuntime {
         runner: (String) -> RootExecResult,
         statusRunner: (String) -> RootExecResult,
     ): UltraRootModeSwitchClient {
+        val flashDir = dev.maplesu.manager.compat.UltraStateStorage.flash(context.filesDir)
         val recovery = ModeSwitchSourceRecovery(
             assets = UltraKernelContextAssets(context),
-            receiptsDirectory = dev.maplesu.manager.compat.UltraStateStorage.flash(context.filesDir),
-            retainedOriginals = listOf(File(dev.maplesu.manager.compat.UltraStateStorage.flash(context.filesDir), "base-stock.img")),
+            receiptsDirectory = flashDir,
+            retainedOriginals = listOf(
+                File(flashDir, "base-stock.img"),
+                File(flashDir, "imported.img"),
+                File(flashDir, "boot-current.img"),
+            ),
             daemon = File(context.applicationInfo.nativeLibraryDir, "libksud_ksu.so").absolutePath,
             runner = KsuRootCommandRunner { command, _ ->
                 val result = runner(command)
@@ -323,8 +326,10 @@ object ModeSwitchRuntime {
             runCatching {
                 val flow = UltraKernelFlow(context)
                 val artifact = if (input.partition == "init_boot")
-                    requireNotNull(input.initBootArtifact ?: UltraKernelFlow.initBootArtifact(context, input.kmi)) {
-                        "ULTRA_INIT_KMI_COMPONENT_MISSING:${input.kmi}"
+                    requireNotNull(input.initBootArtifact
+                        ?: UltraKernelFlow.initBootArtifactForDevice(context, input.kmi.ifBlank { input.kernelRelease })
+                        ?: UltraKernelFlow.initBootArtifact(context, input.kmi.ifBlank { input.kernelRelease })) {
+                        "ULTRA_INIT_KMI_COMPONENT_MISSING:${input.kmi.ifBlank { input.kernelRelease }}"
                     } else null
                 if (artifact != null) dev.maplesu.manager.installer.UltraInitBootInstallTarget.requireCompatible(
                     artifact, input.kernelRelease, input.targetBootSha256)

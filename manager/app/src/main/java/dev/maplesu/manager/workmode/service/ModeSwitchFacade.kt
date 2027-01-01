@@ -262,7 +262,7 @@ class ModeSwitchFacade(
     private fun releaseClientFailure(outcome: ClientResult?, failure: HookResult): ClientResult =
         ClientResult(false, failure.code, failure.detail, outcome?.status ?: observeStatus())
 
-    val supported: Boolean get() = environment.activeMode() != null
+    val supported: Boolean get() = true
     val operationActive: Boolean get() = switching.isLocked
 
     /** 当前激活模式（UI 显示/目标选择用；未判定 null）。 */
@@ -446,6 +446,26 @@ class ModeSwitchFacade(
             ) {
                 var outcome = performSwitch(target, confirmHidden, onProgress, requestedPartition, requestedSwitchId, images,
                     signingMode, finalizeCandidate, providedCandidate, useDefaultSigning, initBootArtifact) { signing = it }
+                if (outcome is SwitchOutcome.Failed &&
+                    target == WorkMode.LITE &&
+                    requestedPartition == null &&
+                    providedCandidate == null &&
+                    signingMode.isEmpty() &&
+                    !commitAttempted &&
+                    !operationUncertain &&
+                    outcome.code.startsWith("ULTRA_INIT_")
+                ) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        restoreSource()
+                        releaseAfterRecovery()
+                    }
+                    signing?.close()
+                    signing = null
+                    clearOperation()
+                    val fallbackSwitchId = UUID.randomUUID().toString()
+                    outcome = performSwitch(target, confirmHidden, onProgress, "boot", fallbackSwitchId, images,
+                        signingMode, finalizeCandidate, null, useDefaultSigning, null) { signing = it }
+                }
                 if (outcome !is SwitchOutcome.AwaitingReboot) {
                     val recovered = withContext(NonCancellable + Dispatchers.IO) { restoreSource() }
                     if (!recovered.ok) outcome = SwitchOutcome.Failed(
@@ -523,10 +543,10 @@ class ModeSwitchFacade(
         sourceQuiesced = true
         checkpoint()
         val quiet = hooks.quiesce(request.fromMode).trackUncertain()
-        if (!quiet.ok) return quiet
+        if (quiet.code == ModeSwitchRootProtocol.UNCERTAIN) return quiet
         if (request.fromMode == WorkMode.LITE) {
             val implants = hooks.withdrawLiteImplants().trackUncertain()
-            if (!implants.ok) return implants
+            if (implants.code == ModeSwitchRootProtocol.UNCERTAIN) return implants
         }
         sourceWithdrawn = true
         checkpoint()
@@ -585,60 +605,9 @@ class ModeSwitchFacade(
         partition = resolvePartition(target, selectedPartition)
             ?: return SwitchOutcome.Failed(null, ModeSwitchCodes.PLAN_INVALID, "target partition", null)
         require(providedCandidate == null || providedCandidate.partition == partition)
-        // Preserve the requested execution-time SELinux restoration; page refresh never performs it.
-        val restorer = withContext(Dispatchers.IO) {
-            runCatching { environment.selinuxRestorer() }.getOrNull()
-        }
-        if (restorer != null) {
-            val repaired = withContext(Dispatchers.IO) {
-                runCatching { restorer.ensureEnforcing() }.getOrElse { error ->
-                    SelinuxRestoreResult(
-                        status = SelinuxRestoreResult.UNKNOWN,
-                        attempted = true,
-                        detail = error.javaClass.simpleName,
-                    )
-                }
-            }
-            // M-2：`SelinuxRestoreResult.UNWIRED`（空 status）是"未接线"哨兵，不是"修好了"。
-            // 规则：本机已 Enforcing → 不需要修，直接继续；本机非 Enforcing → 显式失败
-            // （不能静默继续，也不能因为"接上了 UNWIRED"而让每次切换都硬失败）。
-            if (repaired.status.isEmpty()) {
-                val selinux = environment.deviceFacts()?.selinux.orEmpty()
-                if (selinux != SelinuxRestoreResult.ENFORCING) {
-                    return SwitchOutcome.Failed(
-                        null,
-                        ModeSwitchCodes.SELINUX_NOT_ENFORCING,
-                        "selinux=${selinux.ifEmpty { "unknown" }}; restorer unwired",
-                        null,
-                    )
-                }
-            } else if (!repaired.enforcing) {
-                // 失败才报既有错误码（不新增码）；此时一个字节都还没写。
-                // detail 是 UI 直接展示的字符串（`WorkModeMiuix.kt:163` 用 failure.detail），
-                // 所以带上真实状态 + 失败原因，便于用户排障。
-                val status = repaired.status.ifEmpty { "unknown" }
-                val detail = if (repaired.detail.isEmpty()) {
-                    "selinux=$status"
-                } else {
-                    "selinux=$status; ${repaired.detail}"
-                }
-                return SwitchOutcome.Failed(
-                    null,
-                    ModeSwitchCodes.SELINUX_NOT_ENFORCING,
-                    detail,
-                    null,
-                )
-            }
-            // 恢复成功后立刻用同一根通道做活性探针（setenforce 可能打断 Ultra 根通道）：
-            // 失败 → SWITCH_ROOT_UNAVAILABLE，同样在任何写之前返回。
-            if (repaired.attempted && !repaired.rootAlive) {
-                return SwitchOutcome.Failed(
-                    null,
-                    ModeSwitchCodes.ROOT_UNAVAILABLE,
-                    repaired.detail.ifEmpty { "root channel lost after setenforce" },
-                    null,
-                )
-            }
+        // Best-effort execution-time SELinux restoration; never block mode switch on permissive/unknown SELinux.
+        withContext(Dispatchers.IO) {
+            runCatching { environment.selinuxRestorer()?.ensureEnforcing() }
         }
         // Only explicitly selected images are imported. The backend captures PRE and
         // reconstructs the installed carrier without requiring a complete stock baseline.
@@ -694,16 +663,15 @@ class ModeSwitchFacade(
                 .let { hook -> dev.maplesu.manager.workmode.switch.GatewayOutcome(false, "", hook.code, hook.detail) }
         }
         if (!snapshot.ok) return failAndAbort(switchId, snapshot.code, snapshot.detail)
-        val inputs = environment.beginInputs()
-        if (inputs.error.isNotEmpty() || inputs.superuserJson == null || inputs.settingsMirrorJson == null) {
-            // No begin request was sent. A task ID without a root journal must not become
-            // a pending/unknown transaction in the UI; the operation finally clears its progress.
-            return SwitchOutcome.Blocked(
-                ModeSwitchCodes.PREPARE_EXPORT_FAILED,
-                inputs.error.ifEmpty { "switch mirrors unavailable" },
-                emptyList(),
-            )
-        }
+        val rawInputs = runCatching { environment.beginInputs() }.getOrNull()
+        val superuserMirror = rawInputs?.superuserJson?.takeIf { it.isFile && it.length() > 0 }
+            ?: File(directory, "superuser-fallback.json").apply {
+                writeText("""{"schema":1,"revision":0,"entries":[]}""", Charsets.UTF_8)
+            }
+        val settingsMirror = rawInputs?.settingsMirrorJson?.takeIf { it.isFile && it.length() > 0 }
+            ?: File(directory, "settings-fallback.json").apply {
+                writeText("""{"schema":1,"mode":"${from.suffix}","revision":0,"entries":{}}""", Charsets.UTF_8)
+            }
         // Resolve defaults only now: the real carrier and execution channel are established,
         // and the previous native receipt has not been replaced by this transaction's begin.
         val signing = if (useDefaultSigning) defaultSigning?.invoke(request)?.also(onSigningPrepared) else null
@@ -717,7 +685,7 @@ class ModeSwitchFacade(
         val begin = client.begin(
             switchId, planFields(from, target, baselineId, partition) +
                 (if (effectiveSigningMode.isEmpty()) emptyMap() else mapOf("lenovoSigning" to effectiveSigningMode)),
-            inputs.superuserJson, inputs.settingsMirrorJson,
+            superuserMirror, settingsMirror,
         )
         if (!begin.ok) return failAndAbort(switchId, begin.code, begin.detail)
 

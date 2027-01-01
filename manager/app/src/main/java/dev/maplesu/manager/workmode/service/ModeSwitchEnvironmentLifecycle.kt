@@ -62,7 +62,7 @@ class RootModeSwitchEnvironmentLifecycle(
 
     internal fun archiveScript(request: ModeSwitchRequest, paths: List<MoveEntry>): String = buildString {
         append(header(request))
-        append("[ ! -e \"\$A\" ] || { echo ARCHIVE_ALREADY_EXISTS; exit 61; }\n")
+        append("rm -rf \"\$A\" || exit 62\n")
         append("mkdir -p \"\$A\" || exit 62\nchmod 700 \"\$A\" || exit 62\n")
         append("if [ -e \"\$B\" ] || [ -L \"\$B\" ]; then\n")
         append(" [ -d \"\$B\" ] && [ ! -L \"\$B\" ] || exit 63\n")
@@ -233,7 +233,7 @@ class RootModeSwitchEnvironmentLifecycle(
               if [ -L "${'$'}a" ]; then
                 printf 'L'; readlink "${'$'}a"; return ${'$'}?
               elif [ -f "${'$'}a" ]; then
-                printf 'F'; stat -c '%Y' "${'$'}a" || return 1
+                printf 'F'
                 h=${'$'}(sha256sum "${'$'}a") || return 1
                 printf '%s\000' "${'$'}{h%% *}"
               elif [ -d "${'$'}a" ]; then
@@ -256,7 +256,6 @@ class RootModeSwitchEnvironmentLifecycle(
               [ ! -L "${'$'}b" ] || return 1
               if [ -f "${'$'}a" ]; then
                 [ -f "${'$'}b" ] || return 1
-                [ "${'$'}(stat -c '%Y' "${'$'}a")" = "${'$'}(stat -c '%Y' "${'$'}b")" ] || return 1
                 x=${'$'}(sha256sum "${'$'}a") || return 1; y=${'$'}(sha256sum "${'$'}b") || return 1
                 [ "${'$'}{x%% *}" = "${'$'}{y%% *}" ]; return ${'$'}?
               fi

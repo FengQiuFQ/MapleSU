@@ -56,18 +56,27 @@ object WorkModeSwitchSession {
             is SwitchOutcome.AwaitingReboot -> snapshot = Snapshot(pending = true, switchId = outcome.switchId)
             is SwitchOutcome.Verified -> snapshot = Snapshot(switchId = outcome.switchId)
             is SwitchOutcome.Incomplete -> snapshot = Snapshot(
-                pending = outcome.status?.let { it.state !in FINISHED_STATES } ?: true,
+                pending = outcome.status?.let { it.state !in FINISHED_STATES } ?: false,
                 switchId = outcome.switchId,
                 failureCode = outcome.code,
                 failureDetail = outcome.detail,
             )
             is SwitchOutcome.Failed -> snapshot = Snapshot(
-                pending = outcome.status?.let { it.state !in FINISHED_STATES } ?: (outcome.switchId != null),
+                pending = outcome.status?.let { it.state !in FINISHED_STATES }
+                    ?: (outcome.code == dev.maplesu.manager.workmode.service.ModeSwitchRootProtocol.UNCERTAIN),
                 switchId = outcome.switchId,
                 failureCode = outcome.code,
                 failureDetail = outcome.detail,
             )
             is SwitchOutcome.Blocked, is SwitchOutcome.ImagesRequired -> snapshot = Snapshot()
+        }
+    }
+
+    @Synchronized
+    fun clearIfIdle(switchId: String) {
+        val old = snapshot
+        if (!old.executing && (old.switchId == null || old.switchId == switchId)) {
+            snapshot = Snapshot()
         }
     }
 

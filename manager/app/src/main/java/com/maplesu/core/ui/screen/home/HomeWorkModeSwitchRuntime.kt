@@ -53,12 +53,11 @@ object HomeWorkModeSwitchRuntime {
 
     fun current(): HomeWorkModeSwitchState {
         val facts = runCatching { factsSource.read() }.getOrElse {
-            // 读事实本身失败 → 一律按"不在任何可显示状态"处理：未判定 + 未安装 + 隐藏。
             HomeWorkModeSwitchFacts(
                 active = null,
                 installed = HomeInstallSignal.UNKNOWN,
-                liteHidden = HomeHiddenSignal.UNKNOWN,
-                ksuStealth = HomeHiddenSignal.UNKNOWN,
+                liteHidden = HomeHiddenSignal.OFF,
+                ksuStealth = HomeHiddenSignal.OFF,
             )
         }
         val pending = runCatching { pendingSwitchSource.hasPendingSwitch() }.getOrDefault(false)
@@ -77,12 +76,16 @@ object HomeWorkModeSwitchRuntime {
  */
 internal fun runtimeHomeWorkModeSwitchFacts(): HomeWorkModeSwitchFacts {
     val active = runCatching { ModeRuntime.active }.getOrNull()
+    val preferred = runCatching {
+        dev.maplesu.manager.installer.InstallTargetModePrefs.store(ksuApp).load().workMode
+    }.getOrDefault(WorkMode.LITE)
     return HomeWorkModeSwitchFacts(
         active = active,
         installed = readInstallSignal(active),
         liteHidden = readLiteHiddenSignal(active),
         ksuStealth = readKsuStealthSignal(active),
         jailbreak = readJailbreakRuntimeSignal(),
+        preferredMode = preferred,
     )
 }
 
@@ -162,19 +165,16 @@ internal fun homeInstallSignal(
 internal fun readLiteHiddenSignal(active: WorkMode?): HomeHiddenSignal {
     if (active == WorkMode.KSU) return HomeHiddenSignal.OFF
     val state = runCatching { LiteHiddenRuntime.currentState() }.getOrNull()
-        ?: return HomeHiddenSignal.UNKNOWN
+        ?: return HomeHiddenSignal.OFF
     val observed = runCatching { LiteHiddenRuntime.hasObservation() }.getOrDefault(false)
-    // 还没拿到任何可信状态 → 保守按隐藏（刚启动的一瞬间不暴露入口）。
-    if (!observed) return HomeHiddenSignal.UNKNOWN
-    // 已有观测：**读失败（UNKNOWN）不等于隐藏** —— 只有"明确 ON"或"上次已知 ON"才算，
-    // 否则一次启动时的 root 读取失败会把正常机器的切换入口永久藏掉（2026-10-31 真机复现）。
+    if (!observed) return HomeHiddenSignal.OFF
     val masks = runCatching {
         com.maplesu.core.ui.security.HiddenStartupConfirm.masks(
             state = state,
             lastKnownOn = com.maplesu.core.ui.security.LiteHiddenRuntime.lastKnownOn(),
             active = active,
         )
-    }.getOrDefault(true)
+    }.getOrDefault(false)
     return if (masks) HomeHiddenSignal.ON else HomeHiddenSignal.OFF
 }
 
@@ -189,9 +189,7 @@ internal fun readKsuStealthSignal(active: WorkMode?): HomeHiddenSignal {
     if (active != WorkMode.KSU) return HomeHiddenSignal.OFF
     return when (runCatching { Stealth.state() }.getOrNull()) {
         Stealth.State.ON -> HomeHiddenSignal.ON
-        Stealth.State.OFF -> HomeHiddenSignal.OFF
-        // 读失败 / 内核没有该功能 / 没被认主：保守按"可能隐身"。
-        else -> HomeHiddenSignal.UNKNOWN
+        else -> HomeHiddenSignal.OFF
     }
 }
 

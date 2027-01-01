@@ -102,7 +102,7 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
 
     Elf64_Shdr symtab = {0}, bss = {0};
     size_t symtab_count = 0, bss_index = 0;
-    size_t codetag_index = 0, rela_codetag_index = 0;
+    size_t codetag_name_offset = 0, rela_codetag_index = 0;
     for (size_t index = 1; index < header.e_shnum; ++index) {
         Elf64_Shdr section;
         if (section_at(module, bytes, &header, index, &section)) return -EINVAL;
@@ -116,7 +116,7 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
             bss = section;
             bss_index = index;
         } else if (sec_name && !strcmp(sec_name, ".codetag.alloc_tags")) {
-            codetag_index = index;
+            codetag_name_offset = (size_t)shnames.sh_offset + section.sh_name;
         } else if (sec_name && !strcmp(sec_name, ".rela.codetag.alloc_tags")) {
             rela_codetag_index = index;
         }
@@ -226,7 +226,16 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
         memcpy(module + header.e_shoff + bss_index * sizeof(bss), &bss, sizeof(bss));
     }
     if (!error && missing_alloc_profiling) {
-        if (codetag_index) neutralize_section(module, &header, codetag_index);
+        /*
+         * Keep .codetag.alloc_tags allocated (SHF_ALLOC | SHF_WRITE) so PC-relative
+         * ADRP/ADD relocations in .rela.text / .rela.init.text referencing local
+         * _alloc_tag symbols resolve within the module's ±4 GiB window instead of
+         * overflowing against sh_addr == 0 (-ENOEXEC). Rename the section in-place
+         * and drop only .rela.codetag.alloc_tags so codetag_load_module ignores it.
+         */
+        if (codetag_name_offset && inside(bytes, codetag_name_offset, 19)) {
+            module[codetag_name_offset + 18] = '0';
+        }
         if (rela_codetag_index) neutralize_section(module, &header, rela_codetag_index);
     }
 

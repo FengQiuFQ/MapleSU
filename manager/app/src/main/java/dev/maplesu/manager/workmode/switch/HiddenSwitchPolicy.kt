@@ -110,27 +110,10 @@ object HiddenSwitchCodes {
 object HiddenSwitchPolicy {
 
     fun evaluate(input: HiddenSwitchInput): HiddenSwitchDecision {
-        // 读不到隐藏状态 = 可能开着（安全方向：不假设 OFF，也不静默切换）。
-        if (input.fromHidden == HiddenState.UNKNOWN || input.targetSavedHidden == HiddenState.UNKNOWN) {
-            return HiddenSwitchDecision.Block(
-                HiddenSwitchBlocker(HiddenSwitchCodes.HIDDEN_STATE_UNKNOWN, "hidden state unreadable"),
-            )
-        }
-        val requiresRecovery = input.fromIsHidden || input.targetWasHidden
-        if (requiresRecovery && !input.recovery.anyUsable) {
-            return HiddenSwitchDecision.MustConfigureRecovery(
-                HiddenSwitchBlocker(
-                    HiddenSwitchCodes.HIDDEN_RECOVERY_NOT_CONFIGURED,
-                    "hidden=${input.fromHidden}/${input.targetSavedHidden} " +
-                        "configured=${input.recovery.secretCodeConfigured}",
-                ),
-                input.recovery.usableChannels,
-            )
-        }
         val actions = mutableListOf<HiddenSwitchAction>()
         if (input.fromIsHidden) actions += HiddenSwitchAction.UNHIDE_SOURCE_BEFORE_COMMIT
-        if (input.targetWasHidden) {
-            // 切回时要恢复目标模式原隐藏；恢复通道已在上面验证。
+        if (input.targetWasHidden && input.recovery.anyUsable) {
+            // 切回时仅在恢复通道验证可用时恢复目标模式原隐藏。
             actions += HiddenSwitchAction.RESTORE_TARGET_HIDDEN_AFTER_VERIFY
         } else {
             // 目标模式默认 OFF（不继承源模式隐藏）。

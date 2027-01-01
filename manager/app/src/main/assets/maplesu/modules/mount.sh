@@ -67,8 +67,14 @@ cleanup_mount_props() {
 }
 
 mount_cleanup_done=0
+ledger_writer_open=0
 on_mount_exit() {
   exit_code=$?
+  if [ "${ledger_writer_open:-0}" -eq 1 ]; then
+    exec 8>&- 2>/dev/null || true
+    ledger_writer_open=0
+  fi
+  rm -f -- "$state/.ledger.staging" "$state/.ledger.ready" 2>/dev/null || true
   if [ "${mount_cleanup_done:-0}" -eq 0 ]; then
     release_view_scaffolding >/dev/null 2>&1 || true
     cleanup_mount_props >/dev/null 2>&1 || true
@@ -82,6 +88,7 @@ mkdir -p "$state" || exit 1
 chmod 0700 "$state" || exit 1
 trap on_mount_exit EXIT
 ledger="$state/ledger"
+ledger_stage="$state/.ledger.staging"
 touch "$ledger" || exit 1
 chmod 0600 "$ledger" || exit 1
 
@@ -91,6 +98,7 @@ if [ "$(cat "$state/boot" 2>/dev/null)" = "$boot" ]; then
   : > "$state/kept"
   while IFS=' ' read -r own_id target; do
     [ -n "$own_id" ] || continue
+    [ "$own_id" != 0 ] || continue
     top=$(awk -v path="$target" '$5 == path { id=$1 } END { print id }' /proc/self/mountinfo)
     if [ "$top" = "$own_id" ]; then
       if ! umount "$target"; then
@@ -107,7 +115,13 @@ if [ "$(cat "$state/boot" 2>/dev/null)" = "$boot" ]; then
     exit 1
   fi
 fi
-: > "$ledger"
+: > "$ledger_stage" || exit 1
+chmod 0600 "$ledger_stage" || exit 1
+# Hold a 0-byte ledger open for writing while temporary view scaffolding is active:
+# parse_ledger succeeds on 0 bytes, i_writecount > 0 returns -EAGAIN during staging,
+# and any early exit leaves a valid empty ledger instead of poisoning source->error.
+: > "$ledger" || exit 1
+exec 8>>"$ledger" && ledger_writer_open=1 || exit 1
 printf '%s\n' "$boot" > "$state/boot"
 chmod 0600 "$state/boot" || exit 1
 
@@ -128,6 +142,7 @@ chmod 0600 "$hide_list" || exit 1
 record_umount() {
   target=$1
   case "$target" in
+    "$state/views"|"$state/views/"*) return 0 ;;
     /?*) ;;
     *) return 0 ;;
   esac
@@ -141,14 +156,20 @@ record_umount() {
 
 record_mount() (
   target=$1
+  case "$target" in
+    "$state/views"|"$state/views/"*) return 0 ;;
+  esac
   own_id=$(awk -v path="$target" '$5 == path { id=$1 } END { print id }' /proc/self/mountinfo)
   [ -n "$own_id" ] || return 1
-  printf '%s %s\n' "$own_id" "$target" >> "$ledger"
+  printf '%s %s\n' "$own_id" "$target" >> "$ledger_stage"
 )
 
 # Recursive binds clone child mounts too. Record every cloned ID for exact teardown.
 record_tree() {
-  awk -v path="$1" '$5 == path || index($5, path "/") == 1 { print $1, $5 }' /proc/self/mountinfo >> "$ledger"
+  case "$1" in
+    "$state/views"|"$state/views/"*) return 0 ;;
+  esac
+  awk -v path="$1" '$5 == path || index($5, path "/") == 1 { print $1, $5 }' /proc/self/mountinfo >> "$ledger_stage"
 }
 
 # Keep labels explicitly chosen by installers; replace only generic staging labels.
@@ -240,8 +261,7 @@ mirror() (
   target=$2
   view=$(mktemp -d "$state/views/merged-XXXXXX") || return 1
   view=$(readlink -f "$view") || return 1
-  record_umount "$view" || return 1
-  mount -t tmpfs -o mode=0755 tmpfs "$view" && record_mount "$view" || return 1
+  mount -t tmpfs -o mode=0755 tmpfs "$view" || return 1
   populate "$source" "$target" "$view" "${3:-0}" || return $?
   # Publish only the completed view. A failed build leaves the system untouched.
   awk '{print $1}' /proc/self/mountinfo > "$view.mounts" || return 1
@@ -249,7 +269,7 @@ mirror() (
   mount --rbind "$view" "$target" || return 1
   awk -v path="$target" 'NR == FNR { old[$1]=1; next }
     !old[$1] && ($5 == path || index($5, path "/") == 1) { print $1, $5 }' \
-    "$view.mounts" /proc/self/mountinfo >> "$ledger"
+    "$view.mounts" /proc/self/mountinfo >> "$ledger_stage"
 )
 
 # Each call is a subshell: recursive fallback keeps its own source/target variables.
@@ -341,6 +361,25 @@ done
 # so init MountHandler cannot observe any lingering projection root afterward.
 release_view_scaffolding
 cleanup_mount_props || overall=1
+
+# Publish only live projection mounts remaining after temporary view teardown so
+# su_nonroot_mount_source never encounters dead view mount IDs (-ESTALE).
+ledger_ready="$state/.ledger.ready"
+if awk '
+  NR == FNR { live[$1 " " $5] = 1; next }
+  NF == 2 && ($1 " " $2) in live && !seen[$1]++ { print $1, $2 }
+' /proc/self/mountinfo "$ledger_stage" > "$ledger_ready" &&
+   chown 0:0 "$ledger_ready" && chmod 0600 "$ledger_ready" && mv -f "$ledger_ready" "$ledger"; then
+  :
+else
+  : > "$ledger"
+  overall=1
+fi
+if [ "${ledger_writer_open:-0}" -eq 1 ]; then
+  exec 8>&- 2>/dev/null || true
+  ledger_writer_open=0
+fi
+rm -f -- "$ledger_stage" "$ledger_ready" 2>/dev/null || true
 
 # Emit the per-application hide receipt only for a fully successful projection:
 # the Manager publishes exactly this set to the resident kernel hook. A failed

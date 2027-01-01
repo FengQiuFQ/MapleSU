@@ -1,6 +1,7 @@
 package dev.maplesu.manager.workmode.service
 
 import dev.maplesu.image.BootImageInspector
+import dev.maplesu.image.RamdiskInspector
 import dev.maplesu.image.UltraInitBootProducer
 import dev.maplesu.manager.installer.KsuKernelPreservation
 import dev.maplesu.manager.ksu.KsuBootInfoSubcommand
@@ -12,12 +13,15 @@ import dev.maplesu.manager.ksu.KsuTimeouts
 import dev.maplesu.manager.ksu.RamdiskState
 import dev.maplesu.manager.ultrakernel.UltraKernelAssetSource
 import dev.maplesu.manager.ultrakernel.UltraKernelOriginalRecovery
+import dev.maplesu.manager.ultrakernel.UltraKernelPlan
+import dev.maplesu.manager.ultrakernel.UltraKernelSpec
 import dev.maplesu.manager.workmode.WorkMode
 import dev.maplesu.manager.workmode.switch.CandidateResult
 import dev.maplesu.manager.workmode.switch.ModeSwitchCodes
 import dev.maplesu.manager.workmode.switch.ModeSwitchHashes
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 
@@ -63,38 +67,31 @@ internal class ModeSwitchSourceRecovery(
         if (partition == "boot" && before.ramdiskSize == 0L && !sourceKnown)
             return complete(input, input, before, "ksu:unchanged:no-ramdisk")
 
-        val (query, _) = runCatching {
-            execute(KsuCommands.bootInfo(daemon, KsuBootInfoSubcommand.RAMDISK_STATE, input), KsuTimeouts.COMMAND_MS)
-        }.getOrElse { return complete(input, input, before, "ksu:fallback:query-error") }
-        if (query.code != 0) return complete(input, input, before, "ksu:fallback:query-failed")
-        val token = query.out.map(String::trim).filter(String::isNotEmpty).singleOrNull()
+        val query = runCatching {
+            execute(KsuCommands.bootInfo(daemon, KsuBootInfoSubcommand.RAMDISK_STATE, input), KsuTimeouts.COMMAND_MS).first
+        }.getOrNull()
+        val token = if (query?.code == 0) query.out.map(String::trim).filter(String::isNotEmpty).singleOrNull() else null
         val state = RamdiskState.fromToken(token)
         when (state) {
-            RamdiskState.UNKNOWN, RamdiskState.STOCK, RamdiskState.FOREIGN -> {
-                return complete(input, input, before, "ksu:unchanged:${state.token}")
+            RamdiskState.STOCK -> return complete(input, input, before, "ksu:unchanged:${state.token}")
+            RamdiskState.UNKNOWN, RamdiskState.FOREIGN -> {
+                if (!sourceKnown) return complete(input, input, before, "ksu:unchanged:${state.token}")
             }
             RamdiskState.OUR, RamdiskState.COMPATIBLE -> Unit
         }
 
         val work = workspace(outputDir)
         val compact = File(work, "rebuilt.img")
-        val (restore, _) = runCatching {
-            execute(KsuCommands.bootRebuildCopy(daemon, input, work, compact.name), KsuTimeouts.BOOT_RESTORE_MS)
-        }.getOrElse { return complete(input, input, before, "ksu:fallback:restore-error") }
-        if (restore.code != 0 || !Files.isRegularFile(compact.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            return complete(input, input, before, "ksu:fallback:restore-failed")
+        val restore = runCatching {
+            execute(KsuCommands.bootRebuildCopy(daemon, input, work, compact.name), KsuTimeouts.BOOT_RESTORE_MS).first
+        }.getOrNull()
+        if (restore?.code != 0 || !Files.isRegularFile(compact.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            val fallback = fallbackCleanCandidate(partition, input, work, before, expectSameKernelBytes = true)
+                ?: return failed("SOURCE_RECOVERY_UNAVAILABLE", "$partition ksu restore unavailable")
+            val full = fullSizeSwitchCandidate(fallback.first, File(work, "source-base.img"), before.fileSize)
+            return complete(input, full, before, fallback.second)
         }
-        appUid?.let { uid ->
-            if (uid <= 0) return failed("SOURCE_RECOVERY_OUTPUT_HANDOFF_FAILED", "invalid app uid")
-            val command = recoveredImageHandoff(compact, uid)
-            val (transferred, detail) = try {
-                executeCommand(command, KsuTimeouts.COMMAND_MS, "handoff=$command")
-            } catch (error: CommandExecutionFailure) {
-                return failed("SOURCE_RECOVERY_OUTPUT_HANDOFF_FAILED", error.message.orEmpty())
-            }
-            if (transferred.code != 0) return failed("SOURCE_RECOVERY_OUTPUT_HANDOFF_FAILED", detail)
-        }
-        if (!compact.canRead()) return failed("SOURCE_RECOVERY_OUTPUT_UNREADABLE", compact.path)
+        if (!handoffToApp(compact)) return failed("SOURCE_RECOVERY_OUTPUT_HANDOFF_FAILED", compact.path)
         BootImageInspector.inspect(compact)
         when (val kernel = KsuKernelPreservation.check(partition, input, compact)) {
             is KsuKernelPreservation.Verdict.Rejected -> return failed(kernel.code, kernel.detail)
@@ -113,18 +110,168 @@ internal class ModeSwitchSourceRecovery(
             }
             val work = workspace(outputDir)
             val recovered = runCatching { UltraInitBootProducer.restore(input, File(work, "restored.img")) }.getOrNull()
-                ?: return complete(input, input, before, "ultra:$partition:fallback-current")
-            val full = fullSizeSwitchCandidate(recovered, File(work, "source-base.img"), before.fileSize)
-            return complete(input, full, before, "ultra:$partition:owned-writes-restored")
+            if (recovered != null) {
+                val full = fullSizeSwitchCandidate(recovered, File(work, "source-base.img"), before.fileSize)
+                return complete(input, full, before, "ultra:$partition:owned-writes-restored")
+            }
+            val fallback = fallbackCleanCandidate(partition, input, work, before, expectSameKernelBytes = partition != "boot")
+                ?: return failed("SOURCE_RECOVERY_UNAVAILABLE", "$partition ultra restore unavailable")
+            val full = fullSizeSwitchCandidate(fallback.first, File(work, "source-base.img"), before.fileSize)
+            return complete(input, full, before, fallback.second)
         }
         val work = workspace(outputDir)
         val recovery = UltraKernelOriginalRecovery(assets)
         val recovered = runCatching {
             recovery.recover(input, receiptsDirectory, retainedOriginals, work)
                 ?: recovery.recover(input, receiptsDirectory, emptyList(), work, generatedOnly = true)
-        }.getOrNull() ?: return complete(input, input, before, "ultra:unchanged:non-source")
-        val full = fullSizeSwitchCandidate(recovered.image, File(work, "source-base.img"), before.fileSize)
-        return complete(input, full, before, "ultra:${recovered.source.name}")
+        }.getOrNull()
+        if (recovered != null) {
+            val full = fullSizeSwitchCandidate(recovered.image, File(work, "source-base.img"), before.fileSize)
+            return complete(input, full, before, "ultra:${recovered.source.name}")
+        }
+        if (sourceKnown) {
+            val fallback = fallbackCleanCandidate(partition, input, work, before, expectSameKernelBytes = false)
+                ?: return failed("SOURCE_RECOVERY_UNAVAILABLE", "$partition ultra kernel original unavailable")
+            val full = fullSizeSwitchCandidate(fallback.first, File(work, "source-base.img"), before.fileSize)
+            return complete(input, full, before, fallback.second)
+        }
+        return complete(input, input, before, "ultra:unchanged:non-source")
+    }
+
+    private fun handoffToApp(file: File): Boolean {
+        val uid = appUid
+        if (uid != null) {
+            if (uid <= 0) return false
+            val command = recoveredImageHandoff(file, uid)
+            val transferred = runCatching {
+                executeCommand(command, KsuTimeouts.COMMAND_MS, "handoff=$command").first
+            }.getOrNull() ?: return false
+            if (transferred.code != 0) return false
+        }
+        return file.canRead()
+    }
+
+    private fun hasSdkRecoveryMarker(image: File, header: BootImageInspector.Report): Boolean {
+        val components = listOf(
+            header.kernelOffset to header.kernelSize,
+            header.ramdiskOffset to header.ramdiskSize,
+            header.secondOffset to header.secondSize,
+            header.recoveryDtboOffset to header.recoveryDtboSize,
+            header.dtbOffset to header.dtbSize,
+            header.signatureOffset to header.signatureSize,
+        )
+        val end = components.filter { it.second > 0 }.fold(header.pageSize) { acc, (offset, bytes) ->
+            maxOf(acc, ((offset + bytes + header.pageSize - 1) / header.pageSize) * header.pageSize)
+        }
+        if (image.length() - end < 8) return false
+        return runCatching {
+            RandomAccessFile(image, "r").use { raf ->
+                raf.seek(end)
+                val marker = ByteArray(8).also(raf::readFully)
+                marker.contentEquals(byteArrayOf(77, 83, 85, 82, 82, 69, 71, 0)) // MSURREG\0
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun isCleanUnpatched(
+        partition: String,
+        originalInput: File,
+        candidate: File,
+        expectedSize: Long,
+        expectSameKernelBytes: Boolean,
+    ): Boolean {
+        if (!Files.isRegularFile(candidate.toPath(), LinkOption.NOFOLLOW_LINKS) || !candidate.canRead()) return false
+        val report = runCatching { BootImageInspector.inspect(candidate) }.getOrNull() ?: return false
+        if (report.fileSize != expectedSize) return false
+        if ((partition == "boot") != (report.kernelSize > 0L)) return false
+        if (hasSdkRecoveryMarker(candidate, report)) return false
+        if (runCatching { UltraInitBootProducer.recognizes(candidate) }.getOrDefault(false)) return false
+        if (partition == "boot" &&
+            runCatching { UltraKernelOriginalRecovery(assets).hasLocalReceipt(candidate, receiptsDirectory) }.getOrDefault(false)) {
+            return false
+        }
+        if (report.ramdiskSize > 0L) {
+            val ramdisk = runCatching { RamdiskInspector.inspect(candidate) }.getOrNull() ?: return false
+            if (ramdisk.malformed || ramdisk.hasMagiskMarker) return false
+            val hasPatchEntry = ramdisk.entries.any {
+                val path = it.path.removePrefix("./")
+                path == ".maplesu_ultra" || path.startsWith(".maplesu_ultra/") || path == "init.maplesu.orig" ||
+                    path == ".backup" || path.startsWith(".backup/") ||
+                    path == "init.magisk.rc" || path == "overlay/init.magisk.rc" ||
+                    path == ".apatch" || path.startsWith(".apatch/") || path == "kpimg"
+            }
+            if (hasPatchEntry) return false
+        }
+        val ksuQuery = runCatching {
+            execute(KsuCommands.bootInfo(daemon, KsuBootInfoSubcommand.RAMDISK_STATE, candidate), KsuTimeouts.COMMAND_MS).first
+        }.getOrNull()
+        if (ksuQuery?.code == 0) {
+            val token = ksuQuery.out.map(String::trim).filter(String::isNotEmpty).singleOrNull()
+            val state = RamdiskState.fromToken(token)
+            if (state == RamdiskState.OUR || state == RamdiskState.COMPATIBLE || state == RamdiskState.FOREIGN) return false
+        }
+        if (partition == "boot") {
+            if (expectSameKernelBytes) {
+                if (KsuKernelPreservation.check(partition, originalInput, candidate) is KsuKernelPreservation.Verdict.Rejected) {
+                    return false
+                }
+            } else {
+                val origRelease = runCatching { UltraKernelSpec.releaseOf(UltraKernelPlan.readKernel(originalInput)) }.getOrNull()
+                val candRelease = runCatching { UltraKernelSpec.releaseOf(UltraKernelPlan.readKernel(candidate)) }.getOrNull()
+                if (origRelease.isNullOrBlank() || origRelease != candRelease) return false
+            }
+        }
+        return true
+    }
+
+    private fun fallbackCleanCandidate(
+        partition: String,
+        input: File,
+        work: File,
+        before: BootImageInspector.Report,
+        expectSameKernelBytes: Boolean,
+    ): Pair<File, String>? {
+        val baselineCopy = File(work, "fallback-baseline-$partition.img")
+        val copySavedScript = buildString {
+            appendLine("set -e")
+            appendLine("OUT=${KsuInstallProducer.shellJoin(listOf(baselineCopy.absolutePath))}")
+            appendLine("for c in '/data/adb/maplesu-workmode/boot/baseline/$partition.img' " +
+                "/data/adb/maplesu-workmode/boot/baseline/*/'$partition.img' " +
+                "/data/adb/maplesu/install-recovery/originals/*/'$partition.img' " +
+                "'/data/adb/maplesu/install-recovery/originals/$partition.img'; do")
+            appendLine("  if [ -f \"\$c\" ] && [ ! -L \"\$c\" ]; then")
+            appendLine("    cp -f \"\$c\" \"\$OUT\" && exit 0")
+            appendLine("  fi")
+            appendLine("done")
+            appendLine("exit 1")
+        }
+        val copiedSaved = runCatching {
+            executeCommand(copySavedScript, KsuTimeouts.COMMAND_MS, "fallback-saved-$partition").first
+        }.getOrNull()
+        if (copiedSaved?.code == 0 && handoffToApp(baselineCopy) &&
+            isCleanUnpatched(partition, input, baselineCopy, before.fileSize, expectSameKernelBytes)) {
+            return baselineCopy to "fallback:saved-baseline:$partition"
+        }
+        baselineCopy.delete()
+
+        val oppCopy = File(work, "fallback-opposite-slot-$partition.img")
+        val dumpOppositeScript = buildString {
+            appendLine("s=\$(getprop ro.boot.slot_suffix 2>/dev/null | tr -d ' \\r\\n')")
+            appendLine("[ -n \"\$s\" ] || s=\$(getprop ro.boot.slot 2>/dev/null | tr -d ' \\r\\n')")
+            appendLine("case \"\$s\" in _a|a) opp='_b' ;; _b|b) opp='_a' ;; *) exit 1 ;; esac")
+            appendLine("DEV=\"/dev/block/by-name/${partition}\${opp}\"")
+            appendLine("[ -e \"\$DEV\" ] || exit 1")
+            appendLine("dd if=\"\$DEV\" of=${KsuInstallProducer.shellJoin(listOf(oppCopy.absolutePath))} bs=1048576 2>/dev/null || exit 1")
+        }
+        val dumpedOpp = runCatching {
+            executeCommand(dumpOppositeScript, KsuTimeouts.BOOT_RESTORE_MS, "fallback-opposite-$partition").first
+        }.getOrNull()
+        if (dumpedOpp?.code == 0 && handoffToApp(oppCopy) &&
+            isCleanUnpatched(partition, input, oppCopy, before.fileSize, expectSameKernelBytes)) {
+            return oppCopy to "fallback:opposite-slot:$partition"
+        }
+        oppCopy.delete()
+        return null
     }
 
     private fun complete(input: File, candidate: File, before: BootImageInspector.Report,

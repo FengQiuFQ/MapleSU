@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 internal object SdkRootShellClient {
     fun startModule(context: Context, argv: List<String>, environment: Array<String>,
         backend: RootBackend = RootBackend.ULTRA_ENV): Process =
-        startInternal(context, argv, false, backend, environment)
+        startInternal(context, argv, true, backend, environment)
 
     fun start(context: Context, argv: List<String>, globalMnt: Boolean,
         backend: RootBackend = RootBackend.ULTRA_ENV): Process =

@@ -45,7 +45,7 @@ fi
 
 # MapleSU tool directory, appended so a module cannot shadow platform tools.
 MAPLESU_BIN=${MAPLESU_BIN:-/data/adb/maplesu/bin}
-export PATH="${PATH:-/system/bin:/system/xbin}:$MAPLESU_BIN"
+export PATH="${PATH:-/system/bin:/system/xbin}:$MAPLESU_BIN:/data/adb/ksu/bin"
 # Existing installations may reach a hook before the upgraded APK republishes its
 # tools. Bootstrap only the missing helper, including in the early host path.
 if [ ! -x "$MAPLESU_BIN/ui_print" ] && [ -x "$MAPLESU_BIN/busybox" ]; then
@@ -72,9 +72,11 @@ export ASH_STANDALONE=1
 export MAPLESU=true
 export MAPLESU_BACKEND=module_v1
 export KSU=true
+[ -n "${KSU_VER:-}" ] || KSU_VER=v3.0.0
+[ -n "${KSU_VER_CODE:-}" ] && [ "${KSU_VER_CODE}" != 0 ] || KSU_VER_CODE=32704
 [ -n "${KSU_UAPI_VER:-}" ] && [ "${KSU_UAPI_VER}" != 0 ] || KSU_UAPI_VER=7
 [ -n "${KSU_KERNEL_VER_CODE:-}" ] && [ "${KSU_KERNEL_VER_CODE}" != 0 ] || KSU_KERNEL_VER_CODE=32704
-export KSU_UAPI_VER KSU_KERNEL_VER_CODE
+export KSU_VER KSU_VER_CODE KSU_UAPI_VER KSU_KERNEL_VER_CODE
 if [ "${KSU_RUNTIME_MODE:-}" != late-load ]; then
   unset KSU_LATE_LOAD
 fi
@@ -94,8 +96,15 @@ fi
 
 # Platform facts, read rather than assumed.
 export API="$(/system/bin/getprop ro.build.version.sdk 2>/dev/null)"
-export ARCH=arm64
-export IS64BIT=true
+abi="$(/system/bin/getprop ro.product.cpu.abi 2>/dev/null)"
+case "$abi" in
+  arm64*) export ARCH=arm64 IS64BIT=true ;;
+  armeabi*) export ARCH=arm IS64BIT=false ;;
+  x86_64*) export ARCH=x64 IS64BIT=true ;;
+  x86*) export ARCH=x86 IS64BIT=false ;;
+  riscv64*) export ARCH=riscv64 IS64BIT=true ;;
+  *) export ARCH=arm64 IS64BIT=true ;;
+esac
 
 cd "$module_dir" || exit 70
 

@@ -299,4 +299,119 @@ class DirectInstallSlotFallbackTest {
         assertTrue("expected Rejected for file+OTA, got $rejected",
             rejected is dev.maplesu.manager.ksu.KsuInstallDecision.Rejected)
     }
+
+    @Test fun installedMapleSuInitBootRestoresPristineStockInputBeforeUpgradePatch() {
+        val stockInitBoot = image(false, "init_boot", cpio("init", "dev")).also { file ->
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(16L * 1024 * 1024) }
+        }
+        val assetsRoot = listOf(
+            File("src/main/assets"),
+            File("app/src/main/assets"),
+            File("manager/app/src/main/assets"),
+        ).first { File(it, "ultra-init-bridge/catalog-kmi.json").isFile }
+        val baseArtifact = requireNotNull(
+            dev.maplesu.manager.ultrakernel.UltraInitBootCatalog.resolveKmi(
+                temporary.newFolder(),
+                { path -> File(assetsRoot, path).inputStream() },
+                "android16-6.12",
+            )
+        )
+        val artifact = baseArtifact.withDeploymentNamespace(
+            dev.maplesu.manager.ultrakernel.UltraKernelDeploymentNamespace.create().record()
+        )
+        val patchedInitBoot = File(temporary.newFolder(), "patched-init_boot.img")
+        dev.maplesu.image.UltraInitBootProducer.produceWithForceFallback(stockInitBoot, patchedInitBoot, artifact)
+        java.io.RandomAccessFile(patchedInitBoot, "rw").use { it.setLength(stockInitBoot.length()) }
+        assertFalse(stockInitBoot.readBytes().contentEquals(patchedInitBoot.readBytes()))
+
+        val resolved = StockOriginalResolver(
+            dev.maplesu.manager.ultrakernel.UltraKernelFileAssets(assetsRoot),
+            null,
+            alternate = { error("owned current-slot recovery should not need alternate slot") },
+        ).resolveForInstall(
+            snapshot(patchedInitBoot, "init_boot", "_a"),
+            mapOf("init_boot" to patchedInitBoot),
+            temporary.newFolder(),
+            "init_boot",
+        )
+        assertEquals("_a", resolved.sourceSlot)
+        assertEquals("maplesu-owned", resolved.family)
+        assertArrayEquals(stockInitBoot.readBytes(), resolved.originals.getValue("init_boot").readBytes())
+    }
+
+    @Test fun installedMapleSuBootRestoresPristineKernelInputWhenAlternateSlotHasOldOtaRelease() {
+        val stockBoot = image(false, "boot").also { file ->
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(256L * 1024) }
+        }
+        val stockKernel = dev.maplesu.manager.ultrakernel.UltraKernelPlan.readKernel(stockBoot)
+        val patchedKernel = stockKernel.copyOf()
+        val hookOffset = 256
+        val originalHookBytes = stockKernel.copyOfRange(hookOffset, hookOffset + 16)
+        val replacementHookBytes = "PATCHED_EXECVEAT".toByteArray()
+        replacementHookBytes.copyInto(patchedKernel, hookOffset)
+
+        val work = temporary.newFolder()
+        val policy = dev.maplesu.image.BootImageRebuilder.OutputPolicy.DISCARD_INVALID_AVB_IF_ZERO_TAIL
+        val patchedKernelFile = File(work, "patched-kernel.raw").apply { writeBytes(patchedKernel) }
+        val snapshotFile = File(work, "boot-recovery.snap")
+        dev.maplesu.image.BootImageRecovery.capture(
+            stockBoot,
+            dev.maplesu.image.BootImageRecovery.Component.KERNEL,
+            snapshotFile,
+            policy,
+        )
+        val plan = dev.maplesu.manager.ultrakernel.UltraKernelPlan.fromRecords(
+            "6.6.89-android15-fixture",
+            listOf(
+                dev.maplesu.manager.ultrakernel.UltraKernelPlan.PatchRecord(
+                    "hook:do_execveat_common",
+                    hookOffset.toLong(),
+                    originalHookBytes,
+                    replacementHookBytes,
+                )
+            ),
+        )
+        val inverse = dev.maplesu.manager.ultrakernel.UltraKernelRecoveryRecord.fromPlan(
+            plan,
+            stockKernel.size,
+            0,
+            0,
+        ).encode()
+        val envelope = dev.maplesu.manager.ultrakernel.UltraKernelRecoveryEnvelope.write(
+            inverse,
+            snapshotFile,
+            null,
+            work,
+        )
+        val patchedBoot = File(work, "patched-boot.img")
+        dev.maplesu.image.BootImageRebuilder.rebuildWithRecoveryFile(
+            stockBoot,
+            patchedKernelFile,
+            patchedBoot,
+            envelope,
+            policy,
+            stockBoot.length(),
+        )
+        java.io.RandomAccessFile(patchedBoot, "rw").use { it.setLength(stockBoot.length()) }
+
+        val preOtaOther = image(false, "boot").also { file ->
+            val bytes = file.readBytes()
+            "Linux version 6.6.50-android15-old-ota".toByteArray().copyInto(bytes, 4096 + 128)
+            file.writeBytes(bytes)
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(stockBoot.length()) }
+        }
+        val resolved = StockOriginalResolver(
+            dev.maplesu.manager.ultrakernel.UltraKernelMemoryAssets(emptyMap()),
+            null,
+            alternate = { AlternateSlotImages("_b", mapOf("boot" to preOtaOther)) },
+        ).resolveForInstall(
+            snapshot(patchedBoot, "boot", "_a"),
+            mapOf("boot" to patchedBoot),
+            temporary.newFolder(),
+            "boot",
+        )
+        assertEquals("_a", resolved.sourceSlot)
+        assertEquals("maplesu-owned", resolved.family)
+        assertArrayEquals(stockBoot.readBytes(), resolved.originals.getValue("boot").readBytes())
+    }
 }

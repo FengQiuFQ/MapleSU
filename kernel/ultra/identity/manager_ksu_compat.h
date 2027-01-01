@@ -9,15 +9,19 @@
 #define MSU_KSU_COMPAT_FLAG_LKM (1U << 0)
 #define MSU_KSU_COMPAT_GET_INFO 0x80104b02U
 #define MSU_KSU_COMPAT_GET_INFO_LEGACY 0x80004b02U
+#define MSU_KSU_COMPAT_REPORT_EVENT 0x40004b03U
 #define MSU_KSU_COMPAT_CHECK_SAFEMODE 0x80004b05U
 #define MSU_KSU_COMPAT_UID_GRANTED_ROOT 0xc0004b08U
 #define MSU_KSU_COMPAT_UID_SHOULD_UMOUNT 0xc0004b09U
 #define MSU_KSU_COMPAT_GET_MANAGER_APPID 0x80004b0aU
 #define MSU_KSU_COMPAT_GET_FEATURE 0xc0004b0dU
+#define MSU_KSU_COMPAT_ADD_TRY_UMOUNT 0x40004b12U
 #define MSU_KSU_COMPAT_GET_UID_POLICY_SNAPSHOT 0xc0204b18U
 #define MSU_KSU_COMPAT_GET_UID_POLICY_EVENT_FD 0x40104b19U
 #define MSU_KSU_COMPAT_INVALID_APPID (~0U)
 struct msu_ksu_compat_info { u32 version, flags, features, uapi_version; };
+struct msu_ksu_compat_report_event { u32 event; };
+struct msu_ksu_compat_add_try_umount { __aligned_u64 arg; u32 flags; u8 mode; };
 struct msu_ksu_compat_uid { u32 uid; u8 value, reserved[3]; };
 struct msu_ksu_compat_safemode { u8 in_safe_mode; };
 struct msu_ksu_compat_feature { u32 feature_id; u64 value; u8 supported; };

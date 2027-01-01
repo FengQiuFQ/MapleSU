@@ -93,6 +93,10 @@ object ModeBootstrap {
         // 非 KSU 模式直接 Skipped（显式，不静默假设）。
         runCatching {
             val restored = ModeRuntime.active
+            if (restored != null) {
+                runCatching { ModeComponentSwitcher.apply(appContext, restored) }
+                    .onFailure { Log.w(TAG, "restored component switch deferred", it) }
+            }
             if (restored == WorkMode.KSU) {
                 dev.maplesu.manager.workmode.backend.KsuBackendRegistry
                     .installProduction(appContext, restored)
@@ -107,6 +111,8 @@ object ModeBootstrap {
             observer = { phase, outcome ->
                 recordGate(phase, outcome)
                 if (outcome is BootstrapOutcome.Activated) {
+                    runCatching { ModeComponentSwitcher.apply(appContext, outcome.mode) }
+                        .onFailure { Log.w(TAG, "activated component switch deferred", it) }
                     runCatching { com.maplesu.core.ui.util.AppearancePreferences.onModeResolved(appContext) }
                         .onFailure { Log.w(TAG, "appearance migration deferred", it) }
                     // Normal（KSU）管理侧的**唯一生产接线点**：模式真正激活之后才装后端

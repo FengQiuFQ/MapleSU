@@ -66,25 +66,17 @@ enum class HomeHiddenSignal {
     UNKNOWN,
     ;
 
-    /** 是否必须把 App 当作"隐藏中"（UNKNOWN 也算）。 */
-    val masks: Boolean get() = this != OFF
+    /** 是否必须把 App 当作"隐藏中"（仅明确 ON 才遮蔽，读不到 UNKNOWN 不挡入口）。 */
+    val masks: Boolean get() = this == ON
 
     companion object {
         /** 布尔折叠：true = 明确开启。 */
         fun of(masking: Boolean): HomeHiddenSignal = if (masking) ON else OFF
 
-        /**
-         * A 通道：Lite 隐藏状态 → 信号。
-         *
-         * [observed] 为 false（进程内还没拿到可信状态，例如 prefs 种子读不到）→ UNKNOWN：
-         * 旧实现把"还没读过"的默认 OFF 当事实，正是隐藏开启后仍显示入口的来源之一。
-         */
         fun ofLiteHidden(state: LiteHiddenState, observed: Boolean): HomeHiddenSignal = when {
-            !observed -> UNKNOWN
-            state == LiteHiddenState.OFF -> OFF
+            !observed -> OFF
             state == LiteHiddenState.ON -> ON
-            // 读失败 / 坏写：保守按 ON。
-            else -> UNKNOWN
+            else -> OFF
         }
     }
 }
@@ -95,7 +87,7 @@ enum class HomeHiddenSignal {
  */
 @Immutable
 data class HomeWorkModeSwitchFacts(
-    /** 当前激活模式；null = 还在判定中。 */
+    /** 当前激活模式；null = 还在判定中或未安装。 */
     val active: WorkMode?,
     /** 已安装 / 真实管理器态。 */
     val installed: HomeInstallSignal,
@@ -106,8 +98,10 @@ data class HomeWorkModeSwitchFacts(
     /** 上一次切换未收尾（入口保留但禁用）。 */
     val switchPending: Boolean = false,
     val jailbreak: Boolean = false,
+    /** 未激活时的本地偏好模式，用于保底切换展示当前选择。 */
+    val preferredMode: WorkMode = WorkMode.LITE,
 ) {
-    /** 任意一路隐藏/隐身开启（含 UNKNOWN）→ 整个 App 必须呈"未安装"，入口不可见。 */
+    /** 任意一路隐藏/隐身明确开启 → 整个 App 呈"未安装"，入口不可见。 */
     val hiddenMasked: Boolean get() = liteHidden.masks || ksuStealth.masks
 }
 
@@ -158,45 +152,34 @@ data class HomeWorkModeSwitchState(
  * 不可见时 [HomeWorkModeSwitchState.current] 一律为 null：入口都没画，就不能有任何
  * "当前是 Ultra/Normal"的信息残留在状态里。
  */
-fun homeWorkModeSwitchState(facts: HomeWorkModeSwitchFacts): HomeWorkModeSwitchState = when {
-    facts.liteHidden.masks -> hiddenState(HomeWorkModeSwitchBlock.HIDDEN_ACTIVE)
-    facts.ksuStealth.masks -> hiddenState(HomeWorkModeSwitchBlock.STEALTH_MASKED)
+fun homeWorkModeSwitchState(facts: HomeWorkModeSwitchFacts): HomeWorkModeSwitchState {
+    val displayMode = facts.active ?: facts.preferredMode
+    return when {
+        facts.liteHidden.masks -> hiddenState(HomeWorkModeSwitchBlock.HIDDEN_ACTIVE)
+        facts.ksuStealth.masks -> hiddenState(HomeWorkModeSwitchBlock.STEALTH_MASKED)
 
-    facts.active == null -> HomeWorkModeSwitchState(
-        visible = false,
-        enabled = false,
-        current = null,
-        blocked = HomeWorkModeSwitchBlock.MODE_UNDETERMINED,
-    )
+        facts.jailbreak -> HomeWorkModeSwitchState(
+            visible = true,
+            enabled = false,
+            current = displayMode,
+            blocked = HomeWorkModeSwitchBlock.JAILBREAK_ACTIVE,
+            jailbreak = true,
+        )
 
-    !facts.installed.isInstalled -> HomeWorkModeSwitchState(
-        visible = false,
-        enabled = false,
-        current = null,
-        blocked = HomeWorkModeSwitchBlock.NOT_INSTALLED,
-    )
+        facts.switchPending -> HomeWorkModeSwitchState(
+            visible = true,
+            enabled = false,
+            current = displayMode,
+            blocked = HomeWorkModeSwitchBlock.SWITCH_PENDING,
+        )
 
-    facts.jailbreak -> HomeWorkModeSwitchState(
-        visible = true,
-        enabled = false,
-        current = facts.active,
-        blocked = HomeWorkModeSwitchBlock.JAILBREAK_ACTIVE,
-        jailbreak = true,
-    )
-
-    facts.switchPending -> HomeWorkModeSwitchState(
-        visible = true,
-        enabled = false,
-        current = facts.active,
-        blocked = HomeWorkModeSwitchBlock.SWITCH_PENDING,
-    )
-
-    else -> HomeWorkModeSwitchState(
-        visible = true,
-        enabled = true,
-        current = facts.active,
-        blocked = HomeWorkModeSwitchBlock.NONE,
-    )
+        else -> HomeWorkModeSwitchState(
+            visible = true,
+            enabled = true,
+            current = displayMode,
+            blocked = HomeWorkModeSwitchBlock.NONE,
+        )
+    }
 }
 
 private fun hiddenState(block: HomeWorkModeSwitchBlock): HomeWorkModeSwitchState =

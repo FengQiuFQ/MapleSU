@@ -64,14 +64,17 @@ struct msu_observed_record_identity {
 struct msu_observed_identity_workspace {
     struct msu_record_workspace parser;
     struct msu_record_ref certificates[MSU_RECORD_REFS];
+    msu_rec_u8 certificate[8192] __attribute__((__aligned__(8)));
     msu_rec_u8 certificate_kinds[MSU_RECORD_REFS];
-    msu_rec_u8 certificate[8192];
 };
 int msu_read_observed_record_identity(struct msu_record_bytes global,
     struct msu_record_bytes per_user,msu_rec_u32 app_id,const char *package,
     struct msu_observed_identity_workspace *workspace,
     int (*sha256)(const void *,size_t,msu_rec_u8[32]),
     struct msu_observed_record_identity *identity);
+int msu_read_observed_user_install_time(struct msu_record_bytes per_user,
+    const char *package, struct msu_observed_identity_workspace *workspace,
+    msu_rec_u64 *first_install_ms);
 struct msu_manager_apk_pin;
 /* Read only PMS-verified signing history from the SAME protected global
  * installation snapshot. No APK-supplied lineage is a trust source. */

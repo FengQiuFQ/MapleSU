@@ -153,8 +153,10 @@ void apply_kernelsu_rules()
     ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "open");
     ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "process", "getattr");
 
-    // Allow all binder transactions
+    // Allow all binder transactions and keystore2/keymint IPC checks for module daemons
     ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "binder", ALL);
+    ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "keystore_key", ALL);
+    ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "keystore2_key", ALL);
 
     // Allow system server kill su process
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");

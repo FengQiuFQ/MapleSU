@@ -47,4 +47,21 @@ int msu_manager_apk_identity(const struct msu_apk_source *source,
 int msu_manager_installed_apk_identity(const struct msu_apk_source *source,
     const struct msu_manager_apk_pin *verified_current, msu_apk_u32 *generation);
 
+#define MSU_APK_SIGNERS_MAX 32U
+
+struct msu_apk_signers {
+    msu_apk_u32 count;
+    msu_apk_u8 digests[MSU_APK_SIGNERS_MAX][32];
+    msu_apk_u32 v31_count;
+    msu_apk_u8 v31_digests[MSU_APK_SIGNERS_MAX][32];
+};
+
+/* Extract structurally validated V2/V3/V3.1 signer certificate SHA-256 digests
+ * from a pinned protected installed APK when packages.xml parsing is unavailable.
+ * V3 supersedes V2; if V3.1 is also present, v31_digests records its signer set.
+ * Requires source->cert_scratch (at least 4096 bytes) so stack frames stay small.
+ * Returns 1 on success, 0 on any structural/stripping-protection failure. */
+int msu_apk_extract_signers(const struct msu_apk_source *source,
+                            struct msu_apk_signers *out);
+
 #endif

@@ -173,8 +173,9 @@ internal class ModeSwitchRootPin(
     }
 
     private fun latch(code: String?) {
-        if (code == ModeSwitchRootProtocol.UNCERTAIN || code == ModeSwitchRootProtocol.UNAVAILABLE) {
-            failure = code
+        when (code) {
+            ModeSwitchRootProtocol.UNCERTAIN -> failure = code
+            ModeSwitchRootProtocol.UNAVAILABLE -> pinned = false
         }
     }
 }

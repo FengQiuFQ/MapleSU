@@ -47,7 +47,7 @@ fun decideWorkModeEntry(
         ModeState.FOREIGN_SU -> WorkModeEntryPolicy.SETTINGS_ONLY
 
         ModeState.NOT_INSTALLED,
-        ModeState.INDETERMINATE -> WorkModeEntryPolicy.NONE
+        ModeState.INDETERMINATE -> WorkModeEntryPolicy.ALL
     }
 }
 
@@ -74,7 +74,7 @@ internal fun workModeHiddenMask(
     ksuStealth: com.maplesu.core.ui.security.Stealth.State?,
 ): Boolean = when (active) {
     WorkMode.LITE -> liteHiddenOn
-    WorkMode.KSU -> ksuStealth != com.maplesu.core.ui.security.Stealth.State.OFF
+    WorkMode.KSU -> ksuStealth == com.maplesu.core.ui.security.Stealth.State.ON
     else -> false
 }
 

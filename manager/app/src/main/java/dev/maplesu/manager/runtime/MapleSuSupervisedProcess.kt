@@ -151,7 +151,7 @@ internal class MapleSuSupervisedProcess private constructor(
 
         fun startRootModule(context: Context, argv: List<String>, environment: List<String>): MapleSuSupervisedProcess {
             requireRoot()
-            return startInternal(context, argv, null, emptyArray(), rootOwner = true, moduleEnvironment = environment)
+            return startInternal(context, argv, null, emptyArray(), rootOwner = true, globalMnt = true, moduleEnvironment = environment)
         }
 
         fun startSu(context: Context, request: NativeSuRequest, descriptors: Array<FileDescriptor>): MapleSuSupervisedProcess =

@@ -44,8 +44,7 @@ data class RecoveryUiState(
         RecoveryAction.EXTERNAL_RECOVERY -> "recovery_next_external"
         else -> null
     }
-    // A failed refresh retains the last running decision and its navigation lock.
-    val blocksBack: Boolean get() = actionRunning || status?.blocksBack == true || action == RecoveryAction.IN_PROGRESS
+    val blocksBack: Boolean get() = actionRunning || status?.blocksBack == true
     fun allows(control: RecoveryControl): Boolean =
         !loading && !readFailed && !actionRunning && !operationUncertain &&
             (decision?.allows(control) ?: (control in runtimeControls))

@@ -730,7 +730,9 @@ void switch_cgroups() noexcept {
  * handling.
  */
 int run_with_root_credentials(const maplesu::SuRequest& request, bool has_command,
-                              uid_t caller_uid) {
+                              uid_t caller_uid, bool has_explicit_gid = false,
+                              gid_t explicit_gid = 0,
+                              const std::vector<gid_t>& extra_groups = {}) {
     switch_cgroups();
     umask(0022);
     if (request.global_mount) {
@@ -744,7 +746,11 @@ int run_with_root_credentials(const maplesu::SuRequest& request, bool has_comman
         if (setenv(variable.substr(0, separator).c_str(), variable.c_str() + separator + 1, 1) != 0)
             return fail("root environment setup failed", 71);
     }
-    if (setgroups(0, nullptr) != 0 || setresgid(request.uid, request.uid, request.uid) != 0 ||
+    const gid_t target_gid = has_explicit_gid ? explicit_gid : static_cast<gid_t>(request.uid);
+    const int groups_rc = extra_groups.empty()
+        ? setgroups(0, nullptr)
+        : setgroups(extra_groups.size(), extra_groups.data());
+    if (groups_rc != 0 || setresgid(target_gid, target_gid, target_gid) != 0 ||
         setresuid(request.uid, request.uid, request.uid) != 0) return fail("identity setup failed", 71);
     // Keep the caller's real uid: a process whose real uid is root cannot be signalled by
     // the application that started it, so a cancelled session would keep running.
@@ -828,24 +834,67 @@ int main(int argc, char** argv) {
     // escaped client that is the recorded application uid, not the escaped root uid.
     const uid_t caller_uid = kernel_escaped ? static_cast<uid_t>(escape_origin) : getuid();
     g_argc = argc;
-    for (int probe = 1; probe < argc; ++probe) {
-        if (std::strcmp(argv[probe], "-c") == 0) g_short_command = true;
+    std::vector<std::string> args;
+    args.reserve(static_cast<size_t>(argc));
+    bool expand_flags = true;
+    for (int raw = 1; raw < argc; ++raw) {
+        const std::string tok = argv[raw];
+        if (expand_flags && tok == "--") {
+            expand_flags = false;
+            args.push_back(tok);
+            continue;
+        }
+        if (expand_flags && tok.size() > 2 && tok[0] == '-' && tok[1] != '-' &&
+            tok != "-mm" && tok != "-cn") {
+            bool cluster_ok = true;
+            for (size_t k = 1; k < tok.size(); ++k) {
+                const char ch = tok[k];
+                const bool takes_val = (ch == 'c' || ch == 's' || ch == 'g' || ch == 'G' || ch == 'Z');
+                const bool simple = (ch == 'l' || ch == 'm' || ch == 'p' || ch == 'M' || ch == 'h' || ch == 'v' || ch == 'V');
+                if (!simple && !(takes_val && k + 1 == tok.size())) {
+                    cluster_ok = false;
+                    break;
+                }
+            }
+            if (cluster_ok) {
+                for (size_t k = 1; k < tok.size(); ++k) {
+                    args.push_back(std::string("-") + tok[k]);
+                    if (tok[k] == 'c') expand_flags = false;
+                }
+                continue;
+            }
+        }
+        if (expand_flags && (tok == "-c" || tok == "--command" || tok.rfind("--command=", 0) == 0)) {
+            expand_flags = false;
+        }
+        args.push_back(tok);
     }
+    for (const auto& tok : args) {
+        if (tok == "-c") g_short_command = true;
+    }
+    auto parse_id = [](const std::string& text, uint32_t& out, bool group_lookup) -> bool {
+        if (group_lookup) {
+            if (const group* gr = getgrnam(text.c_str())) { out = gr->gr_gid; return true; }
+        } else {
+            if (const passwd* pw = getpwnam(text.c_str())) { out = pw->pw_uid; return true; }
+        }
+        return number(text, out);
+    };
     maplesu::SuRequest request;
-    bool login = false, preserve = false;
-    std::string shell = "/system/bin/sh", command;
+    bool login = false, preserve = false, has_explicit_gid = false;
+    gid_t explicit_gid = 0;
+    std::vector<gid_t> extra_groups;
+    std::string shell = "/system/bin/sh", command, secontext;
     bool has_command = false;
     bool has_user = false, options = true;
-    int index = 1;
-    while (index < argc) {
-        const std::string option = argv[index];
+    size_t index = 0;
+    while (index < args.size()) {
+        const std::string& option = args[index];
         if (options && option == "--") { options = false; ++index; continue; }
         if (options && option == "-") { login = true; ++index; continue; }
         if (!options || option.empty() || option[0] != '-') {
             if (has_user) break;
-            const passwd* entry = getpwnam(option.c_str());
-            if (entry) request.uid = entry->pw_uid;
-            else if (!number(option, request.uid)) return fail("unknown user", 64);
+            if (!parse_id(option, request.uid, false)) return fail("unknown user", 64);
             has_user = true; ++index;
             // Android clients commonly place flags after USER: su 0 -c COMMAND.
             continue;
@@ -858,6 +907,9 @@ int main(int argc, char** argv) {
                 "  -, -l, --login              Start a login shell\n"
                 "  -m, -p, --preserve-environment  Preserve the environment\n"
                 "  -s, --shell SHELL           Use SHELL instead of /system/bin/sh\n"
+                "  -g, --group GROUP           Specify the primary group\n"
+                "  -G, --supp-group GROUP      Specify a supplementary group\n"
+                "  -Z, -cn, --context CONTEXT  Specify SELinux execution context\n"
                 "  -M, -mm, --mount-master     Use the global mount namespace\n"
                 "  -v, --version               Version name\n"
                 "  -V                          Runtime protocol version\n"
@@ -868,26 +920,50 @@ int main(int argc, char** argv) {
         if (option == "-l" || option == "--login") login = true;
         else if (option == "-m" || option == "-p" || option == "--preserve-environment") preserve = true;
         else if (option == "-M" || option == "-mm" || option == "--mount-master") { request.global_mount = 1; }
-        else if (option == "-s" || option == "--shell") {
-            if (++index >= argc) return fail("shell argument required", 64);
-            shell = argv[index];
+        else if (option == "-g" || option == "--group") {
+            if (++index >= args.size()) return fail("group argument required", 64);
+            uint32_t gid_val = 0;
+            if (!parse_id(args[index], gid_val, true)) return fail("unknown group", 64);
+            has_explicit_gid = true; explicit_gid = static_cast<gid_t>(gid_val);
+            extra_groups.push_back(explicit_gid);
+        } else if (option == "-G" || option == "--supp-group") {
+            if (++index >= args.size()) return fail("supplementary group argument required", 64);
+            uint32_t gid_val = 0;
+            if (!parse_id(args[index], gid_val, true)) return fail("unknown group", 64);
+            extra_groups.push_back(static_cast<gid_t>(gid_val));
+        } else if (option == "-Z" || option == "-cn" || option == "--context" || option.rfind("--context=", 0) == 0) {
+            if (option.rfind("--context=", 0) == 0) secontext = option.substr(10);
+            else { if (++index >= args.size()) return fail("context argument required", 64); secontext = args[index]; }
+        } else if (option == "-s" || option == "--shell") {
+            if (++index >= args.size()) return fail("shell argument required", 64);
+            shell = args[index];
         } else if (option == "-c" || option == "--command" || option.rfind("--command=", 0) == 0) {
             if (option.rfind("--command=", 0) == 0) command = option.substr(10);
-            else { if (++index >= argc) return fail("command argument required", 64); command = argv[index]; }
+            else { if (++index >= args.size()) return fail("command argument required", 64); command = args[index]; }
             has_command = true; ++index;
             // Android su implementations accept all remaining tokens as the shell command.
-            for (; index < argc; ++index) { command += ' '; command += argv[index]; }
+            for (; index < args.size(); ++index) { command += ' '; command += args[index]; }
             break;
         } else return fail("unsupported su option", 64);
         ++index;
     }
-    const std::string executable_name = !has_command && index < argc ? argv[index++] : shell;
-    request.executable = resolve(executable_name);
-    if (request.executable.empty())
+    const std::string executable_name = !has_command && index < args.size() ? args[index++] : shell;
+    const std::string resolved_exec = resolve(executable_name);
+    if (resolved_exec.empty())
         return fail((std::string("executable unavailable: ") + executable_name).c_str(), 127);
-    request.arguments.push_back(login ? "-" : request.executable);
-    if (has_command) { request.arguments.push_back("-c"); request.arguments.push_back(command); }
-    else for (; index < argc; ++index) request.arguments.emplace_back(argv[index]);
+    if (!secontext.empty() && access("/system/bin/runcon", X_OK) == 0) {
+        request.executable = "/system/bin/runcon";
+        request.arguments.push_back("runcon");
+        request.arguments.push_back(secontext);
+        request.arguments.push_back(resolved_exec);
+        if (has_command) { request.arguments.push_back("-c"); request.arguments.push_back(command); }
+        else for (; index < args.size(); ++index) request.arguments.emplace_back(args[index]);
+    } else {
+        request.executable = resolved_exec;
+        request.arguments.push_back(login ? "-" : request.executable);
+        if (has_command) { request.arguments.push_back("-c"); request.arguments.push_back(command); }
+        else for (; index < args.size(); ++index) request.arguments.emplace_back(args[index]);
+    }
     char directory[PATH_MAX];
     if (!getcwd(directory, sizeof(directory))) return fail("working directory unavailable", 71);
     request.directory = directory;
@@ -957,7 +1033,7 @@ int main(int argc, char** argv) {
         }
     }
     // Already-root module scripts keep conventional su semantics without consulting an app grant.
-    if (geteuid() == 0) return run_with_root_credentials(request, has_command, caller_uid);
+    if (geteuid() == 0) return run_with_root_credentials(request, has_command, caller_uid, has_explicit_gid, explicit_gid, extra_groups);
     // Refuse to bootstrap for anything that is not a real application identity. The
     // helper must run as the caller's own UID: the Root endpoint authorizes this
     // exact installation by the real Binder caller UID, and shell/system callers
@@ -1031,5 +1107,5 @@ int main(int argc, char** argv) {
     // The credential is now this task's. Run the same request through the same
     // root path as the endpoint's child; the caller_uid saved before the handover
     // is what lets the application signal/kill its own root session.
-    return run_with_root_credentials(request, has_command, caller_uid);
+    return run_with_root_credentials(request, has_command, caller_uid, has_explicit_gid, explicit_gid, extra_groups);
 }

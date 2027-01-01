@@ -24,7 +24,7 @@ object ModeComponentSwitcher {
     fun apply(context: Context, mode: WorkMode) {
         disableShizukuProvider(context)
         when (mode) {
-            WorkMode.LITE -> Unit // 原实现不动；见类注释
+            WorkMode.LITE -> restoreLiteComponents(context)
             WorkMode.KSU -> disableAll(context)
         }
     }
@@ -53,6 +53,22 @@ object ModeComponentSwitcher {
                 className to info
             }.getOrNull()
         }.toMap()
+    }
+
+    private fun restoreLiteComponents(context: Context) {
+        val pm = context.packageManager
+        ModeComponentIds.LITE_RESTORED_COMPONENTS.forEach { className ->
+            runCatching {
+                val component = ComponentName(context.packageName, className)
+                if (pm.getComponentEnabledSetting(component) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                    pm.setComponentEnabledSetting(
+                        component,
+                        PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }
+            }
+        }
     }
 
     private fun disableAll(context: Context) {

@@ -49,7 +49,8 @@ class ModeBootReceiver : BroadcastReceiver() {
         val mode = runBlocking { ModeRuntime.awaitActivated(ACTIVATION_TIMEOUT_MS) }
         when (mode) {
             WorkMode.LITE -> {
-                ModeGate.skip(ModeComponentIds.RECEIVER_MODE_BOOT, ModeGateFormat.Reason.LITE)
+                ModeComponentSwitcher.apply(context, WorkMode.LITE)
+                ModeGate.allow(ModeComponentIds.RECEIVER_MODE_BOOT)
             }
 
             WorkMode.KSU -> {

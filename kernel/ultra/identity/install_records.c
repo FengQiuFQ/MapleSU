@@ -664,6 +664,32 @@ int msu_read_observed_record_identity(struct msu_record_bytes global,
     if (!result && (!identity->first_install_ms || !identity->signer_count)) result = -1;
     return result;
 }
+static int observed_unused_sha256(const void *bytes, size_t count, msu_rec_u8 digest[32])
+{
+    (void)bytes; (void)count;
+    memset(digest, 0, 32);
+    return 0;
+}
+__attribute__((__noinline__))
+int msu_read_observed_user_install_time(struct msu_record_bytes per_user,
+    const char *package, struct msu_observed_identity_workspace *workspace,
+    msu_rec_u64 *first_install_ms)
+{
+    struct msu_observed_record_identity *tmp;
+    int result;
+    _Static_assert(sizeof(*tmp) <= sizeof(workspace->certificate),
+        "workspace certificate buffer holds observed record identity");
+    if (!workspace || !package || !first_install_ms) return -1;
+    *first_install_ms = 0;
+    if (!per_user.length) return -1;
+    tmp = (struct msu_observed_record_identity *)workspace->certificate;
+    memset(tmp, 0, sizeof(*tmp));
+    result = observed_identity_document(per_user, 1, 0, package, workspace,
+        observed_unused_sha256, tmp);
+    if (result || !tmp->first_install_ms) return -1;
+    *first_install_ms = tmp->first_install_ms;
+    return 0;
+}
 
 /* Signature index references are global to packages.xml, unlike ABX's string
  * references. Bound just the selected Manager's chain; resolve its definitions

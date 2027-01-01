@@ -381,15 +381,29 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     size_t size;
     int error;
     if (command != MSU_KSU_COMPAT_GET_INFO && command != MSU_KSU_COMPAT_GET_INFO_LEGACY &&
+        command != MSU_KSU_COMPAT_REPORT_EVENT &&
         command != MSU_KSU_COMPAT_CHECK_SAFEMODE && command != MSU_KSU_COMPAT_GET_FEATURE &&
         command != MSU_KSU_COMPAT_UID_GRANTED_ROOT && command != MSU_KSU_COMPAT_UID_SHOULD_UMOUNT &&
         command != MSU_KSU_COMPAT_GET_MANAGER_APPID &&
+        command != MSU_KSU_COMPAT_ADD_TRY_UMOUNT &&
         command != MSU_KSU_COMPAT_GET_UID_POLICY_SNAPSHOT &&
         command != MSU_KSU_COMPAT_GET_UID_POLICY_EVENT_FD) return -ENOTTY;
     error = msu_ksu_root();
     if (error) return error;
     error = msu_su_runtime_ksu_validate(descriptor->fence);
     if (error) return error;
+    if (command == MSU_KSU_COMPAT_REPORT_EVENT) {
+        struct msu_ksu_compat_report_event ev;
+        if (msu_copy_from_user_sleepable(&ev, (u64)(unsigned long)output, sizeof(ev)))
+            return -EFAULT;
+        return 0;
+    }
+    if (command == MSU_KSU_COMPAT_ADD_TRY_UMOUNT) {
+        struct msu_ksu_compat_add_try_umount um;
+        if (msu_copy_from_user_sleepable(&um, (u64)(unsigned long)output, sizeof(um)))
+            return -EFAULT;
+        return 0;
+    }
     if (command == MSU_KSU_COMPAT_GET_INFO || command == MSU_KSU_COMPAT_GET_INFO_LEGACY) {
         size = command == MSU_KSU_COMPAT_GET_INFO ? sizeof(info) : 3 * sizeof(u32);
         return msu_copy_to_user_sleepable((u64)(unsigned long)output, &info, size);

@@ -136,13 +136,19 @@ class ModeSwitchController(
     suspend fun begin(request: ModeSwitchRequest): ModeSwitchRun {
         return guardedRun(request) {
             val existing = authority.read()
-            val record = when (existing) {
-                is AuthorityRead.Corrupt -> return@guardedRun failWithoutRecord(
-                    ModeSwitchCodes.RECOVERY_REQUIRED, existing.detail, "S0", "S0-07",
-                )
+            val rawRecord = when (existing) {
+                is AuthorityRead.Corrupt -> null
                 is AuthorityRead.Missing -> null
                 is AuthorityRead.Ok -> existing.record
             }
+            val terminalStates = setOf(
+                SwitchStateNames.VERIFIED,
+                SwitchStateNames.ROLLED_BACK,
+                SwitchStateNames.FAILED_PRE_WRITE,
+                SwitchStateNames.CANCELLED,
+            )
+            val record = if (rawRecord != null && rawRecord.switchId != request.switchId &&
+                rawRecord.state in terminalStates) null else rawRecord
             if (record != null && record.switchId != request.switchId) {
                 return@guardedRun ModeSwitchRun.Failed(
                     SwitchStateNames.FAILED_PRE_WRITE, ModeSwitchCodes.PENDING,

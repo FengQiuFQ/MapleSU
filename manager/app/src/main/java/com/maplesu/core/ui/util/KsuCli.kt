@@ -36,6 +36,7 @@ import dev.maplesu.manager.installer.ImageRestorationKind
 import dev.maplesu.manager.installer.StockInstallFlow
 import dev.maplesu.manager.installer.installerTaskResult
 import dev.maplesu.manager.workmode.ModeRuntime
+import dev.maplesu.manager.workmode.service.ModeSwitchRootProtocol
 import dev.maplesu.manager.workmode.service.ModeSwitchRuntime
 import dev.maplesu.manager.workmode.service.ModeSwitchRootSession
 import dev.maplesu.manager.workmode.service.SwitchOutcome
@@ -932,6 +933,7 @@ fun installBoot(
     pairedBootUri: Uri? = null,
     pairedSourceSha256: String? = null,
     pairedBootSha256: String? = null,
+    forceDirectFallback: Boolean = false,
 ): FlashResult {
     // ══════════════════════════════════════════════════════════════════════
     // 目标工作模式分派（D-新）。**唯一**分派点是纯函数
@@ -1059,6 +1061,7 @@ fun installBoot(
                             lenovoSigning = lenovoSigning,
                             vivoInputs = vivoInputs,
                             ota = ota,
+                            forceDirectFallback = forceDirectFallback,
                         )
                     } finally {
                         stagedLkmFile?.delete()
@@ -1095,6 +1098,7 @@ fun installBoot(
         pairedSourceSha256 = pairedSourceSha256,
         pairedBootSha256 = pairedBootSha256,
         ota = ota,
+        forceDirectFallback = forceDirectFallback,
     )
 }
 
@@ -1200,6 +1204,7 @@ private fun installStockTarget(
     pairedSourceSha256: String? = null,
     pairedBootSha256: String? = null,
     ota: Boolean = false,
+    forceDirectFallback: Boolean = false,
     verifyScope: () -> Unit = {},
 ): FlashResult {
     check(pairedBootUri == null || target == InstallTargetMode.ULTRA && partition == "init_boot" &&
@@ -1419,7 +1424,7 @@ private fun installStockTarget(
     val active = ModeRuntime.active
     verifyScope()
     try {
-        if (!ota && active != null && active != target.workMode) {
+        if (!forceDirectFallback && !ota && active != null && active != target.workMode) {
             InstallerServiceClient.rememberModeSwitchTask(ksuApp, id)
             val facade = ModeSwitchRuntime.facadeOrNull() ?: ModeSwitchRuntime.initialize(ksuApp)
             val progress: (String) -> Unit = { stage ->
@@ -1447,10 +1452,18 @@ private fun installStockTarget(
                 }
                 val converted = dev.maplesu.manager.installer.installerModeSwitchResult(result)
                 if (converted.imagesRequired != null) return converted
-                Log.w(TAG, "Mode installation stopped: $result")
-                onStderr(converted.err)
-                return converted
-            }
+                val status = (result as? SwitchOutcome.Failed)?.status ?: (result as? SwitchOutcome.Incomplete)?.status
+                val code = (result as? SwitchOutcome.Failed)?.code ?: (result as? SwitchOutcome.Blocked)?.code.orEmpty()
+                val preWrite = code != ModeSwitchRootProtocol.UNCERTAIN &&
+                    (status == null || status.state in setOf("BEGIN", "SNAPSHOT", "PRODUCE", "FAILED_PRE_WRITE", "CANCELLED"))
+                if (!preWrite) {
+                    Log.w(TAG, "Mode installation stopped post-prepare: $result")
+                    onStderr(converted.err)
+                    return converted
+                }
+                Log.w(TAG, "Primary mode switch failed pre-write ($code); falling back to direct carrier install")
+                onStdout("- 主切换通道未完成，已自动进入保底切换直接安装...")
+            } else {
             val source = File.createTempFile("switch-source-", ".img", ksuApp.cacheDir)
             try {
                 copyInstallerImage(bootUri, source)
@@ -1485,6 +1498,7 @@ private fun installStockTarget(
                 return FlashResult(1, message, false,
                     if (result.requiresRecovery) FlashOutcome.RECOVERY_REQUIRED else FlashOutcome.FAILED)
             } finally { source.delete() }
+            }
         }
         // First install and same-mode updates use the same root-owned stock/PRE transaction.
         nativePrepareSubmitted = false

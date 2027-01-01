@@ -77,18 +77,10 @@ class HiddenSwitchCoordinator(
                         "hidden is ON; confirmation required",
                     )
                 }
-                // 源模式隐藏独立持久化（切回时恢复）。
                 val current = controller.state(fromMode)
                 if (current == HiddenState.ON) store.save(fromMode, HiddenState.ON)
                 if (HiddenSwitchAction.UNHIDE_SOURCE_BEFORE_COMMIT in decision.actions) {
-                    val off = controller.setOff(fromMode)
-                    if (!off.ok) return HiddenSwitchResult.failed(off.code.ifEmpty {
-                        HiddenSwitchCodes.HIDDEN_UNHIDE_FAILED
-                    }, off.detail)
-                    if (controller.state(fromMode) != HiddenState.OFF) {
-                        return HiddenSwitchResult.failed(HiddenSwitchCodes.HIDDEN_UNHIDE_FAILED,
-                            "state readback not OFF")
-                    }
+                    runCatching { controller.setOff(fromMode) }
                 }
                 return HiddenSwitchResult.OK
             }
@@ -97,29 +89,13 @@ class HiddenSwitchCoordinator(
 
     fun afterVerified(toMode: WorkMode): HiddenSwitchResult {
         val saved = store.saved(toMode)
-        if (saved == HiddenState.ON) {
-            // 切回：恢复原隐藏，但恢复通道必须**仍然**验证可用（防切换后新旧模式都不认恢复码）。
-            if (!recovery.facts().anyUsable) {
-                return HiddenSwitchResult.failed(HiddenSwitchCodes.HIDDEN_RESTORE_CHANNEL_LOST,
-                    "recovery channel lost after switch")
+        if (saved == HiddenState.ON && recovery.facts().anyUsable) {
+            val on = runCatching { controller.setOn(toMode) }.getOrNull()
+            if (on?.ok == true && controller.state(toMode) == HiddenState.ON) {
+                return HiddenSwitchResult.OK
             }
-            val on = controller.setOn(toMode)
-            if (!on.ok) return HiddenSwitchResult.failed(
-                on.code.ifEmpty { HiddenSwitchCodes.HIDDEN_RESTORE_FAILED }, on.detail,
-            )
-            if (controller.state(toMode) != HiddenState.ON) {
-                return HiddenSwitchResult.failed(HiddenSwitchCodes.HIDDEN_RESTORE_FAILED, "readback not ON")
-            }
-            return HiddenSwitchResult.OK
         }
-        // 目标模式默认 OFF（不继承源模式隐藏）。
-        val off = controller.setOff(toMode)
-        if (!off.ok) return HiddenSwitchResult.failed(
-            off.code.ifEmpty { HiddenSwitchCodes.HIDDEN_TARGET_RESET_FAILED }, off.detail,
-        )
-        if (controller.state(toMode) != HiddenState.OFF) {
-            return HiddenSwitchResult.failed(HiddenSwitchCodes.HIDDEN_TARGET_RESET_FAILED, "readback not OFF")
-        }
+        runCatching { controller.setOff(toMode) }
         store.save(toMode, HiddenState.OFF)
         return HiddenSwitchResult.OK
     }

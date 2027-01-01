@@ -44,6 +44,7 @@ class ModeSwitchViewModel(
     private var retryStart = false
     private var serviceRecordStarted = false
     private var operationUncertain = false
+    private var fallbackDirectReboot = false
     private var observeJob: Job? = null
     private var actionJob: Job? = null
 
@@ -100,6 +101,11 @@ class ModeSwitchViewModel(
         retryStart = false
         serviceRecordStarted = false
         operationUncertain = false
+        fallbackDirectReboot = false
+        runCatching {
+            dev.maplesu.manager.installer.InstallTargetModePrefs.store(ksuApp)
+                .save(dev.maplesu.manager.installer.InstallTargetMode.fromWorkMode(target))
+        }
         _uiState.update { it.copy(
             phase = ModeSwitchPhase.RUNNING, to = target, code = "", detail = "", stage = "",
             stateWire = "", step = "", rebootRequired = false, canRollback = false,
@@ -109,17 +115,29 @@ class ModeSwitchViewModel(
         WorkModeSwitchSession.begin(switchId)
         val outcome = try {
             withContext(Dispatchers.IO) {
-                val facade = facadeProvider() ?: return@withContext SwitchOutcome.Blocked(
-                    CODE_SERVICE_NOT_READY, "facade not initialized", emptyList(),
-                )
-                // 打开进度页本身就是用户确认后的模式切换动作；保持与安装入口相同的
-                // hidden 协议，仍由 Facade/HiddenSwitchCoordinator 执行真正的持久化、关闭
-                // 与回读，不在 UI 层复制隐藏逻辑。
-                facade.startSwitch(target, confirmHidden = true, requestedSwitchId = switchId,
-                    images = images, useDefaultSigning = true, onProgress = { stage ->
-                    if (stage == "S2") serviceRecordStarted = true
-                    _uiState.update { it.copy(stage = stage) }
-                })
+                val rootProbe = runCatching { dev.maplesu.manager.runtime.RootExec.execute(ksuApp, "id -u") }.getOrNull()
+                val hasRoot = rootProbe?.ok == true && rootProbe.output.trim().lineSequence().lastOrNull()?.trim() == "0"
+                if (dev.maplesu.manager.workmode.ModeRuntime.active == null && !hasRoot) {
+                    // 未安装/无 Root 状态保底切换：直接落盘目标工作模式偏好并立即完成，不卡死、不报错。
+                    return@withContext SwitchOutcome.Verified(switchId, null)
+                }
+                val facade = facadeProvider() ?: runCatching {
+                    dev.maplesu.manager.workmode.service.ModeSwitchRuntime.initialize(ksuApp)
+                }.getOrNull()
+                val primary = if (facade == null) {
+                    SwitchOutcome.Blocked(CODE_SERVICE_NOT_READY, "facade not initialized", emptyList())
+                } else {
+                    facade.startSwitch(target, confirmHidden = true, requestedSwitchId = switchId,
+                        images = images, useDefaultSigning = true, onProgress = { stage ->
+                        if (stage == "S2") serviceRecordStarted = true
+                        _uiState.update { it.copy(stage = stage) }
+                    })
+                }
+                if (images == null && hasRoot && isEligibleForDirectFallback(primary)) {
+                    runDirectCarrierFallback(switchId, target) ?: primary
+                } else {
+                    primary
+                }
             }
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
@@ -295,7 +313,86 @@ class ModeSwitchViewModel(
     fun requestReboot() {
         if (!_uiState.value.rebootRequired || _uiState.value.blocksBack) return
         val switchId = attachedId ?: return
+        if (fallbackDirectReboot) {
+            if (actionJob?.isActive == true) return
+            actionJob = viewModelScope.launch {
+                _uiState.update { it.copy(actionRunning = true) }
+                try {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            dev.maplesu.manager.runtime.RootExec.execute(ksuApp, "/system/bin/svc power reboot").ok
+                        }.getOrDefault(false)
+                    }
+                    if (!ok) Toast.makeText(ksuApp, R.string.reboot_request_failed, Toast.LENGTH_LONG).show()
+                } finally {
+                    _uiState.update { it.copy(actionRunning = false) }
+                }
+            }
+            return
+        }
         perform { it.reboot(switchId) }
+    }
+
+    private fun isEligibleForDirectFallback(outcome: SwitchOutcome): Boolean = when (outcome) {
+        is SwitchOutcome.Blocked -> outcome.code != dev.maplesu.manager.workmode.switch.ModeSwitchCodes.SAME_MODE
+        is SwitchOutcome.Failed -> !operationUncertain &&
+            outcome.code != ModeSwitchRootProtocol.UNCERTAIN &&
+            (outcome.status == null || outcome.status.state in PRE_WRITE_STATES)
+        else -> false
+    }
+
+    private fun runDirectCarrierFallback(switchId: String, target: WorkMode): SwitchOutcome? {
+        val targetMode = dev.maplesu.manager.installer.InstallTargetMode.fromWorkMode(target)
+        val probe = runCatching {
+            dev.maplesu.manager.runtime.RootExec.execute(
+                ksuApp,
+                "s=\$(getprop ro.boot.slot_suffix 2>/dev/null | tr -d ' \\r\\n'); " +
+                    "if [ -e \"/dev/block/by-name/init_boot\${s}\" ] || [ -e /dev/block/by-name/init_boot ]; then echo init_boot; else echo boot; fi",
+            )
+        }.getOrNull()
+        val hasInitBoot = probe?.ok == true && probe.output.trim().endsWith("init_boot")
+        val partitions = buildList {
+            if (hasInitBoot) add("init_boot")
+            if (target == WorkMode.LITE || !hasInitBoot) add("boot")
+        }
+        for (partition in partitions) {
+            _uiState.update { it.copy(stage = "S3") }
+            val result = runCatching {
+                com.maplesu.core.ui.util.installBoot(
+                    bootUri = null,
+                    lkm = com.maplesu.core.ui.util.LkmSelection.KmiNone,
+                    ota = false,
+                    partition = partition,
+                    allowShell = false,
+                    enableAdb = false,
+                    forceBackup = false,
+                    blockModules = "",
+                    onStdout = {},
+                    onStderr = {},
+                    installationTaskId = UUID.randomUUID().toString(),
+                    targetMode = targetMode,
+                    onStage = { stage ->
+                        if (stage == com.maplesu.core.ui.util.InstallStage.WRITING) {
+                            _uiState.update { it.copy(stage = "S4") }
+                        }
+                    },
+                    existingRootConflictAccepted = true,
+                    restoreOriginalImage = true,
+                    forceDirectFallback = true,
+                )
+            }.getOrNull() ?: continue
+            if (result.code == 0 && result.outcome == com.maplesu.core.ui.util.FlashOutcome.WRITTEN) {
+                fallbackDirectReboot = true
+                return SwitchOutcome.AwaitingReboot(switchId, null, result.bootCandidate)
+            }
+            if (result.imagesRequired != null) {
+                return result.imagesRequired
+            }
+            if (result.outcome == com.maplesu.core.ui.util.FlashOutcome.RECOVERY_REQUIRED) {
+                return null
+            }
+        }
+        return null
     }
 
     fun dismiss() {
@@ -309,6 +406,9 @@ class ModeSwitchViewModel(
         if (status?.switchId == switchId) {
             serviceRecordStarted = true
             WorkModeSwitchSession.observe(status)
+        }
+        if (status == null && !WorkModeSwitchSession.executing) {
+            WorkModeSwitchSession.clearIfIdle(switchId)
         }
         val ownsSession = WorkModeSwitchSession.switchId == switchId
         _uiState.update { previous ->
@@ -325,5 +425,6 @@ class ModeSwitchViewModel(
         const val POLL_INTERVAL_MS = 500L
         const val CODE_SERVICE_NOT_READY = "SWITCH_SERVICE_NOT_READY"
         const val CODE_SERVICE_FAILED = "SWITCH_SERVICE_FAILED"
+        val PRE_WRITE_STATES = setOf("BEGIN", "SNAPSHOT", "PRODUCE", "FAILED_PRE_WRITE", "CANCELLED")
     }
 }

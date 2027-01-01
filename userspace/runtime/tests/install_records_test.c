@@ -479,6 +479,112 @@ int main(void) {
     rc = msu_read_observed_list_and_user(b_a17_list, b_abx_user, 10234, "dev.maplesu.manager", ws);
     assert_eq(rc, -3, "ABX per-user int inst=0 returns -3 for observed app");
 
+    /* Test msu_apk_extract_signers (V2+V3, V2+V3+V3.1 rotation, V2 multi-signer, V2 stripping protection, unsigned) */
+    struct msu_apk_signers *ext = calloc(1, sizeof(*ext));
+    struct msu_observed_identity_workspace *ext_ws = calloc(1, sizeof(*ext_ws));
+    if (!ext || !ext_ws) return 2;
+    src.cert_scratch = ext_ws->certificate;
+    src.cert_scratch_bytes = sizeof(ext_ws->certificate);
+    assert_eq(msu_apk_extract_signers(&src, ext), 1, "msu_apk_extract_signers extracts V2+V3 APK signer");
+    assert_eq((int)ext->count, 1, "V2+V3 APK has 1 primary signer");
+    assert_eq((int)ext->v31_count, 0, "V2+V3 APK has 0 V3.1 signers");
+    assert_eq(memcmp(ext->digests[0], big_pin.certificate_sha256, 32), 0, "V3 signer SHA-256 matches");
+
+    /* Build V2 + V3 (cert A) + V3.1 (rotated cert B) APK */
+    msu_rec_u8 cert_b[512], cert_b_sha[32];
+    for (size_t i = 0; i < sizeof(cert_b); ++i) cert_b[i] = (msu_rec_u8)((i * 13U + 0x55U) & 0xffU);
+    fake_sha256(NULL, cert_b, sizeof(cert_b), cert_b_sha);
+    msu_apk_u8 v31_val[2048];
+    size_t v31_len = build_signer_block(v31_val, cert_b, sizeof(cert_b), 3);
+    a = 0;
+    put_u32(apk_buf, &a, 0x04034b50U);
+    put_u16(apk_buf, &a, 20); put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 4); put_u16(apk_buf, &a, 0);
+    memcpy(apk_buf + a, "test", 4); a += 4;
+    pairs_bytes = (8 + 4 + v2_len) + (8 + 4 + v3_len) + (8 + 4 + v31_len);
+    block_size_field = (uint64_t)(pairs_bytes + 24);
+    put_u64(apk_buf, &a, block_size_field);
+    put_u64(apk_buf, &a, 4 + v2_len); put_u32(apk_buf, &a, 0x7109871aU);
+    memcpy(apk_buf + a, v2_val, v2_len); a += v2_len;
+    put_u64(apk_buf, &a, 4 + v3_len); put_u32(apk_buf, &a, 0xf05368c0U);
+    memcpy(apk_buf + a, v3_val, v3_len); a += v3_len;
+    put_u64(apk_buf, &a, 4 + v31_len); put_u32(apk_buf, &a, 0x1b93ad61U);
+    memcpy(apk_buf + a, v31_val, v31_len); a += v31_len;
+    put_u64(apk_buf, &a, block_size_field);
+    memcpy(apk_buf + a, "APK Sig Block 42", 16); a += 16;
+    cd_off = a;
+    put_u32(apk_buf, &a, 0x02014b50U);
+    put_u16(apk_buf, &a, 20); put_u16(apk_buf, &a, 20); put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 4); put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0);
+    memcpy(apk_buf + a, "test", 4); a += 4;
+    cd_size = a - cd_off;
+    put_u32(apk_buf, &a, 0x06054b50U);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 1); put_u16(apk_buf, &a, 1);
+    put_u32(apk_buf, &a, (uint32_t)cd_size);
+    put_u32(apk_buf, &a, (uint32_t)cd_off);
+    put_u16(apk_buf, &a, 0);
+    mem.len = a;
+    src.length = a;
+    assert_eq(msu_apk_extract_signers(&src, ext), 1, "msu_apk_extract_signers extracts V2+V3+V3.1 rotated APK");
+    assert_eq((int)ext->count, 1, "V3 primary signer count == 1");
+    assert_eq((int)ext->v31_count, 1, "V3.1 rotated signer count == 1");
+    assert_eq(memcmp(ext->digests[0], big_pin.certificate_sha256, 32), 0, "V3 primary signer digest matches");
+    assert_eq(memcmp(ext->v31_digests[0], cert_b_sha, 32), 0, "V3.1 rotated signer digest matches");
+
+    /* Build V2-only APK whose V2 block carries stripping protection 0xbeeff00d == 3 (must be rejected without V3) */
+    a = 0;
+    put_u32(apk_buf, &a, 0x04034b50U);
+    put_u16(apk_buf, &a, 20); put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 4); put_u16(apk_buf, &a, 0);
+    memcpy(apk_buf + a, "test", 4); a += 4;
+    pairs_bytes = (8 + 4 + v2_len);
+    block_size_field = (uint64_t)(pairs_bytes + 24);
+    put_u64(apk_buf, &a, block_size_field);
+    put_u64(apk_buf, &a, 4 + v2_len); put_u32(apk_buf, &a, 0x7109871aU);
+    memcpy(apk_buf + a, v2_val, v2_len); a += v2_len;
+    put_u64(apk_buf, &a, block_size_field);
+    memcpy(apk_buf + a, "APK Sig Block 42", 16); a += 16;
+    cd_off = a;
+    put_u32(apk_buf, &a, 0x02014b50U);
+    put_u16(apk_buf, &a, 20); put_u16(apk_buf, &a, 20); put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 4); put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u32(apk_buf, &a, 0); put_u32(apk_buf, &a, 0);
+    memcpy(apk_buf + a, "test", 4); a += 4;
+    cd_size = a - cd_off;
+    put_u32(apk_buf, &a, 0x06054b50U);
+    put_u16(apk_buf, &a, 0); put_u16(apk_buf, &a, 0);
+    put_u16(apk_buf, &a, 1); put_u16(apk_buf, &a, 1);
+    put_u32(apk_buf, &a, (uint32_t)cd_size);
+    put_u32(apk_buf, &a, (uint32_t)cd_off);
+    put_u16(apk_buf, &a, 0);
+    mem.len = a;
+    src.length = a;
+    assert_eq(msu_apk_extract_signers(&src, ext), 0, "V2-only APK with stripping protection 0xbeeff00d=3 rejected");
+
+    /* Test msu_read_observed_user_install_time standalone fallback & 8-byte workspace->certificate alignment */
+    assert_eq((int)(((size_t)(uintptr_t)ext_ws->certificate) & 7U), 0,
+        "workspace->certificate is 8-byte aligned for msu_observed_record_identity");
+    msu_rec_u64 user_ft = 0;
+    assert_eq(msu_read_observed_user_install_time(b_a17_user, "bin.mt.plus", ext_ws, &user_ft), 0,
+        "msu_read_observed_user_install_time reads per-user first-install-time without packages.xml");
+    assert_eq(user_ft == 0x19600000000ULL ? 1 : 0, 1, "per-user first-install-time matches 0x19600000000");
+    assert_eq(msu_read_observed_user_install_time(b_no_user, "bin.mt.plus", ext_ws, &user_ft), -1,
+        "msu_read_observed_user_install_time rejects empty per-user doc");
+
+    free(ext);
+    free(ext_ws);
     free(apk_buf);
     free(ws);
     printf("PASS install_records & apk_identity host tests\n");
