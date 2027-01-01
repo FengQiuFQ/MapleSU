@@ -484,9 +484,11 @@ _Static_assert(sizeof(struct msu_ksu_compat_uid_policy_snapshot) == 32, "KSU GET
 _Static_assert(sizeof(struct msu_ksu_compat_uid_policy_event_fd) == 16, "KSU GET_UID_POLICY_EVENT_FD ABI");
 _Static_assert(sizeof(struct msu_ksu_compat_uid_policy_event) == 8, "KSU UID_POLICY_EVENT ABI");
 _Static_assert(MSU_KSU_COMPAT_GET_UID_POLICY_SNAPSHOT ==
-    _IOWR('K', 24, struct msu_ksu_compat_uid_policy_snapshot), "KSU GET_UID_POLICY_SNAPSHOT cmd");
+    _IOC(_IOC_READ | _IOC_WRITE, 'K', 24, sizeof(struct msu_ksu_compat_uid_policy_snapshot)),
+    "KSU GET_UID_POLICY_SNAPSHOT cmd");
 _Static_assert(MSU_KSU_COMPAT_GET_UID_POLICY_EVENT_FD ==
-    _IOW('K', 25, struct msu_ksu_compat_uid_policy_event_fd), "KSU GET_UID_POLICY_EVENT_FD cmd");
+    _IOC(_IOC_WRITE, 'K', 25, sizeof(struct msu_ksu_compat_uid_policy_event_fd)),
+    "KSU GET_UID_POLICY_EVENT_FD cmd");
 
 static void msu_ksu_install_resume(struct callback_head *callback)
 {
