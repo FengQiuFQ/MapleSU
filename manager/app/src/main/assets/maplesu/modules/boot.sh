@@ -574,11 +574,14 @@ merge_updates() {
     [ -d "$transaction" ] && [ ! -L "$transaction" ] || continue
     id=$(basename "$transaction"); valid_id "$id" || continue
     layout=$(cat "$transaction/layout" 2>/dev/null || :)
+    if [ "$layout" = pending-v2 ]; then
+      saved_boot=$(cat "$transaction/boot-id" 2>/dev/null || :)
+      # A current-boot installer may still be running customize outside the lock.
+      if [ ! -f "$transaction/ready" ] && [ "$saved_boot" = "$boot" ]; then continue; fi
+    fi
+    [ ! -e "$modules/$id/remove" ] && [ ! -e "$updates/$id/remove" ] || continue
     case "$layout" in
       pending-v2)
-        saved_boot=$(cat "$transaction/boot-id" 2>/dev/null || :)
-        # A current-boot installer may still be running customize outside the lock.
-        if [ ! -f "$transaction/ready" ] && [ "$saved_boot" = "$boot" ]; then continue; fi
         pending_recover "$id"; record "$?" "pending-recover:$id" ;;
       pending-merge-v2) pending_merge "$id"; record "$?" "pending-resume:$id" ;;
       '')
@@ -592,6 +595,7 @@ merge_updates() {
   for directory in "$updates"/*; do
     owned "$directory" || continue
     id=$(basename "$directory")
+    [ ! -e "$modules/$id/remove" ] && [ ! -e "$directory/remove" ] || continue
     [ ! -e "$working/module-transactions/$id" ] && [ ! -L "$working/module-transactions/$id" ] || continue
     pending_merge "$id"; record "$?" "pending-merge:$id"
   done
@@ -633,28 +637,67 @@ stage_scripts() {
   done
 }
 prune() {
-  local directory identity owner meta code
+  local directory id tx sub identity meta code prior
   for directory in "$modules"/*; do
-    owned "$directory" || continue
-    # A same-boot customize may still own its uncommitted pending tree.
-    [ ! -e "$working/module-transactions/${directory##*/}" ] || continue
-    if [ -e "$directory/remove" ]; then
-      for parent in /data/adb/modules_update /data/adb/ksu /data/adb/ksu/module_configs; do
+    [ -d "$directory" ] && [ ! -L "$directory" ] || continue
+    id=${directory##*/}; valid_id "$id" || continue
+    tx=$working/module-transactions/$id
+    # Only an active same-boot uncommitted install transaction still owns its tree.
+    if [ -d "$tx" ] && [ ! -L "$tx" ] &&
+       [ "$(cat "$tx/layout" 2>/dev/null || :)" = pending-v2 ] &&
+       [ ! -f "$tx/ready" ] &&
+       [ "$(cat "$tx/boot-id" 2>/dev/null || :)" = "$boot" ]; then
+      continue
+    fi
+    if [ -e "$directory/remove" ] || [ -e "$updates/$id/remove" ]; then
+      for parent in /data/adb/modules_update /data/adb/ksu /data/adb/ksu/module_configs "$working/module-transactions"; do
         if [ -L "$parent" ]; then record 73 "remove-parent:$parent"; return; fi
       done
+      if [ -L "$tx" ]; then record 73 "remove-parent:$tx"; return; fi
       identity=$(stat -c '%d-%i' "$directory") || { record 74 "remove-identity:$directory"; continue; }
       meta=$(readlink -f /data/adb/metamodule 2>/dev/null) || meta=
       if [ "$meta" = "$directory" ]; then rm -f /data/adb/metamodule || record "$?" "remove-metamodule:$directory"; fi
-      launch "$directory" uninstall 0
-      # KSU prunes after an uninstall hook's nonzero result, preserving that result.
+      if [ -f "$directory/uninstall.sh" ] ||
+         { [ -f /data/adb/metamodule/metauninstall.sh ] && [ ! -e /data/adb/metamodule/disable ] && [ ! -e /data/adb/metamodule/remove ]; }; then
+        prior=$result
+        launch "$directory" uninstall 0
+        result=$prior
+      fi
+      # KSU prunes even when an uninstall hook exits nonzero without failing post-fs-data.
       # Parent directories are fixed and symlinks were excluded before rm -rf.
-      drop_owner "$updates/${directory##*/}"
-      rm -rf -- "$directory" "$updates/${directory##*/}" "/data/adb/ksu/module_configs/${directory##*/}"
+      drop_owner "$updates/$id"
+      if [ -d "$tx" ]; then
+        for sub in new placeholder previous previous-update; do drop_owner "$tx/$sub"; done
+      fi
+      rm -rf -- "$directory" "$updates/$id" "/data/adb/ksu/module_configs/$id" "$tx"
       code=$?; record "$code" "remove-files:$directory"
       if [ "$code" = 0 ]; then rm -f -- "$owners/$identity" || record "$?" "remove-owner:$directory"; fi
     elif [ -e "$directory/update" ]; then
       rm -f -- "$directory/update" || record "$?" "update:$directory"
     fi
+  done
+  for directory in "$updates"/*; do
+    [ -d "$directory" ] && [ ! -L "$directory" ] || continue
+    id=${directory##*/}; valid_id "$id" || continue
+    [ ! -e "$modules/$id" ] && [ ! -L "$modules/$id" ] || continue
+    [ -e "$directory/remove" ] || continue
+    tx=$working/module-transactions/$id
+    if [ -d "$tx" ] && [ ! -L "$tx" ] &&
+       [ "$(cat "$tx/layout" 2>/dev/null || :)" = pending-v2 ] &&
+       [ ! -f "$tx/ready" ] &&
+       [ "$(cat "$tx/boot-id" 2>/dev/null || :)" = "$boot" ]; then
+      continue
+    fi
+    for parent in /data/adb/modules_update /data/adb/ksu /data/adb/ksu/module_configs "$working/module-transactions"; do
+      if [ -L "$parent" ]; then record 73 "remove-parent:$parent"; return; fi
+    done
+    if [ -L "$tx" ]; then record 73 "remove-parent:$tx"; return; fi
+    drop_owner "$directory"
+    if [ -d "$tx" ]; then
+      for sub in new placeholder previous previous-update; do drop_owner "$tx/$sub"; done
+    fi
+    rm -rf -- "$directory" "/data/adb/ksu/module_configs/$id" "$tx"
+    code=$?; record "$code" "remove-files:$directory"
   done
 }
 # Reuse the installed hidden-recovery start only for an explicit hidden/pending
@@ -1056,10 +1099,10 @@ esac
   case "$event" in
     post-fs-data)
       retire_legacy_install_recovery
-      common post-fs-data
       merge_updates
       clean_hot_trash; record "$?" hot-trash
       prune
+      common post-fs-data
       repair_module_contexts
       policies
       meta=$(meta_path)

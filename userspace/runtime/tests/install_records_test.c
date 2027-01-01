@@ -348,12 +348,18 @@ int main(void) {
     free(obs_ws);
 
     /* Test Android 14-17 it="0" + per-user first-install-time, nameless unrelated <package>,
-     * unrelated vendor <cert> outside <sigs>, trailing '/' codePath, tabs/2-col packages.list,
-     * ABX trailing NULs, ABX int inst, and list_and_user fallback helpers. */
+     * unrelated vendor <cert> outside <sigs>, trailing '/' codePath, tabs + 2-col sharedUserId
+     * summary rows in packages.list, ABX trailing NULs, ABX int inst, and fallback helpers. */
     const char *a17_list =
-        "  com.oem.a\t10050  \r\n"
-        "\tdev.maplesu.manager\t\t10234\r\n"
-        "bin.mt.plus   10321\n";
+        "  com.oem.a\t10050\t0\t/data/user/0/com.oem.a\tdefault:targetSdkVersion=36\tnone  \r\n"
+        "\tdev.maplesu.manager\t\t10234\t0\t/data/user/0/dev.maplesu.manager\tdefault:targetSdkVersion=36\tnone\r\n"
+        "bin.mt.plus   10321   0   /data/user/0/bin.mt.plus   default:targetSdkVersion=36   none\n"
+        "com.android.shell 2000 0 /data/user_de/0/com.android.shell platform:privapp:targetSdkVersion=36 none 0 37 1 @system\n"
+        "com.android.mms 10069 0 /data/user/0/com.android.mms platform:privapp:targetSdkVersion=37 none 0 866155 1 @system\n"
+        "com.vivo.gallery 10255 0 /data/user/0/com.vivo.gallery platform:targetSdkVersion=36 none 0 30302 1 @system\n"
+        "android.uid.shell 2000\n"
+        "com.android.mms 10069\r\n"
+        "com.vivo.gallery.sharedId\t10255\n";
     const char *a17_xml =
         "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
         "<packages>\n"
@@ -371,6 +377,18 @@ int main(void) {
         "      <cert index=\"1\" key=\"3082010a02820101\" />\n"
         "    </sigs>\n"
         "  </package>\n"
+        "  <package name=\"com.android.shell\" codePath=\"/system/priv-app/Shell\" sharedUserId=\"2000\" it=\"0\">\n"
+        "    <sigs count=\"1\" schemeVersion=\"3\">\n"
+        "      <cert index=\"0\" key=\"3082010a02820101\" />\n"
+        "    </sigs>\n"
+        "  </package>\n"
+        "  <package name=\"com.android.mms\" codePath=\"/system/priv-app/Mms\" sharedUserId=\"10069\" it=\"0\">\n"
+        "    <sigs count=\"1\" schemeVersion=\"3\">\n"
+        "      <cert index=\"0\" key=\"3082010a02820101\" />\n"
+        "    </sigs>\n"
+        "  </package>\n"
+        "  <shared-user name=\"android.uid.shell\" userId=\"2000\" />\n"
+        "  <shared-user name=\"com.android.mms\" userId=\"10069\" />\n"
         "</packages>\n";
     const char *a17_user =
         "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
@@ -378,12 +396,15 @@ int main(void) {
         "  <pkg inst=\"false\" />\n"
         "  <pkg name=\"dev.maplesu.manager\" inst=\"1\" first-install-time=\"19500000000\" />\n"
         "  <pkg name=\"bin.mt.plus\" inst=\"true\" first-install-time=\"19600000000\" />\n"
+        "  <pkg name=\"com.android.shell\" inst=\"1\" first-install-time=\"19700000000\" />\n"
+        "  <pkg name=\"com.android.mms\" inst=\"1\" first-install-time=\"19800000000\" />\n"
+        "  <pkg name=\"com.vivo.gallery\" inst=\"1\" first-install-time=\"19900000000\" />\n"
         "</package-restrictions>\n";
     struct msu_record_bytes b_a17_list = { (const msu_rec_u8 *)a17_list, strlen(a17_list) };
     struct msu_record_bytes b_a17_xml = { (const msu_rec_u8 *)a17_xml, strlen(a17_xml) };
     struct msu_record_bytes b_a17_user = { (const msu_rec_u8 *)a17_user, strlen(a17_user) };
     rc = msu_read_install_records(b_a17_list, b_a17_xml, b_a17_user, 10234, "dev.maplesu.manager", ws, &out);
-    assert_eq(rc, 0, "Android 17 nameless package + trailing slash codePath + 2-col tabbed packages.list");
+    assert_eq(rc, 0, "Android 17 nameless package + trailing slash codePath + tabbed packages.list");
     if (strcmp(out.apk_path, "/data/app/~~abc==/dev.maplesu.manager-xyz==/base.apk") != 0) {
         fprintf(stderr, "FAIL unexpected trailing-slash apk_path: %s\n", out.apk_path);
         return 1;
@@ -394,6 +415,26 @@ int main(void) {
     assert_eq(rc, 0, "msu_read_install_signing ignores unrelated vendor <cert key=...> outside <sigs>");
     rc = msu_read_observed_list_and_user(b_a17_list, b_a17_user, 10321, "bin.mt.plus", ws);
     assert_eq(rc, 0, "msu_read_observed_list_and_user passes valid app");
+    rc = msu_read_observed_install_records(b_a17_list, b_a17_xml, b_a17_user, 2000, "com.android.shell", ws, &out);
+    assert_eq(rc, 0, "uid=2000 com.android.shell ignores 2-col android.uid.shell sharedUserId row");
+    rc = msu_read_observed_install_records(b_a17_list, b_a17_xml, b_a17_user, 2000, "android.uid.shell", ws, &out);
+    assert_eq(rc, -2, "2-col sharedUserId android.uid.shell is not treated as an installed package");
+    rc = msu_read_observed_install_records(b_a17_list, b_a17_xml, b_a17_user, 10069, "com.android.mms", ws, &out);
+    assert_eq(rc, 0, "same-named 2-col sharedUserId com.android.mms does not trigger duplicate match");
+    rc = msu_read_install_list_and_user(b_a17_list, b_a17_user, 10255, "com.vivo.gallery", ws);
+    assert_eq(rc, 0, "2-col com.vivo.gallery.sharedId does not trigger !shared_allowed rejection");
+
+    const char *bad_1col = "dev.maplesu.manager\n";
+    struct msu_record_bytes b_bad_1col = { (const msu_rec_u8 *)bad_1col, strlen(bad_1col) };
+    rc = msu_read_install_list_and_user(b_bad_1col, b_a17_user, 10234, "dev.maplesu.manager", ws);
+    assert_eq(rc, -1, "truncated 1-column packages.list row preserves parse error -1");
+
+    const char *bad_2col =
+        "dev.maplesu.manager 10234 0 /data/user/0/dev.maplesu.manager default none\n"
+        "android.uid.shell not_a_uid\n";
+    struct msu_record_bytes b_bad_2col = { (const msu_rec_u8 *)bad_2col, strlen(bad_2col) };
+    rc = msu_read_install_list_and_user(b_bad_2col, b_a17_user, 10234, "dev.maplesu.manager", ws);
+    assert_eq(rc, -1, "corrupted non-numeric 2-column row preserves parse error -1");
 
     struct msu_observed_identity_workspace *obs_ws2 = calloc(1, sizeof(*obs_ws2));
     if (!obs_ws2) return 2;

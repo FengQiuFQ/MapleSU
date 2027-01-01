@@ -97,6 +97,21 @@ internal class MapleSuSupervisedProcess private constructor(
         closeControl()
     }
 
+    /** Normal shell teardown after stdin closes; lets spawned background daemons survive. */
+    fun finishSession() {
+        if (!controlClosed.get()) {
+            synchronized(writes) {
+                if (!controlClosed.get()) {
+                    runCatching {
+                        control.outputStream.write('Q'.code)
+                        control.outputStream.flush()
+                    }
+                }
+            }
+        }
+        closeControl()
+    }
+
     fun signal(signal: Int) = synchronized(writes) {
         require(signal in setOf(OsConstants.SIGINT, OsConstants.SIGTERM, OsConstants.SIGHUP,
             OsConstants.SIGQUIT, OsConstants.SIGTSTP, OsConstants.SIGCONT)) { "SU_SIGNAL_INVALID" }

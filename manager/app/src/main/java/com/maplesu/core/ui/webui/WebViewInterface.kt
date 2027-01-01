@@ -53,10 +53,11 @@ class WebViewInterface private constructor(
     private val moduleInfoId = session?.moduleId ?: state?.moduleId
     private val moduleInfoActivation = ModeRuntime.activation
     private var moduleInfoSeed = state?.moduleInfoJson.also { state?.moduleInfoJson = null }
+    private var ownedSharedShell: Shell? = null
     private val commands = mutableSetOf<Command>()
     private val commandScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private class Command(val shell: Shell) {
+    private class Command(val shell: Shell, val ownsShell: Boolean) {
         var future: Future<*>? = null
         var closed = false
     }
@@ -69,13 +70,37 @@ class WebViewInterface private constructor(
         webView === commandView
     }
 
-    private fun openCommand(): Command? {
+    private fun acquireSharedShell(): Shell? {
+        state?.rootShell?.takeIf { it.isAlive }?.let { return it }
+        synchronized(lifecycleLock) {
+            if (!pageOpen()) return null
+            ownedSharedShell?.takeIf { it.isAlive }?.let { return it }
+            ownedSharedShell = null
+        }
+        val created = shellFactory()
+        val accepted = synchronized(lifecycleLock) {
+            if (!pageOpen()) {
+                null
+            } else {
+                val existing = ownedSharedShell?.takeIf { it.isAlive }
+                if (existing != null) existing else {
+                    ownedSharedShell = created
+                    created
+                }
+            }
+        }
+        if (accepted !== created) runCatching { created.close() }
+        return accepted
+    }
+
+    private fun openCommand(dedicatedShell: Boolean = false): Command? {
         if (!pageOpen()) return null
-        val command = Command(shellFactory())
+        val shell = if (dedicatedShell) shellFactory() else acquireSharedShell() ?: return null
+        val command = Command(shell, ownsShell = dedicatedShell)
         val accepted = synchronized(lifecycleLock) {
             if (pageOpen()) commands.add(command) else false
         }
-        if (!accepted) runCatching { command.shell.close() }
+        if (!accepted && command.ownsShell) runCatching { command.shell.close() }
         return command.takeIf { accepted }
     }
 
@@ -100,7 +125,7 @@ class WebViewInterface private constructor(
         }
         if (close) {
             if (cancel) runCatching { command.future?.cancel(true) }
-            runCatching { command.shell.close() }
+            if (command.ownsShell) runCatching { command.shell.close() }
         }
     }
 
@@ -111,15 +136,21 @@ class WebViewInterface private constructor(
         return cause.message ?: cause.javaClass.simpleName
     }
 
+    private fun isTrustedCallbackUrl(url: String?): Boolean =
+        url != null && (ModuleWebViewClient.isTrustedModuleUrl(url) || ModuleWebOrigin.from(url) != null)
+
     private fun postJavascript(code: String) {
         val target = synchronized(lifecycleLock) {
             if (!pageOpen()) null else commandView
         } ?: return
         target.post {
+            val currentUrl = target.url
             synchronized(lifecycleLock) {
                 // evaluateJavascript, not loadUrl("javascript:..."): a URL would
                 // truncate the script at '#' and %-decode inside quoted stdout.
-                if (pageOpen() && webView === target) target.evaluateJavascript(code, null)
+                if (pageOpen() && webView === target && isTrustedCallbackUrl(currentUrl)) {
+                    target.evaluateJavascript(code, null)
+                }
             }
         }
     }
@@ -134,10 +165,13 @@ class WebViewInterface private constructor(
     fun pm() = packageManager
 
     fun destroy() {
+        var sharedToClose: Shell? = null
         val pending = synchronized(lifecycleLock) {
             if (destroyed) return
             destroyed = true
             moduleInfoSeed = null
+            sharedToClose = ownedSharedShell
+            ownedSharedShell = null
             commands.toList().also { commands.clear() }
         }
         // Closing/cancelling can complete a callback synchronously. Keep it
@@ -148,6 +182,7 @@ class WebViewInterface private constructor(
             pending.forEach { command ->
                 finishCommand(command, cancel = true)
             }
+            sharedToClose?.let { runCatching { it.close() } }
         }
     }
 
@@ -283,7 +318,7 @@ class WebViewInterface private constructor(
         try {
             commandScope.launch {
                 runInterruptible {
-                    val owned = try { openCommand() } catch (error: Exception) {
+                    val owned = try { openCommand(dedicatedShell = true) } catch (error: Exception) {
                         postSpawnResult(callbackFunc, -1, failureMessage(error))
                         return@runInterruptible
                     } ?: return@runInterruptible
@@ -360,6 +395,7 @@ class WebViewInterface private constructor(
         enableEdgeToEdge(enable)
     }
 
+    @JvmOverloads
     @JavascriptInterface
     fun enableEdgeToEdge(enable: Boolean = true) {
         if (!pageOpen()) return

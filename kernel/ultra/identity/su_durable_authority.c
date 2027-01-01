@@ -205,9 +205,12 @@ static int msu_durable_resolve(const struct msu_durable_document *list,
         start = i;
         while (i < line.size && !msu_durable_space(line.data[i])) ++i;
         number.data = line.data + start; number.size = i - start;
-        if (!msu_durable_equal(name, package)) continue;
-        if (msu_durable_number(number, &value) || !msu_durable_uid(value) || value >= 100000)
+        if (!name.size || !number.size || msu_durable_number(number, &value) || value >= 100000)
             return -EBADMSG;
+        while (i < line.size && msu_durable_space(line.data[i])) ++i;
+        if (i == line.size) continue;
+        if (!msu_durable_equal(name, package)) continue;
+        if (!msu_durable_uid(value)) return -EBADMSG;
         if (found && found != value) return -EBADMSG;
         found = value;
     }

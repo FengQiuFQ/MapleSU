@@ -525,18 +525,23 @@ internal class RootModuleTree(
         require(identity == null || identity.matches(Regex("[0-9]+:[0-9]+")))
         val directory = q(path(id))
         val file = q("${path(id)}/$name")
+        val pendingDir = q("${root}_update/$id")
+        val pendingFile = q("${root}_update/$id/$name")
         val working = "${root.substringBeforeLast('/')}/maplesu"
         val state = "$working/module-boot/events"
         val busybox = q("$working/bin/busybox")
         // Boot merge copies markers before renaming the live tree. Hold its lock
         // across the inode check and mutation so a successful write stays live.
-        run("set -eu\nfor parent in ${q(root)} ${q(working)} ${q("$working/module-boot")} ${q(state)}; do\n" +
+        run("set -eu\nfor parent in ${q(root)} ${q(root + "_update")} ${q(working)} ${q("$working/module-boot")} ${q(state)}; do\n" +
             "test ! -L \"\$parent\" || exit 73\ndone\ntest -x $busybox || exit 69\n" +
             "mkdir -p ${q(state)}\nchmod 0700 ${q("$working/module-boot")} ${q(state)}\n" +
             "test ! -L ${q("$state/lock")} || exit 73\n(\n$busybox flock 9 || exit 73\n" +
             "test -d $directory\ntest ! -L $directory\ntest ! -L $file\ncd $directory\n" +
             (identity?.let { "test \"\$(stat -c '%d:%i' .)\" = ${q(it)}\n" } ?: "") +
-            (if (present) ": > ${q(name)}\ntest -f ${q(name)}" else "rm -f -- ${q(name)}\ntest ! -e ${q(name)}") +
+            (if (present) ": > ${q(name)}\ntest -f ${q(name)}"
+            else "rm -f -- ${q(name)}\ntest ! -e ${q(name)}\n" +
+                "if test -L $pendingDir || test -L $pendingFile; then exit 73; fi\n" +
+                "if test -d $pendingDir; then rm -f -- $pendingFile; test ! -e $pendingFile; fi") +
             "\n) 9> ${q("$state/lock")}")
     }
 

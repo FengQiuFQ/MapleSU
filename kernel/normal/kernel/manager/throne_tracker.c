@@ -309,6 +309,13 @@ static bool parse_packages_list_buffer(const char *buf, size_t len, struct list_
             ++uid_end;
         if (uid_end == uid_start || (uid_end - uid_start) >= sizeof(uid_buf))
             continue;
+        {
+            size_t rest = uid_end;
+            while (rest < end && (buf[rest] == ' ' || buf[rest] == '\t'))
+                ++rest;
+            if (rest == end)
+                continue;
+        }
 
         memcpy(uid_buf, buf + uid_start, uid_end - uid_start);
         uid_buf[uid_end - uid_start] = '\0';

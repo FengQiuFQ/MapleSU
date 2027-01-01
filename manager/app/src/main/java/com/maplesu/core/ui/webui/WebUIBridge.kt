@@ -17,6 +17,16 @@ import dev.maplesu.manager.modules.webui.ModuleWebUiPlan
 internal fun createHttpModuleWebView(context: Context, entryUrl: String, state: WebUIState): WebView {
     val origin = requireNotNull(ModuleWebOrigin.from(entryUrl)) { "Invalid module HTTP origin" }
     val exposeCommands = !ModuleWebUiPlan.isUltraModuleId(state.moduleId.orEmpty())
+    return createScopedModuleWebView(context, origin, state, exposeCommands)
+}
+
+/** Binds `ksu` and `ksu_download` strictly to [origin] across main frames and subframes. */
+internal fun createScopedModuleWebView(
+    context: Context,
+    origin: ModuleWebOrigin,
+    state: WebUIState,
+    exposeCommands: Boolean = true,
+): WebView {
     val restrictedBuilder = WebViewFeature.isFeatureSupported(WebViewFeature.WEBVIEW_BUILDER_EXPERIMENTAL_V1)
     val commands = WebViewInterface(state)
     val downloads = WebUIDownloadInterface(state)

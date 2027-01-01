@@ -38,9 +38,9 @@ class RootRequestClient private constructor(
         init {
             val opened = ArrayList<ParcelFileDescriptor>()
             try {
-                stdin = task.openStdin().also { opened.add(it) }
-                stdout = task.openStdout().also { opened.add(it) }
-                stderr = task.openStderr().also { opened.add(it) }
+                stdin = checkNotNull(task.openStdin()) { "MAPLESU_STDIN_FD_UNAVAILABLE" }.also { opened.add(it) }
+                stdout = checkNotNull(task.openStdout()) { "MAPLESU_STDOUT_FD_UNAVAILABLE" }.also { opened.add(it) }
+                stderr = checkNotNull(task.openStderr()) { "MAPLESU_STDERR_FD_UNAVAILABLE" }.also { opened.add(it) }
             } catch (error: Exception) {
                 runCatching { task.close() }
                 opened.forEach { runCatching { it.close() } }

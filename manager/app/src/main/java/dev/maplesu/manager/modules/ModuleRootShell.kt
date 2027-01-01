@@ -91,7 +91,8 @@ internal class ManagementModuleScriptRunner(context: Context) : ModuleScriptRunn
             closeShell()
             if (error is InterruptedException) Thread.currentThread().interrupt()
             // A submitted mutation is never replayed through another transport.
-            ModuleScriptOutput(-1, err = "MODULE_ROOT_TRANSPORT:${error.javaClass.simpleName}")
+            val detail = error.message?.takeIf(String::isNotBlank)?.take(160)?.let { ":$it" }.orEmpty()
+            ModuleScriptOutput(-1, err = "MODULE_ROOT_TRANSPORT:${error.javaClass.simpleName}$detail")
         }
     }
 
@@ -108,7 +109,8 @@ internal class ManagementModuleScriptRunner(context: Context) : ModuleScriptRunn
             readSdkSnapshot(script, client)
         } catch (error: Exception) {
             if (error is InterruptedException) Thread.currentThread().interrupt()
-            ModuleScriptOutput(-1, err = "MODULE_ROOT_TRANSPORT:${error.javaClass.simpleName}")
+            val detail = error.message?.takeIf(String::isNotBlank)?.take(160)?.let { ":$it" }.orEmpty()
+            ModuleScriptOutput(-1, err = "MODULE_ROOT_TRANSPORT:${error.javaClass.simpleName}$detail")
         }
     }
 

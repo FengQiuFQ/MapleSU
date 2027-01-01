@@ -260,14 +260,19 @@ object SoterLane {
         enabled = value
         Log.d(TAG, if (value) "enabled" else "disabled")
         if (value) {
+            rebindAttempts = 0
             bind()
-            scheduleWatchdog()
         } else teardown()
     }
 
     private fun bind() {
         val context = appContext ?: return
         if (bound || !enabled) return
+        val intent = Intent(SOTER_ACTION).setPackage(SOTER_PACKAGE)
+        val serviceExists = runCatching {
+            context.packageManager.resolveService(intent, 0) != null
+        }.getOrDefault(true)
+        if (!serviceExists) return
         val serviceConnection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 handler?.post { if (connection === this) onConnected(service) }
@@ -286,7 +291,6 @@ object SoterLane {
             }
         }
         connection = serviceConnection
-        val intent = Intent(SOTER_ACTION).setPackage(SOTER_PACKAGE)
         bound = try {
             context.bindService(intent, Context.BIND_AUTO_CREATE, callbackExecutor, serviceConnection)
         } catch (error: Throwable) {
@@ -295,6 +299,7 @@ object SoterLane {
         }
         if (!bound) {
             connection = null
+            runCatching { context.unbindService(serviceConnection) }
             scheduleRebind()
         }
     }
@@ -310,6 +315,7 @@ object SoterLane {
         }
         targetBinder = service
         rebindDelay = 1_000L
+        rebindAttempts = 0
         handler?.removeCallbacks(rebindTask)
         Log.d(TAG, "bound")
     }
@@ -324,9 +330,9 @@ object SoterLane {
     }
 
     private fun teardown() {
-        handler?.removeCallbacks(watchdogTask)
         handler?.removeCallbacks(rebindTask)
         rebindDelay = 1_000L
+        rebindAttempts = 0
         targetBinder = null
         removeHandoff()
         connection?.let { existing -> runCatching { appContext?.unbindService(existing) } }
@@ -335,12 +341,14 @@ object SoterLane {
     }
 
     private var rebindDelay = 1_000L
+    private var rebindAttempts = 0
     private val rebindTask = Runnable { if (enabled && !bound) bind() }
 
     private fun scheduleRebind() {
-        if (!enabled) return
+        if (!enabled || rebindAttempts >= 6) return
+        rebindAttempts++
         val delay = rebindDelay
-        rebindDelay = (rebindDelay * 2).coerceAtMost(30_000L)
+        rebindDelay = (rebindDelay * 2).coerceAtMost(60_000L)
         handler?.removeCallbacks(rebindTask)
         handler?.postDelayed(rebindTask, delay)
     }
@@ -352,31 +360,5 @@ object SoterLane {
         ioExecutor.execute {
             runCatching { File(context.filesDir, TARGET_FILE).delete() }
         }
-    }
-
-    // ---------------------------------------------------------------- watchdog
-
-    private val watchdogTask = object : Runnable {
-        override fun run() {
-            if (!enabled) return
-            resolveOnce()
-            runCatching { watchdog() }
-            scheduleWatchdog()
-        }
-    }
-
-    private fun scheduleWatchdog() {
-        handler?.removeCallbacks(watchdogTask)
-        if (enabled) handler?.postDelayed(watchdogTask, 15_000L)
-    }
-
-    private fun watchdog() {
-        if (!enabled) return
-        if (!bound) {
-            bind()
-            return
-        }
-        val service = targetBinder
-        if (service == null || !service.pingBinder()) onLost()
     }
 }

@@ -345,6 +345,12 @@ static int package_list(struct msu_record_bytes b, msu_rec_u32 appid, const char
         if (uidend == uidbegin || uidend - uidbegin >= sizeof(num)) return -1;
         memcpy(num, b.data + uidbegin, uidend - uidbegin); num[uidend - uidbegin] = 0;
         if (decimal(num, &uid)) return -1;
+        {
+            size_t rest = uidend;
+            while (rest < lineend && (b.data[rest] == ' ' || b.data[rest] == '\t')) ++rest;
+            /* Ignore Android 14+ 2-column "<sharedUserName> <appId>" summary rows. */
+            if (rest == lineend) continue;
+        }
         if (is(entry, pkg)) { if (uid != appid || ++matches > 1) return -2; }
         else if (uid == appid && !shared_allowed) return -2;
     }

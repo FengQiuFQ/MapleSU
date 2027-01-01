@@ -988,7 +988,7 @@ internal object UltraKernelManagerClaimCarrier {
                             "msu_task_profile_compiled_layout" -> 104 to ".msu.task_profile.layout"
                             "msu_su_session_abi_words" -> 96 to ".msu.session.abi"
                             "msu_boot_events_abi_words" -> (if (size == 152) 152 else 176) to ".msu.boot_events.abi"
-                            "msu_ksu_compat_layout" -> 56 to ".msu.ksu-compat.layout"
+                            "msu_ksu_compat_layout" -> (if (size == 56) 56 else 84) to ".msu.ksu-compat.layout"
                             else -> 104 to ".msu.credential_domain.layout"
                         }
                         require((tableBytes[at + 4].toInt() and 15) == 1 && address % 4 == 0 &&
@@ -1193,7 +1193,7 @@ internal object UltraKernelManagerClaimCarrier {
             "ULTRA_KERNEL_KSU_COMPAT_ABI_SECTION"
         }
         ksuSections.singleOrNull()?.let { section ->
-            require(section.kind == 1 && section.flags == 2L && section.size == 56L &&
+            require(section.kind == 1 && section.flags == 2L && section.size in setOf(56L, 84L) &&
                 exports["msu_ksu_compat_layout"]?.toLong() == section.address &&
                 relocations.none { it.target.toLong() < section.address + section.size && it.target.toLong() + 8 > section.address }) {
                 "ULTRA_KERNEL_KSU_COMPAT_ABI_READONLY"
@@ -1287,7 +1287,7 @@ internal object UltraKernelManagerClaimCarrier {
         if (words == null || facts == null) return
         val section = payload.sections.single { it.name == ".msu.ksu-compat.layout" }
         require(section.flags == 1 && section.offset == facts.offset && section.file.size == facts.bytes &&
-            facts.bytes == 56 && words.toList() == facts.words &&
+            facts.bytes in setOf(56, 84) && words.toList() == facts.words &&
             UltraKernelSpec.sha256(section.file) == facts.compiledSha256 &&
             section.file.indices.step(4).map { UltraKernelA64.le32Bits(section.file, it) } == facts.words) {
             "ULTRA_KERNEL_KSU_COMPAT_ABI_COMPILED_IDENTITY"

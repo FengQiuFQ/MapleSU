@@ -28,18 +28,22 @@ internal object SdkRootShellClient {
         backend: RootBackend, moduleEnvironment: Array<String>?): Process {
         check(Looper.myLooper() != Looper.getMainLooper()) { "MANAGEMENT_BACKGROUND_THREAD_REQUIRED" }
         val app = context.applicationContext
+        com.topjohnwu.superuser.internal.Utils.setContext(app)
         val main = Handler(Looper.getMainLooper())
         val connected = CompletableFuture<IBinder>()
         val pending = CompletableFuture<Shell.Task?>()
         val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) { connected.complete(binder) }
-            override fun onServiceDisconnected(name: ComponentName) {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                if (binder != null) connected.complete(binder)
+                else connected.completeExceptionally(IllegalStateException("MANAGEMENT_SERVICE_NULL_BINDER"))
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
                 connected.completeExceptionally(IllegalStateException("MANAGEMENT_SERVICE_DISCONNECTED"))
             }
-            override fun onNullBinding(name: ComponentName) {
+            override fun onNullBinding(name: ComponentName?) {
                 connected.completeExceptionally(IllegalStateException("MANAGEMENT_SERVICE_NULL_BINDING"))
             }
-            override fun onBindingDied(name: ComponentName) { onServiceDisconnected(name) }
+            override fun onBindingDied(name: ComponentName?) { onServiceDisconnected(name) }
         }
         val unbind = { main.post { RootService.unbind(connection) }; Unit }
         try {
@@ -58,14 +62,18 @@ internal object SdkRootShellClient {
                     when (backend) {
                         RootBackend.HOOK -> "MANAGEMENT_HOOK_LAUNCH_FAILED:${result.detail}"
                         RootBackend.KSU -> "MANAGEMENT_KSU_LAUNCH_FAILED:${result.detail}"
-                        else -> "MANAGEMENT_SDK_LAUNCH_FAILED"
+                        else -> "MANAGEMENT_SDK_LAUNCH_FAILED:${result.detail}"
                     }
                 }
             }
-            val service = IRootShellService.Stub.asInterface(connected.get(20, TimeUnit.SECONDS))
-            return RootManagementProcess.start({ owner ->
-                if (moduleEnvironment == null) service.start(argv.toTypedArray(), owner, globalMnt)
-                else service.startModule(argv.toTypedArray(), owner, moduleEnvironment)
+            val service = checkNotNull(IRootShellService.Stub.asInterface(connected.get(20, TimeUnit.SECONDS))) {
+                "MANAGEMENT_SERVICE_UNAVAILABLE"
+            }
+            return RootManagementProcess.startBuffered({ owner ->
+                checkNotNull(
+                    if (moduleEnvironment == null) service.start(argv.toTypedArray(), owner, globalMnt)
+                    else service.startModule(argv.toTypedArray(), owner, moduleEnvironment)
+                ) { "MANAGEMENT_TASK_START_FAILED" }
             }, unbind)
         } catch (error: Exception) {
             unbind()

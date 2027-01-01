@@ -9,6 +9,7 @@
 #include "manager_owner_watch.h"
 #include "protected_install_kernel.h"
 #include "manager_dynamic_layout.h"
+#include "manager_ksu_compat.h"
 
 struct msu_manager_owner_binding {
     struct msu_manager_owner_binding *next;
@@ -227,6 +228,7 @@ u32 msu_manager_owner_invalidate(struct msu_manager_owner *owner)
         if (__atomic_compare_exchange_n(&owner->epoch, &epoch, next, false,
                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             msu_management_owner_invalidated(owner);
+            msu_ksu_compat_uid_policy_notify();
             return next;
         }
     }

@@ -129,13 +129,19 @@ int supervised_exec(int control, char** command) {
     close(STDERR_FILENO);
     int status = 0;
     bool cancelled = false;
+    bool closing = false;
+    int close_polls = 0;
     while (true) {
         siginfo_t exited{};
         const int waited = waitid(P_PID, static_cast<id_t>(child), &exited, WEXITED | WNOHANG | WNOWAIT);
         if (waited == 0 && exited.si_pid == child) {
-            // The unreaped leader keeps its ID reserved while we terminate remaining group members.
-            kill(-child, SIGKILL);
+            if (cancelled) {
+                kill(-child, SIGKILL);
+            }
             while (waitpid(child, &status, 0) < 0) { if (errno != EINTR) break; }
+            if (!cancelled) {
+                while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+            }
             break;
         }
         if (waited < 0) {
@@ -144,11 +150,32 @@ int supervised_exec(int control, char** command) {
             close(control);
             return 71;
         }
+        if (closing) {
+            if (++close_polls >= 10) {
+                // Interactive shell ignored stdin EOF; terminate only the shell leader
+                // so background daemons spawned during the session survive like KernelSU.
+                kill(child, SIGKILL);
+                while (waitpid(child, &status, 0) < 0) { if (errno != EINTR) break; }
+                while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+                break;
+            }
+            poll(nullptr, 0, 20);
+            continue;
+        }
         pollfd event{control, POLLIN | POLLHUP | POLLERR, 0};
         const int result = poll(&event, 1, 100);
         if (result < 0 && errno == EINTR) continue;
         if (result != 0) {
-            // Any control byte, EOF, or broken owner connection cancels this command group.
+            char signal_byte = 0;
+            ssize_t count = 0;
+            if ((event.revents & POLLIN) != 0) {
+                do { count = read(control, &signal_byte, 1); } while (count < 0 && errno == EINTR);
+            }
+            if (count == 1 && signal_byte == 'Q') {
+                closing = true;
+                continue;
+            }
+            // Explicit cancel byte, EOF, or broken owner connection cancels this command group.
             kill(-child, SIGKILL);
             cancelled = true;
         }

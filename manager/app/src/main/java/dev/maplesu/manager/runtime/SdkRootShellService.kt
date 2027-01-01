@@ -15,10 +15,10 @@ class SdkRootShellService : RootService() {
 
     override fun onBind(intent: Intent): IBinder = object : IRootShellService.Stub() {
         override fun start(argv: Array<out String>?, owner: IBinder?, globalMnt: Boolean): IRootTask =
-            tasks.start(argv, owner, globalMnt)
+            tasks.startBuffered(argv, owner, globalMnt)
 
         override fun startModule(argv: Array<out String>?, owner: IBinder?, environment: Array<out String>?): IRootTask =
-            tasks.startModule(argv, owner, environment)
+            tasks.startModuleBuffered(argv, owner, environment)
     }
 
     override fun onDestroy() {

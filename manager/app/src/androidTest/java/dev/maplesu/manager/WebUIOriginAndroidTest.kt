@@ -3,8 +3,9 @@ package dev.maplesu.manager
 import android.net.Uri
 import android.os.SystemClock
 import android.view.ViewGroup
-import android.webkit.JavascriptInterface
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -13,9 +14,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewAssetLoader
 import com.maplesu.core.ui.MainActivity
+import com.maplesu.core.ui.webui.ModuleWebOrigin
 import com.maplesu.core.ui.webui.ModuleWebViewClient
 import com.maplesu.core.ui.webui.WebUIState
 import com.maplesu.core.ui.webui.WebViewInterface
+import com.maplesu.core.ui.webui.createScopedModuleWebView
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,16 +27,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Real WebView renderer, production client and bridge; responses are in-memory, without root/network. */
+/** Real WebView renderer, production client and origin-scoped bridge; responses are in-memory, without root/network. */
 @RunWith(AndroidJUnit4::class)
 class WebUIOriginAndroidTest {
-    class Probe {
+    private class Fixture(val view: WebView, val client: ModuleWebViewClient, val state: WebUIState) {
         val hits = CopyOnWriteArrayList<String>()
-        @JavascriptInterface fun hit(value: String) { hits += value }
-    }
-
-    private class Fixture(val view: WebView, val client: ModuleWebViewClient) {
-        val probe = Probe()
         val externalLinks = CopyOnWriteArrayList<Uri>()
         val remoteRequests = CopyOnWriteArrayList<String>()
         val pages = CopyOnWriteArrayList<String>()
@@ -56,7 +54,7 @@ class WebUIOriginAndroidTest {
                 val assets = WebViewAssetLoader.Builder().setDomain("mui.kernelsu.org")
                     .addPathHandler("/") { path ->
                         if (path == "index.html") html("<html><body></body></html>")
-                        else if (path == "child.html") html("<script>probe.hit('child')</script>")
+                        else if (path == "child.html") html("<script>console.log('MAPLESU_PROBE:child:'+(typeof window.ksu))</script>")
                         else if (path == "worker.js") WebResourceResponse("application/javascript", "utf-8",
                             "self.onmessage=e=>self.postMessage('same-origin:'+e.data);".byteInputStream())
                         else if (path == "static/style.css") WebResourceResponse("text/css", "utf-8",
@@ -69,7 +67,17 @@ class WebUIOriginAndroidTest {
                             "{\"message\":\"Normal static WebUI loaded\"}".byteInputStream())
                         else WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), null)
                     }.build()
-                val view = WebView(activity)
+                val state = WebUIState().apply {
+                    modDir = activity.cacheDir.absolutePath
+                }
+                val view = if (restrictDocuments) {
+                    createScopedModuleWebView(activity, ModuleWebOrigin.KSU_ASSET, state)
+                } else {
+                    WebView(activity).also { raw ->
+                        raw.addJavascriptInterface(WebViewInterface(state), "ksu")
+                    }
+                }
+                state.webView = view
                 val client = object : ModuleWebViewClient(assets, { fixture.externalLinks += it },
                     { fixture.rendererGone = true }, normalCompatibility) {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -89,11 +97,11 @@ class WebUIOriginAndroidTest {
                         fixture.remoteRequests += request.url.toString()
                         return when (request.url.path) {
                             "/script.js" -> WebResourceResponse("text/javascript", "utf-8",
-                                "probe.hit('cdn');".byteInputStream())
+                                "console.log('MAPLESU_PROBE:cdn');".byteInputStream())
                             "/value.json" -> WebResourceResponse("application/json", "utf-8", 200, "OK",
                                 mapOf("Access-Control-Allow-Origin" to "https://mui.kernelsu.org"),
                                 "{\"value\":42}".byteInputStream())
-                            else -> html("<script>probe.hit('foreign')</script>")
+                            else -> html("<script>console.log('MAPLESU_PROBE:foreign:'+(typeof window.ksu))</script>")
                         }
                     }
 
@@ -106,15 +114,19 @@ class WebUIOriginAndroidTest {
                         if (url == "https://mui.kernelsu.org/index.html") ready.countDown()
                     }
                 }
-                fixture = Fixture(view, client)
+                fixture = Fixture(view, client, state)
                 view.settings.javaScriptEnabled = true
                 view.webViewClient = client
-                val state = WebUIState().apply {
-                    modDir = activity.cacheDir.absolutePath
-                    webView = view
+                view.webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                        val msg = consoleMessage.message().orEmpty()
+                        if (msg.startsWith("MAPLESU_PROBE:")) {
+                            fixture.hits += msg.removePrefix("MAPLESU_PROBE:")
+                            return true
+                        }
+                        return super.onConsoleMessage(consoleMessage)
+                    }
                 }
-                view.addJavascriptInterface(WebViewInterface(state), "ksu")
-                view.addJavascriptInterface(fixture.probe, "probe")
                 activity.addContentView(view, ViewGroup.LayoutParams(1, 1))
                 view.loadUrl("https://mui.kernelsu.org/index.html")
             }
@@ -123,9 +135,10 @@ class WebUIOriginAndroidTest {
                 block(fixture)
             } finally {
                 instrumentation.runOnMainSync {
+                    fixture.state.httpBridge?.close()
+                    fixture.state.javascriptBridge?.destroy()
+                    fixture.state.downloadBridge?.destroy()
                     if (!fixture.rendererGone) {
-                        fixture.view.removeJavascriptInterface("ksu")
-                        fixture.view.removeJavascriptInterface("probe")
                         (fixture.view.parent as? ViewGroup)?.removeView(fixture.view)
                         fixture.view.destroy()
                     }
@@ -177,50 +190,57 @@ class WebUIOriginAndroidTest {
         assertTrue(fixture.remoteRequests.isEmpty())
     }
 
-    @Test fun externalNavigationOpensTheBrowserAndLeavesTheModulePage() = withPage { fixture ->
-        evaluate(fixture.view, "location.href='https://outside.invalid/docs';")
-        awaitCondition("External link was not handed to the browser") { fixture.externalLinks.size == 1 }
-        assertEquals("https://outside.invalid/docs", fixture.externalLinks.single().toString())
-        assertEquals("\"https://mui.kernelsu.org/index.html\"", evaluate(fixture.view, "location.href"))
-        assertTrue(fixture.remoteRequests.isEmpty())
-    }
-
-    @Test fun foreignFramesAndObjectsDoNotExecuteWithTheBridge() = withPage { fixture ->
-        evaluate(fixture.view, "var f=document.createElement('iframe'); f.src='https://outside.invalid/frame'; document.body.append(f);" +
-            "var o=document.createElement('object'); o.data='https://outside.invalid/object'; document.body.append(o);" +
-            "window.frameCheckDone=false; setTimeout(()=>{window.frameCheckDone=true},250);")
-        awaitCondition("Frame check did not finish") { evaluate(fixture.view, "window.frameCheckDone") == "true" }
-        assertTrue("Embedded document reached a native bridge: ${fixture.probe.hits}", fixture.probe.hits.isEmpty())
-        assertTrue("Embedded content reached the network: ${fixture.remoteRequests}", fixture.remoteRequests.isEmpty())
-    }
-
-    @Test fun unrestrictedControlLoadsForeignFrameAndReachesTheNativeBridge() = withPage(false) { fixture ->
+    @Test fun externalHttpNavigationAndForeignIframesLoadWithoutKsuBridgeAndBackRestoresBridge() = withPage { fixture ->
+        // 1. Foreign iframe loads cleanly without receiving window.ksu.
         evaluate(fixture.view, "var f=document.createElement('iframe'); f.src='https://outside.invalid/frame'; document.body.append(f);")
-        awaitCondition("Unrestricted control did not reach its native bridge") { fixture.probe.hits.contains("foreign") }
+        awaitCondition("Foreign iframe did not load") { fixture.hits.contains("foreign:undefined") }
+        assertFalse(fixture.hits.contains("foreign:object"))
+
+        // 2. Main-frame navigation to external HTTP(S) page loads without window.ksu.
+        fixture.hits.clear()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            fixture.view.loadUrl("https://outside.invalid/docs")
+        }
+        awaitCondition("External main-frame page did not load") { fixture.hits.contains("foreign:undefined") }
+        assertEquals("\"undefined\"", evaluate(fixture.view, "typeof window.ksu"))
+
+        // 3. Navigating back to module origin restores window.ksu cleanly.
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            fixture.view.loadUrl("https://mui.kernelsu.org/index.html")
+        }
+        awaitCondition("Module origin did not restore window.ksu") {
+            evaluate(fixture.view, "typeof window.ksu") == "\"object\""
+        }
+        assertTrue(fixture.externalLinks.isEmpty())
+    }
+
+    @Test fun nonHttpExternalIntentOpensExternalHandler() = withPage { fixture ->
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertTrue(fixture.client.shouldOverrideUrlLoading(fixture.view, request("mailto:test@example.com")))
+        }
+        assertEquals(listOf(Uri.parse("mailto:test@example.com")), fixture.externalLinks.toList())
+    }
+
+    @Test fun unrestrictedControlExposesKsuBridgeToForeignFrame() = withPage(false) { fixture ->
+        evaluate(fixture.view, "var f=document.createElement('iframe'); f.src='https://outside.invalid/frame'; document.body.append(f);")
+        awaitCondition("Unrestricted control did not expose ksu to foreign frame") { fixture.hits.contains("foreign:object") }
         assertTrue(fixture.remoteRequests.contains("https://outside.invalid/frame"))
     }
 
-    @Test fun moduleAuthoredSrcdocKeepsModuleTrustButCannotEmbedForeignPages() = withPage { fixture ->
-        val nested = "<script>probe.hit('srcdoc')</script><iframe src='https://outside.invalid/nested'></iframe>"
-        evaluate(fixture.view, "var s=document.createElement('iframe'); s.srcdoc=${JSONObject.quote(nested)}; document.body.append(s);")
-        awaitCondition("Module-authored srcdoc did not run") { fixture.probe.hits.contains("srcdoc") }
-        evaluate(fixture.view, "window.nestedCheckDone=false; setTimeout(()=>{window.nestedCheckDone=true},250);")
-        awaitCondition("Nested frame check did not finish") { evaluate(fixture.view, "window.nestedCheckDone") == "true" }
-        assertEquals(listOf("srcdoc"), fixture.probe.hits.toList())
-        assertTrue(fixture.remoteRequests.isEmpty())
+    @Test fun sameOriginChildFramesAndWorkersWorkWhileForeignNestedFramesStayUnprivileged() = withPage { fixture ->
+        val nested = "<script>console.log('MAPLESU_PROBE:srcdoc')</script><iframe src='https://outside.invalid/nested'></iframe>"
+        evaluate(fixture.view, "var c=document.createElement('iframe'); c.src='/child.html'; document.body.append(c);" +
+            "var s=document.createElement('iframe'); s.srcdoc=${JSONObject.quote(nested)}; document.body.append(s);" +
+            "window.workerResults=[]; var same=new Worker('/worker.js'); same.onmessage=e=>{workerResults.push(e.data);same.terminate()};" +
+            "same.postMessage('ok');")
+        awaitCondition("Same-origin child frame did not receive ksu") { fixture.hits.contains("child:object") }
+        awaitCondition("Module-authored srcdoc did not run") { fixture.hits.contains("srcdoc") }
+        awaitCondition("Nested foreign iframe did not load unprivileged") { fixture.hits.contains("foreign:undefined") }
+        awaitCondition("Same-origin worker did not respond") { evaluate(fixture.view, "workerResults.length") == "1" }
+        assertFalse(fixture.hits.contains("foreign:object"))
     }
 
-    @Test fun moduleFramesLoadWhileTheUltraWorkerPolicyRemainsBlocked() = withPage { fixture ->
-        evaluate(fixture.view, "var f=document.createElement('iframe'); f.src='/child.html'; document.body.append(f);" +
-            "window.workerBlocked=false; try { var w=new Worker('/child.html'); w.onerror=()=>{window.workerBlocked=true}; }" +
-            "catch(e) { window.workerBlocked=true; }" +
-            "window.localFrameCheckDone=false; setTimeout(()=>{window.localFrameCheckDone=true},250);")
-        awaitCondition("Local frame check did not finish") { evaluate(fixture.view, "window.localFrameCheckDone") == "true" }
-        assertEquals(listOf("child"), fixture.probe.hits.toList())
-        awaitCondition("Worker was not rejected") { evaluate(fixture.view, "window.workerBlocked") == "true" }
-    }
-
-    @Test fun normalAllowsSameOriginAndBlobWorkersWithoutForeignFrames() = withPage(normalCompatibility = true) { fixture ->
+    @Test fun normalAllowsSameOriginAndBlobWorkersAndUnprivilegedForeignFrames() = withPage(normalCompatibility = true) { fixture ->
         evaluate(fixture.view, "window.workerResults=[]; window.workerErrors=[];" +
             "var same=new Worker('/worker.js');same.onmessage=e=>{workerResults.push(e.data);same.terminate()};" +
             "same.onerror=e=>workerErrors.push(e.message);same.postMessage('normal');" +
@@ -229,10 +249,10 @@ class WebUIOriginAndroidTest {
             "blob.onerror=e=>workerErrors.push(e.message);blob.postMessage('normal');" +
             "var foreign=document.createElement('iframe');foreign.src='https://outside.invalid/frame';document.body.append(foreign);")
         awaitCondition("Normal workers did not respond") { evaluate(fixture.view, "workerResults.length") == "2" }
+        awaitCondition("Foreign frame did not load unprivileged") { fixture.hits.contains("foreign:undefined") }
         assertEquals("[\"blob:normal\",\"same-origin:normal\"]", evaluate(fixture.view, "workerResults.sort()"))
         assertEquals("[]", evaluate(fixture.view, "workerErrors"))
-        assertTrue(fixture.remoteRequests.isEmpty())
-        assertTrue(fixture.probe.hits.isEmpty())
+        assertFalse(fixture.hits.contains("foreign:object"))
     }
 
     @Test fun moduleFetchAndExplicitScriptImportsStillWork() = withPage { fixture ->
@@ -240,32 +260,8 @@ class WebUIOriginAndroidTest {
             ".then(r=>r.json()).then(v=>{window.networkValue=v.value;});" +
             "var s=document.createElement('script'); s.src='https://outside.invalid/script.js'; document.body.append(s);")
         awaitCondition("Module JSON fetch did not finish") { evaluate(fixture.view, "window.networkValue") == "42" }
-        awaitCondition("Module script import did not run") { fixture.probe.hits.contains("cdn") }
+        awaitCondition("Module script import did not run") { fixture.hits.contains("cdn") }
         assertEquals(setOf("https://outside.invalid/value.json", "https://outside.invalid/script.js"), fixture.remoteRequests.toSet())
-    }
-
-    @Test fun appInitiatedForeignDocumentNeverLoadsRemoteContent() = withPage { fixture ->
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            fixture.view.loadUrl("https://outside.invalid/foreign")
-        }
-        awaitCondition("Foreign navigation was not observed") {
-            fixture.requests.contains("https://outside.invalid/foreign") ||
-                fixture.consumedNavigations.contains("https://outside.invalid/foreign")
-        }
-        assertTrue(fixture.probe.hits.isEmpty())
-        assertTrue(fixture.remoteRequests.isEmpty())
-    }
-
-    @Test fun appInitiatedForeignInlineDocumentIsBlockedBeforeItsScriptRuns() = withPage { fixture ->
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            fixture.view.loadDataWithBaseURL("https://outside.invalid/inline",
-                "<script>probe.hit('inline')</script>", "text/html", "utf-8", null)
-        }
-        awaitCondition("Inline document was not blocked") {
-            fixture.blockedRequests.any { it.startsWith("data:") }
-        }
-        assertTrue(fixture.probe.hits.isEmpty())
-        assertTrue(fixture.remoteRequests.isEmpty())
     }
 
     private fun request(value: String, mainFrame: Boolean = true, verb: String = "GET") = object : WebResourceRequest {
@@ -277,7 +273,7 @@ class WebUIOriginAndroidTest {
         override fun getRequestHeaders() = emptyMap<String, String>()
     }
 
-    @Test fun localMissesWrongPortsAndPostRequestsNeverFallBackToNetwork() = withPage { fixture ->
+    @Test fun localMissesAndSpoofedModuleHostNeverFallBackToNetwork() = withPage { fixture ->
         val cases = mapOf(
             "https://mui.kernelsu.org/missing.html" to 404,
             "https://mui.kernelsu.org:444/index.html" to 403,
@@ -287,17 +283,17 @@ class WebUIOriginAndroidTest {
         for ((url, status) in cases) {
             assertEquals(status, fixture.client.shouldInterceptRequest(fixture.view, request(url))!!.statusCode)
         }
-        assertEquals(403, fixture.client.shouldInterceptRequest(fixture.view,
+        assertEquals(200, fixture.client.shouldInterceptRequest(fixture.view,
             request("https://mui.kernelsu.org/index.html", verb = "POST"))!!.statusCode)
         assertTrue(fixture.remoteRequests.isEmpty())
     }
 
-    @Test fun dataFileIntentAndSubframeNavigationsAreConsumed() = withPage { fixture ->
+    @Test fun fileContentAndIntentNavigationsAreConsumedWhileHttpSubframesAreAllowed() = withPage { fixture ->
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            for (url in listOf("data:text/html,test", "file:///etc/hosts", "intent://example", "javascript:alert(1)")) {
+            for (url in listOf("file:///etc/hosts", "content://media/external/file/1")) {
                 assertTrue(fixture.client.shouldOverrideUrlLoading(fixture.view, request(url)))
             }
-            assertTrue(fixture.client.shouldOverrideUrlLoading(fixture.view,
+            assertFalse(fixture.client.shouldOverrideUrlLoading(fixture.view,
                 request("https://outside.invalid/frame", mainFrame = false)))
             assertFalse(fixture.client.shouldOverrideUrlLoading(fixture.view,
                 request("https://mui.kernelsu.org/index.html#route")))

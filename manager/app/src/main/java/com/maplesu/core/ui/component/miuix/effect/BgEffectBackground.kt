@@ -10,8 +10,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import com.maplesu.core.ui.theme.isInDarkTheme
@@ -35,6 +39,8 @@ fun BgEffectBackground(
         Box(modifier = modifier, content = content)
         return
     }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val activePlaying = dynamicBackground && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     Box(
         modifier = modifier,
     ) {
@@ -49,8 +55,8 @@ fun BgEffectBackground(
 
         val colorStage = remember { Animatable(0f) }
 
-        LaunchedEffect(dynamicBackground, preset) {
-            if (!dynamicBackground) return@LaunchedEffect
+        LaunchedEffect(activePlaying, preset) {
+            if (!activePlaying) return@LaunchedEffect
             val animatesColors = preset.colors1 !== preset.colors2 || preset.colors2 !== preset.colors3
             if (!animatesColors) return@LaunchedEffect
 
@@ -77,7 +83,7 @@ fun BgEffectBackground(
                     surface = surface,
                     effectBackground = effectBackground,
                     isFullSize = isFullSize,
-                    playing = dynamicBackground,
+                    playing = activePlaying,
                     colorStage = { colorStage.value },
                     alpha = alpha,
                 ),

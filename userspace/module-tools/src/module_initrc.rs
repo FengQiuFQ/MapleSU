@@ -132,6 +132,10 @@ fn selected_modules(adb: &File) -> io::Result<BTreeMap<String, File>> {
             let module = match child(root, OsStr::new(name), true) {
                 Ok(module) => module, Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTDIR) | Some(libc::ELOOP)) => continue, Err(e) => return Err(e),
             };
+            if !pending && (marker(&module, "disable")? || marker(&module, "remove")?) {
+                selected.insert(name.to_owned(), None);
+                continue;
+            }
             let rev = match revision(&module, owners.as_ref()) {
                 Ok(rev) => rev, Err(e) if e.kind() == io::ErrorKind::NotFound => continue, Err(e) => return Err(e),
             };

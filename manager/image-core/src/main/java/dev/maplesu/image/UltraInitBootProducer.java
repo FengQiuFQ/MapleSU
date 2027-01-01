@@ -295,7 +295,8 @@ public final class UltraInitBootProducer {
             byte[] cpio = decode(original, compression);
             byte[] edited = UltraInitRamdisk.installLenient(cpio, artifact.handoff, artifact.bridge,
                     artifact.credential, deployment);
-            byte[] encoded = "RAW".equals(compression) ? edited : KernelCompression.encode(edited, compression);
+            String encodeCompression = original.length == 0 ? "GZIP" : compression;
+            byte[] encoded = "RAW".equals(encodeCompression) ? edited : KernelCompression.encode(edited, encodeCompression);
             RamdiskInspector.Report generated = ramdisk(encoded);
             if (!generated.decompressedSha256.equals(KernelIdentity.sha256(edited))) throw error("CODEC_READBACK");
             File snapshot = work.resolve("capture.bin").toFile();
@@ -371,8 +372,9 @@ public final class UltraInitBootProducer {
             String compression = original.length == 0 ? "RAW" : ramdisk(original).compression;
             byte[] cpio = decode(original, compression);
             byte[] edited = UltraInitRamdisk.install(cpio, artifact.handoff, artifact.bridge, artifact.ksuInitSha256, artifact.credential, deployment);
-            byte[] encoded = "RAW".equals(compression) ? edited :
-                    KernelCompression.encode(edited, compression);
+            String encodeCompression = original.length == 0 ? "GZIP" : compression;
+            byte[] encoded = "RAW".equals(encodeCompression) ? edited :
+                    KernelCompression.encode(edited, encodeCompression);
             RamdiskInspector.Report generated = ramdisk(encoded);
             if (!generated.decompressedSha256.equals(KernelIdentity.sha256(edited))) throw error("CODEC_READBACK");
             File snapshot = work.resolve("capture.bin").toFile();

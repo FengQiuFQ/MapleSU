@@ -567,7 +567,7 @@ internal data class UltraKernelManagerClaimPayload(
             require(
                 report["symbol"]?.jsonPrimitive?.content == "msu_ksu_compat_layout" &&
                     report["section"]?.jsonPrimitive?.content == ".msu.ksu-compat.layout" &&
-                    report["schemaVersion"]?.jsonPrimitive?.intOrNull == 1
+                    report["schemaVersion"]?.jsonPrimitive?.intOrNull in setOf(1, 2)
             ) { "ULTRA_KERNEL_KSU_COMPAT_ABI_MANIFEST" }
             val offset = report.getValue("offset").jsonPrimitive.int
             val bytes = report.getValue("bytes").jsonPrimitive.int

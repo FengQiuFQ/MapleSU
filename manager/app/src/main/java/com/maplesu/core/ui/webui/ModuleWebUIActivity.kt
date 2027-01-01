@@ -303,6 +303,7 @@ class ModuleWebUIActivity : ComponentActivity() {
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             pageState.webView = this
                             webChromeClient = moduleWebChromeClient(pageState)
                             setDownloadListener { target, _, _, _, _ ->
@@ -335,8 +336,15 @@ class ModuleWebUIActivity : ComponentActivity() {
                                 override fun onPageStarted(view: WebView?, startedUrl: String?, favicon: Bitmap?) {
                                     if (view == null || !acceptsCurrentPage(view)) return
                                     if (!origin.contains(startedUrl)) {
-                                        reportBlockedNavigation(view)
-                                        view.stopLoading()
+                                        val scheme = startedUrl?.let { runCatching { Uri.parse(it).scheme }.getOrNull() }
+                                        if (scheme.equals("http", true) || scheme.equals("https", true) ||
+                                            startedUrl.equals("about:blank", true)) {
+                                            cancelAutomaticRetry(view)
+                                            mainFrameFailed = false
+                                        } else {
+                                            reportBlockedNavigation(view)
+                                            view.stopLoading()
+                                        }
                                     } else {
                                         cancelAutomaticRetry(view)
                                         mainFrameFailed = false
@@ -344,15 +352,15 @@ class ModuleWebUIActivity : ComponentActivity() {
                                 }
 
                                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                    if (mainFrameFailed || view == null || !acceptsCurrentPage(view) ||
-                                        !origin.contains(finishedUrl) ||
-                                        !origin.contains(view.url)) return
+                                    if (mainFrameFailed || view == null || !acceptsCurrentPage(view)) return
                                     cancelAutomaticRetry(view)
                                     automaticRetries = 0
-                                    applyDocumentAppearance(view, url, currentThemeScript)
-                                    applyPageInsets(view, origin)
-                                    if (pageState.downloadBridge != null) {
-                                        view.evaluateJavascript(loadWebUIDownloadScript(this@ModuleWebUIActivity), null)
+                                    if (origin.contains(finishedUrl) && origin.contains(view.url)) {
+                                        applyDocumentAppearance(view, url, currentThemeScript)
+                                        applyPageInsets(view, origin)
+                                        if (pageState.downloadBridge != null) {
+                                            view.evaluateJavascript(loadWebUIDownloadScript(this@ModuleWebUIActivity), null)
+                                        }
                                     }
                                     if (state is LoadState.Loading) state = LoadState.Ready
                                 }
@@ -432,12 +440,12 @@ class ModuleWebUIActivity : ComponentActivity() {
                                     if (!acceptsCurrentPage(view)) return true
                                     if (!request.isForMainFrame) return false
                                     if (origin.contains(request.url.toString())) return false
+                                    val scheme = request.url.scheme
+                                    if (scheme.equals("http", true) || scheme.equals("https", true)) return false
                                     if (state is LoadState.Loading) {
                                         reportBlockedNavigation(view)
                                         return true
                                     }
-                                    // 外链**不再**交给系统浏览器：这个 Activity 只承载模块本机页面，
-                                    // 弹「打开方式」选择器正是用户投诉的那个问题。拦下并说明原因。
                                     android.widget.Toast.makeText(
                                         view.context,
                                         view.context.getString(

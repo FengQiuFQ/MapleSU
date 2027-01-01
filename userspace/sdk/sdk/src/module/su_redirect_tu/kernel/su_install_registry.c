@@ -21,6 +21,7 @@
 #include "manager_uid_gateway.h"
 #include "manager_uid_snapshot.h"
 #include "manager_management.h"
+#include "manager_ksu_compat.h"
 #ifdef MSU_BOOT_SDK_NATIVE
 #include "manager_early_root_backend.h"
 #endif
@@ -317,6 +318,7 @@ int msu_su_registry_refresh(struct msu_su_registry *registry, u32 full_uid,
     }
     msu_su_rebuild_bloom_locked(registry);
     raw_spin_unlock_irqrestore(&registry->lock, irq);
+    if (!error) msu_ksu_compat_uid_policy_notify();
     return error;
 unlock:
     raw_spin_unlock_irqrestore(&registry->lock, irq);
@@ -545,35 +547,40 @@ int msu_su_registry_update_begin(struct msu_su_registry *registry,
         if (error) goto release_producer;
     }
     memset(receipt, 0, sizeof(*receipt));
-    for (i = 0; i < total; ++i) {
-        struct msu_su_install_entry *entry = registry->entries[i];
-        while (next < count && update->records[next].full_uid < entry->full_uid) ++next;
-        if (next < count && update->records[next].full_uid == entry->full_uid &&
-            update->records[next].decision) continue;
-        if (next < count && update->records[next].full_uid == entry->full_uid &&
-            !update->records[next].decision) {
-            const maplesu_uid_record_v3 *denial = &update->records[next];
-            bool unchanged_pinned_denial;
+    {
+        bool revoked_any = false;
+        for (i = 0; i < total; ++i) {
+            struct msu_su_install_entry *entry = registry->entries[i];
+            while (next < count && update->records[next].full_uid < entry->full_uid) ++next;
+            if (next < count && update->records[next].full_uid == entry->full_uid &&
+                update->records[next].decision) continue;
+            if (next < count && update->records[next].full_uid == entry->full_uid &&
+                !update->records[next].decision) {
+                const maplesu_uid_record_v3 *denial = &update->records[next];
+                bool unchanged_pinned_denial;
+                raw_spin_lock_irqsave(&registry->lock, irq);
+                unchanged_pinned_denial = !entry->granted && !entry->cancelled &&
+                    !entry->source_invalidated && !entry->busy &&
+                    entry->installation.pin && entry->installation.full_uid == entry->full_uid &&
+                    entry->generation == denial->installation_generation &&
+                    entry->generation == denial->profile_revision;
+                raw_spin_unlock_irqrestore(&registry->lock, irq);
+                if (unchanged_pinned_denial) continue;
+            }
             raw_spin_lock_irqsave(&registry->lock, irq);
-            unchanged_pinned_denial = !entry->granted && !entry->cancelled &&
-                !entry->source_invalidated && !entry->busy &&
-                entry->installation.pin && entry->installation.full_uid == entry->full_uid &&
-                entry->generation == denial->installation_generation &&
-                entry->generation == denial->profile_revision;
+            entry->revoked = true;
+            entry->cancelled = true;
+            entry->source_invalidated = true;
+            revoked_any = true;
+            if (entry->users && !error) {
+                receipt->full_uid = entry->full_uid;
+                receipt->generation = entry->generation;
+                receipt->inflight = entry->users;
+                error = -EINPROGRESS;
+            }
             raw_spin_unlock_irqrestore(&registry->lock, irq);
-            if (unchanged_pinned_denial) continue;
         }
-        raw_spin_lock_irqsave(&registry->lock, irq);
-        entry->revoked = true;
-        entry->cancelled = true;
-        entry->source_invalidated = true;
-        if (entry->users && !error) {
-            receipt->full_uid = entry->full_uid;
-            receipt->generation = entry->generation;
-            receipt->inflight = entry->users;
-            error = -EINPROGRESS;
-        }
-        raw_spin_unlock_irqrestore(&registry->lock, irq);
+        if (revoked_any) msu_ksu_compat_uid_policy_notify();
     }
     raw_spin_lock_irqsave(&registry->lock, irq);
     if (!error && registry->closed) error = -ESHUTDOWN;
@@ -603,8 +610,9 @@ int msu_su_registry_update_finish(struct msu_su_update **handle, int commit_erro
     struct msu_uid_snapshot_record row;
     struct msu_uid_snapshot_metadata metadata;
     unsigned long irq;
-    u32 i, position;
+    u32 i = 0, position;
     int error = commit_error;
+    bool notify;
     if (!handle || !*handle) return -EINVAL;
     if (!msu_su_sleepable()) return -EWOULDBLOCK;
     update = *handle;
@@ -633,10 +641,13 @@ int msu_su_registry_update_finish(struct msu_su_update **handle, int commit_erro
         raw_spin_unlock_irqrestore(&registry->lock, irq);
     }
     msu_uid_snapshot_put(snapshot);
+    notify = !error && !update->shutdown && i == update->count;
     *handle = NULL;
     kvfree(update->records);
     kfree(update);
     msu_su_producer_end(registry);
+    if (notify)
+        msu_ksu_compat_uid_policy_notify();
     return error;
 }
 
@@ -825,6 +836,9 @@ int msu_su_registry_revoke(struct msu_su_registry *registry, u32 full_uid,
         receipt->inflight = entry->users;
         if (entry->users) error = -EINPROGRESS;
         msu_su_rebuild_bloom_locked(registry);
+        raw_spin_unlock_irqrestore(&registry->lock, irq);
+        msu_ksu_compat_uid_policy_notify();
+        return error;
     }
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     return error;
@@ -856,6 +870,10 @@ int msu_su_registry_clear_absent(struct msu_su_registry *registry, u32 full_uid)
             registry->entries[registry->count] = NULL;
         }
         msu_su_rebuild_bloom_locked(registry);
+        raw_spin_unlock_irqrestore(&registry->lock, irq);
+        kfree(removed);
+        msu_ksu_compat_uid_policy_notify();
+        return error;
     }
     raw_spin_unlock_irqrestore(&registry->lock, irq);
     kfree(removed);
@@ -907,6 +925,7 @@ int msu_su_registry_revoke_package(struct msu_su_registry *registry, u32 full_ui
     msu_su_rebuild_bloom_locked(registry);
 out:
     raw_spin_unlock_irqrestore(&registry->lock, irq);
+    if (!error || error == -EINPROGRESS) msu_ksu_compat_uid_policy_notify();
     return error;
 }
 
@@ -927,6 +946,7 @@ int msu_su_registry_shutdown(struct msu_su_registry *registry)
     }
     msu_su_rebuild_bloom_locked(registry);
     raw_spin_unlock_irqrestore(&registry->lock, irq);
+    msu_ksu_compat_uid_policy_notify();
     return error;
 }
 
@@ -1150,6 +1170,68 @@ int msu_su_registry_query_root(struct msu_su_registry *registry, u32 full_uid,
     return 0;
 unlock:
     raw_spin_unlock_irqrestore(&registry->lock, irq);
+    return error;
+}
+
+int msu_su_registry_snapshot_root(struct msu_su_registry *registry,
+    struct msu_su_uid_policy_row *rows, u32 capacity, u32 *out_count)
+{
+    struct msu_uid_snapshot *snapshot;
+    struct msu_uid_snapshot_record *srow;
+    const struct cred *cred;
+    unsigned long irq;
+    u32 i, count = 0;
+    int error = 0;
+    if (!registry || !out_count || (capacity && !rows)) return -EINVAL;
+    *out_count = 0;
+    if (!msu_su_sleepable()) return -EWOULDBLOCK;
+    cred = msu_dynamic_current_cred();
+    if (!cred || cred != msu_dynamic_current_real_cred() ||
+        MSU_DYN_FIELD(cred, cred, user_ns) != &init_user_ns ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, uid)) ||
+        __kuid_val(MSU_DYN_FIELD(cred, cred, euid))) return -EPERM;
+    snapshot = msu_uid_gateway_acquire(&registry->host, registry->controller);
+    if (!snapshot) return -EAGAIN;
+    srow = kzalloc(sizeof(*srow), GFP_KERNEL);
+    if (!srow) {
+        msu_uid_snapshot_put(snapshot);
+        return -ENOMEM;
+    }
+    raw_spin_lock_irqsave(&registry->lock, irq);
+    if (registry->closed || registry->gateway_retired) error = -ESHUTDOWN;
+    else if (registry->gateway_binding || !registry->gateway_bound) error = -EINPROGRESS;
+    for (i = 0; !error && i < registry->count; ++i) {
+        const struct msu_su_install_entry *entry = registry->entries[i];
+        enum msu_su_non_root_umount_policy policy = MSU_SU_NON_ROOT_UMOUNT_DEFAULT;
+        if (entry->busy || entry->cancelled || entry->source_invalidated ||
+            (entry->revoked && entry->granted) ||
+            entry->installation.full_uid != entry->full_uid ||
+            !entry->installation.pin)
+            continue;
+        if (msu_uid_snapshot_lookup(snapshot, entry->full_uid, entry->generation, srow) ||
+            srow->profile_revision != entry->generation ||
+            !!srow->decision != entry->granted)
+            continue;
+        if (entry->granted) {
+            policy = MSU_SU_NON_ROOT_UMOUNT_DISABLED;
+        } else if (entry->saved_profile.explicit_profile) {
+            if (entry->saved_profile.allow_su || !entry->saved_profile.non_root)
+                continue;
+            if (!entry->saved_profile.non_root_use_default)
+                policy = entry->saved_profile.umount_modules ?
+                    MSU_SU_NON_ROOT_UMOUNT_ENABLED : MSU_SU_NON_ROOT_UMOUNT_DISABLED;
+        }
+        if (count < capacity) {
+            rows[count].full_uid = entry->full_uid;
+            rows[count].granted = entry->granted;
+            rows[count].policy = policy;
+        }
+        ++count;
+    }
+    raw_spin_unlock_irqrestore(&registry->lock, irq);
+    kfree(srow);
+    msu_uid_snapshot_put(snapshot);
+    if (!error) *out_count = count;
     return error;
 }
 

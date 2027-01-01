@@ -200,6 +200,10 @@ static int msu_observed_members(struct msu_observed_document *document, u32 uid,
                 id = id * 10 + digit;
             }
             if (number == uid_start) return -EBADMSG;
+            while (number < end && (bytes[number] == ' ' || bytes[number] == '\t')) ++number;
+            /* Android 14+ appends 2-column "<sharedUserName> <appId>" rows via
+             * writeSharedUsersToPackageList; real package rows carry data/seinfo columns. */
+            if (number == end) continue;
         }
         if (id != uid % 100000U) continue;
         if (pin->count == MSU_SU_INSTALL_MAX_MEMBERS) return -E2BIG;

@@ -163,6 +163,19 @@ class JailbreakLeaseProxy(private val context: android.content.Context) : IRootM
 
         override fun close() = Unit
 
+        override fun writeStdin(data: ByteArray?): Unit =
+            throw UnsupportedOperationException(JailbreakDaemonMain.NOT_IMPLEMENTED + ":writeStdin")
+
+        override fun closeStdin(): Unit =
+            throw UnsupportedOperationException(JailbreakDaemonMain.NOT_IMPLEMENTED + ":closeStdin")
+
+        override fun readStream(stream: Int, maxBytes: Int): ByteArray =
+            throw UnsupportedOperationException(JailbreakDaemonMain.NOT_IMPLEMENTED + ":readStream")
+
+        override fun availableStream(stream: Int): Int = 0
+
+        override fun pollExit(timeoutMillis: Int): Long = exitCode.toLong() and 0xffffffffL
+
         private fun pipe(bytes: ByteArray): ParcelFileDescriptor {
             val pair = ParcelFileDescriptor.createPipe()
             val write = pair[1]
@@ -342,6 +355,16 @@ class JailbreakLeaseProxy(private val context: android.content.Context) : IRootM
             exitLatch.countDown()
             runCatching { send("close $token") }
         }
+
+        override fun writeStdin(data: ByteArray?) = unsupported("writeStdin")
+
+        override fun closeStdin() = unsupported("closeStdin")
+
+        override fun readStream(stream: Int, maxBytes: Int): ByteArray = unsupported("readStream")
+
+        override fun availableStream(stream: Int): Int = 0
+
+        override fun pollExit(timeoutMillis: Int): Long = unsupported("pollExit")
 
         private fun observeTransportFailure(): String? {
             val current = registration

@@ -6,15 +6,41 @@ import kotlinx.serialization.json.*
 internal object UltraKernelClaimLayoutVariant {
     private const val ID = "android-oem-work56"
     private const val SCHEMA = "maplesu-claim-work-layout-variant/1"
-    private val sizes = linkedMapOf("work_struct" to 56, "delayed_work" to 144,
-        "user_namespace" to 664, "srcu_struct" to 488)
+    private val SUPPORTED_FAMILIES = setOf("android14-6.1", "android15-6.6", "android16-6.12", "android17-6.18")
+    private val REQUIRED_TYPES = linkedSetOf("work_struct", "delayed_work", "user_namespace", "srcu_struct")
+    private val FIXED_WORK_SIZES = mapOf("work_struct" to 56, "delayed_work" to 144)
 
     data class Selection(val family: String, val manifest: JsonObject, val candidate: JsonObject?)
+
+    private fun declaredStructBytes(type: String, signature: String): Int {
+        val prefix = "s$type:"
+        require(signature.startsWith(prefix) && signature.length <= 65536) {
+            "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR"
+        }
+        val brace = signature.indexOf('{', prefix.length)
+        require(brace > prefix.length) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR" }
+        val bytes = signature.substring(prefix.length, brace).toIntOrNull()
+        require(bytes != null && bytes in 1..65536) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR" }
+        FIXED_WORK_SIZES[type]?.let { expected ->
+            require(bytes == expected) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR" }
+        }
+        return bytes
+    }
+
+    private fun candidateSizes(layouts: JsonObject): Map<String, Int> {
+        require(layouts.keys == REQUIRED_TYPES) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR" }
+        return REQUIRED_TYPES.associateWith { name ->
+            val value = layouts.getValue(name).jsonPrimitive
+            require(value.isString) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR" }
+            declaredStructBytes(name, value.content)
+        }
+    }
 
     fun select(manifest: JsonObject, family: String, kernel: ByteArray?, symbols: UltraKernelSymbols?): Selection {
         val descriptor = manifest["payloads"]?.jsonObject?.get(family)?.jsonObject
         val variants = descriptor?.get("layoutVariants")?.jsonArray ?: return Selection(family, manifest, null)
-        require(family == "android14-6.1" && variants.size in 1..4) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANTS" }
+        if (variants.isEmpty()) return Selection(family, manifest, null)
+        require(family in SUPPORTED_FAMILIES && variants.size in 1..4) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANTS" }
         val paths = hashSetOf<String>()
         val candidates = variants.map { element ->
             val row = element.jsonObject
@@ -24,36 +50,33 @@ internal object UltraKernelClaimLayoutVariant {
                 "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_ID"
             }
             val layouts = row.getValue("targetLayouts").jsonObject
-            require(layouts.keys == sizes.keys && layouts.all { (name, value) ->
-                value.jsonPrimitive.isString && value.jsonPrimitive.content.let {
-                    it.startsWith("s$name:${sizes.getValue(name)}{") && it.length <= 65536
-                }
-            }) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_SELECTOR" }
+            val expectedSizes = candidateSizes(layouts)
             val members = row.getValue("targetMembers").jsonObject
-            require(members.keys == sizes.keys && members.all { (type, fields) ->
+            require(members.keys == REQUIRED_TYPES && members.all { (type, fields) ->
+                val maxBytes = expectedSizes.getValue(type)
                 fields.jsonObject.size in 1..256 && fields.jsonObject.all { (name, value) ->
                     val field = value.jsonObject
                     val offset = field["offset"]?.jsonPrimitive?.intOrNull
                     val bytes = field["bytes"]?.jsonPrimitive?.intOrNull
                     val signature = field["signature"]?.jsonPrimitive?.content
                     name.matches(Regex("[A-Za-z_][A-Za-z_0-9]*")) && offset != null && offset >= 0 &&
-                        bytes != null && bytes > 0 && offset.toLong() + bytes <= sizes.getValue(type) &&
+                        bytes != null && bytes > 0 && offset.toLong() + bytes <= maxBytes &&
                         signature != null && signature.isNotEmpty() && signature.length <= 65536
                 }
             }) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_MEMBERS" }
-            row
+            row to expectedSizes
         }
         if (kernel == null || symbols == null) return Selection(family, manifest, null)
-        val target = UltraKernelBtf.typeSignatures(kernel, symbols, sizes.keys)
+        val target = UltraKernelBtf.typeSignatures(kernel, symbols, REQUIRED_TYPES)
             ?: return Selection(family, manifest, null)
-        val matched = candidates.filter { row ->
+        val matched = candidates.filter { (row, expectedSizes) ->
             row.getValue("targetLayouts").jsonObject.all { (name, value) -> target[name] == value.jsonPrimitive.content } &&
                 row.getValue("targetMembers").jsonObject.let { expected ->
                     val observed = UltraKernelBtf.selectedStructures(kernel, symbols,
                         expected.mapValues { it.value.jsonObject.keys })
                     observed != null && expected.all { (type, members) ->
                         val layout = observed.getValue(type)
-                        layout.bytes == sizes.getValue(type) && members.jsonObject.all { (name, value) ->
+                        layout.bytes == expectedSizes.getValue(type) && members.jsonObject.all { (name, value) ->
                             val field = layout.members.getValue(name)
                             val fact = value.jsonObject
                             field.offset == fact.getValue("offset").jsonPrimitive.int &&
@@ -62,7 +85,7 @@ internal object UltraKernelClaimLayoutVariant {
                         }
                     }
                 }
-        }
+        }.map { it.first }
         require(matched.size <= 1) { "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_AMBIGUOUS" }
         val candidate = matched.singleOrNull() ?: return Selection(family, manifest, null)
         val path = candidate.getValue("assetFamily").jsonPrimitive.content
@@ -79,8 +102,11 @@ internal object UltraKernelClaimLayoutVariant {
             return
         }
         val layouts = candidate.getValue("targetLayouts").jsonObject
-        require(record != null && record["schema"]?.jsonPrimitive?.content == SCHEMA &&
-            record["id"] == candidate["id"] && record["kernelFamily"]?.jsonPrimitive?.content == "android14-6.1" &&
+        val expectedSizes = candidateSizes(layouts)
+        val expectedFamily = candidate.getValue("assetFamily").jsonPrimitive.content.substringBefore("/variants/")
+        require(expectedFamily in SUPPORTED_FAMILIES &&
+            record != null && record["schema"]?.jsonPrimitive?.content == SCHEMA &&
+            record["id"] == candidate["id"] && record["kernelFamily"]?.jsonPrimitive?.content == expectedFamily &&
             record["claimSha256"]?.jsonPrimitive?.content == UltraKernelSpec.sha256(elf) &&
             record["interpretation"]?.jsonPrimitive?.content == "compiled-candidate-expected-layout-not-reference-kernel" &&
             record["targetLayouts"] == layouts && record["targetMembers"] == candidate["targetMembers"] &&
@@ -112,7 +138,7 @@ internal object UltraKernelClaimLayoutVariant {
             require(data[variable] == layouts[type] &&
                 declaration["method"]?.jsonPrimitive?.content == "compiled-work-layout-candidate-typed-address" &&
                 declaration["signature"] == data[variable] &&
-                declaration["expectedCandidateObjectBytes"]?.jsonPrimitive?.intOrNull == sizes.getValue(type)) {
+                declaration["expectedCandidateObjectBytes"]?.jsonPrimitive?.intOrNull == expectedSizes.getValue(type)) {
                 "ULTRA_KERNEL_CLAIM_LAYOUT_VARIANT_DATA:$variable"
             }
         }

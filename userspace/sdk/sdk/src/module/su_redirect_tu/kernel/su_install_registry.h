@@ -189,8 +189,15 @@ int msu_su_registry_non_root_policy(struct msu_su_registry *registry,
 /* Independent read-only daemon query. Requires actual init-user-ns root and
  * reads the TARGET fullUID's same installation/Profile and published generation.
  * It does not acquire an SU execution lease or evaluate the daemon's own UID. */
+struct msu_su_uid_policy_row {
+    u32 full_uid;
+    bool granted;
+    enum msu_su_non_root_umount_policy policy;
+};
 int msu_su_registry_query_root(struct msu_su_registry *registry, u32 full_uid,
     bool *granted, enum msu_su_non_root_umount_policy *policy);
+int msu_su_registry_snapshot_root(struct msu_su_registry *registry,
+    struct msu_su_uid_policy_row *rows, u32 capacity, u32 *out_count);
 /* Scheduling hint for the root zygote's upcoming setresuid, never an action or
  * authorization receipt. Bounded memory only; the successful syscall's current
  * task must still call non_root_policy before doing any namespace operation. */

@@ -267,6 +267,113 @@ class BtfReader:
             raise RuntimeError(f"ULTRA_CLAIM_BTF_AMBIGUOUS_VAR:{var_name}")
         return sigs[0] if sigs else None
 
+    def type_bytes(self, index: int) -> int:
+        tid = index
+        for _ in range(64):
+            if tid == 0:
+                return 0
+            cand = self.types[tid]
+            if cand[1] not in (8, 9, 10, 11, 18):
+                kind, count, val, extra = cand[1], cand[2], cand[3], cand[5]
+                if kind == 2:
+                    return 8
+                if kind in (1, 4, 5, 6, 19):
+                    return val
+                if kind == 3:
+                    return self.u32(extra + 8) * self.type_bytes(self.u32(extra))
+                raise RuntimeError(f"ULTRA_CLAIM_BTF_UNSUPPORTED_SIZE_KIND:{kind}")
+            tid = cand[3]
+        raise RuntimeError("ULTRA_CLAIM_BTF_MODIFIER_CYCLE")
+
+    def struct_layout(self, struct_name: str, member_names: tuple[str, ...]) -> dict:
+        wanted = set(member_names)
+        matches = []
+        for idx in range(1, len(self.types)):
+            rec = self.types[idx]
+            if rec[1] != 4 or self.name(rec[0]) != struct_name:
+                continue
+            _, _, count, size_bytes, kflag, extra = rec
+            members = {}
+            for i in range(count):
+                fat = extra + i * 12
+                mname = self.name(self.u32(fat))
+                if mname not in wanted:
+                    continue
+                mtype = self.u32(fat + 4)
+                raw_off = self.u32(fat + 8)
+                bit_off = (raw_off & 0xFFFFFF) if kflag else raw_off
+                if bit_off % 8 != 0:
+                    raise RuntimeError(f"ULTRA_CLAIM_BTF_BITFIELD:{struct_name}.{mname}")
+                members[mname] = {
+                    "offset": bit_off // 8,
+                    "bytes": self.type_bytes(mtype),
+                    "signature": self.signature(mtype),
+                }
+            if set(members.keys()) == wanted:
+                matches.append((size_bytes, self.signature(idx), members))
+        if not matches:
+            raise RuntimeError(f"ULTRA_CLAIM_BTF_STRUCT_MISSING:{struct_name}")
+        dedup = {(sz, sig): mems for sz, sig, mems in matches}
+        if len(dedup) != 1:
+            raise RuntimeError(f"ULTRA_CLAIM_BTF_STRUCT_AMBIGUOUS:{struct_name}")
+        (sz, sig), mems = next(iter(dedup.items()))
+        return {
+            "bytes": sz,
+            "signature": sig,
+            "members": {m: mems[m] for m in member_names},
+        }
+
+    def all_struct_layout(self, struct_name: str) -> dict:
+        matches = []
+        for idx in range(1, len(self.types)):
+            rec = self.types[idx]
+            if rec[1] != 4 or self.name(rec[0]) != struct_name:
+                continue
+            _, _, count, size_bytes, kflag, extra = rec
+            members = {}
+            for i in range(count):
+                fat = extra + i * 12
+                mname = self.name(self.u32(fat))
+                if not mname:
+                    continue
+                mtype = self.u32(fat + 4)
+                mbytes = self.type_bytes(mtype)
+                if mbytes <= 0:
+                    continue
+                raw_off = self.u32(fat + 8)
+                bit_off = (raw_off & 0xFFFFFF) if kflag else raw_off
+                if bit_off % 8 != 0:
+                    raise RuntimeError(f"ULTRA_CLAIM_BTF_BITFIELD:{struct_name}.{mname}")
+                members[mname] = {
+                    "offset": bit_off // 8,
+                    "bytes": mbytes,
+                    "signature": self.signature(mtype),
+                }
+            if members:
+                matches.append((size_bytes, self.signature(idx), members))
+        if not matches:
+            raise RuntimeError(f"ULTRA_CLAIM_BTF_STRUCT_MISSING:{struct_name}")
+        dedup = {(sz, sig): mems for sz, sig, mems in matches}
+        if len(dedup) != 1:
+            raise RuntimeError(f"ULTRA_CLAIM_BTF_STRUCT_AMBIGUOUS:{struct_name}")
+        (sz, sig), mems = next(iter(dedup.items()))
+        return {
+            "bytes": sz,
+            "signature": sig,
+            "members": mems,
+        }
+
+
+def find_oem_work56_header(ksrc: Path) -> Path | None:
+    for rel in ("include/linux/workqueue.h", "include/linux/workqueue_types.h"):
+        wq_path = ksrc / rel
+        if not wq_path.is_file():
+            continue
+        wq_src = wq_path.read_text(encoding="utf-8")
+        if re.search(r"\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;", wq_src, flags=re.S):
+            return wq_path
+    return None
+
 
 def extract_elf_btf(elf_path: Path) -> BtfReader:
     raw = elf_path.read_bytes()
@@ -409,7 +516,12 @@ def read_words_u32(elf_bytes: bytes, file_off: int, byte_len: int) -> list[int]:
     return list(struct.unpack_from(f"<{count}I", elf_bytes, file_off))
 
 
-def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bool) -> bytes:
+def file_identity(path: Path) -> dict:
+    raw = path.read_bytes()
+    return {"path": str(path), "bytes": len(raw), "sha256": sha256_bytes(raw)}
+
+
+def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bool) -> tuple[bytes, dict | None]:
     config_lines = set((kdir / ".config").read_text(encoding="utf-8").splitlines())
     features, path_mount_const = bridge.detect_kernel_features(kmi, kdir, ksrc, config_lines)
     # Raw claim payload disables native namespace direct syscalls (uses Resident ABI)
@@ -530,18 +642,55 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             "endif",
         ]
 
+        overlay_meta = None
         if work56_overlay:
-            wq_src = (ksrc / "include/linux/workqueue.h").read_text(encoding="utf-8")
-            pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;)"
-            updated, count = re.subn(pattern, r"\1\n\tANDROID_OEM_DATA(1);", wq_src, count=1, flags=re.S)
+            wq_path = find_oem_work56_header(ksrc)
+            if wq_path is None:
+                raise RuntimeError(f"ULTRA_CLAIM_WORK56_ANCHOR_MISSING:{kmi}")
+            before_bytes = wq_path.read_bytes()
+            wq_src = before_bytes.decode("utf-8")
+            pattern = r"(\bstruct\s+work_struct\s*\{[^}]*?\bANDROID_KABI_RESERVE\s*\(\s*2\s*\)\s*;[^}]*?)(\n\};)"
+            updated, count = re.subn(
+                pattern,
+                r'\1\n\tANDROID_OEM_DATA(1);\2\n_Static_assert(sizeof(struct work_struct) == 56, "work56 size");',
+                wq_src,
+                count=1,
+                flags=re.S,
+            )
             if count != 1:
-                raise RuntimeError("ULTRA_CLAIM_WORK56_ANCHOR_MISSING")
+                raise RuntimeError(f"ULTRA_CLAIM_WORK56_ANCHOR_MISSING:{kmi}")
             if "#include <linux/android_vendor.h>" not in updated:
                 updated = "#include <linux/android_vendor.h>\n" + updated
-            overlay_hdr = stage / "overlay/include/linux/workqueue.h"
+            overlay_hdr = stage / "overlay" / wq_path.relative_to(ksrc)
             overlay_hdr.parent.mkdir(parents=True, exist_ok=True)
             overlay_hdr.write_text(updated, encoding="utf-8")
+            after_bytes = overlay_hdr.read_bytes()
+            gen_bytes = Path(__file__).resolve().read_bytes()
+            overlay_meta = {
+                "schema": "maplesu-claim-work-layout-variant/1",
+                "id": "android-oem-work56",
+                "kernelFamily": kmi,
+                "headerPath": str(wq_path),
+                "operation": "append-u64-android_oem_data1-to-work_struct",
+                "before": {"bytes": len(before_bytes), "sha256": sha256_bytes(before_bytes)},
+                "after": {"bytes": len(after_bytes), "sha256": sha256_bytes(after_bytes)},
+                "generator": {"bytes": len(gen_bytes), "sha256": sha256_bytes(gen_bytes)},
+            }
+            (stage / "work56_btf_probe.c").write_text(
+                "#include <linux/workqueue.h>\n"
+                "#include <linux/user_namespace.h>\n"
+                "#include <linux/srcu.h>\n"
+                "struct msu_work56_btf_probe {\n"
+                "    struct work_struct ws;\n"
+                "    struct delayed_work dw;\n"
+                "    struct user_namespace uns;\n"
+                "    struct srcu_struct srcu;\n"
+                "} __msu_work56_btf_probe __attribute__((used));\n",
+                encoding="utf-8",
+            )
             mk.insert(0, "LINUXINCLUDE := -I$(src)/overlay/include $(LINUXINCLUDE)")
+            mk.append("extra-y += work56_btf_probe.o")
+            mk.append("CFLAGS_work56_btf_probe.o += -g")
 
         (stage / "Makefile").write_text("\n".join(mk) + "\n", encoding="utf-8")
         (stage / "exports.map").write_text(
@@ -549,6 +698,9 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             encoding="utf-8",
         )
 
+        make_targets = ["msu_manager_claim.o"]
+        if work56_overlay:
+            make_targets.append("work56_btf_probe.o")
         subprocess.run(
             [
                 "make",
@@ -559,7 +711,7 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
                 "LLVM=1",
                 "LLVM_IAS=1",
                 f"-j{os.cpu_count() or 4}",
-                "msu_manager_claim.o",
+                *make_targets,
             ],
             check=True,
         )
@@ -589,10 +741,48 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
             check=True,
         )
         subprocess.run([objcopy_bin, "--remove-section=.BTF", str(full_so), str(out_so)], check=True)
-        return out_so.read_bytes()
+        work56_facts = None
+        if work56_overlay:
+            pahole_bin = os.environ.get("PAHOLE") or shutil.which("pahole") or "pahole"
+            probe_obj = stage / "work56_btf_probe.o"
+            subprocess.run([pahole_bin, "-J", str(probe_obj)], check=True)
+            probe_btf = extract_elf_btf(probe_obj)
+            req_types = ("work_struct", "delayed_work", "user_namespace", "srcu_struct")
+            compiled_structs = {t: probe_btf.all_struct_layout(t) for t in req_types}
+            work_sig = compiled_structs["work_struct"]["signature"]
+            consumers = {}
+            for cname in (
+                "manager_management",
+                "manager_uid_snapshot",
+                "manager_resident_host",
+                "manager_su_runtime_factory",
+                "su_nonroot_mount_source",
+                "su_observed_install_source",
+            ):
+                consumers[cname] = {
+                    "objectIdentity": file_identity(stage / f"{cname}.o"),
+                    "commandIdentity": file_identity(stage / f".{cname}.o.cmd"),
+                    "workSignature": work_sig,
+                }
+            work56_facts = {
+                "kmi": kmi,
+                "overlay": overlay_meta,
+                "probeObjectIdentity": file_identity(probe_obj),
+                "probeCommandIdentity": file_identity(stage / ".work56_btf_probe.o.cmd"),
+                "targetLayouts": {t: compiled_structs[t]["signature"] for t in req_types},
+                "targetMembers": {t: compiled_structs[t]["members"] for t in req_types},
+                "targetBytes": {t: compiled_structs[t]["bytes"] for t in req_types},
+                "consumerObjects": consumers,
+            }
+        return out_so.read_bytes(), work56_facts
 
 
-def update_claim_metadata(elf_bytes: bytes, baseline_xz: Path, btf: BtfReader) -> tuple[bytes, dict]:
+def update_claim_metadata(
+    elf_bytes: bytes,
+    baseline_xz: Path,
+    btf: BtfReader,
+    work56_facts: dict | None = None,
+) -> tuple[bytes, dict]:
     meta = strip_provenance_bloat(json.loads(lzma.decompress(baseline_xz.read_bytes()).decode("utf-8")))
     elf = parse_claim_elf(elf_bytes)
     elf_sha = sha256_bytes(elf_bytes)
@@ -649,6 +839,33 @@ def update_claim_metadata(elf_bytes: bytes, baseline_xz: Path, btf: BtfReader) -
         block["bytes"] = sym["size"]
         block["compiledSha256"] = sha256_bytes(raw_slice)
         block["values"] = read_words_i32(elf_bytes, sym["fileOffset"], sym["size"])
+        if sec_key == "ksuCompatAbi" and block["values"] and block["values"][0] == 2:
+            block["schemaVersion"] = 2
+            fops_members = ("owner", "read", "poll", "unlocked_ioctl", "compat_ioctl", "release")
+            if len(block["values"]) > 11 and block["values"][11] == -1:
+                fops_members = ("owner", "read", "poll", "unlocked_ioctl", "release")
+            fops_layout = btf.struct_layout("file_operations", fops_members)
+            fops_layout["alignment"] = 8
+            block["layouts"]["file_operations"] = fops_layout
+            block["layouts"]["poll_table_struct"] = btf.struct_layout("poll_table_struct", ("_qproc",))
+            cbs = block.setdefault("callbacks", {})
+            for cb_sym, cb_mem in (
+                ("msu_ksu_policy_read", "read"),
+                ("msu_ksu_policy_poll", "poll"),
+                ("msu_ksu_policy_release", "release"),
+            ):
+                msig = fops_layout["members"][cb_mem]["signature"]
+                if not msig.startswith("*"):
+                    raise RuntimeError(f"ULTRA_CLAIM_KSU_CALLBACK_PTR_SIG:{cb_mem}:{msig}")
+                cbs[cb_sym] = {
+                    "symbol": cb_sym,
+                    "member": f"file_operations.{cb_mem}",
+                    "signature": msig[1:],
+                    "offset": 0,
+                    "kcfiPrefix": 0 if kcfi_mode else None,
+                    "objectKcfiType": 0 if kcfi_mode else None,
+                    "objectKcfiTypeSource": "actual-object-entry-prefix",
+                }
         if sec_key == "runtimeLayout":
             vals = block["values"]
             fields = block["fields"]
@@ -801,7 +1018,34 @@ def update_claim_metadata(elf_bytes: bytes, baseline_xz: Path, btf: BtfReader) -
                     tobj["values"] = read_words_i32(elf_bytes, tsym["fileOffset"], tsym["size"])
                     tobj["sha256"] = sha256_bytes(traw)
 
-    if isinstance(ref.get("layoutVariant"), dict):
+    if work56_facts is not None:
+        t_layouts = work56_facts["targetLayouts"]
+        t_bytes = work56_facts["targetBytes"]
+        for var_name, type_name in (("init_user_ns", "user_namespace"), ("tracepoint_srcu", "srcu_struct")):
+            ref["dataAbi"][var_name] = t_layouts[type_name]
+            decl = ref["declarationAbi"][var_name]
+            decl["signature"] = t_layouts[type_name]
+            decl["method"] = "compiled-work-layout-candidate-typed-address"
+            decl["expectedCandidateObjectBytes"] = t_bytes[type_name]
+            decl["objectIdentity"] = work56_facts["probeObjectIdentity"]
+            decl["commandIdentity"] = work56_facts["probeCommandIdentity"]
+        ref["layoutVariant"] = {
+            "schema": "maplesu-claim-work-layout-variant/1",
+            "id": "android-oem-work56",
+            "kernelFamily": work56_facts["kmi"],
+            "claimSha256": elf_sha,
+            "interpretation": "compiled-candidate-expected-layout-not-reference-kernel",
+            "baselineBtfSha256": ref["source"]["btfSha256"],
+            "overlay": work56_facts["overlay"],
+            "objectIdentity": work56_facts["probeObjectIdentity"],
+            "commandIdentity": work56_facts["probeCommandIdentity"],
+            "targetLayouts": t_layouts,
+            "targetMembers": work56_facts["targetMembers"],
+            "consumerObjects": work56_facts["consumerObjects"],
+            "targetQualified": False,
+            "deviceQualified": False,
+        }
+    elif isinstance(ref.get("layoutVariant"), dict):
         ref["layoutVariant"]["claimSha256"] = elf_sha
 
     decoded_bytes = json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -822,7 +1066,7 @@ def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path) -> None:
         raise RuntimeError(f"ULTRA_CLAIM_UNSUPPORTED_KMI:{kmi}")
     btf = extract_elf_btf(kdir / "vmlinux")
 
-    base_elf = stage_and_compile_claim(kmi, kdir, ksrc, work56_overlay=False)
+    base_elf, _ = stage_and_compile_claim(kmi, kdir, ksrc, work56_overlay=False)
     base_xz, base_info = update_claim_metadata(
         base_elf, CLAIM_ASSETS_DIR / kmi / "metadata-000.json.xz.part", btf
     )
@@ -834,18 +1078,28 @@ def build_kmi(kmi: str, kdir: Path, ksrc: Path, out_dir: Path) -> None:
 
     receipt = {"kmi": kmi, "base": base_info}
 
-    if kmi == "android14-6.1":
+    if find_oem_work56_header(ksrc) is not None:
         var_rel = "variants/android-oem-work56"
-        var_elf = stage_and_compile_claim(kmi, kdir, ksrc, work56_overlay=True)
+        var_elf, work56_facts = stage_and_compile_claim(kmi, kdir, ksrc, work56_overlay=True)
+        var_baseline = CLAIM_ASSETS_DIR / kmi / var_rel / "metadata-000.json.xz.part"
+        if not var_baseline.is_file():
+            var_baseline = CLAIM_ASSETS_DIR / kmi / "metadata-000.json.xz.part"
         var_xz, var_info = update_claim_metadata(
-            var_elf, CLAIM_ASSETS_DIR / kmi / var_rel / "metadata-000.json.xz.part", btf
+            var_elf, var_baseline, btf, work56_facts=work56_facts
         )
         var_out = kmi_out / var_rel
         var_out.mkdir(parents=True, exist_ok=True)
         (var_out / "claim.so").write_bytes(var_elf)
         (var_out / "metadata-000.json.xz.part").write_bytes(var_xz)
-        shutil.copyfile(CLAIM_ASSETS_DIR / kmi / var_rel / "bootstrap.bin", var_out / "bootstrap.bin")
-        receipt["work56"] = var_info
+        var_boot = CLAIM_ASSETS_DIR / kmi / var_rel / "bootstrap.bin"
+        if not var_boot.is_file():
+            var_boot = CLAIM_ASSETS_DIR / kmi / "bootstrap.bin"
+        shutil.copyfile(var_boot, var_out / "bootstrap.bin")
+        receipt["work56"] = {
+            **var_info,
+            "targetLayouts": work56_facts["targetLayouts"],
+            "targetMembers": work56_facts["targetMembers"],
+        }
 
     (out_dir / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
@@ -887,13 +1141,25 @@ def assemble_catalog(components_dir: Path, bridge_catalog_dir: Path | None, out_
 
         desc = manifest["payloads"][kmi]
         apply_payload_summary(desc, f"{kmi}/metadata-000.json.xz.part", receipt["base"])
-        if kmi == "android14-6.1" and "work56" in receipt:
-            var_desc = desc["layoutVariants"][0]["payload"]
+        if "work56" in receipt:
+            var_rel = f"{kmi}/variants/android-oem-work56"
+            boot_support = json.loads(json.dumps(desc["support"]["bootstrap"]))
+            boot_support["path"] = f"{var_rel}/bootstrap.bin"
+            var_payload = {"support": {"bootstrap": boot_support}}
             apply_payload_summary(
-                var_desc,
-                "android14-6.1/variants/android-oem-work56/metadata-000.json.xz.part",
+                var_payload,
+                f"{var_rel}/metadata-000.json.xz.part",
                 receipt["work56"],
             )
+            desc["layoutVariants"] = [
+                {
+                    "id": "android-oem-work56",
+                    "assetFamily": var_rel,
+                    "targetLayouts": receipt["work56"]["targetLayouts"],
+                    "targetMembers": receipt["work56"]["targetMembers"],
+                    "payload": var_payload,
+                }
+            ]
 
     if found != set(RAW_KMIS):
         raise RuntimeError(f"ULTRA_CLAIM_INCOMPLETE_KMIS:{sorted(found)}")

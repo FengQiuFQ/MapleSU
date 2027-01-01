@@ -129,7 +129,7 @@ internal suspend fun prepareWebView(
                     webUIState.modDir = "/data/adb/modules/${moduleId}"
                     activity.setTaskDescription(activity.getString(R.string.app_name) + " - ${moduleInfo.name}")
 
-                    val webView = WebView(activity)
+                    val webView = createScopedModuleWebView(activity, ModuleWebOrigin.KSU_ASSET, webUIState)
                     webUIState.webView = webView
                     webView.setBackgroundColor(Color.TRANSPARENT)
 
@@ -141,6 +141,7 @@ internal suspend fun prepareWebView(
                         javaScriptEnabled = true
                         domStorageEnabled = true
                         allowFileAccess = false
+                        mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                     }
 
                     val webRoot = File("${webUIState.modDir}/webroot")
@@ -205,7 +206,9 @@ internal suspend fun prepareWebView(
 
                         override fun onPageFinished(view: WebView, url: String?) {
                             super.onPageFinished(view, url)
-                            view.evaluateJavascript(loadWebUIDownloadScript(activity), null)
+                            if (url != null && ModuleWebViewClient.isTrustedModuleUrl(url)) {
+                                view.evaluateJavascript(loadWebUIDownloadScript(activity), null)
+                            }
                         }
 
                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -216,13 +219,6 @@ internal suspend fun prepareWebView(
                     }
 
                     webView.webChromeClient = moduleWebChromeClient(webUIState)
-
-                    // JS Interface
-                    val webviewInterface = WebViewInterface(webUIState)
-                    webUIState.downloadBridge = WebUIDownloadInterface(webUIState)
-                    webUIState.javascriptBridge = webviewInterface
-                    webView.addJavascriptInterface(webviewInterface, "ksu")
-                    webView.addJavascriptInterface(webUIState.downloadBridge!!, "ksu_download")
                     webView.setDownloadListener { url, _, _, _, _ ->
                         if (Uri.parse(url).host != BlobDownloadHandler.HOST) webUIState.downloadBridge?.openExternal(url)
                     }

@@ -59,6 +59,8 @@ int msu_su_runtime_ksu_fence(u64 *fence);
 int msu_su_runtime_ksu_validate(u64 fence);
 int msu_su_runtime_ksu_query(u64 fence, u32 full_uid, bool *granted,
     enum msu_su_non_root_umount_policy *policy);
+int msu_su_runtime_ksu_snapshot(u64 fence, struct msu_su_uid_policy_row *rows,
+    u32 capacity, u32 *out_count);
 int msu_su_runtime_init(const maplesu_host_instance *host,
     const struct msu_deployment_namespace_record *deployment);
 /* Existing authenticated helper post-fs-data event, never a Manager resume.

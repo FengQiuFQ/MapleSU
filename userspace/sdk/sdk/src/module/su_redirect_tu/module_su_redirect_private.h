@@ -258,8 +258,10 @@ inline bool parse_line_pkg_uid(const std::string& line, std::string& package, ui
     std::istringstream input(text);
     std::string parsed_package;
     uint64_t parsed_uid = 0;
-    input >> parsed_package >> parsed_uid;
-    if (input.fail()) {
+    std::string third_column;
+    // Android 14+ packages.list emits 2-column "<sharedUserName> <appId>" rows;
+    // real package rows always carry at least "<pkg> <uid> <debuggable> ...".
+    if (!(input >> parsed_package >> parsed_uid >> third_column)) {
         return false;
     }
 
@@ -267,11 +269,15 @@ inline bool parse_line_pkg_uid(const std::string& line, std::string& package, ui
     uid = static_cast<uint32_t>(parsed_uid);
 
     if (out_is_system) {
-        std::string token;
-        while (input >> token) {
-            if (token == "@system") {
-                *out_is_system = true;
-                break;
+        if (third_column == "@system") {
+            *out_is_system = true;
+        } else {
+            std::string token;
+            while (input >> token) {
+                if (token == "@system") {
+                    *out_is_system = true;
+                    break;
+                }
             }
         }
     }

@@ -866,6 +866,7 @@ internal object UltraKernelBtf {
                 "file_operations.release" to listOf("__fput"),
                 "file_operations.read" to listOf("vfs_read", "__kernel_read"),
                 "file_operations.read_iter" to listOf("vfs_iter_read", "__kernel_read", "new_sync_read"),
+                "file_operations.poll" to listOf("vfs_poll", "do_select", "do_sys_poll", "ep_item_poll"),
                 "kprobe.pre_handler" to listOf("aggr_pre_handler", "kprobe_breakpoint_handler"),
                 "callback_head.func" to listOf("rcu_do_batch", "srcu_invoke_callbacks", "rcu_core"),
                 "work_struct.func" to listOf("process_one_work", "process_scheduled_works", "worker_thread", "rescuer_thread"))
@@ -951,6 +952,11 @@ internal object UltraKernelBtf {
                             call += 4
                         }
                     }
+                }
+                if (key == "file_operations.poll" && ids.isEmpty()) {
+                    val fallback = functionTypeids(symbols, setOf(expected)).getValue(expected)
+                    ids += fallback
+                    matches += fallback.size
                 }
                 requireBtf(matches > 0 && ids.size == 1, "SESSION_CALLER_TYPEID_MISSING_OR_AMBIGUOUS:$key")
                 result[key] = ids

@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <linux/anon_inodes.h>
+#include <linux/atomic.h>
 #include <linux/compat.h>
 #include <linux/cred.h>
 #include <linux/err.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/ioctl.h>
 #include <linux/irqflags.h>
+#include <linux/limits.h>
 #include <linux/mm.h>
+#include <linux/mutex.h>
+#include <linux/poll.h>
 #include <linux/preempt.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/task_work.h>
 #include <linux/uaccess.h>
 #include <linux/user_namespace.h>
+#include <linux/wait.h>
 #include <asm/ptrace.h>
 #include "manager_dynamic_layout.h"
 #include "manager_ksu_compat.h"
@@ -34,6 +40,10 @@
 #endif
 
 struct msu_ksu_descriptor { u64 fence; };
+struct msu_ksu_policy_reader {
+    struct mutex read_mutex;
+    atomic64_t generation;
+};
 struct msu_ksu_install_work {
     struct callback_head resume;
     struct task_struct *task;
@@ -44,6 +54,8 @@ struct msu_ksu_install_work {
     u64 fence;
 };
 static DEFINE_SPINLOCK(msu_ksu_lock);
+static atomic64_t msu_ksu_policy_generation = ATOMIC64_INIT(1);
+static DECLARE_WAIT_QUEUE_HEAD(msu_ksu_policy_wait);
 static struct {
     bool opened, closed;
     u32 users;
@@ -121,7 +133,17 @@ int msu_ksu_compat_close(void)
     msu_ksu.closed = true;
     error = msu_ksu.users ? -EINPROGRESS : 0;
     spin_unlock_irqrestore(&msu_ksu_lock, irq);
+    wake_up_interruptible_all(&msu_ksu_policy_wait);
     return error;
+}
+u64 msu_ksu_compat_uid_policy_generation(void)
+{
+    return (u64)atomic64_read(&msu_ksu_policy_generation);
+}
+void msu_ksu_compat_uid_policy_notify(void)
+{
+    (void)atomic64_inc_return(&msu_ksu_policy_generation);
+    wake_up_interruptible_poll(&msu_ksu_policy_wait, EPOLLIN | EPOLLRDNORM);
 }
 static int msu_ksu_get(void)
 {
@@ -155,6 +177,194 @@ static void msu_ksu_put(void)
     /* A published READY raw resident is boot-owned, including callback return
      * paths. Failed initialization admits neither task_work nor descriptors. */
 }
+static bool msu_ksu_policy_reader_ready(const struct msu_ksu_policy_reader *reader)
+{
+    return msu_ksu_compat_uid_policy_generation() != (u64)atomic64_read(&reader->generation);
+}
+static ssize_t msu_ksu_policy_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
+{
+    struct msu_ksu_policy_reader *reader = MSU_DYN_FIELD(file, file, private_data);
+    struct msu_ksu_compat_uid_policy_event event;
+    unsigned int flags = READ_ONCE(MSU_DYN_FIELD(file, file, f_flags));
+    int ret;
+    (void)ppos;
+    if (!msu_runtime_layout_ready() || !reader) return -EAGAIN;
+    if (!count) return 0;
+    if (count < sizeof(event)) return -EINVAL;
+    if (flags & O_NONBLOCK) {
+        if (!mutex_trylock(&reader->read_mutex))
+            return -EAGAIN;
+    } else {
+        ret = mutex_lock_interruptible(&reader->read_mutex);
+        if (ret) return ret;
+    }
+    while (!msu_ksu_policy_reader_ready(reader)) {
+        if (READ_ONCE(msu_ksu.closed)) {
+            ret = -ESHUTDOWN;
+            goto out;
+        }
+        if (flags & O_NONBLOCK) {
+            ret = -EAGAIN;
+            goto out;
+        }
+        ret = wait_event_interruptible(msu_ksu_policy_wait,
+            msu_ksu_policy_reader_ready(reader) || READ_ONCE(msu_ksu.closed));
+        if (ret) goto out;
+    }
+    if (READ_ONCE(msu_ksu.closed) && !msu_ksu_policy_reader_ready(reader)) {
+        ret = -ESHUTDOWN;
+        goto out;
+    }
+    event.generation = msu_ksu_compat_uid_policy_generation();
+    if (msu_copy_to_user_sleepable((u64)(unsigned long)buf, &event, sizeof(event))) {
+        ret = -EFAULT;
+        goto out;
+    }
+    /* A change during copy_to_user must remain visible to the next read. */
+    atomic64_set(&reader->generation, (s64)event.generation);
+    ret = sizeof(event);
+out:
+    mutex_unlock(&reader->read_mutex);
+    return ret;
+}
+static __poll_t msu_ksu_policy_poll(struct file *file, poll_table *wait)
+{
+    struct msu_ksu_policy_reader *reader = MSU_DYN_FIELD(file, file, private_data);
+    __poll_t mask = 0;
+    if (!msu_runtime_layout_ready() || !reader) return EPOLLERR;
+    poll_wait(file, &msu_ksu_policy_wait, wait);
+    if (msu_ksu_policy_reader_ready(reader)) mask |= EPOLLIN | EPOLLRDNORM;
+    if (READ_ONCE(msu_ksu.closed)) mask |= EPOLLHUP;
+    return mask;
+}
+static int msu_ksu_policy_release(struct inode *inode, struct file *file)
+{
+    (void)inode;
+    kfree(MSU_DYN_FIELD(file, file, private_data));
+    msu_ksu_put();
+    return 0;
+}
+static const struct file_operations msu_ksu_policy_fops = {
+#if !MSU_KSU_COMPAT_RAW_RESIDENT
+    .owner = THIS_MODULE,
+#endif
+    .read = msu_ksu_policy_read,
+    .poll = msu_ksu_policy_poll,
+    .release = msu_ksu_policy_release,
+};
+static u8 msu_ksu_should_umount(u32 full_uid, bool granted,
+    enum msu_su_non_root_umount_policy policy)
+{
+    const u32 app_uid = full_uid % 100000U;
+    const bool target_app = full_uid <= 0x7fffffffU &&
+        ((app_uid >= 10000U && app_uid <= 29999U) ||
+         (app_uid >= 90000U && app_uid <= 99999U) ||
+         app_uid == 1053U);
+    return (!granted && target_app &&
+        policy != MSU_SU_NON_ROOT_UMOUNT_DISABLED) ? 1 : 0;
+}
+static long msu_ksu_get_uid_policy_event_fd(u64 fence, void __user *output)
+{
+    struct msu_ksu_compat_uid_policy_event_fd cmd;
+    struct msu_ksu_policy_reader *reader;
+    struct file *event_file;
+    int fd, error;
+    if (msu_copy_from_user_sleepable(&cmd, (u64)(unsigned long)output, sizeof(cmd)))
+        return -EFAULT;
+    if (cmd.flags || cmd.reserved || cmd.generation > msu_ksu_compat_uid_policy_generation())
+        return -EINVAL;
+    error = msu_ksu_get();
+    if (error) return error;
+    reader = kzalloc(sizeof(*reader), GFP_KERNEL);
+    if (!reader) { msu_ksu_put(); return -ENOMEM; }
+    mutex_init(&reader->read_mutex);
+    atomic64_set(&reader->generation, (s64)cmd.generation);
+    fd = get_unused_fd_flags(O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        msu_ksu_put();
+        kfree(reader);
+        return fd;
+    }
+    event_file = anon_inode_getfile("[ksu_uid_policy]", &msu_ksu_policy_fops,
+        reader, O_RDONLY | O_CLOEXEC);
+    if (IS_ERR(event_file)) {
+        error = PTR_ERR(event_file);
+        put_unused_fd(fd);
+        msu_ksu_put();
+        kfree(reader);
+        return error;
+    }
+    error = msu_su_runtime_ksu_validate(fence);
+    if (error) {
+        put_unused_fd(fd);
+        fput(event_file);
+        return error;
+    }
+    fd_install(fd, event_file);
+    return fd;
+}
+static long msu_ksu_get_uid_policy_snapshot(u64 fence, void __user *output)
+{
+    struct msu_ksu_compat_uid_policy_snapshot cmd;
+    struct msu_su_uid_policy_row *raw_rows = NULL;
+    struct msu_ksu_compat_uid_policy *entries = NULL;
+    u64 snap_gen;
+    u32 appid = MSU_KSU_COMPAT_INVALID_APPID;
+    u32 cap, total_count = 0, i;
+    int error;
+    if (msu_copy_from_user_sleepable(&cmd, (u64)(unsigned long)output, sizeof(cmd)))
+        return -EFAULT;
+    if (cmd.reserved[0] || cmd.reserved[1] || cmd.reserved[2])
+        return -EINVAL;
+    snap_gen = msu_ksu_compat_uid_policy_generation();
+    smp_rmb();
+    error = msu_manager_resident_ksu_appid(&appid);
+    if (error) return error;
+    cap = min_t(u32, cmd.capacity, (u32)MSU_SU_REGISTRY_MAX_UIDS);
+    if (cap) {
+        raw_rows = kvmalloc_array(cap, sizeof(*raw_rows), GFP_KERNEL);
+        entries = kvmalloc_array(cap, sizeof(*entries), GFP_KERNEL);
+        if (!raw_rows || !entries) {
+            kvfree(raw_rows);
+            kvfree(entries);
+            return -ENOMEM;
+        }
+    }
+    error = msu_su_runtime_ksu_snapshot(fence, raw_rows, cap, &total_count);
+    if (error) goto out;
+    for (i = 0; i < min_t(u32, total_count, cap); ++i) {
+        bool granted = raw_rows[i].granted;
+        enum msu_su_non_root_umount_policy policy = raw_rows[i].policy;
+        if (appid != MSU_KSU_COMPAT_INVALID_APPID &&
+            raw_rows[i].full_uid % 100000U == appid) {
+            granted = true;
+            policy = MSU_SU_NON_ROOT_UMOUNT_DISABLED;
+        }
+        entries[i].uid = raw_rows[i].full_uid;
+        entries[i].allow_su = granted ? 1 : 0;
+        entries[i].umount_modules = msu_ksu_should_umount(raw_rows[i].full_uid, granted, policy);
+        entries[i].reserved = 0;
+    }
+    cmd.generation = snap_gen;
+    cmd.count = total_count;
+    cmd.manager_appid = appid;
+    cmd.default_umount_modules = 1;
+    error = msu_su_runtime_ksu_validate(fence);
+    if (error) goto out;
+    if (total_count > cmd.capacity) {
+        error = -ENOSPC;
+    } else if (total_count && msu_copy_to_user_sleepable(cmd.entries, entries,
+        (size_t)total_count * sizeof(*entries))) {
+        error = -EFAULT;
+        goto out;
+    }
+    if (msu_copy_to_user_sleepable((u64)(unsigned long)output, &cmd, sizeof(cmd)))
+        error = -EFAULT;
+out:
+    kvfree(entries);
+    kvfree(raw_rows);
+    return error;
+}
 static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
     const struct msu_ksu_descriptor *descriptor = MSU_DYN_FIELD(file, file, private_data);
@@ -173,7 +383,9 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     if (command != MSU_KSU_COMPAT_GET_INFO && command != MSU_KSU_COMPAT_GET_INFO_LEGACY &&
         command != MSU_KSU_COMPAT_CHECK_SAFEMODE && command != MSU_KSU_COMPAT_GET_FEATURE &&
         command != MSU_KSU_COMPAT_UID_GRANTED_ROOT && command != MSU_KSU_COMPAT_UID_SHOULD_UMOUNT &&
-        command != MSU_KSU_COMPAT_GET_MANAGER_APPID) return -ENOTTY;
+        command != MSU_KSU_COMPAT_GET_MANAGER_APPID &&
+        command != MSU_KSU_COMPAT_GET_UID_POLICY_SNAPSHOT &&
+        command != MSU_KSU_COMPAT_GET_UID_POLICY_EVENT_FD) return -ENOTTY;
     error = msu_ksu_root();
     if (error) return error;
     error = msu_su_runtime_ksu_validate(descriptor->fence);
@@ -193,6 +405,10 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
         feature.supported = 0;
         return msu_copy_to_user_sleepable((u64)(unsigned long)output, &feature, sizeof(feature));
     }
+    if (command == MSU_KSU_COMPAT_GET_UID_POLICY_EVENT_FD)
+        return msu_ksu_get_uid_policy_event_fd(descriptor->fence, output);
+    if (command == MSU_KSU_COMPAT_GET_UID_POLICY_SNAPSHOT)
+        return msu_ksu_get_uid_policy_snapshot(descriptor->fence, output);
     error = msu_manager_resident_ksu_appid(&appid);
     if (error) return error;
     if (command == MSU_KSU_COMPAT_GET_MANAGER_APPID)
@@ -212,13 +428,7 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
     if (command == MSU_KSU_COMPAT_UID_GRANTED_ROOT) {
         uid.value = granted ? 1 : 0;
     } else {
-        const u32 app_uid = uid.uid % 100000U;
-        const bool target_app = uid.uid <= 0x7fffffffU &&
-            ((app_uid >= 10000U && app_uid <= 29999U) ||
-             (app_uid >= 90000U && app_uid <= 99999U) ||
-             app_uid == 1053U);
-        uid.value = (!granted && target_app &&
-            policy != MSU_SU_NON_ROOT_UMOUNT_DISABLED) ? 1 : 0;
+        uid.value = msu_ksu_should_umount(uid.uid, granted, policy);
     }
     error = msu_su_runtime_ksu_validate(descriptor->fence);
     if (error) return error;
@@ -250,8 +460,10 @@ static const struct file_operations msu_ksu_fops = {
 #define MSU_KSU_FIELD(type, field) offsetof(type, field), sizeof(((type *)0)->field)
 const u32 msu_ksu_compat_layout[MSU_KSU_COMPAT_LAYOUT_WORDS]
     __attribute__((section(".msu.ksu-compat.layout"), used)) = {
-    1, sizeof(struct file_operations), __alignof__(struct file_operations),
+    2, sizeof(struct file_operations), __alignof__(struct file_operations),
     MSU_KSU_FIELD(struct file_operations, owner),
+    MSU_KSU_FIELD(struct file_operations, read),
+    MSU_KSU_FIELD(struct file_operations, poll),
     MSU_KSU_FIELD(struct file_operations, unlocked_ioctl),
 #ifdef CONFIG_COMPAT
     MSU_KSU_FIELD(struct file_operations, compat_ioctl),
@@ -260,11 +472,21 @@ const u32 msu_ksu_compat_layout[MSU_KSU_COMPAT_LAYOUT_WORDS]
 #endif
     MSU_KSU_FIELD(struct file_operations, release),
     sizeof(struct callback_head), MSU_KSU_FIELD(struct callback_head, func),
+    sizeof(struct poll_table_struct), MSU_KSU_FIELD(struct poll_table_struct, _qproc),
 };
 #undef MSU_KSU_FIELD
+_Static_assert(sizeof(msu_ksu_compat_layout) == 84, "KSU compat layout ABI");
 _Static_assert(sizeof(struct msu_ksu_compat_uid) == 8, "KSU fullUID query ABI");
 _Static_assert(sizeof(struct msu_ksu_compat_info) == 16, "KSU GET_INFO ABI");
 _Static_assert(sizeof(struct msu_ksu_compat_feature) == 24, "KSU GET_FEATURE ABI");
+_Static_assert(sizeof(struct msu_ksu_compat_uid_policy) == 8, "KSU UID_POLICY ABI");
+_Static_assert(sizeof(struct msu_ksu_compat_uid_policy_snapshot) == 32, "KSU GET_UID_POLICY_SNAPSHOT ABI");
+_Static_assert(sizeof(struct msu_ksu_compat_uid_policy_event_fd) == 16, "KSU GET_UID_POLICY_EVENT_FD ABI");
+_Static_assert(sizeof(struct msu_ksu_compat_uid_policy_event) == 8, "KSU UID_POLICY_EVENT ABI");
+_Static_assert(MSU_KSU_COMPAT_GET_UID_POLICY_SNAPSHOT ==
+    _IOWR('K', 24, struct msu_ksu_compat_uid_policy_snapshot), "KSU GET_UID_POLICY_SNAPSHOT cmd");
+_Static_assert(MSU_KSU_COMPAT_GET_UID_POLICY_EVENT_FD ==
+    _IOW('K', 25, struct msu_ksu_compat_uid_policy_event_fd), "KSU GET_UID_POLICY_EVENT_FD cmd");
 
 static void msu_ksu_install_resume(struct callback_head *callback)
 {

@@ -7,16 +7,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NormalWebUiCompatibilityTest {
-    @Test fun normalWorkersKeepTheDocumentRestrictions() {
+    @Test fun moduleDocumentsInjectNoArtificialCspHeader() {
         val policy = moduleDocumentCsp(true)
-        assertTrue(policy.contains("worker-src 'self' blob:"))
-        assertTrue(policy.contains("frame-src 'self'"))
-        assertTrue(policy.contains("object-src 'none'"))
+        assertEquals("", policy)
         val ultraPolicy = moduleDocumentCsp(false)
-        assertTrue(ultraPolicy.contains("worker-src 'self' blob:"))
-        assertTrue(ultraPolicy.contains("frame-src 'self'"))
-        assertTrue(ultraPolicy.contains("object-src 'none'"))
-        assertEquals(policy, ultraPolicy)
+        assertEquals("", ultraPolicy)
     }
 
     @Test fun normalSupportsSimpleAndDottedCallbackReferences() {

@@ -1410,7 +1410,7 @@ fn uid_package_map() -> std::collections::HashMap<u32, String> {
     };
     for line in text.lines() {
         let mut it = line.split_whitespace();
-        let (Some(pkg), Some(uid)) = (it.next(), it.next()) else {
+        let (Some(pkg), Some(uid), Some(_)) = (it.next(), it.next(), it.next()) else {
             continue;
         };
         if let Ok(uid) = uid.parse::<u32>() {
@@ -1504,7 +1504,7 @@ fn package_list() -> Vec<(String, u32)> {
     };
     for line in text.lines() {
         let mut it = line.split_whitespace();
-        let (Some(pkg), Some(uid)) = (it.next(), it.next()) else {
+        let (Some(pkg), Some(uid), Some(_)) = (it.next(), it.next(), it.next()) else {
             continue;
         };
         if let Ok(uid) = uid.parse::<u32>() {

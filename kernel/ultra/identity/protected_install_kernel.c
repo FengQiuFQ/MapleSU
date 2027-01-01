@@ -1109,6 +1109,12 @@ static bool msu_packages_list_exclusive_appid(const u8 *data, size_t length,
             if (uid > 0xffffffffULL) return false;
         }
         if (!digits || (uidend < lineend && data[uidend] != ' ' && data[uidend] != '\t')) return false;
+        {
+            size_t rest = uidend;
+            while (rest < lineend && (data[rest] == ' ' || data[rest] == '\t')) ++rest;
+            /* Ignore Android 14+ 2-column "<sharedUserName> <appId>" summary rows. */
+            if (rest == lineend) continue;
+        }
         if (is_target) {
             if ((u32)uid != expected_appid || ++matches > 1) return false;
         } else if ((u32)uid == expected_appid) {
@@ -1332,9 +1338,12 @@ static u32 msu_parse_packages_list_appid(const u8 *data, size_t length, const ch
             ++digits;
             if (val > 99999ULL) break;
         }
-        if (digits > 0 && (pos == line_end || data[pos] == ' ' || data[pos] == '\t') &&
-            val >= 10000ULL && val <= 19999ULL) {
-            return (u32)val;
+        if (digits > 0 && pos < line_end && (data[pos] == ' ' || data[pos] == '\t')) {
+            size_t rest = pos;
+            while (rest < line_end && (data[rest] == ' ' || data[rest] == '\t')) ++rest;
+            if (rest < line_end && val >= 10000ULL && val <= 19999ULL) {
+                return (u32)val;
+            }
         }
     }
     return ~0U;

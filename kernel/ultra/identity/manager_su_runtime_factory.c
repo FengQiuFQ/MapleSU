@@ -203,6 +203,27 @@ int msu_su_runtime_ksu_query(u64 fence, u32 full_uid, bool *out_granted,
     release();
     return error;
 }
+int msu_su_runtime_ksu_snapshot(u64 fence, struct msu_su_uid_policy_row *rows,
+    u32 capacity, u32 *out_count)
+{
+    struct msu_su_registry *registry;
+    unsigned long irq;
+    u64 current_fence;
+    u32 count = 0;
+    int error;
+    if (!out_count || (capacity && !rows)) return -EINVAL;
+    *out_count = 0;
+    error = ksu_begin(fence, true, &registry, &current_fence);
+    if (error) return error;
+    error = msu_su_registry_snapshot_root(registry, rows, capacity, &count);
+    raw_spin_lock_irqsave(&msu_su_runtime_lock, irq);
+    if (!error && (runtime.closed || runtime.installation_closed ||
+        runtime.installation_fence != fence)) error = -ESTALE;
+    raw_spin_unlock_irqrestore(&msu_su_runtime_lock, irq);
+    if (!error) *out_count = count;
+    release();
+    return error;
+}
 /* Native tracepoint marking is an atomic hint, never a credential grant.
  * Init/root/shell seed the fixed KernelSU flow; other fullUIDs need a real
  * published allow row. The permanent inline SU gate still validates its held
@@ -1126,6 +1147,7 @@ static int msu_su_runtime_start(bool resume)
         if (!error && (runtime.installation_fence != fence || runtime.closed)) error = -ESTALE;
         if (!error) { runtime.started = true; runtime.published = true; }
         raw_spin_unlock_irqrestore(&msu_su_runtime_lock, irq);
+        if (!error) msu_ksu_compat_uid_policy_notify();
     }
     if (error) {
         WRITE_ONCE(runtime.installation_closed, true);
@@ -1245,6 +1267,7 @@ int msu_su_runtime_revoke_install(void *context, const maplesu_host_instance *ho
     active = runtime.users || runtime.producers;
     service = runtime.service;
     raw_spin_unlock_irqrestore(&msu_su_runtime_lock, irq);
+    msu_ksu_compat_uid_policy_notify();
     error = msu_task_profile_trace_close();
     if (service) {
         int service_error = msu_runtime_service_revoke(&runtime.host, service, &service_effects);

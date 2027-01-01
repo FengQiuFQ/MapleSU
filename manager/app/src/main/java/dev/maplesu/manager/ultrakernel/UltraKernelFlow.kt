@@ -87,7 +87,8 @@ internal class UltraKernelFlow internal constructor(
                 val config = UltraKernelResidentAbi.targetConfig(kernel)
                 if (config["CONFIG_CFI"] != "y" && config["CONFIG_CFI_CLANG"] != "y") "none"
                 else if (UltraKernelLegacyModuleRoute.required(kernel)) "legacy-lto-cfi" else "kcfi"
-            } catch (_: IllegalArgumentException) { null }
+            } catch (_: UltraKernelGenerateException) { null }
+              catch (_: IllegalArgumentException) { null }
               catch (_: IllegalStateException) { null }
               catch (error: java.io.IOException) {
                   if (error is java.io.InterruptedIOException) throw error
@@ -95,6 +96,14 @@ internal class UltraKernelFlow internal constructor(
               }
             return UltraInitBootCatalog.resolveKmi(filesDir, open, kmi, architecture, page, cfi)
         }
+
+        internal fun hasRamdiskInit(image: File): Boolean = runCatching {
+            val report = dev.maplesu.image.RamdiskInspector.inspect(image)
+            !report.malformed && report.entries.any {
+                it.path == "init" || it.path == "init.real" || it.path == ".backup/init" ||
+                    it.path == "init.maplesu.orig" || it.path.startsWith(".maplesu_ultra/")
+            }
+        }.getOrDefault(false)
 
         fun matchInitBootKmi(context: Context, releaseOrKmi: String): String? =
             UltraInitBootCatalog.matchKmi({ path -> context.assets.open(path) }, releaseOrKmi)
@@ -178,14 +187,21 @@ internal class UltraKernelFlow internal constructor(
     ): Preparation {
         requireBase(base)
         val carrier = BootImageInspector.inspect(base)
-        val legacyModule = initBootArtifact?.isKmiComponent != true && carrier.kernelSize > 0L &&
-            UltraKernelLegacyModuleRoute.required(UltraKernelPlan.readKernel(base))
-        val selectedArtifact = initBootArtifact ?: if (carrier.kernelSize == 0L || carrier.ramdiskSize > 0L) moduleArtifact(base) else null
-        if (carrier.kernelSize == 0L || legacyModule || selectedArtifact?.isKmiComponent == true) {
+        val kernelBytes = if (initBootArtifact?.isKmiComponent != true && carrier.kernelSize > 0L)
+            UltraKernelPlan.readKernel(base) else null
+        val moduleSeriesOnly = kernelBytes != null &&
+            KernelSeries.of(UltraKernelSpec.releaseOf(kernelBytes)) in setOf("5.10", "5.15")
+        val ramdiskCarriesInit = carrier.kernelSize > 0L && carrier.ramdiskSize > 0L && hasRamdiskInit(base)
+        val selectedArtifact = initBootArtifact ?: if (
+            carrier.kernelSize == 0L || moduleSeriesOnly || ramdiskCarriesInit
+        ) moduleArtifact(base) else null
+        val legacyModule = selectedArtifact?.isKmiComponent != true && !moduleSeriesOnly &&
+            kernelBytes != null && UltraKernelLegacyModuleRoute.required(kernelBytes)
+        if (carrier.kernelSize == 0L || legacyModule || moduleSeriesOnly || selectedArtifact?.isKmiComponent == true) {
             check(variantId == null || variantId == "generated" || carrier.kernelSize > 0L && variantId == freshSpecGenerator.recipeId) {
                 "ULTRA_KERNEL_INIT_BOOT_VARIANT_UNSUPPORTED"
             }
-            val artifactSource = requireNotNull(selectedArtifact ?: if (carrier.ramdiskSize == 0L) moduleArtifact(base) else null) {
+            val artifactSource = requireNotNull(selectedArtifact ?: if (carrier.ramdiskSize == 0L || moduleSeriesOnly) moduleArtifact(base) else null) {
                 "ULTRA_KERNEL_INIT_BOOT_ARTIFACT_REQUIRED:select-KMI-and-packaged-component"
             }
             val recoveryWork = if (artifactSource.isKmiComponent && carrier.kernelSize > 0L)

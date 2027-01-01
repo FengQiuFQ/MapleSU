@@ -401,6 +401,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         refreshTrees()
         check(!snapshot(entry.report).removed) { "This module is pending removal." }
         require(canManage(entry) && directory(tree(entry.report))) { "The script module is not installed." }
+        ensureBundledToolsForMutation()
         setModuleMarker(entry.report, "disable", !enabled)
         try {
             if (!entry.disk) catalog.setEnabled(entry.report.type, entry.report.id, enabled)
@@ -456,14 +457,26 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             }
             val current = if (receipt(entry.report).isFile) state(entry.report) else LiteModuleRuntimeState(bootId())
             if (!remove) check(current.canCancelRemoval(bootId())) { "The uninstall script has already started." }
+            ensureBundledToolsForMutation()
             setModuleMarker(entry.report, "remove", remove)
             try {
+                val catalogEntry = catalog.get(entry.report.type, entry.report.id)
                 synchronized(lock) {
                     // A script may have completed while the root marker was being written.
                     val latest = if (receipt(entry.report).isFile) state(entry.report) else current
                     latest.copy(remove = remove, removeRequestedBootId = if (remove) bootId() else null,
                         removalIdentity = if (remove && !owned) identity else null,
-                        removalCatalogToken = if (remove) entry.catalogToken else null).save(receipt(entry.report))
+                        removalCatalogToken = if (remove) (entry.catalogToken ?: catalogEntry?.revisionToken) else null)
+                        .save(receipt(entry.report))
+                    if (catalogEntry != null && catalogEntry.report.sha256 != entry.report.sha256) {
+                        val pendingCurrent = if (receipt(catalogEntry.report).isFile)
+                            LiteModuleRuntimeState.read(receipt(catalogEntry.report))
+                        else LiteModuleRuntimeState(bootId())
+                        pendingCurrent.copy(remove = remove,
+                            removeRequestedBootId = if (remove) bootId() else null,
+                            removalCatalogToken = if (remove) catalogEntry.revisionToken else null)
+                            .save(receipt(catalogEntry.report))
+                    }
                 }
             } catch (error: Exception) {
                 android.util.Log.w("MapleSUModules", "Module removal marker committed; receipt failed: $id", error)
@@ -571,10 +584,8 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         currentEntries.filter { it.report.type == ModuleType.KERNEL_SU }.forEach { entry ->
             val report = entry.report
             if (identityKey(report) in installing) return@forEach
-            // The SDK boot runner prunes only trees carrying its installation receipt.
-            // Finish explicit removals of foreign trees here, without replaying any
-            // common hooks, policy, mounts or retained module startup scripts.
-            if (sdkOwnsBoot && (!foreignDisk(report) || !snapshot(report).removed)) return@forEach
+            // SDK boot prunes all /data/adb/modules/<id> directories carrying a remove marker.
+            if (sdkOwnsBoot) return@forEach
             // The standard remove marker is durable even if app-private receipts were lost.
             // Bind that explicit removal to the observed tree before scheduling uninstall.
             if (!receipt(report).exists() && snapshot(report).removed && canManage(entry)) {
@@ -712,7 +723,12 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         }
         return try {
             synchronized(lock) { recordStage(report, stage, boot, "running") }
-            val code = execute(report, tree(report), stage, entryFor(report.type, report.id)?.archive, output, captured, expectedTree)
+            val stageDirectory = if (stage == "uninstall" && !regular(File(tree(report), "uninstall.sh")) &&
+                tree(report).parent == ModuleTree.ROOT &&
+                regular(File(ModuleTree.ROOT + "_update/${report.id}", "uninstall.sh"))) {
+                File(ModuleTree.ROOT + "_update/${report.id}")
+            } else tree(report)
+            val code = execute(report, stageDirectory, stage, entryFor(report.type, report.id)?.archive, output, captured, expectedTree)
             synchronized(lock) {
                 recordStage(report, stage, boot,
                     if (code == 0) { if (launched) "started" else "ok" }
@@ -1276,6 +1292,25 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
     private fun trustedShellOrNull(): ModuleRootShell? =
         runCatching { trustedShell() }.getOrNull()
 
+    @Volatile private var bundledToolsBootId: String? = null
+
+    private fun ensureBundledToolsForMutation() {
+        if (rootTrees.path("x") != "${ModuleTree.ROOT}/x") return
+        val boot = bootId()
+        if (bundledToolsBootId == boot) return
+        deployBundledTools()
+        bundledToolsBootId = boot
+    }
+
+    private fun refreshBundledToolsBestEffort() {
+        if (rootTrees.path("x") != "${ModuleTree.ROOT}/x") return
+        val boot = bootId()
+        if (bundledToolsBootId == boot) return
+        runCatching { deployBundledTools() }
+            .onSuccess { bundledToolsBootId = boot }
+            .onFailure { android.util.Log.w("MapleSUModules", "Bundled module tools refresh deferred", it) }
+    }
+
     private fun deployBundledTools(): ModuleToolDeployment.Published =
         trustedShell().use { shell ->
             val result = shell.newJob().add(ModuleToolDeployment.script(context))
@@ -1423,6 +1458,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         val stored = verifiedCatalog.filter { it.report.type == ModuleType.KERNEL_SU }
         val ids = targetId?.let(::listOf) ?: stored.map { it.report.id }
         var observed = readRootSnapshot(ids, discover = targetId == null)
+        if (targetId == null) refreshBundledToolsBestEffort()
         val known = stored.associateBy { it.report.id }
         val interrupted = synchronized(lock) {
             observed.filter { (id, value) ->
@@ -1458,7 +1494,8 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             if (value.revision.isNotEmpty() && !receipt(report).isFile) runCatching {
                 LiteModuleRuntimeState("00000000-0000-0000-0000-000000000000").save(receipt(report))
             }.onFailure { android.util.Log.w("MapleSUModules", "Root module discovered; receipt unavailable: $id", it) }
-            id to ScriptEntry(report, null, value.enabled, disk = true, pendingReport = pendingReport)
+            id to ScriptEntry(report, null, value.enabled, disk = true,
+                catalogToken = entry?.revisionToken, pendingReport = pendingReport)
         }.toMap()
         diskEntries = if (targetId == null) refreshed else (diskEntries - targetId) + refreshed
         inventoryReadAt = if (targetId == null && ModeRuntime.activation === activation) System.nanoTime()
@@ -1480,11 +1517,14 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
             if (entry.report.type != ModuleType.KERNEL_SU || entry.report.id == retainRemovalId) return@mapNotNull entry
             val snapshot = observed[entry.report.id] ?: return@mapNotNull entry
             if (!absentTree(snapshot) || synchronized(lock) { identityKey(entry.report) in installing }) return@mapNotNull entry
+            if (legacyPaths(entry.report).any { File(it).isDirectory }) return@mapNotNull entry
             val receipt = receipt(entry.report)
             if (!receipt.exists()) return@mapNotNull entry
             // Do not use state(): it projects the current (now absent) root marker.
             val saved = LiteModuleRuntimeState.read(receipt)
-            if (!saved.remove || saved.removalCatalogToken != entry.revisionToken) return@mapNotNull entry
+            val pruned = (saved.remove && (saved.removalCatalogToken == null || saved.removalCatalogToken == entry.revisionToken)) ||
+                (saved.installedBootId != bootId() && "install" in saved.stages)
+            if (!pruned) return@mapNotNull entry
             if (catalog.uninstallIfRevision(entry.report.type, entry.report.id, entry.revisionToken)) null
             else catalog.get(entry.report.type, entry.report.id)
         }

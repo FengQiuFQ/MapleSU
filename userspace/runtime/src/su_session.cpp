@@ -356,10 +356,17 @@ int su_session(int control, bool gated) {
             if (!cancelled && !set_window(master, window)) cancelled = true;
         } else cancelled = true;
     }
-    terminate_group(child, master, SIGKILL);
-    kill(child, SIGKILL);
+    if (cancelled) {
+        terminate_group(child, master, SIGKILL);
+        kill(child, SIGKILL);
+    }
     while (waitpid(child, &status, 0) < 0) { if (errno != EINTR) { status = -1; break; } }
-    const bool reaped = kill_and_reap_descendants();
+    bool reaped = true;
+    if (cancelled) {
+        reaped = kill_and_reap_descendants();
+    } else {
+        while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+    }
     if (master >= 0) close(master);
     close(control);
     if (!reaped) return 71;

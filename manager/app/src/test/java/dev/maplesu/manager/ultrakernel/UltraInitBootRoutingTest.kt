@@ -213,6 +213,101 @@ class UltraInitBootRoutingTest {
             WorkMode.LITE, "init_boot", "", setOf("boot")) }.isFailure)
     }
 
+    @Test fun bootWithNonInitStubRamdiskOn6xDoesNotMisrouteToModuleProducer() {
+        val (stockWithInit, artifact) = componentFixture(true)
+        assertTrue(UltraKernelFlow.hasRamdiskInit(stockWithInit))
+        val classes = listOf(File("../image-core/build/classes/java/test"),
+            File("image-core/build/classes/java/test")).first { it.isDirectory }
+        val stubBoot = URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader).use { loader ->
+            val helpers = loader.loadClass("dev.maplesu.image.UltraInitBootProducerTest")
+            val kernel = (helpers.getDeclaredMethod("kernel").apply { isAccessible = true }.invoke(null) as ByteArray).also {
+                java.util.Arrays.fill(it, 128, 512, 0.toByte())
+                "Linux version 6.6.1-android15-1-fixture (fixture)\n".toByteArray().copyInto(it, 128)
+            }
+            val entryMethod = helpers.getDeclaredMethod("entry", String::class.java, Integer.TYPE, ByteArray::class.java, java.lang.Boolean.TYPE)
+                .apply { isAccessible = true }
+            val joinMethod = helpers.getDeclaredMethod("join", Array<ByteArray>::class.java).apply { isAccessible = true }
+            val stubCpio = joinMethod.invoke(null, arrayOf(
+                entryMethod.invoke(null, "first_stage_ramdisk", 0x41ed, ByteArray(0), false) as ByteArray,
+                entryMethod.invoke(null, "TRAILER!!!", 0, ByteArray(0), false) as ByteArray,
+            )) as ByteArray
+            val imageBytes = helpers.getDeclaredMethod("image", ByteArray::class.java, ByteArray::class.java)
+                .apply { isAccessible = true }.invoke(null, kernel, stubCpio) as ByteArray
+            File(temporary.newFolder(), "stub-boot.img").also { it.writeBytes(imageBytes) }
+        }
+        assertFalse(UltraKernelFlow.hasRamdiskInit(stubBoot))
+        var moduleCalled = false
+        val flow = UltraKernelFlow(temporary.newFolder(), UltraKernelMemoryAssets(emptyMap()), moduleArtifact = {
+            moduleCalled = true
+            artifact
+        })
+        val err = runCatching { flow.prepare(stubBoot) }.exceptionOrNull()
+        assertFalse("6.6 boot.img with non-init stub ramdisk must route to raw kernel patching, not init_boot module", moduleCalled)
+        assertNotNull(err)
+    }
+
+    @Test fun nonCfi510BootWithEmptyRamdiskRoutesToModuleProducer() {
+        val classes = listOf(File("../image-core/build/classes/java/test"),
+            File("image-core/build/classes/java/test")).first { it.isDirectory }
+        val assetsRoot = listOf(File("src/main/assets/ultra-init-bridge"),
+            File("app/src/main/assets/ultra-init-bridge")).first { it.isDirectory }
+        val dir = temporary.newFolder()
+        File(assetsRoot, "ultra-init").copyTo(File(dir, "ultra-init"))
+        File(assetsRoot, "components/android12-5.10/bridge.ko").copyTo(File(dir, "bridge.ko"))
+        File(assetsRoot, "components/android12-5.10/manifest.json").copyTo(File(dir, "manifest.json"))
+        val artifact510 = UltraInitBootProducer.readArtifact(File(dir, "manifest.json"))
+        val boot510 = URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader).use { loader ->
+            val helpers = loader.loadClass("dev.maplesu.image.UltraInitBootProducerTest")
+            val kernel = (helpers.getDeclaredMethod("kernel").apply { isAccessible = true }.invoke(null) as ByteArray).also {
+                java.util.Arrays.fill(it, 128, 512, 0.toByte())
+                "Linux version 5.10.237-android12-9-custom (fixture)\n".toByteArray().copyInto(it, 128)
+            }
+            val imageBytes = helpers.getDeclaredMethod("image", ByteArray::class.java, ByteArray::class.java)
+                .apply { isAccessible = true }.invoke(null, kernel, ByteArray(0)) as ByteArray
+            File(dir, "boot-510.img").also { it.writeBytes(imageBytes) }
+        }
+        val flow = UltraKernelFlow(temporary.newFolder(), UltraKernelMemoryAssets(emptyMap()), moduleArtifact = {
+            artifact510
+        })
+        val prepared = flow.prepare(boot510)
+        assertEquals("KMI_BOOT_MODULE", prepared.planOrigin)
+        val candidate = requireNotNull(prepared.candidate)
+        assertEquals("GZIP", dev.maplesu.image.RamdiskInspector.inspect(candidate.image).compression)
+    }
+
+    @Test fun claimLayoutVariantAcceptsAndroid15Work56With24ByteSrcuStruct() {
+        val manifest = Json.parseToJsonElement("""
+            {
+              "payloads": {
+                "android15-6.6": {
+                  "layoutVariants": [
+                    {
+                      "id": "android-oem-work56",
+                      "assetFamily": "android15-6.6/variants/android-oem-work56",
+                      "targetLayouts": {
+                        "work_struct": "swork_struct:56{0=i8:64;}",
+                        "delayed_work": "sdelayed_work:144{0=swork_struct:56{0=i8:64;};}",
+                        "user_namespace": "suser_namespace:664{0=i8:64;}",
+                        "srcu_struct": "ssrcu_struct:24{0=i4:32;64=*ssrcu_data;128=slockdep_map:0{};128=*ssrcu_usage;}"
+                      },
+                      "targetMembers": {
+                        "work_struct": { "android_oem_data1": { "offset": 48, "bytes": 8, "signature": "i8:64" } },
+                        "delayed_work": { "work": { "offset": 0, "bytes": 56, "signature": "swork_struct:56{0=i8:64;}" } },
+                        "user_namespace": { "work": { "offset": 368, "bytes": 56, "signature": "swork_struct:56{0=i8:64;}" } },
+                        "srcu_struct": { "srcu_sup": { "offset": 16, "bytes": 8, "signature": "*ssrcu_usage" } }
+                      },
+                      "payload": { "bytes": 4 }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()).jsonObject
+        val sel = UltraKernelClaimLayoutVariant.select(manifest, "android15-6.6", null, null)
+        assertEquals("android15-6.6", sel.family)
+        assertNull(sel.candidate)
+    }
+
     private fun initBoot(): File {
         val bytes = ByteArray(8192)
         "ANDROID!".toByteArray(Charsets.US_ASCII).copyInto(bytes)

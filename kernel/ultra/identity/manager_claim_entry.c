@@ -16,6 +16,7 @@
 #include "manager_owner_claim.h"
 #include "manager_owner_watch.h"
 #include "manager_dynamic_layout.h"
+#include "manager_ksu_compat.h"
 
 static int msu_manager_sha256(const void *bytes, size_t length, u8 digest[32])
 {
@@ -81,12 +82,15 @@ int msu_manager_owner_claim_entry(struct msu_manager_owner *owner, u32 *epoch)
     if (!error && *epoch) {
         const u32 appid = __kuid_val(msu_dynamic_current_uid()) % 100000U;
         if (appid >= 10000U && appid <= 19999U) {
+            bool changed = false;
             mutex_lock(&msu_discovered_appid_lock);
             if (msu_manager_owner_epoch(owner) == *epoch) {
+                changed = READ_ONCE(msu_discovered_appid_value) != appid;
                 WRITE_ONCE(msu_discovered_appid_value, appid);
                 smp_store_release(&msu_discovered_appid_epoch, *epoch);
             }
             mutex_unlock(&msu_discovered_appid_lock);
+            if (changed) msu_ksu_compat_uid_policy_notify();
         }
     }
     return error;
@@ -135,8 +139,10 @@ int msu_manager_owner_discover_appid(struct msu_manager_owner *owner, u32 *appid
         if (msu_manager_owner_epoch(owner) != epoch || error == -EAGAIN)
             continue;
         if (cacheable) {
+            bool changed = READ_ONCE(msu_discovered_appid_value) != candidate;
             WRITE_ONCE(msu_discovered_appid_value, candidate);
             smp_store_release(&msu_discovered_appid_epoch, epoch);
+            if (changed) msu_ksu_compat_uid_policy_notify();
         }
         if (!error && candidate != ~0U)
             *appid = candidate;
