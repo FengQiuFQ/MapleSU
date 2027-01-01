@@ -7,6 +7,7 @@
 #include <linux/mutex.h>
 #include <linux/preempt.h>
 #include <linux/rcupdate.h>
+#include <linux/refcount.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/user_namespace.h>
@@ -65,8 +66,10 @@ static struct msu_root_avc_subscription __rcu *msu_root_avc_live;
 static int msu_group_refcount(const struct group_info *groups)
 {
     if (!groups) return 0;
-    return _Generic(&groups->usage,
+    return (int)_Generic(&groups->usage,
+        const refcount_t *: refcount_read,
         refcount_t *: refcount_read,
+        const atomic_t *: atomic_read,
         atomic_t *: atomic_read)(&groups->usage);
 }
 
