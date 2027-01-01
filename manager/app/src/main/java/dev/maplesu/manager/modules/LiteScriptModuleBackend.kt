@@ -1295,7 +1295,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
     @Volatile private var bundledToolsBootId: String? = null
 
     private fun ensureBundledToolsForMutation() {
-        if (rootTrees.path("x") != "${ModuleTree.ROOT}/x") return
+        if (rootTrees.root != ModuleTree.ROOT) return
         val boot = bootId()
         if (bundledToolsBootId == boot) return
         deployBundledTools()
@@ -1303,7 +1303,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
     }
 
     private fun refreshBundledToolsBestEffort() {
-        if (rootTrees.path("x") != "${ModuleTree.ROOT}/x") return
+        if (rootTrees.root != ModuleTree.ROOT) return
         val boot = bootId()
         if (bundledToolsBootId == boot) return
         runCatching { deployBundledTools() }

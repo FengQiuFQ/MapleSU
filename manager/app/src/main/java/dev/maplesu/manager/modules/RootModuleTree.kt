@@ -6,7 +6,7 @@ import java.util.UUID
 /** Root owns executable KSU trees; app-private storage owns only archives and receipts. */
 internal class RootModuleTree(
     private val runner: ModuleScriptRunner,
-    private val root: String = ModuleTree.ROOT,
+    val root: String = ModuleTree.ROOT,
     private val transactions: String = "/data/adb/maplesu/module-transactions",
 ) {
     data class SdkStageReceipt(
