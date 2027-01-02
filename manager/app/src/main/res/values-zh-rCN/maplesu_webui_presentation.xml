@@ -2,6 +2,7 @@
 <resources>
     <string name="webui_loading">正在打开模块…</string>
     <string name="webui_retry_description">模块页面暂时没有响应，请稍后重试。</string>
+    <string name="webui_update_webview">当前 WebView 无法隔离网页来源。请更新 Android System WebView 后再打开模块页面。</string>
     <string name="webui_reopen_description">页面意外关闭，请返回模块列表后重新打开。</string>
     <string name="webui_back">返回</string>
 </resources>

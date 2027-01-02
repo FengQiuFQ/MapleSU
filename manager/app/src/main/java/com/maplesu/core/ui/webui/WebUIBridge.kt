@@ -13,6 +13,18 @@ import androidx.webkit.WebViewBuilder
 import androidx.webkit.WebViewFeature
 import dev.maplesu.manager.modules.webui.ModuleWebUiPlan
 
+internal enum class ModuleBridgeMode { RESTRICTED, DOCUMENT_START }
+
+/** No unscoped JavaScript interface is safe, even when only downloads are exposed. */
+internal fun moduleBridgeMode(supports: (String) -> Boolean = WebViewFeature::isFeatureSupported): ModuleBridgeMode? =
+    runCatching {
+        when {
+            supports(WebViewFeature.WEBVIEW_BUILDER_EXPERIMENTAL_V1) -> ModuleBridgeMode.RESTRICTED
+            supports(WebViewFeature.DOCUMENT_START_SCRIPT) -> ModuleBridgeMode.DOCUMENT_START
+            else -> null
+        }
+    }.getOrNull()
+
 /** HTTP modules keep their own request handling, including POST bodies. */
 internal fun createHttpModuleWebView(context: Context, entryUrl: String, state: WebUIState): WebView {
     val origin = requireNotNull(ModuleWebOrigin.from(entryUrl)) { "Invalid module HTTP origin" }
@@ -26,11 +38,11 @@ internal fun createScopedModuleWebView(
     state: WebUIState,
     exposeCommands: Boolean = true,
 ): WebView {
-    val restrictedBuilder = WebViewFeature.isFeatureSupported(WebViewFeature.WEBVIEW_BUILDER_EXPERIMENTAL_V1)
+    val mode = checkNotNull(moduleBridgeMode()) { "WEBUI_ORIGIN_ISOLATION_UNAVAILABLE" }
     val commands = WebViewInterface(state)
     val downloads = WebUIDownloadInterface(state)
     return try {
-        (if (restrictedBuilder) WebViewBuilder(WebViewBuilder.PRESET_LEGACY)
+        (if (mode == ModuleBridgeMode.RESTRICTED) WebViewBuilder(WebViewBuilder.PRESET_LEGACY)
             .restrictJavaScriptInterfaces()
             .addAllowlist(RestrictionAllowlist.Builder(setOf(origin.value))
                 .apply { if (exposeCommands) addJavaScriptInterface(commands, "ksu") }
@@ -38,20 +50,13 @@ internal fun createScopedModuleWebView(
                 .build())
             .build(context)
         else WebView(context).also { view ->
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                val bridge = HttpWebUiBridge(state, view, commands, downloads, exposeCommands)
-                state.httpBridge = bridge
-                try { bridge.install(origin) } catch (error: Exception) {
-                    bridge.close()
-                    state.httpBridge = null
-                    view.destroy()
-                    throw error
-                }
-            } else {
-                // Match KernelSU on older providers: real nested objects are
-                // available before loadUrl, with its all-frame interface scope.
-                if (exposeCommands) view.addJavascriptInterface(commands, "ksu")
-                view.addJavascriptInterface(downloads, "ksu_download")
+            val bridge = HttpWebUiBridge(state, view, commands, downloads, exposeCommands)
+            state.httpBridge = bridge
+            try { bridge.install(origin) } catch (error: Exception) {
+                bridge.close()
+                state.httpBridge = null
+                view.destroy()
+                throw error
             }
         })
             .also {

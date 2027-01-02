@@ -212,6 +212,11 @@ class ModuleWebUIActivity : ComponentActivity() {
             return
         }
         if (moduleDir != null) {
+            if (moduleBridgeMode() == null) {
+                android.widget.Toast.makeText(this, R.string.webui_update_webview, android.widget.Toast.LENGTH_LONG).show()
+                finish()
+                return
+            }
             pageState.modDir = moduleDir
             pageState.moduleId = moduleId
             pageState.moduleName = title
