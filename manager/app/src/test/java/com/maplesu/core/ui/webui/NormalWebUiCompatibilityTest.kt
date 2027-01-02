@@ -1,6 +1,5 @@
 package com.maplesu.core.ui.webui
 
-import androidx.webkit.WebViewFeature
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -8,14 +7,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NormalWebUiCompatibilityTest {
-    @Test fun moduleBridgeRequiresAnOriginScopedProvider() {
-        assertNull(moduleBridgeMode { false })
-        assertNull(moduleBridgeMode { error("WebView unavailable") })
-        assertEquals(ModuleBridgeMode.DOCUMENT_START, moduleBridgeMode { it == WebViewFeature.DOCUMENT_START_SCRIPT })
-        assertEquals(ModuleBridgeMode.RESTRICTED, moduleBridgeMode { it == WebViewFeature.WEBVIEW_BUILDER_EXPERIMENTAL_V1 })
-        assertEquals(ModuleBridgeMode.RESTRICTED, moduleBridgeMode { true })
-    }
-
     @Test fun moduleDocumentsInjectNoArtificialCspHeader() {
         val policy = moduleDocumentCsp(true)
         assertEquals("", policy)

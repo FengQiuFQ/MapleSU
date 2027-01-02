@@ -13,7 +13,6 @@
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/sched/task_stack.h>
-#include <linux/sched/signal.h>
 #include <linux/ptrace.h>
 
 #include "arch.h"
@@ -158,7 +157,7 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
 {
     struct ksu_sulog_pending_event *pending_sucompat = NULL;
     char path[sizeof(su_path) + 1];
-    long ret, escape_ret, orig_regs[5];
+    long ret, orig_regs[5];
     int su_fd = -1;
     int tmp_fd;
     struct file *ksud_file;
@@ -218,21 +217,14 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
     regs->__PT_PARM2_REG = empty_user_path();
     PT_REGS_SYSCALL_PARM1(regs) = tmp_fd;
 
-    escape_ret = escape_with_root_profile();
-    if (escape_ret) {
-        pr_err("escape_with_root_profile failed: %ld\n", escape_ret);
+    ret = escape_with_root_profile();
+    if (ret) {
+        pr_err("escape_with_root_profile failed: %ld\n", ret);
     }
-    ksu_sulog_emit_pending(pending_sucompat, escape_ret, GFP_KERNEL);
+    ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
 
     ret = ksu_syscall_table[__NR_execveat](regs);
     if (ret < 0) {
-        // A failed exec returns to the original image, which must never
-        // resume with the credentials committed above and seccomp disabled.
-        // A caller that did not escape (already root) keeps the plain error.
-        if (!escape_ret) {
-            pr_err("sucompat exec failed after escape: %ld\n", ret);
-            send_sig(SIGKILL, current, 1);
-        }
         ksu_close_fd(tmp_fd);
         PT_REGS_SYSCALL_PARM1(regs) = orig_regs[0];
         regs->__PT_PARM2_REG = orig_regs[1];

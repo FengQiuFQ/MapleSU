@@ -9,7 +9,6 @@ import dev.maplesu.manager.jailbreak.JailbreakRequest
 import dev.maplesu.manager.jailbreak.JailbreakStatus
 import dev.maplesu.manager.jailbreak.carrierBindsAttempt
 import dev.maplesu.manager.runtime.authorization.AndroidApplicationIdentities
-import dev.maplesu.manager.runtime.authorization.ApplicationIdentity
 import dev.maplesu.manager.runtime.authorization.AuthorizationSnapshot
 import dev.maplesu.manager.runtime.authorization.Decision
 import dev.maplesu.manager.runtime.authorization.ManagerSuperuserPolicy
@@ -76,7 +75,9 @@ internal class HookSuEndpoint(
         val identityToken = Binder.clearCallingIdentity()
         var created: Session? = null
         try {
-            // Resolve every installed member of the caller's Binder UID.
+            // 1./2. Caller identity: Binder uid, resolved through PackageManager. A
+            // multi-package uid cannot be represented as one identity and is refused by
+            // the shared policy (SU_CALLER_PACKAGE_AMBIGUOUS).
             val identity = if (caller == own) null else runCatching {
                 AndroidApplicationIdentities(context).read(caller)
             }.getOrNull()
@@ -201,8 +202,12 @@ internal class HookSuEndpoint(
                 terminate = session::revoke,
                 kill = { session.signalChild(SIGKILL) },
             )) {
-                is SuSessionRegistry.Admission.Admitted -> session.bindRegistryId(admission.session.id)
-                is SuSessionRegistry.Admission.Refused -> throw IllegalStateException(admission.reason)
+                is SuSessionRegistry.Admission.Admitted -> {
+                    session.bindRegistryId(admission.session.id)
+                }
+                is SuSessionRegistry.Admission.Refused -> {
+                    throw IllegalStateException(admission.reason)
+                }
             }
 
             // 8. The commit window: re-read the decision while the child exists but is
@@ -211,12 +216,8 @@ internal class HookSuEndpoint(
             val fresh = snapshotLoader()
             val redecision = if (fresh == null) {
                 Decision.deny(SuCodes.SU_TRANSPORT_UNAVAILABLE)
-            } else if (caller == own) {
-                ManagerSuperuserPolicy.decideSelf(fresh)
             } else {
-                ManagerSuperuserPolicy.recheckPrepared(fresh, caller, identity) {
-                    AndroidApplicationIdentities(context).read(it)
-                }
+                decide(fresh, caller, own, identity, packages)
             }
             if (!redecision.allowed) {
                 audit(
@@ -264,7 +265,7 @@ internal class HookSuEndpoint(
         snapshot: AuthorizationSnapshot,
         caller: Int,
         own: Int,
-        identity: ApplicationIdentity?,
+        identity: dev.maplesu.manager.runtime.authorization.ApplicationIdentity?,
         packages: List<String>?,
     ): Decision =
         if (caller == own) ManagerSuperuserPolicy.decideSelf(snapshot)
@@ -338,7 +339,9 @@ internal class HookSuEndpoint(
             if (revoked || exit != null) throw SecurityException(SuCodes.AUTH_REVOKED)
             owner.linkToDeath(this, 0)
             linked = true
-            if (!runner.commit(pid)) throw IllegalStateException(SuCodes.SU_GATE_NOT_ARMED)
+            if (!runner.commit(pid)) {
+                throw IllegalStateException(SuCodes.SU_GATE_NOT_ARMED)
+            }
             // One monitor per session: its only job is to reap (or time the child out) and
             // to publish the exit exactly once.
             val monitor = Thread({ awaitExitAndPublish() }, "maplesu-hook-su-$pid").apply { isDaemon = true }

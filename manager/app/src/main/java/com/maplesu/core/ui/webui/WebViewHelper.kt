@@ -76,10 +76,6 @@ internal suspend fun prepareWebView(
     moduleId: String,
     webUIState: WebUIState,
 ) {
-    if (moduleBridgeMode() == null) {
-        webUIState.uiEvent = WebUIEvent.Error(activity.getString(R.string.webui_update_webview))
-        return
-    }
     val moduleRevision = ModuleWebUiSessions.revision(moduleId)
     val ownerScope = dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.webUiOwnerScope(activity)
     withContext(Dispatchers.IO) {

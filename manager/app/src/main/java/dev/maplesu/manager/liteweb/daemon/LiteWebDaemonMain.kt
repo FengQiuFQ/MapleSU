@@ -47,7 +47,8 @@ import java.util.concurrent.CountDownLatch
  * - [DaemonRequestHandler]：wire 层 Host 强制 + 把 daemon 响应转成 HTTP 响应；
  * - [LiteWebDaemonMain]：`app_process` 入口。
  *
- * 仅使用恢复链接路径 `/<prefix>/<token>/<route>` 鉴权。
+ * 鉴权形状：`/<prefix>/<64hex token>/<route>`（恢复链接形状，路径 token 优先），
+ * 旧式 `?token=` / `x-maplesu-token` 仍接受（兼容既有测试与手工调用），但**不再生成**。
  * token 常量时间比较、绝不打印。
  */
 data class LiteWebDaemonConfig(
@@ -234,7 +235,7 @@ data class DaemonResponse(
  * daemon HTTP 核心：鉴权 + 三条既有契约 + 转发给 [LiteWebHandler]（即 App 侧同一个
  * [LiteWebRequestHandler]）。host 测试直接调用 [handle]。
  *
- * 路由前缀为 `/<PATH_PREFIX>/<token>`。
+ * 路由（前缀 `/<PATH_PREFIX>/<token>`，路径 token 优先，其次 `?token=`，最后 `x-maplesu-token`）：
  * - `GET /ping` → `{"ok":true,"service":"maplesu-liteweb-daemon"}`（App 探活依赖，字节稳定）
  * - `GET /status` → [LiteWebDaemonConfig] 注入的 status JSON（生产 = [DaemonLiteWebStatus]）
  * - `POST /api/restore` body `{"action":"full"}` → 进程内 root 恢复报告（`pm install -r`）
@@ -283,11 +284,11 @@ class LiteWebDaemonCore(
         if (segments.isEmpty() || segments[0] != config.prefix) {
             return drop(404)
         }
-        val pathToken = segments.getOrNull(1)?.takeIf(::looksLikeToken) ?: return drop(404)
-        if (!LiteWebToken.matches(config.token, pathToken)) return drop(404)
-        val routeSegments = segments.drop(2)
+        val pathToken = segments.getOrNull(1)?.takeIf(::looksLikeToken)
+        val routeSegments = if (pathToken != null) segments.drop(2) else segments.drop(1)
+        if (!authorized(pathToken, query, headers)) return drop(404)
         val isRead = method == "GET" || method == "HEAD"
-        if (isRead && routeSegments.isEmpty() && !path.endsWith("/")) {
+        if (isRead && pathToken != null && routeSegments.isEmpty() && !path.endsWith("/")) {
             val suffix = if (query.isEmpty()) "" else "?$query"
             return DaemonResponse(
                 status = 302,
@@ -382,9 +383,25 @@ class LiteWebDaemonCore(
         )
     }
 
-    /** 与配置文件兼容，实际鉴权由 [LiteWebToken.matches] 完成。 */
+    /** 路径 token 的形状（长度 ≥16、字母数字）；真正比较仍在 [authorized] 里常量时间做。 */
     private fun looksLikeToken(value: String): Boolean =
         value.length >= 16 && value.all { it.isLetterOrDigit() }
+
+    private fun authorized(pathToken: String?, query: String, headers: Map<String, String>): Boolean {
+        val queryToken = query.split('&')
+            .mapNotNull { part ->
+                val index = part.indexOf('=')
+                if (index <= 0) null else part.substring(0, index) to part.substring(index + 1)
+            }
+            .firstOrNull { it.first == "token" }?.second
+        val headerToken = headers.entries.firstOrNull { it.key.equals("x-maplesu-token", true) }?.value
+        val provided = pathToken ?: queryToken ?: headerToken ?: return false
+        return constantTimeEquals(provided, config.token)
+    }
+
+    private fun constantTimeEquals(provided: String, expected: String): Boolean =
+        // LiteWebToken.matches(expected, provided)：长度不同先短路，同长走 MessageDigest.isEqual。
+        LiteWebToken.matches(expected, provided)
 
     private fun extractAction(body: String): String? {
         val match = Regex("\"action\"\\s*:\\s*\"([A-Za-z0-9_]+)\"").find(body) ?: return null

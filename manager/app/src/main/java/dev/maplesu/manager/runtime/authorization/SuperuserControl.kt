@@ -6,7 +6,6 @@ import dev.maplesu.manager.jailbreak.JailbreakStatus
 import dev.maplesu.manager.jailbreak.carrierBindsAttempt
 import dev.maplesu.manager.runtime.DirectRoot
 import dev.maplesu.manager.runtime.HookRootExecutor
-import dev.maplesu.manager.runtime.HookSuCompat
 import dev.maplesu.manager.runtime.SU_AUTH_LOCK_DEADLINE_EXCEEDED
 import dev.maplesu.manager.runtime.SU_AUTH_LOCK_INTERRUPTED
 import dev.maplesu.manager.runtime.withPageDeadline
@@ -514,7 +513,7 @@ object SuperuserControl {
             return if (scope.current()) drained else drained.copy(pendingApply = true,
                 code = drained.code ?: "SU_AUTH_SCOPE_CHANGED")
         }
-        if (!observed.pendingApply() && !hasPendingMarker(context)) return@withPageDeadline complete(
+        if (!observed.pendingApply()) return@withPageDeadline complete(
             Result(true, observed.rev, detail = "saved-profile-current"))
         val applied = reconcilePendingResult(context, scope, false, observed.rev, profile.currentUid)
         val after = snapshotDetailed(context, scope)
@@ -559,14 +558,9 @@ object SuperuserControl {
         val mirror = if (scope == null) SuperuserMirrors.current(context)
             else SuperuserMirrors.forSdkScope(context, scope, sdkTargetUid)
         if (!scopeCurrent(scope)) return@withPageDeadline Result.failure("SU_AUTH_SCOPE_CHANGED")
-        val hookError = if (hookRoute) syncHookAllowlist(
-            context, scope, current.rev, grantUidsForDecision(current, targetUid),
-        ) else null
-        if (!scopeCurrent(scope)) return@withPageDeadline Result.failure("SU_AUTH_SCOPE_CHANGED")
         val mirrored = runCatching { mirror.apply(current) }
             .getOrElse { MirrorOutcome.failure(it.javaClass.simpleName) }
-        val outcome = targetMirrorWatermark(current, mirror.backend, sdkTargetUid, current.rev,
-            SuperuserAppliedDelivery.withHookPublication(mirrored, hookError))
+        val outcome = targetMirrorWatermark(current, mirror.backend, sdkTargetUid, current.rev, mirrored)
         if (!scopeCurrent(scope)) return@withPageDeadline Result.failure("SU_AUTH_SCOPE_CHANGED", outcome.detail)
         val recorded = markApplied(context, mirror.backend, current.rev, outcome, scope,
             targetUid = sdkTargetUid,
@@ -574,9 +568,9 @@ object SuperuserControl {
         val recordedCurrent = recorded.ok && recorded.code == null && recorded.rev == current.rev &&
             recorded.pendingApply == !outcome.globalApplied
         // A deferred mirror (-19964: environment storage absent) is still in force on the
-        // Hook route once its kernel allowlist is current. Keep the pending watermark so
-        // the mirror is retried when storage exists, but do not report the committed
-        // decision as unapplied where the route enforces it.
+        // Hook route, whose HookSuEndpoint reads the Manager authority directly. Keep the
+        // pending watermark so the mirror is retried when storage exists, but do not report
+        // the committed decision as unapplied where the route enforces it.
         val applied = SuperuserAppliedDelivery.decisionApplied(
             completed = outcome, recordedCurrent = recordedCurrent,
             // recordedCurrent already binds the applied record to current.rev.
@@ -592,7 +586,6 @@ object SuperuserControl {
             deferredHookMirrorScope = Triple(bootId, activation, current.rev)
             clearPending(context)
         } else {
-            deferredHookMirrorScope = null
             markPending(context)
         }
         recorded.copy(pendingApply = !applied,
@@ -674,10 +667,10 @@ object SuperuserControl {
                 else Result.failure("SU_AUTH_SCOPE_CHANGED")
         DirectPolicy.invalidate()
         val snapshot = snapshot(context, transactionScope)
+        // The hook carrier is the route that enforces the Manager authority even when the
+        // Ultra environment (and thus the SDK's durable su_auth storage) is not installed;
+        // the SDK mirror is a copy for standard-su consumers, not the decision.
         val hookRoute = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
-        val hookError = if (hookRoute && snapshot != null)
-            syncHookAllowlist(context, transactionScope, snapshot.rev, grantUidsForDecision(snapshot, targetUid))
-        else null
         // Every committed Hook decision, including WebUI writes, refreshes live
         // entry readiness. SDK synchronization is a separate transport step.
         runCatching {
@@ -703,8 +696,7 @@ object SuperuserControl {
         }
         val mirrored = runCatching { mirror.apply(snapshot) }
             .getOrElse { MirrorOutcome.failure(it.javaClass.simpleName + ":" + it.message) }
-        val completed = targetMirrorWatermark(snapshot, mirror.backend, sdkTargetUid, outcome.rev,
-            SuperuserAppliedDelivery.withHookPublication(mirrored, hookError))
+        val completed = targetMirrorWatermark(snapshot, mirror.backend, sdkTargetUid, outcome.rev, mirrored)
         val recorded = markApplied(context, mirror.backend, snapshot.rev, completed,
             scope = transactionScope, decision = outcome, mirrorDetail = completed.detail,
             targetUid = sdkTargetUid,
@@ -726,42 +718,12 @@ object SuperuserControl {
             pendingApply = !applied,
             mirrorDeferred = completed.deferred,
             code = recorded.code ?: "SU_AUTH_SCOPE_CHANGED".takeUnless { scopeCurrent(transactionScope) }
-                ?: "SU_AUTH_REVISION_CHANGED".takeUnless { snapshot.rev == outcome.rev }
-                ?: outcome.code ?: SuCodes.SU_AUTH_APPLY_PENDING.takeUnless { applied },
+                ?: "SU_AUTH_REVISION_CHANGED".takeUnless { snapshot.rev == outcome.rev } ?: outcome.code,
             detail = listOf(outcome.detail, completed.detail,
                 SuperuserAppliedDelivery.detail(completed, applied),
                 recorded.detail.takeUnless { recorded.succeeded }.orEmpty())
                 .filter { it.isNotEmpty() }.joinToString("; "),
         )
-    }
-
-    /** Active granted UIDs whose client delivery must succeed for this decision to apply. */
-    internal fun grantUidsForDecision(snapshot: AuthorizationSnapshot, targetUid: Int? = null): Set<Int> {
-        if (!snapshot.enabled || snapshot.switchPending) return emptySet()
-        val active = snapshot.grants.keys.filterNot(snapshot::revoked).toHashSet()
-        if (targetUid != null) return if (targetUid in active) setOf(targetUid) else emptySet()
-        return snapshot.uidRev.entries.mapNotNullTo(LinkedHashSet()) { (uid, rev) ->
-            uid.takeIf { rev == snapshot.rev && it in active }
-        }
-    }
-
-    /** The kernel admits exec-redirected SU from its allowlist alone, so it must carry this decision. */
-    private fun syncHookAllowlist(
-        context: Context,
-        scope: UltraAuthorization.Scope?,
-        revision: Long,
-        grantUids: Set<Int> = emptySet(),
-    ): String? {
-        return runCatching {
-            // Never the cached snapshot: another process may have committed since.
-            HookSuCompat.publishDetailed(context, revision) {
-                snapshotDetailed(context, scope, force = true).snapshot
-            }.failureForGrant(grantUids)
-        }.getOrElse { "HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}" }
-            ?.also {
-                deferredHookMirrorScope = null
-                markPending(context)
-            }
     }
 
     /** A target receipt cannot clear older backend work or cover another decision. */
