@@ -559,7 +559,9 @@ object SuperuserControl {
         val mirror = if (scope == null) SuperuserMirrors.current(context)
             else SuperuserMirrors.forSdkScope(context, scope, sdkTargetUid)
         if (!scopeCurrent(scope)) return@withPageDeadline Result.failure("SU_AUTH_SCOPE_CHANGED")
-        val hookError = if (hookRoute) syncHookAllowlist(context, scope, current.rev) else null
+        val hookError = if (hookRoute) syncHookAllowlist(
+            context, scope, current.rev, grantUidsForDecision(current, targetUid),
+        ) else null
         if (!scopeCurrent(scope)) return@withPageDeadline Result.failure("SU_AUTH_SCOPE_CHANGED")
         val mirrored = runCatching { mirror.apply(current) }
             .getOrElse { MirrorOutcome.failure(it.javaClass.simpleName) }
@@ -590,6 +592,7 @@ object SuperuserControl {
             deferredHookMirrorScope = Triple(bootId, activation, current.rev)
             clearPending(context)
         } else {
+            deferredHookMirrorScope = null
             markPending(context)
         }
         recorded.copy(pendingApply = !applied,
@@ -673,7 +676,8 @@ object SuperuserControl {
         val snapshot = snapshot(context, transactionScope)
         val hookRoute = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
         val hookError = if (hookRoute && snapshot != null)
-            syncHookAllowlist(context, transactionScope, snapshot.rev) else null
+            syncHookAllowlist(context, transactionScope, snapshot.rev, grantUidsForDecision(snapshot, targetUid))
+        else null
         // Every committed Hook decision, including WebUI writes, refreshes live
         // entry readiness. SDK synchronization is a separate transport step.
         runCatching {
@@ -731,13 +735,33 @@ object SuperuserControl {
         )
     }
 
+    /** Active granted UIDs whose client delivery must succeed for this decision to apply. */
+    internal fun grantUidsForDecision(snapshot: AuthorizationSnapshot, targetUid: Int? = null): Set<Int> {
+        if (!snapshot.enabled || snapshot.switchPending) return emptySet()
+        val active = snapshot.grants.keys.filterNot(snapshot::revoked).toHashSet()
+        if (targetUid != null) return if (targetUid in active) setOf(targetUid) else emptySet()
+        return snapshot.uidRev.entries.mapNotNullTo(LinkedHashSet()) { (uid, rev) ->
+            uid.takeIf { rev == snapshot.rev && it in active }
+        }
+    }
+
     /** The kernel admits exec-redirected SU from its allowlist alone, so it must carry this decision. */
-    private fun syncHookAllowlist(context: Context, scope: UltraAuthorization.Scope?, revision: Long): String? {
+    private fun syncHookAllowlist(
+        context: Context,
+        scope: UltraAuthorization.Scope?,
+        revision: Long,
+        grantUids: Set<Int> = emptySet(),
+    ): String? {
         return runCatching {
             // Never the cached snapshot: another process may have committed since.
-            HookSuCompat.publish(context, revision) { snapshotDetailed(context, scope, force = true).snapshot }
+            HookSuCompat.publishDetailed(context, revision) {
+                snapshotDetailed(context, scope, force = true).snapshot
+            }.failureForGrant(grantUids)
         }.getOrElse { "HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}" }
-            ?.also { markPending(context) }
+            ?.also {
+                deferredHookMirrorScope = null
+                markPending(context)
+            }
     }
 
     /** A target receipt cannot clear older backend work or cover another decision. */

@@ -60,6 +60,21 @@ internal object HookSuCompat {
 
     data class Published(val uid: Int, val packageName: String, val path: String)
 
+    data class Publication(
+        val error: String? = null,
+        val failedDeliveries: Map<Int, String> = emptyMap(),
+        val publishedCount: Int = 0,
+    ) {
+        /** Returns a list-replacement error, or a delivery failure for any UID being granted. */
+        fun failureForGrant(grantUids: Set<Int>): String? {
+            if (error != null) return error
+            for ((uid, reason) in failedDeliveries) {
+                if (uid in grantUids) return reason
+            }
+            return null
+        }
+    }
+
     /** Only one publication at a time; an older one may never win the record. */
     private val lock = Any()
 
@@ -78,8 +93,25 @@ internal object HookSuCompat {
                 read: () -> AuthorizationSnapshot? = {
                     SuperuserControl.snapshotDetailed(context, force = true).snapshot
                 }): String? {
+        val result = publishDetailed(context, expectedRevision, read)
+        if (result.error != null) return result.error
+        if (result.publishedCount == 0 && result.failedDeliveries.isNotEmpty()) {
+            return REFUSAL(result.failedDeliveries.values.first())
+        }
+        return null
+    }
+
+    /**
+     * Same publication pass as [publish], separating list-replacement errors from
+     * per-UID delivery failures so callers only hold grants of failed UIDs pending.
+     */
+    fun publishDetailed(context: Context, expectedRevision: Long? = null,
+                        // Never the cached snapshot: a publication must not replay a pre-revoke list.
+                        read: () -> AuthorizationSnapshot? = {
+                            SuperuserControl.snapshotDetailed(context, force = true).snapshot
+                        }): Publication {
         val app = context.applicationContext
-        return publishCurrent(File(app.noBackupFilesDir, "$RECORD.lock"), expectedRevision, read) { snapshot, granted ->
+        return publishCurrentResult(File(app.noBackupFilesDir, "$RECORD.lock"), expectedRevision, read) { snapshot, granted ->
             val ownUid = app.applicationInfo.uid
             val previous = readRecord(app)
             val wanted = ArrayList<HookSuCompatCodec.Entry>(granted.size)
@@ -88,7 +120,7 @@ internal object HookSuCompat {
                 // Grants are disabled: the kernel list ends up empty, delivered images stay.
                 previous.filterTo(current) { it.uid in snapshot.grants && !snapshot.revoked(it.uid) }
             }
-            var firstDeliveryFailure: String? = null
+            val failedDeliveries = LinkedHashMap<Int, String>()
             for (uid in granted) {
                 if (uid == ownUid) continue // the Manager is not delivered to itself
                 if (!HookSuCompatCodec.acceptedUid(uid)) {
@@ -121,7 +153,7 @@ internal object HookSuCompat {
                     if (!delivered.ok || delivered.path == null) {
                         val reason = "HOOK_SU_COMPAT_DELIVER_FAILED:$uid:${delivered.detail}"
                         Log.w(TAG, reason)
-                        if (firstDeliveryFailure == null) firstDeliveryFailure = reason
+                        failedDeliveries[uid] = reason
                         continue
                     }
                     path = delivered.path
@@ -133,7 +165,7 @@ internal object HookSuCompat {
                     if (!delivered.ok || delivered.path == null) {
                         val reason = "HOOK_SU_COMPAT_REDELIVER_FAILED:$uid:${delivered.detail}"
                         Log.w(TAG, reason)
-                        if (firstDeliveryFailure == null) firstDeliveryFailure = reason
+                        failedDeliveries[uid] = reason
                         continue
                     }
                     path = delivered.path
@@ -149,9 +181,9 @@ internal object HookSuCompat {
 
             // The replacement runs even when every delivery failed: a failed
             // delivery must not keep an already revoked UID in the kernel list.
-            val token = suToken(app) ?: return@publishCurrent REASON_TOKEN_UNAVAILABLE
+            val token = suToken(app) ?: return@publishCurrentResult Publication(error = REASON_TOKEN_UNAVAILABLE)
             replaceKernelList(wanted) { NativeSuControl.apply(token.first, token.second, it) }
-                ?.let { return@publishCurrent it }
+                ?.let { return@publishCurrentResult Publication(error = it) }
 
             // Only after the kernel published the new list: withdraw images for
             // grants that are gone, then commit the bookkeeping record.
@@ -159,25 +191,35 @@ internal object HookSuCompat {
             writeRecord(app, current)
             lastPublishedCount = wanted.size
             Log.i(TAG, "HOOK_SU_COMPAT uid=${wanted.size} enabled=${snapshot.enabled}")
-            firstDeliveryFailure.takeIf { wanted.isEmpty() }
-        }?.let(::REFUSAL)
+            Publication(failedDeliveries = failedDeliveries, publishedCount = wanted.size)
+        }.let { if (it.error != null) it.copy(error = REFUSAL(it.error)) else it }
     }
 
     // The app and :root_directory share one RESET/ADD/COMMIT staging bank.
     // Read under both locks so a queued deployment cannot replay a pre-revoke snapshot.
     internal fun publishCurrent(file: File, expectedRevision: Long?, read: () -> AuthorizationSnapshot?,
-                                publish: (AuthorizationSnapshot, List<Int>) -> String?): String? = synchronized(lock) {
-        RandomAccessFile(file, "rw").use { handle ->
-            handle.channel.lock().use {
-                val snapshot = read()?.takeUnless { it.corrupt } ?: return REASON_AUTH_UNREADABLE
-                if (expectedRevision != null && snapshot.rev != expectedRevision)
-                    return "HOOK_SU_COMPAT_REVISION_CHANGED"
-                val granted = if (snapshot.enabled && !snapshot.switchPending)
-                    snapshot.grants.keys.filterNot(snapshot::revoked).sorted() else emptyList()
-                publish(snapshot, granted)
+                                publish: (AuthorizationSnapshot, List<Int>) -> String?): String? =
+        publishCurrentResult(file, expectedRevision, read) { snapshot, granted ->
+            Publication(error = publish(snapshot, granted))
+        }.error
+
+    internal fun publishCurrentResult(file: File, expectedRevision: Long?, read: () -> AuthorizationSnapshot?,
+                                      publish: (AuthorizationSnapshot, List<Int>) -> Publication): Publication =
+        synchronized(lock) {
+            RandomAccessFile(file, "rw").use { handle ->
+                handle.channel.lock().use {
+                    val snapshot = read()?.takeUnless { it.corrupt }
+                        ?: return Publication(error = REASON_AUTH_UNREADABLE)
+                    if (expectedRevision != null && snapshot.rev != expectedRevision) {
+                        return Publication(error = "HOOK_SU_COMPAT_REVISION_CHANGED")
+                    }
+                    val granted = if (snapshot.enabled && !snapshot.switchPending) {
+                        snapshot.grants.keys.filterNot(snapshot::revoked).sorted()
+                    } else emptyList()
+                    publish(snapshot, granted)
+                }
             }
         }
-    }
 
     internal fun replaceKernelList(wanted: List<HookSuCompatCodec.Entry>, send: (ByteArray) -> Int): String? {
         val requests = HookSuCompatCodec.replace(wanted) ?: return REASON_LIST_INVALID
