@@ -9,6 +9,7 @@ import dev.maplesu.manager.jailbreak.JailbreakRequest
 import dev.maplesu.manager.jailbreak.JailbreakStatus
 import dev.maplesu.manager.jailbreak.carrierBindsAttempt
 import dev.maplesu.manager.runtime.authorization.AndroidApplicationIdentities
+import dev.maplesu.manager.runtime.authorization.ApplicationIdentity
 import dev.maplesu.manager.runtime.authorization.AuthorizationSnapshot
 import dev.maplesu.manager.runtime.authorization.Decision
 import dev.maplesu.manager.runtime.authorization.ManagerSuperuserPolicy
@@ -75,9 +76,7 @@ internal class HookSuEndpoint(
         val identityToken = Binder.clearCallingIdentity()
         var created: Session? = null
         try {
-            // 1./2. Caller identity: Binder uid, resolved through PackageManager. A
-            // multi-package uid cannot be represented as one identity and is refused by
-            // the shared policy (SU_CALLER_PACKAGE_AMBIGUOUS).
+            // Resolve every installed member of the caller's Binder UID.
             val identity = if (caller == own) null else runCatching {
                 AndroidApplicationIdentities(context).read(caller)
             }.getOrNull()
@@ -195,14 +194,29 @@ internal class HookSuEndpoint(
             val session = Session(caller, pid, owner, SuAuditLog.argv0(argv), status, decision.rev)
             created = session
 
+            // Reserve before the final read so a concurrent revoke can always
+            // find the blocked child, even if the read still sees the old grant.
+            when (val admission = registry.admit(
+                caller, pid,
+                terminate = session::revoke,
+                kill = { session.signalChild(SIGKILL) },
+            )) {
+                is SuSessionRegistry.Admission.Admitted -> session.bindRegistryId(admission.session.id)
+                is SuSessionRegistry.Admission.Refused -> throw IllegalStateException(admission.reason)
+            }
+
             // 8. The commit window: re-read the decision while the child exists but is
             // not yet root. A revoke, a switch-off or an identity change that landed
             // during setup aborts the child instead of admitting it.
             val fresh = snapshotLoader()
             val redecision = if (fresh == null) {
                 Decision.deny(SuCodes.SU_TRANSPORT_UNAVAILABLE)
+            } else if (caller == own) {
+                ManagerSuperuserPolicy.decideSelf(fresh)
             } else {
-                decide(fresh, caller, own, identity, packages)
+                ManagerSuperuserPolicy.recheckPrepared(fresh, caller, identity) {
+                    AndroidApplicationIdentities(context).read(it)
+                }
             }
             if (!redecision.allowed) {
                 audit(
@@ -218,22 +232,7 @@ internal class HookSuEndpoint(
                 throw SecurityException(SuCodes.AUTH_REVOKED)
             }
 
-            when (val admission = registry.admit(
-                caller, pid,
-                terminate = { session.signalChild(SIGTERM) },
-                kill = { session.signalChild(SIGKILL) },
-            )) {
-                is SuSessionRegistry.Admission.Admitted -> {
-                    session.bindRegistryId(admission.session.id)
-                }
-                is SuSessionRegistry.Admission.Refused -> {
-                    throw IllegalStateException(admission.reason)
-                }
-            }
             // 9. Release: the child arms the gate, proves uid 0 and execs.
-            if (!runner.commit(pid)) {
-                throw IllegalStateException(SuCodes.SU_GATE_NOT_ARMED)
-            }
             session.begin()
             audit(
                 SuAuditEvent(
@@ -265,7 +264,7 @@ internal class HookSuEndpoint(
         snapshot: AuthorizationSnapshot,
         caller: Int,
         own: Int,
-        identity: dev.maplesu.manager.runtime.authorization.ApplicationIdentity?,
+        identity: ApplicationIdentity?,
         packages: List<String>?,
     ): Decision =
         if (caller == own) ManagerSuperuserPolicy.decideSelf(snapshot)
@@ -308,6 +307,7 @@ internal class HookSuEndpoint(
         private val rev: Long,
     ) : INativeSuSession.Stub(), IBinder.DeathRecipient {
         private val closed = AtomicBoolean(false)
+        private var revoked = false
         private val exited = CountDownLatch(1)
         @Volatile private var exit: Int? = null
         // True only when stopChild observed the native SIGKILL path burn
@@ -328,10 +328,17 @@ internal class HookSuEndpoint(
             registryId = value
         }
 
+        @Synchronized fun revoke() {
+            revoked = true
+            signalChild(SIGTERM)
+        }
+
         @Synchronized fun begin() {
             enforceOpen()
+            if (revoked || exit != null) throw SecurityException(SuCodes.AUTH_REVOKED)
             owner.linkToDeath(this, 0)
             linked = true
+            if (!runner.commit(pid)) throw IllegalStateException(SuCodes.SU_GATE_NOT_ARMED)
             // One monitor per session: its only job is to reap (or time the child out) and
             // to publish the exit exactly once.
             val monitor = Thread({ awaitExitAndPublish() }, "maplesu-hook-su-$pid").apply { isDaemon = true }

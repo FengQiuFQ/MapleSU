@@ -12,8 +12,8 @@ package dev.maplesu.manager.runtime.authorization
  * directly; the SDK `su_auth` table is only a copy for other consumers (standard `su` through
  * an installed environment). When that environment has never been installed on this boot,
  * its durable storage does not exist and the SDK answers `ERR_MODULE_STORAGE_NOT_FOUND`
- * (-19964). The decision is still in force where the hook route takes it, so the grant/revoke
- * is delivered there; the mirror keeps its real receipt and its pending watermark and is
+ * (-19964). Once the boot-scoped kernel allowlist is also current, the grant/revoke
+ * is delivered there. The mirror keeps its real receipt and its pending watermark and is
  * retried by the existing boot reconcile once the environment is Running. This is never a
  * success claim for the mirror.
  *
@@ -22,6 +22,12 @@ package dev.maplesu.manager.runtime.authorization
  * deferred mirror there stays pending exactly like a failure.
  */
 internal object SuperuserAppliedDelivery {
+    /** Neither a global nor a per-UID receipt can cover a failed kernel publication. */
+    fun withHookPublication(mirror: MirrorOutcome, failure: String?): MirrorOutcome {
+        if (failure == null) return mirror
+        return MirrorOutcome.failure(listOf(failure, mirror.detail).filter { it.isNotEmpty() }.joinToString("; "))
+    }
+
     /** True only when the committed decision is effective on the route that enforces it. */
     fun decisionApplied(
         completed: MirrorOutcome,

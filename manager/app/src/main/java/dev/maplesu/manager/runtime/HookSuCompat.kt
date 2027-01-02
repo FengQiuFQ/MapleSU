@@ -2,11 +2,10 @@ package dev.maplesu.manager.runtime
 
 import android.content.Context
 import android.util.Log
-import dev.maplesu.manager.jailbreak.DirtyfragAttempt
-import dev.maplesu.manager.jailbreak.JailbreakRequest
-import dev.maplesu.manager.jailbreak.JailbreakStatus
-import dev.maplesu.manager.runtime.authorization.DirectPolicy
+import dev.maplesu.manager.runtime.authorization.AuthorizationSnapshot
+import dev.maplesu.manager.runtime.authorization.SuperuserControl
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Publishes the kernel-side standard-SU allowlist of the Hook route.
@@ -36,13 +35,10 @@ import java.io.File
  * fails a kernel redirect exactly like a missing entry, so it is re-delivered
  * instead of being reported ready.
  *
- * <p>**Who decides.** The kernel list is a coarse, boot-scoped admission gate
- * only. The actual decision per request is still the Manager authority: the
- * delivered client talks to [HookSuEndpoint], which re-reads
- * [dev.maplesu.manager.runtime.authorization.AuthorizationSnapshot] before a
- * child is forked and again in the commit window. A revoked UID that is still
- * in the kernel list for one publication cycle therefore gets a refusal from the
- * endpoint, not root.
+ * <p>**Who decides.** [HookSuEndpoint] checks the authority before fork and at
+ * commit, but the kernel admits an exec-redirected caller from this list alone.
+ * A revoke is therefore pending until the replacement reaches `COMMIT`, and
+ * every publication reads the authority fresh under the publication lock.
  *
  * <p>**Failure is never silent.** A grant whose client cannot be delivered, an
  * authority that cannot be read, an unrepresentable list and a kernel refusal
@@ -77,26 +73,30 @@ internal object HookSuCompat {
      * authority. Returns `null` only when the published list matches the current
      * grants, otherwise a stable `HOOK_SU_COMPAT_*` reason.
      */
-    fun publish(context: Context): String? {
-        synchronized(lock) {
-            val app = context.applicationContext
-            val snapshot = dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(app)
-                ?: return REFUSAL(REASON_AUTH_UNREADABLE)
-            val enabled = snapshot.enabled
-            val granted = snapshot.grants
+    fun publish(context: Context, expectedRevision: Long? = null,
+                // Never the cached snapshot: a publication must not replay a pre-revoke list.
+                read: () -> AuthorizationSnapshot? = {
+                    SuperuserControl.snapshotDetailed(context, force = true).snapshot
+                }): String? {
+        val app = context.applicationContext
+        return publishCurrent(File(app.noBackupFilesDir, "$RECORD.lock"), expectedRevision, read) { snapshot, granted ->
             val ownUid = app.applicationInfo.uid
             val previous = readRecord(app)
             val wanted = ArrayList<HookSuCompatCodec.Entry>(granted.size)
             val current = ArrayList<Published>(granted.size)
+            if (!snapshot.enabled || snapshot.switchPending) {
+                // Grants are disabled: the kernel list ends up empty, delivered images stay.
+                previous.filterTo(current) { it.uid in snapshot.grants && !snapshot.revoked(it.uid) }
+            }
             var firstDeliveryFailure: String? = null
-            for (uid in granted.keys.sorted()) {
+            for (uid in granted) {
                 if (uid == ownUid) continue // the Manager is not delivered to itself
                 if (!HookSuCompatCodec.acceptedUid(uid)) {
                     Log.w(TAG, "HOOK_SU_COMPAT_SKIP_UID_INVALID:$uid")
                     continue
                 }
                 val installedPackages = packagesForUid(app, uid)
-                val packageName = resolvePackageForUid(installedPackages, granted[uid]?.packageName)
+                val packageName = resolvePackageForUid(installedPackages, snapshot.grants[uid]?.packageName)
                 if (packageName == null) {
                     // Uninstalled or stale UID still present in durable store: skip it instead of
                     // aborting publication for all currently installed granted apps.
@@ -111,11 +111,6 @@ internal object HookSuCompat {
                 var path = SuDelivery.deliveredPath(app, packageName)
                 if (path == null) {
                     Log.w(TAG, "HOOK_SU_COMPAT_SKIP_PATH_UNAVAILABLE:$uid:$packageName")
-                    continue
-                }
-                if (!enabled) {
-                    // Grants are disabled: the kernel list must end up empty.
-                    current += Published(uid, packageName, path)
                     continue
                 }
                 if (!SuDelivery.executablePresent(app, packageName)) {
@@ -151,28 +146,48 @@ internal object HookSuCompat {
                 wanted += entry
                 current += Published(uid, packageName, path)
             }
-            if (enabled && wanted.isEmpty() && firstDeliveryFailure != null) {
-                return REFUSAL(firstDeliveryFailure)
-            }
 
-            val token = suToken(app) ?: return REFUSAL(REASON_TOKEN_UNAVAILABLE)
-            val requests = HookSuCompatCodec.replace(if (enabled) wanted else emptyList())
-                ?: return REFUSAL(REASON_LIST_INVALID)
-            for (request in requests) {
-                val result = runCatching { NativeSuControl.apply(token.first, token.second, request) }
-                    .getOrElse { return REFUSAL("HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}") }
-                if (result == -22) return REFUSAL(REASON_UNSUPPORTED) // older L3 artifact
-                if (!NativeSuControl.applied(result)) return REFUSAL("HOOK_SU_COMPAT_SYNC_FAILED:$result")
-            }
+            // The replacement runs even when every delivery failed: a failed
+            // delivery must not keep an already revoked UID in the kernel list.
+            val token = suToken(app) ?: return@publishCurrent REASON_TOKEN_UNAVAILABLE
+            replaceKernelList(wanted) { NativeSuControl.apply(token.first, token.second, it) }
+                ?.let { return@publishCurrent it }
 
             // Only after the kernel published the new list: withdraw images for
             // grants that are gone, then commit the bookkeeping record.
             withdrawRemoved(app, previous, current)
             writeRecord(app, current)
             lastPublishedCount = wanted.size
-            Log.i(TAG, "HOOK_SU_COMPAT uid=${wanted.size} enabled=$enabled")
-            return null
+            Log.i(TAG, "HOOK_SU_COMPAT uid=${wanted.size} enabled=${snapshot.enabled}")
+            firstDeliveryFailure.takeIf { wanted.isEmpty() }
+        }?.let(::REFUSAL)
+    }
+
+    // The app and :root_directory share one RESET/ADD/COMMIT staging bank.
+    // Read under both locks so a queued deployment cannot replay a pre-revoke snapshot.
+    internal fun publishCurrent(file: File, expectedRevision: Long?, read: () -> AuthorizationSnapshot?,
+                                publish: (AuthorizationSnapshot, List<Int>) -> String?): String? = synchronized(lock) {
+        RandomAccessFile(file, "rw").use { handle ->
+            handle.channel.lock().use {
+                val snapshot = read()?.takeUnless { it.corrupt } ?: return REASON_AUTH_UNREADABLE
+                if (expectedRevision != null && snapshot.rev != expectedRevision)
+                    return "HOOK_SU_COMPAT_REVISION_CHANGED"
+                val granted = if (snapshot.enabled && !snapshot.switchPending)
+                    snapshot.grants.keys.filterNot(snapshot::revoked).sorted() else emptyList()
+                publish(snapshot, granted)
+            }
         }
+    }
+
+    internal fun replaceKernelList(wanted: List<HookSuCompatCodec.Entry>, send: (ByteArray) -> Int): String? {
+        val requests = HookSuCompatCodec.replace(wanted) ?: return REASON_LIST_INVALID
+        for (request in requests) {
+            val result = runCatching { send(request) }
+                .getOrElse { return "HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}" }
+            if (result == -22) return REASON_UNSUPPORTED
+            if (!NativeSuControl.applied(result)) return "HOOK_SU_COMPAT_SYNC_FAILED:$result"
+        }
+        return null
     }
 
     /** A named refusal: logged with its exact token and returned to publication. */

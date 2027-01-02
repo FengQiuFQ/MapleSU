@@ -247,6 +247,18 @@ object ManagerSuperuserPolicy {
         return Decision.allow(snapshot.rev, record)
     }
 
+    /** A blocked child is bound to the exact installation observed before fork. */
+    internal fun recheckPrepared(
+        snapshot: AuthorizationSnapshot,
+        callerUid: Int,
+        expected: ApplicationIdentity?,
+        readIdentity: (Int) -> ApplicationIdentity?,
+    ): Decision {
+        val current = runCatching { readIdentity(callerUid) }.getOrNull()
+        if (current == null || current != expected) return Decision.deny(SuCodes.AUTH_IDENTITY_CHANGED, snapshot.rev)
+        return decide(snapshot, callerUid, current)
+    }
+
     /** The same decision, with the caller's complete installed package set cross-checked. */
     @JvmStatic
     fun decide(
