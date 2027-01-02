@@ -280,8 +280,10 @@ static struct {
 static u32 state, control_busy;
 #ifdef MSU_BOOT_SDK_NATIVE
 static int native_host_started;
+#if !MSU_INIT_BRIDGE_CFI_LEGACY
 static int arena_execmem;
 static int arena_append64;
+#endif
 #endif
 static struct {
     maplesu_metadata_v2 common;

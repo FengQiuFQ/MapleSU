@@ -8,6 +8,7 @@
 #include <linux/slab.h>
 #include <linux/smp.h>
 #include <linux/string.h>
+#include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 #include "manager_runtime_btf.h"
 
@@ -21,6 +22,8 @@ struct msu_btf_image {
 static struct msu_btf_image running;
 static bool running_ready;
 
+static u16 btf_half(const u8 *p)
+{ return (u16)p[0] | (u16)((u16)p[1] << 8); }
 static u32 btf_word(const u8 *p)
 { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 static u32 msu_btf_kind(const u8 *t) { return btf_word(t + 4) >> 24 & 31; }

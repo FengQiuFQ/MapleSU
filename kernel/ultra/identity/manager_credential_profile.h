@@ -21,6 +21,8 @@ int msu_native_root_prepare(struct cred *prepared);
 int msu_native_su_root_prepare(struct cred *prepared);
 /* Read-only identity of the existing Ultra default Root credential objects. */
 bool msu_native_root_subject_current(void);
+void msu_native_root_avc_sync(void);
+void msu_native_root_avc_schedule_sync(void);
 
 /* Normalized immutable kernel input, not an authority or a userspace wire.
  * Default/template selection belongs to the pinned business Profile producer.
