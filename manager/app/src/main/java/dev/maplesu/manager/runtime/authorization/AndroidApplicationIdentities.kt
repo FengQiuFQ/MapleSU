@@ -22,7 +22,9 @@ internal class AndroidApplicationIdentities(
     override fun read(callingUid: Int): ApplicationIdentity? {
         if (!ApplicationIdentity.validTargetUid(callingUid)) return null
         if (SystemPackageSnapshotSource.userIdOf(callingUid) == myUserId) {
-            localReader.read(callingUid)?.let { return it }
+            // PackageManager in the current Android user already sees all installed apps
+            // for myUserId; an uninstalled UID must not spawn a root app_process fallback.
+            return localReader.read(callingUid)
         }
         return SuperuserControl.readIdentity(appContext, callingUid, scope)
     }

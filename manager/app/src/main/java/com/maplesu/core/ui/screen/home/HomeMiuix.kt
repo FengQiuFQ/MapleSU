@@ -91,8 +91,6 @@ import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.basic.IconButton
-import androidx.compose.material.icons.filled.Settings
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -135,7 +133,6 @@ fun HomePagerMiuix(
     // Ultra 环境版本与更新提示；非 Ultra / 隐藏时为 null。
     ultraEnvironment: UltraEnvironmentUpdatePanel? = null,
     sdkNotice: HomeSdkNoticeState? = null,
-    onOpenSettings: () -> Unit = {},
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
@@ -156,7 +153,6 @@ fun HomePagerMiuix(
     Scaffold(
         topBar = {
             TopBar(
-                onOpenSettings = onOpenSettings,
                 scrollBehavior = scrollBehavior,
                 backdrop = backdrop,
                 barColor = barColor,
@@ -364,7 +360,6 @@ private fun TopBar(
     ultra: UltraWordmarkState?,
     showReboot: Boolean,
     lateLoad: Boolean,
-    onOpenSettings: () -> Unit,
 ) {
     BlurredBar(backdrop) {
         Box {
@@ -378,9 +373,6 @@ private fun TopBar(
             largeTitleColor = if (ultra?.visible == true || titleFile != null) Color.Transparent else MiuixTheme.colorScheme.onSurface,
             titleColor = if (ultra?.visible == true || titleFile != null) Color.Transparent else MiuixTheme.colorScheme.onSurface,
             actions = {
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
-                }
                 if (showReboot) RebootListPopupMiuix(lateLoad = lateLoad)
             },
             scrollBehavior = scrollBehavior

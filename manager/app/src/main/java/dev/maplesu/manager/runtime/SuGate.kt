@@ -60,6 +60,31 @@ object SuGate {
 
     private val json = Json { isLenient = false }
 
+    private data class StatCache(
+        val path: String,
+        val dev: Long,
+        val ino: Long,
+        val mtimeSec: Long,
+        val mtimeNsec: Long,
+        val size: Long,
+        val attemptId: String,
+        val bootId: String,
+        val gate: Gate,
+    )
+
+    @Volatile
+    private var statCache: StatCache? = null
+
+    @Volatile
+    private var lastLoggedLine: String? = null
+
+    private fun logOnce(line: String) {
+        if (lastLoggedLine != line) {
+            lastLoggedLine = line
+            Log.w(TAG, line)
+        }
+    }
+
     /** One 64-bit token. [value] keeps the ABI's bit pattern, including bit 63. */
     data class Token(val hex: String) {
         /** Unsigned 64-bit value; a token with the high bit set is negative here. */
@@ -154,36 +179,66 @@ object SuGate {
     @JvmStatic
     fun read(context: Context, attemptId: String?, bootId: String?): Gate {
         if (attemptId.isNullOrBlank() || bootId.isNullOrBlank()) {
-            Log.w(TAG, "gate unavailable: no attempt/boot binding")
+            statCache = null
+            logOnce("gate unavailable: no attempt/boot binding")
             return Gate.UNAVAILABLE_GATE
         }
         if (bootId != dev.maplesu.manager.runtime.BootId.read()) {
-            Log.w(TAG, "gate unavailable: record belongs to another kernel boot")
+            statCache = null
+            logOnce("gate unavailable: record belongs to another kernel boot")
             return Gate.UNAVAILABLE_GATE
         }
         val file: File = File(DirtyfragAttempt.hookEvidence(context), DAEMON_FILE)
-        if (!file.isFile) {
-            Log.w(TAG, "gate unavailable: no " + file.path)
-            return Gate.UNAVAILABLE_GATE
-        }
         /*
          * The owner check is the reason a token read here is worth anything: uid 0
          * wrote it, the App cannot. A copy planted by the App has owner = the App uid
          * and is refused instead of trusted.
          */
-        val owner = runCatching { android.system.Os.stat(file.path).st_uid }.getOrNull()
-        if (owner != 0) {
-            Log.w(TAG, "gate unavailable: record owner uid=" + owner)
+        val st = runCatching { android.system.Os.stat(file.path) }.getOrNull()
+        if (st == null || !android.system.OsConstants.S_ISREG(st.st_mode)) {
+            statCache = null
+            logOnce("gate unavailable: no " + file.path)
             return Gate.UNAVAILABLE_GATE
+        }
+        if (st.st_uid != 0) {
+            statCache = null
+            logOnce("gate unavailable: record owner uid=" + st.st_uid)
+            return Gate.UNAVAILABLE_GATE
+        }
+        val mtimeNsec = if (android.os.Build.VERSION.SDK_INT >= 27) st.st_mtim.tv_nsec else 0L
+        val cached = statCache
+        if (cached != null &&
+            cached.path == file.path &&
+            cached.dev == st.st_dev &&
+            cached.ino == st.st_ino &&
+            cached.mtimeSec == st.st_mtime &&
+            cached.mtimeNsec == mtimeNsec &&
+            cached.size == st.st_size &&
+            cached.attemptId == attemptId &&
+            cached.bootId == bootId
+        ) {
+            return cached.gate
         }
         val body = runCatching { file.readText() }.getOrNull()
         if (body == null) {
-            Log.w(TAG, "gate unavailable: record unreadable")
+            statCache = null
+            logOnce("gate unavailable: record unreadable")
             return Gate.UNAVAILABLE_GATE
         }
         val gate = parse(body, attemptId, bootId)
+        statCache = StatCache(
+            path = file.path,
+            dev = st.st_dev,
+            ino = st.st_ino,
+            mtimeSec = st.st_mtime,
+            mtimeNsec = mtimeNsec,
+            size = st.st_size,
+            attemptId = attemptId,
+            bootId = bootId,
+            gate = gate,
+        )
         // Diagnostics only: the token itself is never logged.
-        Log.w(TAG, "gate state=" + gate.state + " bound=" + gate.bound +
+        logOnce("gate state=" + gate.state + " bound=" + gate.bound +
             " suGate=" + gate.suGate)
         return gate
     }

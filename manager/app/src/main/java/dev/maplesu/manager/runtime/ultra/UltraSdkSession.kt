@@ -30,6 +30,9 @@ internal object UltraSdkSession {
             !Thread.currentThread().isInterrupted &&
             UltraEnvironmentAutoSetup.blockedReason(context, bootSession = true) == null
         if (!isCurrent()) return UltraBootSdkGateway.Result(false, false, "SDK_IDENTITY_SCOPE_CHANGED")
+        if (allowed() && current(context)?.bootId == bootId && UltraLegacyCredential.read(context) != null) {
+            return UltraBootSdkGateway.Result(bound = true, submitted = false, reason = "SDK_BOUND")
+        }
         val result = UltraBootSdkGateway.connect(preferences.all[BOOTSTRAP_SUBMITTED] == bootId,
             object : UltraBootSdkGateway.Port {
                 override fun current() = allowed()
@@ -141,13 +144,14 @@ internal object UltraSdkSession {
         // The protected boot-gateway credential selects this attempt's Hook
         // transport. SDK health and cached Running/Owner do not grant admission.
         val hook = HookRootExecutor.production(context)
-        val preparationClient = if (UltraLegacyCredential.read(context) != null) {
+        val legacy = UltraLegacyCredential.read(context)
+        val preparationClient = if (legacy != null) {
             UltraRuntimeClient(RootScriptRunner { script ->
                 val executed = hook.run(script)
                 SuExecResult(executed.code, executed.output,
                     timedOut = executed.code == 124,
                     failure = executed.detail.takeIf { !executed.ok && it.isNotEmpty() })
-            }).scoped(isCurrent)
+            }).withLegacyCredential(legacy).scoped(isCurrent)
         } else client
         var preparationReason: String? = null
         val preferences = context.ultraPreferences(PREFS, Context.MODE_PRIVATE)
@@ -232,7 +236,9 @@ internal object UltraSdkSession {
             else if (result.reason == "HOTLOAD_PREPARATION_FAILED" && preparationReason != null)
                 result.copy(reason = "${result.reason}:$preparationReason")
             else result
-        }.also { UltraEnvironmentProbe.invalidateAvailability() }
+        }.also { result ->
+            if (result.submitted || !result.ready) UltraEnvironmentProbe.invalidateAvailability()
+        }
     }
 
     fun client(context: Context, @Suppress("UNUSED_PARAMETER") session: UltraBootSdkSession? = current(context)): UltraRuntimeClient =

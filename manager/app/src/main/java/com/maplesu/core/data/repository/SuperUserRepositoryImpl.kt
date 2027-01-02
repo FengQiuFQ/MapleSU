@@ -15,10 +15,15 @@ import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.ipc.RootService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import com.maplesu.core.BuildConfig
 import com.maplesu.core.IKsuInterface
 import com.maplesu.core.Natives
@@ -57,8 +62,20 @@ class SuperUserRepositoryImpl : SuperUserRepository {
 
     companion object {
         private const val TAG = "SuperUserRepository"
+        private const val LABEL_CACHE_MAX_ENTRIES = 2048
+        private const val LABEL_RESOLVE_WORKERS = 4
         private val appReads = dev.maplesu.manager.runtime.BoundedPageRead<Result<Pair<List<AppInfo>, List<Int>>>>()
         private val profileReads = dev.maplesu.manager.runtime.BoundedPageRead<Result<List<AppInfo>>>()
+
+        private data class LabelCacheKey(
+            val packageName: String,
+            val uid: Int,
+            val lastUpdateTime: Long,
+            val sourceDir: String?,
+            val localeTag: String,
+        )
+
+        private val labelCache = ConcurrentHashMap<LabelCacheKey, String>()
     }
 
     /**
@@ -78,8 +95,7 @@ class SuperUserRepositoryImpl : SuperUserRepository {
         }
         return try {
             val key = ActivationReadScope(activation, requestedMode)
-            if (requestedMode == WorkMode.LITE) appReads.readLocal(key, query)
-            else appReads.readResult(key, query)
+            appReads.readResult(key, query)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -97,15 +113,10 @@ class SuperUserRepositoryImpl : SuperUserRepository {
             }
         }
 
-    /** 已验证身份只选择只读后端；授权状态仍必须由本次 SDK 列表回执确认。 */
+    /** 已验证身份只选择只读后端；不因缓存状态添加软件前置准入门。 */
     private fun usesReadyUltraBackend(): Boolean {
         if (dev.maplesu.manager.runtime.authorization.ManagerAuthorizations.usesManagerAuthority(ksuApp)) return false
-        if (UltraEnvironmentProbe.usesUltraBackend(ksuApp)) return true
-        val state = runCatching { UltraEnvironmentProbe.refresh(ksuApp, force = false) }
-            .getOrDefault(UltraEnvironmentProbe.State.Unknown)
-        if (UltraEnvironmentProbe.usesUltraBackend(ksuApp)) return true
-        check(state == UltraEnvironmentProbe.State.NoKey) { "ULTRA_ENV_NOT_READY_RETRY" }
-        return false
+        return UltraEnvironmentProbe.usesUltraBackend(ksuApp)
     }
 
     /** LITE 根据已验证实现身份分流，SDK 暂时不可用时不启动旧 direct/RootService。 */
@@ -192,19 +203,18 @@ class SuperUserRepositoryImpl : SuperUserRepository {
                 }
 
                 val packages = slice.list
-                val newApps = packages.filter {
+                val filteredPackages = packages.filter {
                     val ai = it.applicationInfo ?: return@filter false
                     ai.uid != WEBVIEW_ZYGOTE_UID &&
                             (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0
-                }.mapNotNull {
-                    // 🟠（v2.19）`applicationInfo` 是平台类型、会被系统裁剪，`!!` 一碰就 NPE
-                    //（与 data/model/AppInfo.kt 的 `?: -1` 同一个坑）。上面的 filter 已经保证
-                    // 非空，这里再兜一次：真为 null 就跳过这条，语义不变（不会少一条正常数据）。
-                    val appInfo = it.applicationInfo ?: return@mapNotNull null
-                    val profile = Natives.getAppProfile(it.packageName, appInfo.uid)
+                }
+                val labeledPackages = resolveLabelsParallel(pm, filteredPackages, ModeRuntime.activation)
+                val newApps = labeledPackages.mapNotNull { (pkg, label) ->
+                    val appInfo = pkg.applicationInfo ?: return@mapNotNull null
+                    val profile = Natives.getAppProfile(pkg.packageName, appInfo.uid)
                     AppInfo(
-                        label = appInfo.loadLabel(pm).toString(),
-                        packageInfo = it,
+                        label = label,
+                        packageInfo = pkg,
                         profile = profile,
                     )
                 }.toMutableList()
@@ -254,17 +264,82 @@ class SuperUserRepositoryImpl : SuperUserRepository {
         return direct ?: info.packageName
     }
 
+    private fun loadAppLabelCached(
+        pm: PackageManager,
+        info: PackageInfo,
+        ai: ApplicationInfo,
+        localeTag: String,
+    ): String {
+        val key = LabelCacheKey(info.packageName, ai.uid, info.lastUpdateTime, ai.sourceDir, localeTag)
+        labelCache[key]?.let { return it }
+        val resolved = loadAppLabel(pm, info, ai)
+        if (labelCache.size >= LABEL_CACHE_MAX_ENTRIES) {
+            labelCache.clear()
+        }
+        labelCache[key] = resolved
+        return resolved
+    }
+
+    private suspend fun resolveLabelsParallel(
+        pm: PackageManager,
+        packages: List<PackageInfo>,
+        activation: Any,
+    ): List<Pair<PackageInfo, String>> {
+        if (packages.isEmpty()) return emptyList()
+        val localeTag = Locale.getDefault().toLanguageTag()
+        val results = arrayOfNulls<Pair<PackageInfo, String>>(packages.size)
+        val uncachedIndices = ArrayList<Int>(packages.size)
+        for (i in packages.indices) {
+            val info = packages[i]
+            val ai = info.applicationInfo ?: continue
+            val key = LabelCacheKey(info.packageName, ai.uid, info.lastUpdateTime, ai.sourceDir, localeTag)
+            val cached = labelCache[key]
+            if (cached != null) {
+                results[i] = info to cached
+            } else {
+                uncachedIndices.add(i)
+            }
+        }
+        if (uncachedIndices.isNotEmpty()) {
+            val workerCount = minOf(LABEL_RESOLVE_WORKERS, uncachedIndices.size)
+            val chunkSize = (uncachedIndices.size + workerCount - 1) / workerCount
+            coroutineScope {
+                val jobs = (0 until workerCount).map { worker ->
+                    val start = worker * chunkSize
+                    val end = minOf(start + chunkSize, uncachedIndices.size)
+                    async(Dispatchers.IO) {
+                        for (pos in start until end) {
+                            currentCoroutineContext().ensureActive()
+                            check(ModeRuntime.activation === activation) { "PAGE_QUERY_CONTEXT_CHANGED" }
+                            val idx = uncachedIndices[pos]
+                            val info = packages[idx]
+                            val ai = info.applicationInfo ?: continue
+                            results[idx] = info to loadAppLabelCached(pm, info, ai, localeTag)
+                        }
+                    }
+                }
+                jobs.awaitAll()
+            }
+        }
+        return results.filterNotNull()
+    }
+
     /** Hook publishes a restricted SU endpoint; application discovery uses PackageManager + cross-user snapshot. */
     private suspend fun loadHookAppList(): Pair<List<AppInfo>, List<Int>> {
+        val myUserId = ksuApp.applicationInfo.uid / 100_000
         val (grants, delivery, crossUser) = PageReadDeadline.onWorker(PageReadDeadline.limitNanos(5_000L)) {
             val (g, d, scope) = readHookPageSnapshotWithScope()
-            val extra = runCatching { SuperuserControl.readCrossUserPackages(ksuApp, scope) }.getOrNull()
+            val extra = runCatching {
+                SuperuserControl.readCrossUserPackages(
+                    ksuApp,
+                    scope,
+                    hasCrossUserEntries = g.hasCrossUserEntries(myUserId),
+                )
+            }.getOrNull()
             Triple(g, d, extra)
         }
-        val scan = currentCoroutineContext()
         val activation = ModeRuntime.activation
         val pm = ksuApp.packageManager
-        val myUserId = ksuApp.applicationInfo.uid / 100_000
         val mergedPackages = LinkedHashMap<Pair<String, Int>, PackageInfo>()
         for (info in pm.getInstalledPackages(0)) {
             val ai = info.applicationInfo ?: continue
@@ -278,11 +353,10 @@ class SuperUserRepositoryImpl : SuperUserRepository {
                 mergedPackages.putIfAbsent(info.packageName to ai.uid, info)
             }
         }
-        val apps = mergedPackages.values.map { info ->
-            scan.ensureActive()
-            check(ModeRuntime.activation === activation) { "PAGE_QUERY_CONTEXT_CHANGED" }
+        val labeled = resolveLabelsParallel(pm, mergedPackages.values.toList(), activation)
+        val apps = labeled.map { (info, label) ->
             val ai = requireNotNull(info.applicationInfo)
-            AppInfo(label = loadAppLabel(pm, info, ai), packageInfo = info,
+            AppInfo(label = label, packageInfo = info,
                 profile = grants.profile(info.packageName, ai.uid),
                 authorizationStale = grants.isStale(info.packageName, ai.uid), authorizationPending = grants.pendingApply)
                 .apply { currentDeliveryRead = delivery }
@@ -409,10 +483,11 @@ class SuperUserRepositoryImpl : SuperUserRepository {
             }
         }
 
-        val apps = mergedPackages.values.mapNotNull { info ->
+        val labeled = resolveLabelsParallel(pm, mergedPackages.values.toList(), ModeRuntime.activation)
+        val apps = labeled.mapNotNull { (info, label) ->
             val ai = info.applicationInfo ?: return@mapNotNull null
             AppInfo(
-                label = loadAppLabel(pm, info, ai),
+                label = label,
                 packageInfo = info,
                 profile = Natives.getAppProfile(info.packageName, ai.uid),
             )
@@ -474,14 +549,11 @@ class SuperUserRepositoryImpl : SuperUserRepository {
                     merged.values.toList()
                 }
                 traceUltraListStage("labels") {
-                    installed.mapNotNull { info ->
-                        scan.ensureActive()
-                        check(ModeRuntime.activation === activation) { "PAGE_QUERY_CONTEXT_CHANGED" }
-                        val ai = info.applicationInfo ?: return@mapNotNull null
-                        if (ai.uid == WEBVIEW_ZYGOTE_UID || (ai.flags and ApplicationInfo.FLAG_HAS_CODE) == 0)
-                            return@mapNotNull null
-                        info to loadAppLabel(pm, info, ai)
+                    val eligible = installed.filter { info ->
+                        val ai = info.applicationInfo ?: return@filter false
+                        ai.uid != WEBVIEW_ZYGOTE_UID && (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0
                     }
+                    resolveLabelsParallel(pm, eligible, activation)
                 }
             },
             refresh = { traceUltraListStage("sdk_refresh") { delivery = refreshUltraDelivery(); true } },

@@ -458,8 +458,10 @@ internal class UltraKernelPlan private constructor(
                 input.readFully(container)
             }
             if (Thread.currentThread().isInterrupted) throw java.io.IOException("CANCELLED")
-            // This freshly read component has no other owner; RAW needs no decoding copy.
-            return if (report.compression == "RAW_ARM64") container else KernelCompression.decode(
+            // This freshly read component has no other owner; unappended RAW needs no decoding copy.
+            return if (report.compression == "RAW_ARM64" &&
+                KernelCompression.rawArm64Length(container) == container.size
+            ) container else KernelCompression.decode(
                 container, report.compression, KernelCompression.MAX_KERNEL_BYTES,
             )
         }

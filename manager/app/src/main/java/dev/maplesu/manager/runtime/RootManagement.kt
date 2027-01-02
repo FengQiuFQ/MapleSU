@@ -32,6 +32,15 @@ object RootManagement {
     internal fun startModule(context: Context, argv: List<String>): Process {
         check(Looper.myLooper() != Looper.getMainLooper()) { "MANAGEMENT_BACKGROUND_THREAD_REQUIRED" }
         if (ModeRuntime.active == WorkMode.KSU) return start(context, argv)
+        if (HookRootExecutor.production(context).available()) {
+            val environment = if (UltraEnvironmentProbe.usesUltraBackend(context)) {
+                runCatching { UltraSdkCredentials.client(context).captureModuleEnvironment() }
+                    .getOrElse { ModuleTaskEnvironment.captureNonSdk(hook = true) }
+            } else {
+                ModuleTaskEnvironment.captureNonSdk(hook = true)
+            }
+            return SdkRootShellClient.startModule(context, argv, environment, RootBackend.HOOK)
+        }
         if (UltraEnvironmentProbe.usesUltraBackend(context) || ModeRuntime.active == WorkMode.LITE) {
             val environment = try {
                 UltraSdkCredentials.client(context).captureModuleEnvironment()
@@ -46,10 +55,6 @@ object RootManagement {
             }
             return SdkRootShellClient.startModule(context, argv, environment)
         }
-        if (HookRootExecutor.production(context).available()) {
-            return SdkRootShellClient.startModule(context, argv,
-                ModuleTaskEnvironment.captureNonSdk(hook = true), RootBackend.HOOK)
-        }
         error("MANAGEMENT_MODE_UNRESOLVED")
     }
 
@@ -63,8 +68,8 @@ object RootManagement {
         openHook: () -> Process = { error("MANAGEMENT_HOOK_UNAVAILABLE") },
     ): Process = when {
         mode == WorkMode.KSU -> openKsu()
-        usesSdk -> openSdk()
         usesHook -> openHook()
+        usesSdk -> openSdk()
         mode == WorkMode.LITE -> openSdk()
         else -> error("MANAGEMENT_MODE_UNRESOLVED")
     }
@@ -97,8 +102,8 @@ object RootManagement {
         openHook: () -> Shell = { error("MANAGEMENT_HOOK_UNAVAILABLE") },
     ): Shell {
         if (mode != WorkMode.KSU) return when {
-            usesSdk -> openSdk()
             usesHook -> openHook()
+            usesSdk -> openSdk()
             mode == WorkMode.LITE -> openSdk()
             else -> error("MANAGEMENT_MODE_UNRESOLVED")
         }

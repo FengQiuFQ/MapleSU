@@ -72,12 +72,10 @@ u64 msu_management_capabilities(void);
  * remains the original Manager UID after this session commits new credentials.
  * Atomic/IRQ-disabled contexts return -EWOULDBLOCK before session locking. */
 int msu_management_authorize(u32 *principal_uid, u32 *epoch);
-#ifdef MSU_BOOT_SDK_NATIVE
 /* Atomic/kprobe-safe read-only query: true when current holds an attached
  * management session (never takes a mutex or sleeps). */
 bool msu_management_has_current_task_fast(void);
 bool msu_management_has_live_sessions(void);
-#endif
 /* Same current-task protocol, with a bounded operation list for real init-user-
  * namespace root. Root may synchronize/read the existing durable factory mirror
  * (UID_COMMIT/READBACK handle=0), never create UID policy or control installation.

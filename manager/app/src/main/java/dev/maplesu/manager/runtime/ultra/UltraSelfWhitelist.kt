@@ -10,6 +10,9 @@ internal const val SU_DELIVERY_INCOMPLETE = "ERR_SU_DELIVERY_INCOMPLETE"
 /** `KModErr::ERR_MODULE_STORAGE_NOT_FOUND`; a fresh environment has no uid-profile blob yet. */
 internal const val ERR_MODULE_STORAGE_NOT_FOUND = -19964
 
+@Volatile
+private var hookStorageAbsentScope: Pair<String?, Any>? = null
+
 /**
  * `su_auth` 读写的窄端口：生产实现是 [UltraRuntimeClient]，主机测试注入 fake。
  *
@@ -233,8 +236,32 @@ object UltraSelfWhitelist {
         if (profiles == null) return Result(false, false, false, false, false,
             port.uidProfileReadError() ?: "READ_FAILED", receipt = readReceipt, readReceipt = readReceipt)
         val present = profiles.any { it.uid == uid && it.allow }
-        // Always synchronize this already-committed decision: list membership alone
-        // does not establish the current installation's standard-su delivery.
+        if (present) {
+            hookStorageAbsentScope = null
+            return Result(
+                inList = true,
+                added = false,
+                alreadyPresent = true,
+                attempted = false,
+                listVerified = true,
+                readReceipt = readReceipt,
+            )
+        }
+        val scopeKey = dev.maplesu.manager.runtime.BootId.read() to dev.maplesu.manager.workmode.ModeRuntime.activation
+        if (hookRoute && hookStorageAbsentScope == scopeKey) {
+            return Result(
+                inList = false,
+                added = false,
+                alreadyPresent = false,
+                attempted = false,
+                listVerified = false,
+                failure = null,
+                readReceipt = readReceipt,
+                mirrorPending = true,
+                hookRouteApplied = true,
+                detail = "hookRouteApplied=true mirrorPending=DEFERRED_CACHED",
+            )
+        }
         val attempt = UltraAuthorization.setUidGranted(context, uid, packageName, true, scope,
             durableDecisionCommitted = true)
         // The Manager authority decision is committed (authority.succeeded already
@@ -243,7 +270,10 @@ object UltraSelfWhitelist {
         // enforces the decision it just committed; keep the real receipt and report
         // the mirror honestly pending/retried instead of a hard unverified state.
         deferredHookRouteResult(authority.succeeded, attempt, hookRoute, present,
-            attempt.readReceipt ?: readReceipt)?.let { return it }
+            attempt.readReceipt ?: readReceipt)?.let {
+            hookStorageAbsentScope = scopeKey
+            return it
+        }
         return Result(attempt.decisionVerified && attempt.succeeded, added = !present && attempt.succeeded,
             alreadyPresent = present, attempted = true, listVerified = attempt.decisionVerified,
             failure = attempt.error, receipt = attempt.receipt, readReceipt = attempt.readReceipt)

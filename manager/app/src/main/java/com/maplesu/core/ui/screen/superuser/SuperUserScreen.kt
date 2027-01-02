@@ -36,11 +36,12 @@ fun SuperUserPager(
 
     LaunchedEffect(isCurrentPage, activeMode) {
         if (isCurrentPage) {
-            viewModel.refreshSuState()
             val state = viewModel.uiState.value
             if (!state.hasLoaded && !state.isRefreshing) {
                 viewModel.initializePreferences()
                 viewModel.loadAppList()
+            } else if (state.hasLoaded) {
+                viewModel.refreshSuState()
             }
         } else if (!uiState.searchStatus.isCollapsed()) {
             viewModel.updateSearchStatus(uiState.searchStatus.copy(searchText = "", current = SearchStatus.Status.COLLAPSED))
@@ -64,29 +65,24 @@ fun SuperUserPager(
         onPauseOrDispose {}
     }
 
-    val onSearchTextChange: (String) -> Unit = viewModel::updateSearchText
-    val onToggleShowSystemApps: () -> Unit = {
-        viewModel.toggleShowSystemApps()
+    val actions = androidx.compose.runtime.remember(viewModel, navigator) {
+        val onSearchTextChange: (String) -> Unit = viewModel::updateSearchText
+        SuperUserActions(
+            onRefresh = { viewModel.loadAppList(force = true) },
+            onOpenSulog = { navigator.push(Route.Sulog) },
+            onSearchTextChange = onSearchTextChange,
+            onSearchStatusChange = viewModel::updateSearchStatus,
+            onClearSearch = { onSearchTextChange("") },
+            onToggleShowSystemApps = { viewModel.toggleShowSystemApps() },
+            onToggleShowOnlyPrimaryUserApps = { viewModel.toggleShowOnlyPrimaryUserApps() },
+            onUpdateSortConfig = { viewModel.updateSortConfig(it) },
+            onOpenProfile = { group ->
+                navigator.push(Route.AppProfile(group.uid))
+                viewModel.markNeedRefresh()
+            },
+            onEnableSu = viewModel::enableSu,
+        )
     }
-    val onToggleShowOnlyPrimaryUserApps: () -> Unit = {
-        viewModel.toggleShowOnlyPrimaryUserApps()
-    }
-    val onOpenProfile: (GroupedApps) -> Unit = { group ->
-        navigator.push(Route.AppProfile(group.uid))
-        viewModel.markNeedRefresh()
-    }
-    val actions = SuperUserActions(
-        onRefresh = { viewModel.loadAppList(force = true) },
-        onOpenSulog = { navigator.push(Route.Sulog) },
-        onSearchTextChange = onSearchTextChange,
-        onSearchStatusChange = viewModel::updateSearchStatus,
-        onClearSearch = { onSearchTextChange("") },
-        onToggleShowSystemApps = onToggleShowSystemApps,
-        onToggleShowOnlyPrimaryUserApps = onToggleShowOnlyPrimaryUserApps,
-        onUpdateSortConfig = { viewModel.updateSortConfig(it) },
-        onOpenProfile = onOpenProfile,
-        onEnableSu = viewModel::enableSu,
-    )
 
     when (LocalUiMode.current) {
         UiMode.Miuix -> SuperUserPagerMiuix(

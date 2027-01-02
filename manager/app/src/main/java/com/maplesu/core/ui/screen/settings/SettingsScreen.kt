@@ -54,64 +54,82 @@ fun SettingPager(
 
     val appearanceRevision = com.maplesu.core.ui.util.WallpaperPrefs.observe()
     val detectionRevision by dev.maplesu.manager.workmode.ModeRuntime.detectionRevision.collectAsStateWithLifecycle()
-    LaunchedEffect(isCurrentPage, appearanceRevision, detectionRevision) {
-        if (isCurrentPage) viewModel.refresh()
+    var lastHandledDetectionRevision by rememberSaveable { mutableStateOf(-1L) }
+    var lastHandledAppearanceRevision by rememberSaveable { mutableStateOf(appearanceRevision) }
+    LaunchedEffect(isCurrentPage, detectionRevision) {
+        if (isCurrentPage) {
+            val detectionChanged = lastHandledDetectionRevision != detectionRevision
+            lastHandledDetectionRevision = detectionRevision
+            viewModel.refresh(force = detectionChanged)
+        }
+    }
+    LaunchedEffect(isCurrentPage, appearanceRevision) {
+        if (isCurrentPage && lastHandledAppearanceRevision != appearanceRevision) {
+            lastHandledAppearanceRevision = appearanceRevision
+            viewModel.refreshAppearanceOnly()
+        }
     }
 
     LifecycleResumeEffect(Unit) {
         if (initialResumeHandled.value && latestIsCurrentPage) {
-            viewModel.refresh()
+            viewModel.refresh(force = false)
         }
         initialResumeHandled.value = true
         onPauseOrDispose { }
     }
 
-    val actions = SettingsScreenActions(
-        onSetCheckUpdate = viewModel::setCheckUpdate,
-        onSetCheckModuleUpdate = viewModel::setCheckModuleUpdate,
-        onOpenTheme = { navigator.push(Route.ColorPalette) },
-        onOpenAppearance = { navigator.push(Route.Appearance) },
-        onOpenImages = { navigator.push(Route.AppearanceImages) },
-        onOpenWallpaper = { navigator.push(Route.Wallpaper) },
-        onOpenThemeStore = { navigator.push(Route.ThemeStore) },
-        onOpenFont = { navigator.push(Route.ThemeFont) },
-        onOpenLayout = { navigator.push(Route.ThemeLayout) },
-        onSetUiModeIndex = { index ->
-            viewModel.setUiMode(if (index == 0) UiMode.Miuix.value else UiMode.Material.value)
-        },
-        onOpenProfileTemplate = { navigator.push(Route.AppProfileTemplate) },
-        onSetSuCompatMode = viewModel::setSuCompatMode,
-        onSetKernelUmountEnabled = viewModel::setKernelUmountEnabled,
-        onSetSelinuxHideEnabled = viewModel::setSelinuxHideEnabled,
-        onSetJailbreakSelinuxHide = viewModel::setJailbreakSelinuxHide,
-        onSetUltraModulePolicyLoad = viewModel::setUltraModulePolicyLoad,
-        onSetUltraModulePolicyHide = { enabled ->
-            if (enabled && uiState.ultraModulePolicy.hideNeedsRiskConfirmation) showUltraPolicyRisk = true
-            else viewModel.setUltraModulePolicyHide(enabled)
-        },
-        onSetSulogEnabled = viewModel::setSulogEnabled,
-        onSetAdbRootEnabled = viewModel::setAdbRootEnabled,
-        onSetShellSuAdbOnlyEnabled = viewModel::setShellSuAdbOnlyEnabled,
-        onSetDefaultUmountModules = viewModel::setDefaultUmountModules,
-        onSetEnableWebDebugging = viewModel::setEnableWebDebugging,
-        onSetAutoJailbreak = viewModel::setAutoJailbreak,
-        onSetUseSoftReboot = viewModel::setUseSoftReboot,
-        onOpenAbout = { navigator.push(Route.About) },
-        onOpenWorkMode = {
-            // 临时越狱下该行已置灰（不可点）；守卫保证任何调用路径都不会从设置页发起切换。
-            if (!uiState.hiddenMasked && !uiState.isLateLoadMode &&
-                uiState.workModeEntry.showSettingsRow) {
-                showWorkModeSheet = true
-            }
-        },
-        onSetStealthEnabled = viewModel::setStealthEnabled,
-        onOpenNormalHidden = viewModel::openNormalHidden,
-        onSetWebAdminEnabled = viewModel::setWebAdminEnabled,
-        onCopyWebAdminUrl = viewModel::copyWebAdminUrl,
-        onOpenWebAdminUrl = viewModel::openWebAdminUrl,
-        onOpenLiteHidden = dropUnlessResumed { navigator.push(Route.LiteHidden) },
-        onOpenWebUiSelfCheck = dropUnlessResumed { navigator.push(Route.WebUiSelfCheck) },
-    )
+    val latestUiState by rememberUpdatedState(uiState)
+    val openLiteHidden = dropUnlessResumed { navigator.push(Route.LiteHidden) }
+    val openWebUiSelfCheck = dropUnlessResumed { navigator.push(Route.WebUiSelfCheck) }
+    val actions = androidx.compose.runtime.remember(viewModel, navigator) {
+        SettingsScreenActions(
+            onSetCheckUpdate = viewModel::setCheckUpdate,
+            onSetCheckModuleUpdate = viewModel::setCheckModuleUpdate,
+            onOpenTheme = { navigator.push(Route.ColorPalette) },
+            onOpenAppearance = { navigator.push(Route.Appearance) },
+            onOpenImages = { navigator.push(Route.AppearanceImages) },
+            onOpenWallpaper = { navigator.push(Route.Wallpaper) },
+            onOpenThemeStore = { navigator.push(Route.ThemeStore) },
+            onOpenFont = { navigator.push(Route.ThemeFont) },
+            onOpenLayout = { navigator.push(Route.ThemeLayout) },
+            onSetUiModeIndex = { index ->
+                viewModel.setUiMode(if (index == 0) UiMode.Miuix.value else UiMode.Material.value)
+            },
+            onOpenProfileTemplate = { navigator.push(Route.AppProfileTemplate) },
+            onSetSuCompatMode = viewModel::setSuCompatMode,
+            onSetKernelUmountEnabled = viewModel::setKernelUmountEnabled,
+            onSetSelinuxHideEnabled = viewModel::setSelinuxHideEnabled,
+            onSetJailbreakSelinuxHide = viewModel::setJailbreakSelinuxHide,
+            onSetUltraModulePolicyLoad = viewModel::setUltraModulePolicyLoad,
+            onSetUltraModulePolicyHide = { enabled ->
+                if (enabled && latestUiState.ultraModulePolicy.hideNeedsRiskConfirmation) showUltraPolicyRisk = true
+                else viewModel.setUltraModulePolicyHide(enabled)
+            },
+            onSetSulogEnabled = viewModel::setSulogEnabled,
+            onSetAdbRootEnabled = viewModel::setAdbRootEnabled,
+            onSetShellSuAdbOnlyEnabled = viewModel::setShellSuAdbOnlyEnabled,
+            onSetDefaultUmountModules = viewModel::setDefaultUmountModules,
+            onSetEnableWebDebugging = viewModel::setEnableWebDebugging,
+            onSetAutoJailbreak = viewModel::setAutoJailbreak,
+            onSetUseSoftReboot = viewModel::setUseSoftReboot,
+            onOpenAbout = { navigator.push(Route.About) },
+            onOpenWorkMode = {
+                // 临时越狱下该行已置灰（不可点）；守卫保证任何调用路径都不会从设置页发起切换。
+                val current = latestUiState
+                if (!current.hiddenMasked && !current.isLateLoadMode &&
+                    current.workModeEntry.showSettingsRow) {
+                    showWorkModeSheet = true
+                }
+            },
+            onSetStealthEnabled = viewModel::setStealthEnabled,
+            onOpenNormalHidden = viewModel::openNormalHidden,
+            onSetWebAdminEnabled = viewModel::setWebAdminEnabled,
+            onCopyWebAdminUrl = viewModel::copyWebAdminUrl,
+            onOpenWebAdminUrl = viewModel::openWebAdminUrl,
+            onOpenLiteHidden = { openLiteHidden() },
+            onOpenWebUiSelfCheck = { openWebUiSelfCheck() },
+        )
+    }
 
     when (LocalUiMode.current) {
         UiMode.Miuix -> SettingPagerMiuix(uiState, actions, bottomInnerPadding, appearanceOnly, onBack, miuixListState, miuixTopBarState,

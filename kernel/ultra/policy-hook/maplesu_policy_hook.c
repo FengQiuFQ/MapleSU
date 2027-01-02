@@ -77,7 +77,7 @@ static MSU_PH_NOCFI int ph_copy_in(void *to, uptr raw_user, unsigned long bytes)
         return -14;
     if (!copy_in(to, (const void *)raw_user, bytes))
         return 0;
-    if (((u64)raw_user >> 60) != 0)
+    if (raw_user != u)
         return copy_in(to, (const void *)u, bytes) ? -14 : 0;
     return -14;
 }
@@ -88,7 +88,7 @@ static MSU_PH_NOCFI int ph_copy_out(uptr raw_user, const void *from, unsigned lo
         return -14;
     if (!copy_out((void *)raw_user, from, bytes))
         return 0;
-    if (((u64)raw_user >> 60) != 0)
+    if (raw_user != u)
         return copy_out((void *)u, from, bytes) ? -14 : 0;
     return -14;
 }

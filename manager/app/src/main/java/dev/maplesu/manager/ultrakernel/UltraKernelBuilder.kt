@@ -330,14 +330,13 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                 ) { "ULTRA_KERNEL_RECOVERY_PREIMAGE_MISMATCH" }
                 // RAW bytes are already a private, independently patched result. Encoding them
                 // again would only duplicate the whole kernel while both input arrays are live.
-                val containerBytes = when (source.compression) {
-                    "RAW_ARM64" -> {
-                        if (Thread.currentThread().isInterrupted) throw java.io.IOException("CANCELLED")
-                        result.kernel
-                    }
-                    // The original legacy stream was decoded above and has no trailing container bytes.
-                    "LZ4_LEGACY" -> KernelCompression.encode(result.kernel, source.compression)
-                    else -> KernelCompression.encodeKernelComponent(result.kernel, originalComponent, source.compression)
+                val containerBytes = if (source.compression == "RAW_ARM64" &&
+                    originalComponent.size == result.kernel.size
+                ) {
+                    if (Thread.currentThread().isInterrupted) throw java.io.IOException("CANCELLED")
+                    result.kernel
+                } else {
+                    KernelCompression.encodeKernelComponent(result.kernel, originalComponent, source.compression)
                 }
                 container.writeBytes(containerBytes)
                 val output = File(workspace, "candidate-${asset.id}-${kernelSha.take(12)}.img")
@@ -365,7 +364,9 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                                 "ULTRA_KERNEL_RECOVERY_SOURCE_CHANGED"
                             }
                             completeRecord = UltraKernelRecoveryEnvelope.write(recoveryRecord, snapshot,
-                                originalComponent.takeUnless { source.compression == "RAW_ARM64" }, workspace)
+                                originalComponent.takeUnless {
+                                    source.compression == "RAW_ARM64" && originalComponent.size == raw.size
+                                }, workspace)
                             exactContainerRecord = rebuildBase === base
                         } catch (error: BootImageRecovery.CapacityException) {
                             recoveryFallback = error.message
@@ -433,9 +434,9 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
                 val componentSha = verifyKernelComponent(output, after, containerBytes)
                 // The full encoded component was compared with disk above. Reuse that buffer
                 // for the round-trip check instead of reading another component-sized array.
-                val readbackKernelSha = when (after.compression) {
-                    "RAW_ARM64" -> componentSha
-                    "LZ4_LEGACY" -> KernelCompression.decodedLegacySha256(
+                val readbackKernelSha = when {
+                    after.compression == "RAW_ARM64" && containerBytes.size == decodedKernelBytes -> componentSha
+                    after.compression == "LZ4_LEGACY" -> KernelCompression.decodedLegacySha256(
                         containerBytes, decodedKernelBytes)
                     else -> UltraKernelSpec.sha256(decodeKernelComponent(containerBytes, after.compression))
                 }
@@ -531,7 +532,7 @@ internal class UltraKernelBuilder @JvmOverloads constructor(
     private fun decodeKernelComponent(component: ByteArray, compression: String): ByteArray {
         if (Thread.currentThread().isInterrupted) throw java.io.IOException("CANCELLED")
         // Only this builder owns the component; the public codec still returns independent arrays.
-        return if (compression == "RAW_ARM64") component
+        return if (compression == "RAW_ARM64" && KernelCompression.rawArm64Length(component) == component.size) component
             else KernelCompression.decode(component, compression, KernelCompression.MAX_KERNEL_BYTES)
     }
 

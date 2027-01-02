@@ -155,13 +155,21 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
 
     size_t count = 0;
     int error = 0;
+    Elf64_Sym cancel_work_fallback = {0};
+    int has_cancel_work_fallback = 0;
     const size_t prefix_len = sizeof(direct_prefix) - 1;
     for (size_t index = 1; index < total_syms; ++index) {
         Elf64_Sym symbol;
         memcpy(&symbol, module + symtab.sh_offset + index * sizeof(symbol), sizeof(symbol));
-        if (symbol.st_shndx != SHN_UNDEF) continue;
         const char *name = string_at(module, &strings, symbol.st_name);
         if (!name) { error = -EINVAL; break; }
+        if (symbol.st_shndx != SHN_UNDEF) {
+            if (!strcmp(name, "msu_cancel_work_fallback")) {
+                cancel_work_fallback = symbol;
+                has_cancel_work_fallback = 1;
+            }
+            continue;
+        }
         if (ignored_undef_symbol(name)) continue;
 
         if (!strncmp(name, direct_prefix, prefix_len)) {
@@ -179,13 +187,16 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
 
     int bound_any = 0;
     int bss_dirty = 0;
-    int missing_alloc_profiling = 0;
+    int disable_alloc_profiling = bss_index && (codetag_name_offset != 0 || rela_codetag_index != 0);
     if (!error && count > 0) {
         error = resolver(context, requested, addresses, count);
         if (error > 0) error = -EINVAL;
         if (!error) {
             for (size_t i = 0; i < count; ++i) {
                 if (must_resolve[i] && (!addresses[i] || (addresses[i] & 3))) {
+                    if (has_cancel_work_fallback && !strcmp(requested[i], "cancel_work")) {
+                        continue;
+                    }
                     error = -ENOENT;
                     break;
                 }
@@ -194,7 +205,19 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
         if (!error) {
             for (size_t i = 0; i < count; ++i) {
                 const size_t sym_idx = sym_indexes[i];
-                if (addresses[i]) {
+                const int force_zero_profiling =
+                    !must_resolve[i] && bss_index && !strcmp(requested[i], "mem_alloc_profiling_key");
+                if (must_resolve[i] && (!addresses[i] || (addresses[i] & 3)) &&
+                    has_cancel_work_fallback && !strcmp(requested[i], "cancel_work")) {
+                    Elf64_Sym symbol;
+                    memcpy(&symbol, module + symtab.sh_offset + sym_idx * sizeof(symbol), sizeof(symbol));
+                    symbol.st_info = ELF64_ST_INFO(ELF64_ST_BIND(symbol.st_info), STT_FUNC);
+                    symbol.st_shndx = cancel_work_fallback.st_shndx;
+                    symbol.st_value = cancel_work_fallback.st_value;
+                    symbol.st_size = cancel_work_fallback.st_size;
+                    memcpy(module + symtab.sh_offset + sym_idx * sizeof(symbol), &symbol, sizeof(symbol));
+                    bound_any = 1;
+                } else if (addresses[i] && !force_zero_profiling) {
                     Elf64_Sym symbol;
                     memcpy(&symbol, module + symtab.sh_offset + sym_idx * sizeof(symbol), sizeof(symbol));
                     symbol.st_shndx = SHN_ABS;
@@ -215,7 +238,7 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
                     bss_dirty = 1;
                     bound_any = 1;
                     if (!strcmp(requested[i], "mem_alloc_profiling_key")) {
-                        missing_alloc_profiling = 1;
+                        disable_alloc_profiling = 1;
                     }
                 }
             }
@@ -225,7 +248,7 @@ int msu_bind_legacy_direct(void *buffer, size_t bytes, msu_direct_resolver resol
     if (!error && bss_dirty) {
         memcpy(module + header.e_shoff + bss_index * sizeof(bss), &bss, sizeof(bss));
     }
-    if (!error && missing_alloc_profiling) {
+    if (!error && disable_alloc_profiling) {
         /*
          * Keep .codetag.alloc_tags allocated (SHF_ALLOC | SHF_WRITE) so PC-relative
          * ADRP/ADD relocations in .rela.text / .rela.init.text referencing local

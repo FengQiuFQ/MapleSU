@@ -280,6 +280,10 @@ class MainActivity : ComponentActivity() {
         // 🔴 2026-10-30：内置默认壁纸已移除 —— 启动时**不再**播种任何默认图。
         //    壁纸为空就是纯主题背景，只有用户自己选的壁纸才会被渲染（见 WallpaperHost）。
         deployRuntimeOffMainThread()
+        lifecycleScope.launch(Dispatchers.IO) {
+            dev.maplesu.manager.jailbreak.ExternalHandoverPreferences.syncIfNeeded(applicationContext)
+            runCatching { com.maplesu.core.ui.JailbreakRuntimeFact.active() }
+        }
 
         // 确保桌面图标一直在(顺便把旧版本"隐藏图标"藏起来的图标找回来)
         Stealth.ensureLauncherVisible(this)
@@ -356,7 +360,13 @@ class MainActivity : ComponentActivity() {
             // 「界面扁平化」已下线（2026-10-30）：设置页不再有开关，代码写死 false，
             // 旧键 `flat_home` 只保留兼容读写，读出来恒 false（见 AppearancePrefsPolicy）。
             val flatUi = false
-            val themePage by viewModel.selectedMainPage.collectAsStateWithLifecycle()
+            // 仅在启用主题多页壁纸时才订阅 selectedMainPage，避免默认主题下每次切页触发根部整树重组。
+            val multiPageThemeBg = com.maplesu.core.theme.ThemeRuntime.observe().optBoolean("isMultiBackgroundEnabled")
+            val themePage by if (multiPageThemeBg) {
+                viewModel.selectedMainPage.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableIntStateOf(0) }
+            }
 
             // ⚠️ v2.20：「检测到旧版 7kimisu」那套**整套已删除**（用户要求：退回上游做法）。
             //    启动弹窗、设置页那一行、首页常驻卡全部撤掉；检测/卸载相关的代码文件也已
@@ -728,6 +738,24 @@ class MainActivity : ComponentActivity() {
         }
         // 回前台再自检一次：隐身标志可能在后台被拨号密令 / 网页管理器改掉了
         refreshIfStealthChanged()
+        adoptExternalHandoverIfPending()
+    }
+
+    private val externalHandoverAdoptionInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun adoptExternalHandoverIfPending() {
+        if (!externalHandoverAdoptionInFlight.compareAndSet(false, true)) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                runCatching {
+                    dev.maplesu.manager.runtime.NativeSuDaemon.adoptExternalHandover(applicationContext)
+                }.onFailure {
+                    android.util.Log.w("MapleSUExternalHandover", "passive adoption check failed", it)
+                }
+            } finally {
+                externalHandoverAdoptionInFlight.set(false)
+            }
+        }
     }
 
     private val managerRestoreConfirmation by lazy {
@@ -829,6 +857,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("maplesu_restore", false)) managerRestoreConfirmation.check(restart = true)
+        if (intent.getBooleanExtra("maplesu_external_handover", false)) adoptExternalHandoverIfPending()
         intentChannel.trySend(intent)
     }
 
@@ -907,7 +936,20 @@ fun MainScreen(
     val badgeEnabled = enableNavigationBadge && isFullFeatured && !homeOnly
     val themeCountsEnabled = !homeOnly
     val moduleViewModel = viewModel<ModuleViewModel>()
-    val moduleUiState by moduleViewModel.uiState.collectAsStateWithLifecycle()
+    val loadedModuleCount by remember(moduleViewModel) {
+        moduleViewModel.uiState
+            .map { state ->
+                state.modules.count { it.enabled }.takeIf {
+                    state.hasLoaded && !state.isRefreshing && state.loadError == null && !state.pending
+                }
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(null)
+    val moduleUpdatableCount by remember(moduleViewModel) {
+        moduleViewModel.uiState
+            .map { state -> state.updateInfo.count { it.value.downloadUrl.isNotBlank() } }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(0)
 
     val superUserViewModel = viewModel<SuperUserViewModel>()
     val grantedUidCount by remember(superUserViewModel) {
@@ -924,6 +966,9 @@ fun MainScreen(
         if (!isFullFeatured || homeOnly || startupPreloadStarted) {
             return@LaunchedEffect
         }
+        // Let splash exit and initial Home frames settle before scanning modules and apps.
+        repeat(2) { withFrameNanos { } }
+        delay(PAGER_WARMUP_START_DELAY_MS)
 
         moduleViewModel.initializePreferences()
         val moduleState = moduleViewModel.uiState.value
@@ -956,9 +1001,6 @@ fun MainScreen(
     val countScope = dev.maplesu.manager.workmode.ModeRuntime.active?.name.orEmpty()
     var superuserCount by remember(countScope) { mutableIntStateOf(countPrefs.getInt("$countScope.superuser",0)) }
     var enabledModuleCount by remember(countScope) { mutableIntStateOf(countPrefs.getInt("$countScope.modules",0)) }
-    val loadedModuleCount = moduleUiState.modules.count { it.enabled }.takeIf {
-        moduleUiState.hasLoaded && !moduleUiState.isRefreshing && moduleUiState.loadError == null && !moduleUiState.pending
-    }
     LaunchedEffect(countScope,themeCountsEnabled,grantedUidCount,loadedModuleCount) {
         if (!themeCountsEnabled || countScope.isEmpty()) return@LaunchedEffect
         val editor = countPrefs.edit()
@@ -971,7 +1013,7 @@ fun MainScreen(
         NavigationBadgeState(
             superuserCount = superuserCount,
             moduleEnabledCount = enabledModuleCount,
-            moduleUpdatableCount = moduleUiState.updateInfo.count { it.value.downloadUrl.isNotBlank() },
+            moduleUpdatableCount = moduleUpdatableCount,
         )
     } else {
         NavigationBadgeState()
@@ -982,7 +1024,14 @@ fun MainScreen(
         UiMode.Material -> MaterialTheme.colorScheme.surface // Blur is not used in Material, this is just a placeholder
         UiMode.Miuix -> MiuixTheme.colorScheme.surface
     }
-    val blurBackdrop = rememberBlurBackdrop(enableBlur)
+    val flatUi = LocalFlatUi.current
+    val immersiveBars = com.maplesu.core.ui.theme.LocalImmersiveBars.current
+    val hasWallpaperStyle = com.maplesu.core.theme.LocalThemeWallpaperStyle.current != null
+    val needsNonFloatingBarBlur =
+        uiMode == UiMode.Miuix && !useNavigationRail && !homeOnly && !enableFloatingBottomBar && enableBlur && !immersiveBars && !flatUi
+    val needsFloatingBarBackdrop =
+        uiMode == UiMode.Miuix && !useNavigationRail && !homeOnly && enableFloatingBottomBar && enableFloatingBottomBarBlur && !flatUi && !hasWallpaperStyle
+    val blurBackdrop = rememberBlurBackdrop(needsNonFloatingBarBlur)
 
     val backdrop = rememberLayerBackdrop {
         drawRect(surfaceColor)
@@ -1014,9 +1063,8 @@ fun MainScreen(
         LocalMainPagerState provides mainPagerState
     ) {
         val contentReady = rememberContentReady()
-        // 预组合相邻页：原来首帧后 beyondViewportPageCount 从 0 一步跳到 3，同一帧里组合另外
-        // 三整页（含超级用户/模块列表与设置页），正好压在闪屏退出动画上。现在等闪屏退完，
-        // 每帧多放一页，单帧的组合量降到一页。
+        // 错峰预组合全部 4 页（首帧后延迟 400ms 启动，每页间隔 160ms + 1 帧），
+        // 既不压冷启动首帧，又避免切页时反复销毁重建首页/设置页导致主线程卡顿与 GC。
         var warmPages by remember { mutableIntStateOf(0) }
         LaunchedEffect(contentReady, homeOnly) {
             if (homeOnly) {
@@ -1024,10 +1072,11 @@ fun MainScreen(
                 return@LaunchedEffect
             }
             if (!contentReady || warmPages >= MainPagerConfig.LAST_PAGE_INDEX) return@LaunchedEffect
-            delay(PAGER_WARMUP_START_DELAY_MS)
+            delay(400L)
             while (warmPages < MainPagerConfig.LAST_PAGE_INDEX) {
                 withFrameNanos { }
                 warmPages += 1
+                if (warmPages < MainPagerConfig.LAST_PAGE_INDEX) delay(160L)
             }
         }
         val pagerContent = rememberSkinContentWithParameter { bottomInnerPadding: Dp ->
@@ -1039,7 +1088,7 @@ fun MainScreen(
                             mode = pagerMode,
                             enabled = !homeOnly,
                         )
-                        .then(if (enableFloatingBottomBar && enableFloatingBottomBarBlur) Modifier.layerBackdrop(backdrop) else Modifier),
+                        .then(if (needsFloatingBarBackdrop) Modifier.layerBackdrop(backdrop) else Modifier),
                     state = mainPagerState.pagerState,
                     beyondViewportPageCount = warmPages.coerceAtMost(pageCount - 1),
                     overscrollEffect = null,

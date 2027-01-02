@@ -23,6 +23,8 @@ int msu_init_bridge_host_abort(void);
 unsigned long msu_init_bridge_checked_lookup(const char *name);
 unsigned long msu_init_bridge_observation_entry(const char *name);
 int msu_init_bridge_environment_filename(unsigned int *offset);
+void *msu_init_bridge_alloc_exec_arena(unsigned long bytes);
+void msu_init_bridge_free_exec_arena(void *address);
 
 static inline int msu_sdk_native_register(void *probe)
 {

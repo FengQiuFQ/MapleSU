@@ -216,13 +216,10 @@ internal object NativeSuDaemon {
         // endpoint before L3. What the caller needs is the record the provider wrote.
         val status = current ?: failureStatusWithoutRecord(context, request)
         if (status.stage == JailbreakStatus.STAGE_DAEMON_READY && status.failure == null) {
-            try {
-                HookSuKeeperService.retain(context, status.attemptId)
-                RuntimeDeployment.start(context)
-            } catch (error: Exception) {
-                return status.copy(failure = "HOOK_PUBLICATION_KEEPER_FAILED",
-                    message = "Hook publication lifetime was not acknowledged")
-            }
+            // Kernel L3 sucompat & HotLoad SDK serve clients without a persistent Manager
+            // foreground service or notification; stop any legacy keeper instance cleanly.
+            runCatching { context.applicationContext.stopService(android.content.Intent(context.applicationContext, HookSuKeeperService::class.java)) }
+            RuntimeDeployment.start(context)
         }
         return status
     }
@@ -286,7 +283,7 @@ internal object NativeSuDaemon {
                 failure = bundle?.getString("failure"),
             ).outcome(expected, dev.maplesu.manager.runtime.BootId.read())
             if (outcome?.stage == JailbreakStatus.STAGE_DAEMON_READY && outcome.failure == null) {
-                HookSuKeeperService.retain(context, outcome.attemptId)
+                runCatching { context.applicationContext.stopService(android.content.Intent(context.applicationContext, HookSuKeeperService::class.java)) }
                 if (scheduleDeployment) RuntimeDeployment.start(context)
             }
             outcome
@@ -397,6 +394,57 @@ internal object NativeSuDaemon {
         com.maplesu.core.ui.util.ProviderCall.call(context.contentResolver,Uri.parse("content://${NativeSuDirectoryProvider.AUTHORITY}"),
             "cancel", null, null)?.getBoolean("cancelled") == true
     }.getOrDefault(false)
+
+    @Volatile
+    private var refreshedExternalAttempt: String? = null
+
+    /**
+     * Passively adopts a completed root-owned external escalation Ultra handover receipt,
+     * publishes Hook SU, and triggers Ultra SDK setup + environment re-detection.
+     * Never triggers any exploit.
+     */
+    @Synchronized
+    internal fun adoptExternalHandover(context: Context): Boolean {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "SU_BACKGROUND_THREAD_REQUIRED" }
+        val app = context.applicationContext
+        val receipt = dev.maplesu.manager.jailbreak.ExternalHandoverPreferences.readValidExternalReceipt(app)
+            ?: return false
+        val receiptKey = "${receipt.bootId}:${receipt.attemptId}"
+        if (refreshedExternalAttempt == receiptKey &&
+            !dev.maplesu.manager.jailbreak.ExternalHandoverPreferences.hasPendingExternalReceipt(app)
+        ) {
+            return false
+        }
+        if (ModeRuntime.active != WorkMode.KSU) {
+            runCatching { enableHookComponents(app) }
+        }
+        val adopted = runCatching {
+            com.maplesu.core.ui.util.ProviderCall.call(
+                app.contentResolver,
+                Uri.parse("content://${NativeSuDirectoryProvider.AUTHORITY}"),
+                "adoptExternalHandover",
+                null,
+                null,
+            )?.getBoolean("adopted") == true
+        }.getOrDefault(false)
+        if (!adopted) return false
+        refreshedExternalAttempt = receiptKey
+        runCatching {
+            dev.maplesu.manager.workmode.detect.probes.SuReadinessProbeAdapter.invalidateCache()
+            dev.maplesu.manager.workmode.detect.probes.EnvironmentCheckProduction.markDirty(
+                app,
+                dev.maplesu.manager.workmode.detect.EnvironmentInvalidation.JAILBREAK_COMPLETED,
+            )
+            if (HookRootExecutor.production(app).available()) {
+                val setup = dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.ensure(app)
+                android.util.Log.i("MapleSUExternalHandover", "Ultra setup after external handover: $setup")
+            }
+            dev.maplesu.manager.workmode.boot.ModeBootstrap.retryEnvironmentDetection()
+        }.onFailure {
+            android.util.Log.w("MapleSUExternalHandover", "environment refresh after external handover failed", it)
+        }
+        return true
+    }
 
     internal fun service(context: Context): INativeSuService {
         management(context)

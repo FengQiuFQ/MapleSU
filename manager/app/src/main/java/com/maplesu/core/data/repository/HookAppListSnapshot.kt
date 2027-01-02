@@ -13,6 +13,10 @@ internal class HookAppListSnapshot private constructor(
     val pendingApply: Boolean get() = authority.pendingApply()
     val authorityEnabled: Boolean get() = authority.enabled
 
+    fun hasCrossUserEntries(myUserId: Int): Boolean =
+        authority.grants.keys.any { it / 100_000 != myUserId } ||
+            authority.profiles.keys.any { it / 100_000 != myUserId }
+
     // Keep a stored grant visible while the master switch is off, only when the live
     // installation still matches. Uninstalled or reinstalled UIDs never display active SU.
     fun isGranted(packageName: String, uid: Int): Boolean {

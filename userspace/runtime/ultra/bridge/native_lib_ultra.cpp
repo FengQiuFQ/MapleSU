@@ -34,6 +34,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <sys/wait.h>
@@ -1185,6 +1186,64 @@ Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_claimManagerIdentity(
     });
 }
 
+namespace {
+struct CachedJniHandles {
+    std::mutex mutex;
+    jclass system_cls = nullptr;
+    jmethodID system_nano_time = nullptr;
+    jclass callable_cls = nullptr;
+    jmethodID callable_call = nullptr;
+};
+CachedJniHandles& jni_handles() {
+    static CachedJniHandles value;
+    return value;
+}
+bool resolve_system_nano_time(JNIEnv* env, jclass& out_cls, jmethodID& out_mid) {
+    auto& h = jni_handles();
+    std::lock_guard<std::mutex> lock(h.mutex);
+    if (!h.system_nano_time) {
+        jclass local = env->FindClass("java/lang/System");
+        if (local) {
+            jmethodID mid = env->GetStaticMethodID(local, "nanoTime", "()J");
+            jclass global = mid ? static_cast<jclass>(env->NewGlobalRef(local)) : nullptr;
+            env->DeleteLocalRef(local);
+            if (global && mid) {
+                h.system_cls = global;
+                h.system_nano_time = mid;
+            }
+        }
+    }
+    out_cls = h.system_cls;
+    out_mid = h.system_nano_time;
+    return out_cls != nullptr && out_mid != nullptr;
+}
+jmethodID resolve_callable_call(JNIEnv* env, jobject callback) {
+    auto& h = jni_handles();
+    {
+        std::lock_guard<std::mutex> lock(h.mutex);
+        if (!h.callable_call) {
+            jclass local = env->FindClass("java/util/concurrent/Callable");
+            if (local) {
+                jmethodID mid = env->GetMethodID(local, "call", "()Ljava/lang/Object;");
+                jclass global = mid ? static_cast<jclass>(env->NewGlobalRef(local)) : nullptr;
+                env->DeleteLocalRef(local);
+                if (global && mid) {
+                    h.callable_cls = global;
+                    h.callable_call = mid;
+                }
+            }
+        }
+        if (h.callable_cls && h.callable_call && env->IsInstanceOf(callback, h.callable_cls)) {
+            return h.callable_call;
+        }
+    }
+    jclass type = env->GetObjectClass(callback);
+    jmethodID call = type ? env->GetMethodID(type, "call", "()Ljava/lang/Object;") : nullptr;
+    if (type) env->DeleteLocalRef(type);
+    return call;
+}
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_invokeWithDeadline(
     JNIEnv* env, jclass, jstring operation, jlong deadlineNanos, jobject callback) {
@@ -1200,21 +1259,19 @@ Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_invokeWithDeadline(
         timespec began{};
         if (clock_gettime(CLOCK_MONOTONIC, &began)) return failed(kBridgeProcess,
             "MAPLESU_SDK_CLOCK_ERROR", "Observation clock failed (errno=" + std::to_string(errno) + ").");
-        const auto system = env->FindClass("java/lang/System");
-        const auto nano_time = system ? env->GetStaticMethodID(system, "nanoTime", "()J") : nullptr;
-        const auto java_now = nano_time ? env->CallStaticLongMethod(system, nano_time) : 0;
-        if (system) env->DeleteLocalRef(system);
+        jclass system = nullptr;
+        jmethodID nano_time = nullptr;
+        const bool have_clock = resolve_system_nano_time(env, system, nano_time);
+        const auto java_now = have_clock ? env->CallStaticLongMethod(system, nano_time) : 0;
         if (env->ExceptionCheck()) return nullptr;
-        if (!nano_time) return failed(kBridgeException, "MAPLESU_SDK_CLOCK_ERROR", "Observation clock unavailable.");
+        if (!have_clock) return failed(kBridgeException, "MAPLESU_SDK_CLOCK_ERROR", "Observation clock unavailable.");
         const int64_t remaining = deadlineNanos - java_now;
         if (remaining <= 0) return failed(-1007, "MAPLESU_SDK_DEADLINE_EXCEEDED",
             "The observation deadline elapsed before submission.");
         // Sample native time first: translating the Java clock cannot extend its deadline.
         maplesu::SdkDeadlineScope deadline(int64_t(began.tv_sec) * INT64_C(1000000000) + began.tv_nsec + remaining);
-        const auto type = env->GetObjectClass(callback);
-        const auto call = type ? env->GetMethodID(type, "call", "()Ljava/lang/Object;") : nullptr;
+        const auto call = resolve_callable_call(env, callback);
         const auto result = call ? static_cast<jstring>(env->CallObjectMethod(callback, call)) : nullptr;
-        if (type) env->DeleteLocalRef(type);
         // Preserve callback cancellation/exception; RAII restores the caller's TLS.
         return env->ExceptionCheck() ? nullptr : result;
     } catch (...) {
@@ -1244,10 +1301,8 @@ Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_invokeWithLegacyCrede
         }
         jstring result = nullptr;
         if (callback) {
-            const auto type = env->GetObjectClass(callback);
-            const auto call = type ? env->GetMethodID(type, "call", "()Ljava/lang/Object;") : nullptr;
+            const auto call = resolve_callable_call(env, callback);
             if (call) result = static_cast<jstring>(env->CallObjectMethod(callback, call));
-            if (type) env->DeleteLocalRef(type);
         }
         const auto restore = identity.restore();
         // The original cancellation/exception remains pending after native cleanup.
@@ -2221,9 +2276,11 @@ Java_dev_maplesu_manager_runtime_ultra_bridge_NativeBridge_getModuleList(JNIEnv*
             ~PhaseLatency() {
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - started).count();
-                __android_log_print(ANDROID_LOG_INFO, "MapleSUUltra",
-                    "MAPLESU_MODULE_LATENCY phase=%s count=%lld elapsed=%lld",
-                    phase, count, static_cast<long long>(elapsed));
+                if (elapsed >= 250) {
+                    __android_log_print(ANDROID_LOG_INFO, "MapleSUUltra",
+                        "MAPLESU_MODULE_LATENCY phase=%s count=%lld elapsed=%lld",
+                        phase, count, static_cast<long long>(elapsed));
+                }
             }
         };
         std::vector<maplesu::sdk::module_record> records;

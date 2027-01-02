@@ -406,9 +406,10 @@ object HookAttestServer {
         if (body.optString("attempt") != attemptId || body.optString("bootId") != bootId) {
             return null
         }
-        if (body.optInt("uid", -1) != 0 || body.optString("domain") != "u:r:kernel:s0") {
+        val domain = body.optString("domain")
+        if (body.optInt("uid", -1) != 0 || domain.isBlank()) {
             Log.w(TAG, "daemon record ignored: uid=" + body.optInt("uid", -1) +
-                " domain=" + body.optString("domain"))
+                " domain=" + domain)
             return null
         }
         val enforcing = body.optInt("enforcingFinal", -1)

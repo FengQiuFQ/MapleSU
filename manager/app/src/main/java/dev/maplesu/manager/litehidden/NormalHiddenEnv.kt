@@ -19,6 +19,31 @@ object NormalHiddenEnv {
         return config.takeIf { it.workMode == "KSU" }?.let { ParasitePaths.webUiUrl(it.port, it.token, it.prefix) }
     }
 
+    fun activeRunningUrl(): String? {
+        val result = RouterRootRunner().run("cat '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null")
+        if (result.code != 0) return null
+        val config = dev.maplesu.manager.liteweb.daemon.LiteWebDaemonConfig.parse(result.output)
+            ?.takeIf { it.workMode == "KSU" } ?: return null
+        val probe = HttpHiddenDaemonProbe(connectTimeoutMs = 500, readTimeoutMs = 800)
+        return if (probe.ping(config.port, config.token, config.prefix)) {
+            ParasitePaths.webUiUrl(config.port, config.token, config.prefix)
+        } else null
+    }
+
+    fun resetSessionCredentials(): Boolean {
+        val newPrefix = dev.maplesu.manager.liteweb.LiteWebPrefix.generate()
+        val newToken = dev.maplesu.manager.liteweb.LiteWebToken.generate()
+        val port = configuredPort() ?: dev.maplesu.manager.liteweb.LiteWebPortPolicy.randomHighPort()
+        val script = buildString {
+            appendLine("umask 077")
+            appendLine("rm -f '/data/adb/maplesu/normal-webui-token' '/data/adb/maplesu/normal-webui-token.tmp' 2>/dev/null || true")
+            appendLine("mkdir -p '${RecoveryPaths.DIR}'")
+            appendLine("printf 'webuiPort=%s\\ntoken=%s\\nprefix=%s\\nworkMode=KSU\\n' '$port' '$newToken' '$newPrefix' > '${RecoveryPaths.WEBUI_CONFIG}.tmp'")
+            appendLine("chmod 600 '${RecoveryPaths.WEBUI_CONFIG}.tmp' && mv -f '${RecoveryPaths.WEBUI_CONFIG}.tmp' '${RecoveryPaths.WEBUI_CONFIG}'")
+        }
+        return RouterRootRunner().run(script).code == 0
+    }
+
     fun configuredPort(): Int? = RouterRootRunner()
         .run("sed -n 's/^webuiPort=//p;s/^port=//p' '${RecoveryPaths.WEBUI_CONFIG}' 2>/dev/null | head -1")
         .takeIf { it.code == 0 }?.output?.trim()?.toIntOrNull()

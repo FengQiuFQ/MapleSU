@@ -322,6 +322,22 @@ class LiteWebServerTest {
                 val authed = readAll(socket)
                 assertTrue(authed, authed.startsWith("HTTP/1.1 200 OK\r\n"))
             }
+            // HEAD request receives 200 headers with Content-Length and zero body bytes.
+            Socket(LiteWebConstants.LOOPBACK, port).use { socket ->
+                socket.soTimeout = 5_000
+                val headReq = "HEAD /${fixtures.PREFIX}/$token/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n"
+                socket.getOutputStream().write(headReq.toByteArray(Charsets.ISO_8859_1))
+                socket.getOutputStream().flush()
+                val headResp = readAll(socket)
+                assertTrue(headResp, headResp.startsWith("HTTP/1.1 200 OK\r\n"))
+                assertEquals("HEAD response must carry empty body", "", headResp.substringAfter("\r\n\r\n"))
+            }
+            // Idle browser preconnect socket (0 bytes sent before EOF) closes cleanly with 0 bytes.
+            Socket(LiteWebConstants.LOOPBACK, port).use { socket ->
+                socket.soTimeout = 5_000
+                socket.shutdownOutput()
+                assertEquals(0, socket.getInputStream().readBytes().size)
+            }
         } finally {
             server.stop()
         }

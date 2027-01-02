@@ -693,7 +693,9 @@ int msu_su_nonroot_mount_source_create(const maplesu_host_instance *host,
         !cap_raised(MSU_DYN_FIELD(boot_cred, cred, cap_effective),CAP_SYS_ADMIN)) return -EPERM;
 #if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && defined(MSU_SU_NONROOT_NATIVE)
     /* Optional MODULE imports may be absent without blocking ordinary SU. */
-    if (!msu_native_namespace_sem || !msu_native___d_path) return -EOPNOTSUPP;
+    if (!msu_native_namespace_sem || !msu_native___d_path ||
+        !msu_native_path_umount || !msu_native_our_mnt ||
+        !msu_native_fsnotify_get_mark) return -EOPNOTSUPP;
 #endif
     source = kzalloc(sizeof(*source),GFP_KERNEL);
     snapshot = kvzalloc(sizeof(*snapshot),GFP_KERNEL);

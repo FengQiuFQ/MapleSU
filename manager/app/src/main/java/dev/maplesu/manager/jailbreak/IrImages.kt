@@ -104,15 +104,24 @@ object IrImages {
                          val l3Modules: Map<String, Module> = emptyMap()) {
         fun specFor(release: String): Spec? = specs[release]
         fun l3For(release: String): Module? {
+            if (release.contains("-16k")) return null
             val version = Regex("^(\\d+\\.\\d+)").find(release)?.groupValues?.get(1)
             if (l3Modules.isEmpty()) return if (version == "5.10") null else l3Module
             if (version == null) return null
             val android = Regex("android(\\d+)").find(release)?.groupValues?.get(1)
-            // 5.10 has two Android KMIs; only the measured one may be selected.
-            if (version == "5.10") return l3Modules["android$android-$version"]
-            return l3Modules["android$android-$version"]
+                ?: readVendorAndroidRelease()
+            // 5.10 and 5.15 have distinct Android KMIs; only exact measured KMI may be selected.
+            if (version == "5.10" || version == "5.15") return android?.let { l3Modules["android$it-$version"] }
+            return android?.let { l3Modules["android$it-$version"] }
                 ?: l3Modules.entries.firstOrNull { it.key.substringAfter('-') == version }?.value
         }
+
+        private fun readVendorAndroidRelease(): String? = runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            val raw = sp.getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "ro.vendor.build.version.release", "") as? String
+            Regex("^(\\d+)").find(raw?.trim().orEmpty())?.groupValues?.get(1)
+        }.getOrNull()
         val isUsable: Boolean get() = module != null && specs.isNotEmpty()
         /** A step-2 bring-up build: its canary slot is the module, not a probe image. */
         val isRootCanary: Boolean get() = mode == MODE_ROOT_CANARY

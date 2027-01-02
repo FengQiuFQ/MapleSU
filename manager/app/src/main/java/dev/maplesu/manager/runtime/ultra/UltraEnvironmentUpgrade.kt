@@ -104,6 +104,18 @@ object UltraEnvironmentUpgrade {
     /** Capture the operation lifecycle; the SDK resolves and checks its calling identity. */
     private fun captureIdentity(context: Context): CapturedIdentity {
         val current = captureLifecycle(context)
+        val probeSnap = UltraEnvironmentProbe.currentSnapshot(context)
+        // Fast path: when no kernel Owner identity exists and a legacy/HotLoad credential is
+        // already present, query installedEnvironmentVersion directly once instead of failing -19998 first.
+        if (probeSnap.managerOwnerIdentity == null) {
+            val fastLegacy = UltraLegacyCredential.read(context)
+            if (fastLegacy != null && current()) {
+                fun legacyCurrent() = current() && fastLegacy.isCurrent(context)
+                val migrationClient = UltraRuntimeClient().withLegacyCredential(fastLegacy).scoped(::legacyCurrent)
+                val legacyVersion = runCatchingCancellable { migrationClient.installedEnvironmentVersion() }.getOrNull()
+                return CapturedIdentity(migrationClient, ::legacyCurrent, legacyVersion)
+            }
+        }
         val client = UltraSdkCredentials.client(context, current)
         val installed = runCatchingCancellable { client.installedEnvironmentVersion() }.getOrNull()
         val legacy = if (installed?.sdkError == "ERR_MODULE_NO_BOOT" && installed.sdkErrorCode == -19998)
@@ -172,20 +184,32 @@ object UltraEnvironmentUpgrade {
         if (ModeRuntime.active == WorkMode.KSU) return UltraEnvFacts() to null
         val app = context.applicationContext
         val versionObservation = UltraSdkUpgradeRequirement.beginObservation()
-        runCatchingCancellable { UltraEnvironmentProbe.refresh(app, force = false) }
-        if (UltraEnvironmentProbe.currentSnapshot().managerOwnerIdentity == null) {
+        val probeState = runCatchingCancellable { UltraEnvironmentProbe.refresh(app, force = false) }
+            .getOrDefault(UltraEnvironmentProbe.State.Unknown)
+        val probeSnap = UltraEnvironmentProbe.currentSnapshot(app)
+        if (probeSnap.managerOwnerIdentity == null && probeSnap.legacyCredentialFingerprint == null && !probeSnap.kernelChannelAbsent) {
             runCatchingCancellable { UltraEnvironmentProbe.observeFreshIdentity(app) }
         }
         val binding = captured ?: captureIdentity(app)
         val scope = observationScope(app)
         val client = binding.client
-        // A concurrent refresh may return the cached snapshot. These facts use this identity's receipt.
-        val stateReceipt = runCatchingCancellable { client.environmentState() }.getOrNull()
-        val state = when (stateReceipt?.takeIf { it.succeeded }?.string("state")) {
-            "Running" -> UltraEnvironmentProbe.State.Running
-            "NotInstalled" -> UltraEnvironmentProbe.State.NotInstalled
-            "Fault" -> UltraEnvironmentProbe.State.Fault
-            else -> UltraEnvironmentProbe.State.Unknown
+        // Reuse the fresh state just observed by UltraEnvironmentProbe when it is settled,
+        // avoiding a duplicate environmentState() fork right after probe refresh.
+        val state = if (probeState in setOf(
+                UltraEnvironmentProbe.State.Running,
+                UltraEnvironmentProbe.State.NotInstalled,
+                UltraEnvironmentProbe.State.Fault,
+            ) && probeSnap.observedAtElapsedMs >= 0
+        ) {
+            probeState
+        } else {
+            val stateReceipt = runCatchingCancellable { client.environmentState() }.getOrNull()
+            when (stateReceipt?.takeIf { it.succeeded }?.string("state")) {
+                "Running" -> UltraEnvironmentProbe.State.Running
+                "NotInstalled" -> UltraEnvironmentProbe.State.NotInstalled
+                "Fault" -> UltraEnvironmentProbe.State.Fault
+                else -> UltraEnvironmentProbe.State.Unknown
+            }
         }
         val installedReceipt = binding.installedVersion
         val installedVersion = versionOf(installedReceipt)
@@ -606,11 +630,36 @@ object UltraEnvironmentUpgrade {
             val client = binding.client
             val currentEnvState = runCatchingCancellable { client.environmentState() }.getOrNull()
                 ?.takeIf { it.succeeded }?.string("state")
-            val completeRecovery = fullInstall || repairFault
-            if (completeRecovery && dev.maplesu.manager.runtime.HookRootExecutor.production(app).available()) {
-                UltraSdkSession.bootstrap(app, installBoot)
-                UltraSdkSession.current(app)?.let { UltraSdkSession.ensure(app, it) { true } }
+            if (dev.maplesu.manager.runtime.HookRootExecutor.production(app).available()) {
+                // Temporary-jailbreak mode must never touch block partitions or trigger a Boot reboot.
+                // Install/repair/upgrade runs pure userspace HotLoad against the live boot-SDK provider.
+                phase = "hotload"
+                recordStatus(app, phase)
+                val bootstrap = UltraSdkSession.bootstrap(app, installBoot, binding.current)
+                if (!bootstrap.bound) {
+                    recordStatus(app, phase, bootstrap.reason)
+                    return Result.FAILED
+                }
+                val session = UltraSdkSession.current(app)
+                if (session == null) {
+                    recordStatus(app, phase, "SDK_SESSION_ABSENT")
+                    return Result.FAILED
+                }
+                val hotload = UltraSdkSession.ensure(app, session, binding.current)
+                if (!hotload.ready) {
+                    recordStatus(app, phase, hotload.reason)
+                    return Result.FAILED
+                }
+                publishUpgradedVersion(app, transactionCurrent = binding.current)
+                if (!binding.current()) {
+                    recordStatus(app, "verify", "INSTALL_CONTEXT_CHANGED")
+                    return Result.FAILED
+                }
+                recordStatus(app, "verified")
+                Log.i(TAG, "jailbreak hotload submitted")
+                return Result.SUBMITTED
             }
+            val completeRecovery = fullInstall || repairFault
             val preflight = if (!repairFault &&
                 (currentEnvState == "NotInstalled" || (fullInstall && currentEnvState != "Running"))) {
                 null
@@ -753,6 +802,7 @@ object UltraEnvironmentUpgrade {
         (activation as? ModeActivation.Active)?.mode?.let { it != WorkMode.LITE } == true -> "KERNEL_PREFLIGHT_MODE_NOT_LITE"
         boot == null -> "KERNEL_PREFLIGHT_BOOT_UNAVAILABLE"
         boot != expectedBoot -> "KERNEL_PREFLIGHT_BOOT_CHANGED"
+        hookActive -> "KERNEL_PREFLIGHT_JAILBREAK_ACTIVE"
         quiescing -> "KERNEL_PREFLIGHT_QUIESCING"
         switching -> "KERNEL_PREFLIGHT_SWITCH_PENDING"
         suspended -> "KERNEL_PREFLIGHT_SUSPENDED"

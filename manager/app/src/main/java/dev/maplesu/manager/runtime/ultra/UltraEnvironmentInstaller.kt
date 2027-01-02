@@ -196,13 +196,23 @@ object UltraEnvironmentInstaller {
 
     private fun installExclusive(context: Context, client: UltraRuntimeClient, intent: Intent,
                                  checkScope: () -> String?): Outcome {
+        val hookActive = runCatching {
+            dev.maplesu.manager.runtime.HookRootExecutor.production(context.applicationContext).available()
+        }.getOrDefault(false)
+        // Hard partition-safety guard: temporary jailbreak mode NEVER invokes "Boot"
+        // (which touches boot/init_boot partitions and reboots); route to userspace HotLoad/Refresh only.
+        val effectiveIntent = if (hookActive && intent != Intent.RefreshToBundledBuild) {
+            Intent.BootstrapLiveKernel
+        } else {
+            intent
+        }
         val scopedClient = client.scoped { checkScope() == null }
-        val legacyUpgrade = intent == Intent.UpgradeToBundledBuild && client.legacyCredentialFingerprint != null
+        val legacyUpgrade = effectiveIntent == Intent.UpgradeToBundledBuild && client.legacyCredentialFingerprint != null
         val readbackClient = if (legacyUpgrade) UltraSdkCredentials.client(context).scoped { checkScope() == null }
             else scopedClient
         return install(
-            port = portOf(scopedClient, intent),
-            intent = intent,
+            port = portOf(scopedClient, effectiveIntent),
+            intent = effectiveIntent,
             attachments = Attachments(
                 whitelist = { UltraSelfWhitelist.onEnvironmentInstalled(context, readbackClient) { checkScope() == null } },
                 verify = {

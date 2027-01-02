@@ -104,14 +104,37 @@ public final class DirtyfragAttempt implements Closeable {
      * as unknown; the native worker retains the reference family fallback and
      * reports which module it actually selects.
      */
+    private static Integer readVendorAndroidRelease() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            String val = (String) sp.getMethod("get", String.class, String.class)
+                    .invoke(null, "ro.vendor.build.version.release", "");
+            if (val != null && !val.isEmpty()) {
+                Matcher m = Pattern.compile("^(\\d+)").matcher(val.trim());
+                if (m.find()) return Integer.parseInt(m.group(1));
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     static String exactKmi(String release) throws IOException {
         Matcher versions = MAJOR_MINOR.matcher(release);
         Matcher android = ANDROID.matcher(release);
         if (!versions.find()) throw new IOException("DIRTYFRAG_KERNEL_VERSION_UNPARSABLE");
-        if (!android.find()) throw new IOException("DIRTYFRAG_KERNEL_ANDROID_RELEASE_MISSING");
         int major = Integer.parseInt(versions.group(1));
         int minor = Integer.parseInt(versions.group(2));
-        int api = Integer.parseInt(android.group(1));
+        int api;
+        if (android.find()) {
+            api = Integer.parseInt(android.group(1));
+        } else {
+            Integer vendorApi = readVendorAndroidRelease();
+            if (vendorApi != null) {
+                api = vendorApi;
+            } else {
+                throw new IOException("DIRTYFRAG_KERNEL_ANDROID_RELEASE_MISSING");
+            }
+        }
         String[][] table = {
                 {"12", "5", "10", "android12-5.10"}, {"13", "5", "10", "android13-5.10"},
                 {"13", "5", "15", "android13-5.15"}, {"14", "5", "15", "android14-5.15"},

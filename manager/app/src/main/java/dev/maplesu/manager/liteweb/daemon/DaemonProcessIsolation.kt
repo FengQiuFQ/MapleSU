@@ -18,7 +18,16 @@ class DaemonProcessIsolation(
             true -> Unit
         }
         val process = pid()?.takeIf { it > 1 } ?: return false
-        for (target in ROOT_GROUPS) {
+        val targets = buildList {
+            if (File("/sys/fs/cgroup/uid_0").isDirectory) {
+                val leafDir = File("/sys/fs/cgroup/uid_0/pid_$process")
+                if (runCatching { leafDir.isDirectory || leafDir.mkdirs() }.getOrDefault(false)) {
+                    add(File(leafDir, "cgroup.procs").path)
+                }
+            }
+            addAll(ROOT_GROUPS)
+        }
+        for (target in targets) {
             runCatching { move(target, process) }
             groups = runCatching(membership).getOrNull() ?: return false
             if (appOwned(groups) == false) return true

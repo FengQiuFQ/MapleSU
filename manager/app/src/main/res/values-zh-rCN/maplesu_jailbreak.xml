@@ -45,6 +45,10 @@
     <string name="maplesu_jailbreak_target_title">选择目标模式</string>
     <string name="maplesu_jailbreak_target_normal">MapleSU_Normal（玩机兼容模式）</string>
     <string name="maplesu_jailbreak_target_ultra">MapleSU_Ultra（无痕模式）</string>
+    <string name="maplesu_jailbreak_external_title">外部提权交接</string>
+    <string name="maplesu_jailbreak_external_description">外部提权工具调用本软件的 libksud.so 交接权限时，将自动按上方所选目标模式激活（默认 Ultra），本软件不会自行触发内置提权。</string>
+    <string name="maplesu_jailbreak_external_copy_path">复制 libksud.so 路径</string>
+    <string name="maplesu_jailbreak_external_copied">已复制 libksud.so 路径</string>
     <string name="maplesu_jailbreak_method_title">选择方式</string>
     <string name="maplesu_jailbreak_dirtyfrag_summary">无需选择 boot 镜像</string>
     <string name="maplesu_jailbreak_ghostlock_summary">使用与当前内核匹配的配置</string>

@@ -110,21 +110,25 @@ _Static_assert(__builtin_types_compatible_p(typeof(&msu_resident_get_kprobe_prot
 static int msu_resident_check_no_kprobe(void *address)
 {
     static typeof(&get_kprobe) cached;
+    static bool checked;
     typeof(&get_kprobe) fn = READ_ONCE(cached);
     unsigned long resolved = 0;
-    if (!fn) {
+    if (!fn && !READ_ONCE(checked)) {
         int err = msu_init_bridge_resolve_cfi("get_kprobe",
             (void *)msu_resident_get_kprobe_proto, &resolved);
-        if (err || !resolved) return err ? err : -EOPNOTSUPP;
-        fn = (typeof(&get_kprobe))resolved;
-        WRITE_ONCE(cached, fn);
+        if (!err && resolved) {
+            fn = (typeof(&get_kprobe))resolved;
+            WRITE_ONCE(cached, fn);
+        }
+        if (err != -EAGAIN)
+            WRITE_ONCE(checked, true);
     }
-    return fn(address) ? -EBUSY : 0;
+    return fn && fn(address) ? -EBUSY : 0;
 }
 #else
 static int msu_resident_check_no_kprobe(void *address)
 {
-    return get_kprobe(address) ? -EBUSY : 0;
+    return msu_native_get_kprobe && get_kprobe(address) ? -EBUSY : 0;
 }
 #endif
 #endif
@@ -1225,7 +1229,6 @@ static struct msu_management_session *msu_management_get(u64 id)
     return session;
 }
 
-#ifdef MSU_BOOT_SDK_NATIVE
 bool msu_management_has_current_task_fast(void)
 {
     unsigned long flags;
@@ -1250,7 +1253,6 @@ bool msu_management_has_live_sessions(void)
 {
     return READ_ONCE(management.ready) && READ_ONCE(management.live_sessions) != 0U;
 }
-#endif
 
 static bool msu_management_task_matches(struct msu_management_session *session)
 {
@@ -1991,9 +1993,7 @@ void msu_management_cleanup(struct work_struct *work)
     if (session->helper) --session->service->helper_sessions;
     --management.live_sessions;
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
-#ifdef MSU_BOOT_SDK_NATIVE
     msu_native_root_avc_schedule_sync();
-#endif
     kfree(session);
 }
 
@@ -2313,9 +2313,7 @@ static int msu_management_open(const maplesu_request_owner_v3 *request,
     management.sessions[slot] = session;
     management.ever_opened = true;
     raw_spin_unlock_irqrestore(&msu_management_lock, flags);
-#ifdef MSU_BOOT_SDK_NATIVE
     msu_native_root_avc_sync();
-#endif
     mutex_lock(&session->operation);
     error = msu_management_open_output(session, operation, response);
     mutex_unlock(&session->operation);
@@ -2946,11 +2944,11 @@ static int msu_publication_resident_claim(struct msu_management_session *session
 #ifndef MSU_BOOT_SDK_NATIVE
     struct mutex *kp_lock = msu_resident_kprobe_mutex();
     *effects = 0;
-    if (!kp_lock) return -EOPNOTSUPP;
-    mutex_lock(kp_lock);
+    if (kp_lock) mutex_lock(kp_lock);
 #else
+    struct mutex *kp_lock = msu_native_kprobe_mutex;
     *effects = 0;
-    mutex_lock(&kprobe_mutex);
+    if (kp_lock) mutex_lock(kp_lock);
 #endif
     cpus_read_lock();
     mutex_lock(&text_mutex);
@@ -2967,11 +2965,7 @@ static int msu_publication_resident_claim(struct msu_management_session *session
     }
     mutex_unlock(&text_mutex);
     cpus_read_unlock();
-#ifndef MSU_BOOT_SDK_NATIVE
-    mutex_unlock(kp_lock);
-#else
-    mutex_unlock(&kprobe_mutex);
-#endif
+    if (kp_lock) mutex_unlock(kp_lock);
     return error;
 }
 #endif
@@ -3145,11 +3139,11 @@ static int msu_publication_disable(struct msu_publication *publication,
 #ifndef MSU_BOOT_SDK_NATIVE
     {
         struct mutex *kp_lock = msu_resident_kprobe_mutex();
-        if (!kp_lock) return -EOPNOTSUPP;
-        mutex_lock(kp_lock);
+        if (kp_lock) mutex_lock(kp_lock);
     }
 #else
-    mutex_lock(&kprobe_mutex);
+    if (msu_native_kprobe_mutex)
+        mutex_lock(msu_native_kprobe_mutex);
 #endif
 #endif
     cpus_read_lock();
@@ -3173,9 +3167,13 @@ static int msu_publication_disable(struct msu_publication *publication,
     cpus_read_unlock();
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
 #ifndef MSU_BOOT_SDK_NATIVE
-    mutex_unlock(msu_resident_kprobe_mutex());
+    {
+        struct mutex *kp_lock = msu_resident_kprobe_mutex();
+        if (kp_lock) mutex_unlock(kp_lock);
+    }
 #else
-    mutex_unlock(&kprobe_mutex);
+    if (msu_native_kprobe_mutex)
+        mutex_unlock(msu_native_kprobe_mutex);
 #endif
 #endif
 #endif
@@ -3839,7 +3837,6 @@ int msu_credential_profile_validate(const struct msu_credential_profile *profile
 
 static struct cred *msu_credential_prepare(bool bootstrap_root)
 {
-#ifdef MSU_BOOT_SDK_NATIVE
     if (bootstrap_root) {
         struct task_struct *init;
         struct cred *prepared;
@@ -3854,9 +3851,6 @@ static struct cred *msu_credential_prepare(bool bootstrap_root)
         msu_dynamic_put_task_struct(init);
         return prepared;
     }
-#else
-    (void)bootstrap_root;
-#endif
     return prepare_creds();
 }
 
@@ -3952,15 +3946,11 @@ static int msu_credential_replace_profile(const struct msu_credential_profile *p
             strnlen(profile->selinux_domain, sizeof(profile->selinux_domain)));
         if (error) goto abort;
     }
-#ifdef MSU_BOOT_SDK_NATIVE
     if (bootstrap_root || profile->default_su_root) {
         error = bootstrap_root ? msu_native_root_prepare(prepared) :
             msu_native_su_root_prepare(prepared);
         if (error) goto abort;
     }
-#else
-    if (profile->default_su_root) { error = -EOPNOTSUPP; goto abort; }
-#endif
     error = validate(context);
     if (error) goto abort;
     if (current != task || READ_ONCE(MSU_DYN_FIELD(current, task_struct, mm)) != mm || READ_ONCE(MSU_DYN_FIELD(current, task_struct, self_exec_id)) != exec_id ||

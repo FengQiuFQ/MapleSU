@@ -16,13 +16,11 @@
 
 struct cred;
 
-#ifdef MSU_BOOT_SDK_NATIVE
 /* Unpublished authenticated ROOT transaction or internal installation guard. */
 int msu_native_root_prepare(struct cred *prepared);
 int msu_native_su_root_prepare(struct cred *prepared);
 /* Read-only identity of the existing Ultra default Root credential objects. */
 bool msu_native_root_subject_current(void);
-#endif
 
 /* Normalized immutable kernel input, not an authority or a userspace wire.
  * Default/template selection belongs to the pinned business Profile producer.

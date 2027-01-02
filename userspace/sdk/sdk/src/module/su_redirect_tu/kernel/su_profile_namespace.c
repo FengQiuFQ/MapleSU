@@ -183,6 +183,13 @@ int msu_su_profile_namespace_supported(int mode)
 {
     if (mode < 0 || mode > 2) return -EINVAL;
     if (!mode) return 0;
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS) && MSU_SU_NAMESPACE_NATIVE_SOURCE && MSU_SU_NAMESPACE_NATIVE
+    if (mode == 1 && (!msu_native___arm64_sys_setns || !msu_native___arm64_sys_close ||
+            !msu_native_ns_get_path || !msu_native_set_fs_pwd))
+        return -EOPNOTSUPP;
+    if (mode == 2 && (!msu_native___arm64_sys_unshare || !msu_native_path_mount))
+        return -EOPNOTSUPP;
+#endif
     return MSU_SU_NAMESPACE_NATIVE_SOURCE && MSU_SU_NAMESPACE_NATIVE ?
         0 : -EOPNOTSUPP;
 }

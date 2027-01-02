@@ -376,6 +376,52 @@ class LiteWebDaemonCoreTest {
                 val served = service.handle("GET", "/x7k9f/${config.token}/", emptyMap(), "")
                 assertEquals(200, served.status)
                 assertTrue(served.body.contains("MapleSU"))
+
+                val headServed = service.handle("HEAD", "/x7k9f/${config.token}/", emptyMap(), "")
+                assertEquals(200, headServed.status)
+
+                val encodedPing = service.handle("GET", "/x7k9f/${config.token}/%70ing#frag", emptyMap(), "")
+                assertEquals(200, encodedPing.status)
+                assertTrue(encodedPing.body.contains("maplesu-liteweb-daemon"))
+
+                val encodedTraversal = service.handle("GET", "/x7k9f/${config.token}/%2e%2e/etc/passwd", emptyMap(), "")
+                assertEquals(400, encodedTraversal.status)
+                assertTrue(encodedTraversal.dropConnection)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun daemonBackendUsesConfiguredWorkModeWhenBootSdkIsNotInstalled() {
+        val dir = Files.createTempDirectory("maplesu-daemon-mode-fallback-").toFile()
+        try {
+            val env = DaemonLiteWebTestEnv(dir)
+            env.addModule("m1", "id=m1\nname=ModuleOne\nversion=1.0\n")
+            val jailbreakRuntime = object : DaemonRuntimeSource {
+                override fun snapshot() = DaemonRuntimeSnapshot(
+                    mode = "UNKNOWN", rootBackend = "NONE", probe = "NotInstalled", source = "sdk_not_installed",
+                )
+                override fun ultraModules() = DaemonModulesSnapshot(error = "ULTRA_MODULES_UNAVAILABLE")
+            }
+            DaemonLiteWebBackend(
+                adbRoot = env.adbRoot.absolutePath,
+                managerApkPath = env.apk.absolutePath,
+                hiddenStatePath = env.hiddenFile.absolutePath,
+                modulesRoot = env.modulesRoot.absolutePath,
+                suLogPath = env.suLog.absolutePath,
+                configuredPortValue = 18437,
+                selfUid = { 0 },
+                runtimeSource = jailbreakRuntime,
+                configuredWorkMode = "LITE",
+            ).use { backend ->
+                assertEquals("LITE", backend.status().mode)
+                assertEquals("LITE", backend.workModePort().read().mode)
+                assertEquals("LITE", backend.diagnosticsPort().read().mode)
+                assertEquals("LITE", backend.modeBackend().mode().mode)
+                val modulesJson = backend.modulesJson()
+                assertTrue(modulesJson, modulesJson.contains("\"id\":\"m1\""))
             }
         } finally {
             dir.deleteRecursively()

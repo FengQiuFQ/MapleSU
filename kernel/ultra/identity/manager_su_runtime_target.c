@@ -204,7 +204,6 @@ static int msu_su_runtime_prototype(const char *name, bool exec)
 #if MSU_INIT_BRIDGE_CFI_KCFI
     unsigned long address;
 #endif
-#ifdef MODULE
     if (!msu_runtime_btf_available()) {
         unsigned long native_address;
         /* Exec is a patch site, not an indirect call. Its aggregate ABI is
@@ -212,7 +211,6 @@ static int msu_su_runtime_prototype(const char *name, bool exec)
         if (exec) return msu_init_bridge_lookup(name) ? 0 : -ENOENT;
         return msu_init_bridge_resolve_cfi(name, msu_su_syscall_reference, &native_address);
     }
-#endif
 #if MSU_INIT_BRIDGE_CFI_KCFI
     /* The real compiler type word can bind function types without BTF.
      * Aggregate member/size checks below remain independent ABI requirements. */
@@ -223,6 +221,13 @@ static int msu_su_runtime_prototype(const char *name, bool exec)
      * Its BTF signature also qualifies entries without a callable type word. */
 #endif
     error = msu_runtime_btf_function(name, &function);
+#ifdef MODULE
+    if (error == -ENOENT && exec) {
+        /* Static exec entry may be omitted from stripped/split BTF even when
+         * struct filename and user_arg_ptr BTF layouts are present and verified. */
+        return msu_init_bridge_lookup(name) ? 0 : -ENOENT;
+    }
+#endif
     if (error) return error;
     if (function.variadic || function.argument_count != (exec ? 5 : 1)) return -EPROTO;
     error = msu_su_btf_value(function.return_type, 1, exec ? sizeof(int) : sizeof(long), NULL);
@@ -296,6 +301,14 @@ static int msu_su_runtime_profiles_produce(unsigned long (*lookup)(const char *)
         memset(profile->entry, 0, sizeof(profile->entry));
         profile->kcfi = 0;
         address = lookup(profile->name);
+        if (!address && i == 0) {
+            /* Linux 4.18..5.8 uses __do_execve_file (same x1 = struct filename * ABI). */
+            unsigned long alt = lookup("__do_execve_file");
+            if (alt && strlen("__do_execve_file") < sizeof(profile->name)) {
+                strscpy(profile->name, "__do_execve_file", sizeof(profile->name));
+                address = alt;
+            }
+        }
         if (!address && i >= 3) continue;
         if (!address) return -ENOENT;
         error = msu_su_runtime_prototype(profile->name, i == 0);
@@ -566,6 +579,7 @@ int msu_su_runtime_target_bind(unsigned long (*lookup)(const char *),
     targets[count].entry = address;
     targets[count].kind = MSU_SU_KSU_REBOOT;
     targets[count].syscall_frame = true;
+    targets[count].optional = true;
     names[count] = "__arm64_sys_reboot";
     ++count;
     memcpy(msu_su_targets, targets, sizeof(targets));

@@ -185,7 +185,7 @@ fun BrandBanner(
         reveal.animateTo(1f, tween(BrandBannerTokens.REVEAL_DURATION_MS, easing = LinearEasing))
     }
     LaunchedEffect(ticking) {
-        if (ticking) runBrandClock(time)
+        if (ticking) runBrandClock(time, minFrameIntervalNanos = 33_333_333L)
     }
 
     Spacer(

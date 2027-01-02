@@ -70,57 +70,68 @@ internal object UltraKernelBtf {
         return UltraKernelA64.le32Bits(kernel, offset).toLong() and 0xffffffffL
     }
 
+    private fun findBtfRange(kernel: ByteArray, symbols: UltraKernelSymbols): IntRange? {
+        val symStart = symbols.offsetOf("__start_BTF")
+        if (symStart != null) return symStart until (symbols.offsetOf("__stop_BTF") ?: kernel.size)
+        val scanStart = (symbols.offsetOf("__start_rodata") ?: 0).coerceIn(0, kernel.size) and 3.inv()
+        val scanEnd = (symbols.offsetOf("__end_rodata") ?: kernel.size).coerceIn(scanStart, kernel.size)
+        var pos = scanStart
+        while (pos + 24 <= scanEnd) {
+            if (kernel[pos] == 0x9f.toByte() && kernel[pos + 1] == 0xeb.toByte() &&
+                kernel[pos + 2] == 1.toByte() && kernel[pos + 3] == 0.toByte()) {
+                val hdrLen = UltraKernelA64.le32Bits(kernel, pos + 4)
+                val typeOff = UltraKernelA64.le32Bits(kernel, pos + 8)
+                val typeLen = UltraKernelA64.le32Bits(kernel, pos + 12)
+                val strOff = UltraKernelA64.le32Bits(kernel, pos + 16)
+                val strLen = UltraKernelA64.le32Bits(kernel, pos + 20)
+                if (hdrLen == 24 && (typeOff and 3) == 0 && typeLen >= 12 && strLen >= 2 &&
+                    strOff >= typeOff + typeLen) {
+                    val total = hdrLen.toLong() + strOff.toLong() + strLen.toLong()
+                    if (total in 38L..(32L * 1024L * 1024L) && pos + total <= scanEnd &&
+                        kernel[pos + hdrLen + strOff] == 0.toByte()) {
+                        return pos until (pos + total.toInt())
+                    }
+                }
+            }
+            pos += 4
+        }
+        return null
+    }
+
     private fun <T> readAbi(kernel: ByteArray, symbols: UltraKernelSymbols, read: Reader.() -> T): T? {
-        val start = symbols.offsetOf("__start_BTF") ?: return null
+        val range = findBtfRange(kernel, symbols) ?: return null
         return try {
-            Reader(kernel, start, symbols.offsetOf("__stop_BTF") ?: kernel.size).read()
+            Reader(kernel, range.first, range.last + 1).read()
         } catch (error: Invalid) {
             throw UltraKernelGenerateException(UltraKernelGenerateCodes.STRUCT_OFFSET, "BTF_ABI_${error.message}")
         }
     }
 
-    fun functionSignature(kernel: ByteArray, symbols: UltraKernelSymbols, name: String): String? {
-        val start = symbols.offsetOf("__start_BTF") ?: return null
-        return try {
-            Reader(kernel, start, symbols.offsetOf("__stop_BTF") ?: kernel.size).functionSignature(name)
-        } catch (error: Invalid) {
-            throw UltraKernelGenerateException(UltraKernelGenerateCodes.STRUCT_OFFSET, "BTF_ABI_${error.message}")
-        }
-    }
+    fun functionSignature(kernel: ByteArray, symbols: UltraKernelSymbols, name: String): String? =
+        readAbi(kernel, symbols) { functionSignature(name) }
 
     fun memberSignature(kernel: ByteArray, symbols: UltraKernelSymbols,
-                        owner: String, member: String): String? {
-        val start = symbols.offsetOf("__start_BTF") ?: return null
-        return try {
-            Reader(kernel, start, symbols.offsetOf("__stop_BTF") ?: kernel.size).memberSignature(owner, member)
-        } catch (error: Invalid) {
-            throw UltraKernelGenerateException(UltraKernelGenerateCodes.STRUCT_OFFSET, "BTF_ABI_${error.message}")
-        }
-    }
+                        owner: String, member: String): String? =
+        readAbi(kernel, symbols) { memberSignature(owner, member) }
 
     /** One target parse for the complete imported-function/callback contract. */
     fun signatures(kernel: ByteArray, symbols: UltraKernelSymbols, functions: Set<String>,
-                   members: Set<String>, optionalFunctions: Set<String> = emptySet()): Map<String, String>? {
-        val start = symbols.offsetOf("__start_BTF") ?: return null
-        return try {
-            val reader = Reader(kernel, start, symbols.offsetOf("__stop_BTF") ?: kernel.size)
+                   members: Set<String>, optionalFunctions: Set<String> = emptySet()): Map<String, String>? =
+        readAbi(kernel, symbols) {
             val result = linkedMapOf<String, String>()
             for (key in functions.sorted()) {
-                val signature = reader.functionSignature(key)
+                val signature = functionSignature(key)
                 if (signature != null) result[key] = signature
                 else if (key !in optionalFunctions) throw Invalid("FUNCTION_MISSING:$key")
             }
             for (key in members.sorted()) {
                 val separator = key.indexOf('.')
                 requireBtf(separator > 0 && separator < key.lastIndex, "CALLBACK_QUERY:$key")
-                result[key] = reader.memberSignature(key.substring(0, separator), key.substring(separator + 1))
+                result[key] = memberSignature(key.substring(0, separator), key.substring(separator + 1))
                     ?: throw Invalid("CALLBACK_MISSING:$key")
             }
             result
-        } catch (error: Invalid) {
-            throw UltraKernelGenerateException(UltraKernelGenerateCodes.STRUCT_OFFSET, "BTF_ABI_${error.message}")
         }
-    }
 
     /** A missing assembly FUNC still needs an actual compiler-described target caller. */
     fun directCallers(kernel: ByteArray, symbols: UltraKernelSymbols, targets: Map<String, Int>,
@@ -128,14 +139,8 @@ internal object UltraKernelBtf {
         directCallers(symbols, targets, textStart, textEnd)
     } ?: error("ULTRA_KERNEL_RESIDENT_ABI_BTF_REQUIRED")
 
-    fun functionParameterCount(kernel: ByteArray, symbols: UltraKernelSymbols, name: String): Int? {
-        val start = symbols.offsetOf("__start_BTF") ?: return null
-        return try {
-            Reader(kernel, start, symbols.offsetOf("__stop_BTF") ?: kernel.size).functionParameterCount(name)
-        } catch (error: Invalid) {
-            throw UltraKernelGenerateException(UltraKernelGenerateCodes.STRUCT_OFFSET, "BTF_ABI_${error.message}")
-        }
-    }
+    fun functionParameterCount(kernel: ByteArray, symbols: UltraKernelSymbols, name: String): Int? =
+        readAbi(kernel, symbols) { functionParameterCount(name) }
 
     /** Actual target callbacks, rather than a compiler-version guess, anchor KCFI type IDs. */
     fun callbackTypeids(kernel: ByteArray, symbols: UltraKernelKallsymsTable,

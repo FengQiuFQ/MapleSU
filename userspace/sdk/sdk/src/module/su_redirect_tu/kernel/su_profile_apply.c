@@ -90,9 +90,7 @@ static int msu_su_profile_adopt(void *context,
 int msu_su_profile_apply_held(struct msu_su_lease *lease, u32 *effects)
 {
     struct msu_credential_profile normalized;
-#ifdef MSU_BOOT_SDK_NATIVE
     const struct msu_su_profile *saved;
-#endif
     struct msu_su_profile_execution execution = {0};
     int error;
     if (!effects) return -EINVAL;
@@ -101,7 +99,6 @@ int msu_su_profile_apply_held(struct msu_su_lease *lease, u32 *effects)
     if (error) return error;
     error = msu_su_profile_normalize(msu_su_lease_profile(lease), &normalized);
     if (error) return error;
-#ifdef MSU_BOOT_SDK_NATIVE
     saved = msu_su_lease_saved_profile(lease);
     if (!saved) return -ESTALE;
     if (saved->use_default) {
@@ -120,7 +117,6 @@ int msu_su_profile_apply_held(struct msu_su_lease *lease, u32 *effects)
             normalized.default_su_root = true;
         }
     }
-#endif
     execution.lease = lease;
     execution.before = lease->cred;
     execution.effects = effects;

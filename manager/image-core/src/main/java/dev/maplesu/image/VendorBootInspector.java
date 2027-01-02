@@ -25,7 +25,7 @@ public final class VendorBootInspector {
             byte[] header = new byte[2112]; input.readFully(header);
             if (!new String(header, 0, 8, java.nio.charset.StandardCharsets.US_ASCII).equals("VNDRBOOT")) throw invalid();
             long version = u32(header, 8), page = u32(header, 12), size = u32(header, 2096);
-            if ((version != 3 && version != 4) || (page != 2048 && page != 4096 && page != 8192 && page != 16384) ||
+            if ((version != 3 && version != 4) || (page != 2048 && page != 4096 && page != 8192 && page != 16384 && page != 32768) ||
                 size < (version == 3 ? 2112 : 2128) || size > 65536) throw invalid();
             long ramdisk = u32(header, 24), dtb = u32(header, 2100);
             long ramdiskOffset = align(size, page), dtbOffset = ramdiskOffset + align(ramdisk, page);

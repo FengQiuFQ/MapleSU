@@ -32,7 +32,7 @@ internal fun webUIApps(): List<AppInfo> = runBlocking {
 }
 
 /** Scoped to one WebView; a refreshed application list invalidates its index and encoded icons. */
-private class WebUiIconCache {
+internal class WebUiIconCache {
     private var apps: List<AppInfo>? = null
     private var byPackage = emptyMap<String, AppInfo>()
     private val pngs = object : android.util.LruCache<String, ByteArray>(2 * 1024 * 1024) {

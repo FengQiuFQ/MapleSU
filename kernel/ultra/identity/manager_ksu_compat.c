@@ -435,10 +435,8 @@ static long msu_ksu_ioctl(struct file *file, unsigned int command, unsigned long
         granted = true;
         policy = MSU_SU_NON_ROOT_UMOUNT_DISABLED;
     }
-#ifdef MSU_BOOT_SDK_NATIVE
     if (command == MSU_KSU_COMPAT_UID_GRANTED_ROOT && !uid.uid)
         granted = msu_native_root_subject_current();
-#endif
     if (command == MSU_KSU_COMPAT_UID_GRANTED_ROOT) {
         uid.value = granted ? 1 : 0;
     } else {

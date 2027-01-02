@@ -84,7 +84,19 @@ class LiteWebAuthTest {
     }
 
     @Test
-    fun methodOtherThanGetPostIsRejected() {
+    fun validHeadIsAllowedAndIpv6LoopbackHostIsAccepted() {
+        val head = authorize(
+            LiteWebTestFixtures.request(method = "HEAD", target = LiteWebTestFixtures.target("/"), host = "[::1]:18427"),
+        )
+        assertTrue(head is LiteWebAuthorization.Allowed)
+        assertEquals("/", (head as LiteWebAuthorization.Allowed).route)
+        assertTrue(authorize(LiteWebTestFixtures.request(host = "[::1]")) is LiteWebAuthorization.Allowed)
+        assertTrue(authorize(LiteWebTestFixtures.request(host = "::1")) is LiteWebAuthorization.Allowed)
+        assertTrue(authorize(LiteWebTestFixtures.request(host = "localhost.:18427")) is LiteWebAuthorization.Allowed)
+    }
+
+    @Test
+    fun methodOtherThanGetPostHeadIsRejected() {
         val put = response(authorize(LiteWebTestFixtures.request(method = "PUT")))
         assertEquals(405, put.status)
         assertTrue(put.dropConnection)

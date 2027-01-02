@@ -238,9 +238,16 @@ internal object UltraKernelCaveAllocator {
     ): Long {
         // Keep PAC at its unwind address even if dynamic-SCS symbols were stripped or renamed.
         // PACIASP can also be a BTI landing pad; neither depends on a kallsyms feature marker.
+        // On < 5.10 (Plan A lightweight hook_wrap), non-hint first instructions are hooked at +0
+        // before any stack/register mutation; hint instructions (PAC/BTI/NOP) stay at +0 -> hook +4.
         if (record.role == "do_execveat_common+0x0" && record.symbol == "do_execveat_common" &&
             record.cave == null && record.delta == 0 && record.length == 4
-        ) return base + 4L
+        ) {
+            val pre510 = KernelSeries.isPre510(UltraKernelSpec.releaseOf(kernel))
+            if (!pre510) return base + 4L
+            val insn0 = if (base >= 0 && base + 4 <= kernel.size) UltraKernelA64.le32Bits(kernel, base) else 0
+            return if (UltraKernelA64.isHint(insn0)) base + 4L else base.toLong()
+        }
         // This role is the k22 AVC return hook, not a build-independent +0x28 offset.
         // B to its helper is a tail call: the kernel must already have restored SP, FP and LR
         // (including SCS/PAC). On framed 6.1 builds +0x28 is still in the function body.

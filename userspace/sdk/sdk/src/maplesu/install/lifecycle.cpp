@@ -4,6 +4,7 @@
 #include "maplesu_storage_private.h"
 #include "maplesu_storage_worker_private.h"
 #include "maplesu_request_private.h"
+#include "module_base_kernel_request.h"
 
 #include <cerrno>
 #include <cstddef>
@@ -162,6 +163,45 @@ core::err_t publish_provider_hosted_environment(const std::string& bootstrap_pat
     err = write_owned_receipt(bootstrap_path + ".boot_session.work", receipt);
     if (failed(err)) return err;
     ::sync();
+    // Start already-installed enabled Ultra native modules for this jailbreak session
+    // using an anonymous pipe fd (no key in argv/env/disk). Individual module errors
+    // are recorded in module state without failing HotLoad environment publication.
+    const char* key = kernel_module::current_module_root_key();
+    if (key && ::strnlen(key, 49) == 48) {
+        int cred_pipe[2] = {-1, -1};
+        if (::pipe(cred_pipe) == 0) {
+            (void)::fcntl(cred_pipe[1], F_SETFD, FD_CLOEXEC);
+            std::size_t written = 0;
+            while (written < 48) {
+                const ssize_t n = ::write(cred_pipe[1], key + written, 48 - written);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) break;
+                written += static_cast<std::size_t>(n);
+            }
+            ::close(cred_pipe[1]);
+            if (written == 48) {
+                const pid_t mod_pid = ::fork();
+                if (mod_pid == 0) {
+                    char fd_buf[16];
+                    std::snprintf(fd_buf, sizeof(fd_buf), "%d", cred_pipe[0]);
+                    ::setenv("MAPLESU_HOTLOAD_CRED_FD", fd_buf, 1);
+                    char arg0_buf[256];
+                    std::snprintf(arg0_buf, sizeof(arg0_buf), "%s", bootstrap_path.c_str());
+                    char flag_buf[] = "--hotload-modules";
+                    char* mod_argv[] = {arg0_buf, flag_buf, nullptr};
+                    maplesu_installer_exec(arg0_buf, mod_argv, environ);
+                    ::_exit(127);
+                }
+                ::close(cred_pipe[0]);
+                if (mod_pid > 0) {
+                    int mod_status = 0;
+                    while (::waitpid(mod_pid, &mod_status, 0) < 0 && errno == EINTR) {}
+                }
+            } else {
+                ::close(cred_pipe[0]);
+            }
+        }
+    }
     return compat::kInstallerOk;
 }
 

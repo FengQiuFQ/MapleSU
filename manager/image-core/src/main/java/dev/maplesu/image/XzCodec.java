@@ -37,6 +37,72 @@ final class XzCodec {
         return matches(data, 0);
     }
 
+    static boolean matchesLzmaAlone(byte[] data, int offset) {
+        if (data == null || offset < 0 || data.length - offset < 14) return false;
+        int props = data[offset] & 255;
+        if (props != 0x5D) return false;
+        int dict = readInt(data, offset + 1);
+        // Valid power-of-two (or 3 * 2^k) dictionary between 4 KiB and 128 MiB.
+        if (dict < 4096 || dict > (128 << 20)) return false;
+        int bits = Integer.bitCount(dict);
+        if (bits != 1 && bits != 2) return false;
+        long uncompressed = readLong(data, offset + 5);
+        if (uncompressed != -1L && (uncompressed < 1L || uncompressed > (128L << 20))) return false;
+        return (data[offset + 13] & 255) == 0;
+    }
+
+    static byte[] decodeLzmaAlone(byte[] input, int limit, int[] consumedOut) throws IOException {
+        cancelled();
+        if (!matchesLzmaAlone(input, 0)) throw new IOException("INVALID_LZMA_HEADER");
+        int props = input[0] & 255;
+        long declaredSize = readLong(input, 5);
+        if (declaredSize > limit) throw new IOException("DECOMPRESSION_LIMIT");
+        Sink sink = new Sink(limit);
+        Model model = new Model(props);
+        Range range = new Range(input, 13, input.length);
+        model.decodeLzmaAlone(range, sink, declaredSize);
+        int end = range.finishPosition();
+        if (sink.size == 0) throw new IOException("EMPTY_KERNEL");
+        if (consumedOut != null) consumedOut[0] = end;
+        return sink.toArray();
+    }
+
+    /** Literal-only LZMA1 stream encoder (props=0x5D: lc=3, lp=0, pb=2, dict=8 MiB, explicit size). */
+    static byte[] encodeLzmaAlone(byte[] raw) throws IOException {
+        cancelled();
+        if (raw == null || raw.length == 0) throw new IOException("EMPTY_KERNEL");
+        ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length + raw.length / 8 + 64);
+        out.write(0x5D);
+        byte[] hdr = new byte[12];
+        writeInt(hdr, 0, 8 << 20);
+        writeInt(hdr, 4, raw.length);
+        writeInt(hdr, 8, 0);
+        out.write(hdr, 0, 12);
+
+        int[] isMatch = new int[12 * 16];
+        int[] literal = new int[0x300 << 3];
+        Arrays.fill(isMatch, PROB_INIT);
+        Arrays.fill(literal, PROB_INIT);
+        LzmaRangeEncoder enc = new LzmaRangeEncoder(out);
+        int prev = 0;
+        for (int i = 0; i < raw.length; i++) {
+            if ((i & 65535) == 0) cancelled();
+            int posState = i & 3;
+            enc.encodeBit(isMatch, posState, 0);
+            int base = 0x300 * (prev >>> 5);
+            int cur = raw[i] & 255;
+            int symbol = 1;
+            for (int bitIdx = 7; bitIdx >= 0; bitIdx--) {
+                int bit = (cur >>> bitIdx) & 1;
+                enc.encodeBit(literal, base + symbol, bit);
+                symbol = (symbol << 1) | bit;
+            }
+            prev = cur;
+        }
+        enc.flush();
+        return out.toByteArray();
+    }
+
     private static boolean matches(byte[] data, int offset) {
         if (data.length - offset < MAGIC.length) return false;
         for (int index = 0; index < MAGIC.length; index++) if (data[offset + index] != MAGIC[index]) return false;
@@ -443,6 +509,81 @@ final class XzCodec {
             }
         }
 
+        void decodeLzmaAlone(Range range, Sink sink, long declaredSize) throws IOException {
+            boolean knownSize = declaredSize >= 0;
+            while (!knownSize || sink.size < declaredSize) {
+                if ((sink.size & 65535) == 0) cancelled();
+                int posState = (sink.size - sink.dictionaryStart) & ((1 << pb) - 1);
+                if (range.bit(isMatch, (state << 4) + posState) == 0) {
+                    literal(range, sink);
+                    continue;
+                }
+                int length;
+                if (range.bit(isRep, state) != 0) {
+                    if (range.bit(isRepG0, state) == 0) {
+                        if (range.bit(isRep0Long, (state << 4) + posState) == 0) {
+                            state = state < 7 ? 9 : 11;
+                            sink.copy(rep0 + 1, 1);
+                            continue;
+                        }
+                        length = length(range, repLen, posState);
+                        state = state < 7 ? 8 : 11;
+                    } else {
+                        int distance;
+                        if (range.bit(isRepG1, state) == 0) {
+                            distance = rep1;
+                        } else {
+                            if (range.bit(isRepG2, state) == 0) {
+                                distance = rep2;
+                            } else {
+                                distance = rep3;
+                                rep3 = rep2;
+                            }
+                            rep2 = rep1;
+                        }
+                        rep1 = rep0;
+                        rep0 = distance;
+                        length = length(range, repLen, posState);
+                        state = state < 7 ? 8 : 11;
+                    }
+                } else {
+                    rep3 = rep2; rep2 = rep1; rep1 = rep0;
+                    length = length(range, len, posState);
+                    state = state < 7 ? 7 : 10;
+                    int slot = tree(range, posSlot, Math.min(length - 2, 3) * 64, 6);
+                    if (slot < 4) {
+                        rep0 = slot;
+                    } else {
+                        int direct = (slot >>> 1) - 1;
+                        rep0 = (2 | (slot & 1)) << direct;
+                        if (slot < 14) {
+                            rep0 += reverse(range, specPos, rep0 - slot - 1, direct);
+                        } else {
+                            rep0 += (range.direct(direct - 4) << 4) + reverse(range, align, 0, 4);
+                        }
+                        if (rep0 == -1) {
+                            range.normalizeIfNeeded();
+                            return;
+                        }
+                    }
+                }
+                if (knownSize && length > declaredSize - sink.size) throw new IOException("INVALID_LZMA_MATCH_LENGTH");
+                sink.copy(rep0 + 1, length);
+            }
+            // Optional trailing EOS marker even when uncompressedSize was specified in header.
+            if (range.code != 0) {
+                int posState = (sink.size - sink.dictionaryStart) & ((1 << pb) - 1);
+                if (range.bit(isMatch, (state << 4) + posState) != 0 && range.bit(isRep, state) == 0) {
+                    length(range, len, posState);
+                    int slot = tree(range, posSlot, 3 * 64, 6);
+                    if (slot == 63) {
+                        int r = ((2 | 1) << 30) + (range.direct(26) << 4) + reverse(range, align, 0, 4);
+                        if (r == -1) range.normalizeIfNeeded();
+                    }
+                }
+            }
+        }
+
         private void literal(Range range, Sink sink) throws IOException {
             int position = sink.size - sink.dictionaryStart;
             int previous = position == 0 ? 0 : sink.data[sink.size - 1] & 255;
@@ -546,6 +687,67 @@ final class XzCodec {
                 }
             }
             return result;
+        }
+
+        void normalizeIfNeeded() {
+            if (needsNormalize() && position < end && code == 0) {
+                // Already normalized to boundary if code == 0; otherwise consume trailing zero byte.
+                if (input[position] == 0) {
+                    range <<= 8;
+                    code = (code << 8) | (input[position++] & 255);
+                }
+            }
+        }
+
+        int finishPosition() {
+            return position;
+        }
+    }
+
+    private static final class LzmaRangeEncoder {
+        private final ByteArrayOutputStream out;
+        private long low;
+        private int range = 0xFFFFFFFF;
+        private int cacheSize = 1;
+        private int cache;
+
+        LzmaRangeEncoder(ByteArrayOutputStream out) {
+            this.out = out;
+        }
+
+        void encodeBit(int[] probs, int index, int bit) {
+            int prob = probs[index];
+            int bound = (range >>> 11) * prob;
+            if (bit == 0) {
+                range = bound;
+                probs[index] = prob + ((2048 - prob) >>> 5);
+            } else {
+                low += bound & 0xFFFFFFFFL;
+                range -= bound;
+                probs[index] = prob - (prob >>> 5);
+            }
+            if ((range & 0xFF000000) == 0) {
+                range <<= 8;
+                shiftLow();
+            }
+        }
+
+        private void shiftLow() {
+            int high = (int) (low >>> 32);
+            if ((low & 0xFFFFFFFFL) < 0xFF000000L || high != 0) {
+                int temp = cache;
+                do {
+                    out.write((temp + high) & 255);
+                    temp = 0xFF;
+                } while (--cacheSize != 0);
+                cache = (int) ((low >>> 24) & 255);
+            }
+            cacheSize++;
+            low = (low & 0x00FFFFFFL) << 8;
+        }
+
+        void flush() {
+            for (int i = 0; i < 5; i++) shiftLow();
         }
     }
 

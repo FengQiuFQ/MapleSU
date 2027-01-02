@@ -109,15 +109,17 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
      * either way, and the kernel payload is what differs (our own module for
      * Ultra, KernelSU for Normal). It defaults to Ultra.
      */
+    val method = JailbreakMethod.valueOf(selected)
+    val context = LocalContext.current.applicationContext
     var rootTarget by rememberSaveable {
-        mutableStateOf(JailbreakRequest.BACKEND_HOOK)
+        mutableStateOf(ExternalHandoverPreferences.readTarget(context))
     }
     // OTA/local-image parse state for the "no matching profile" case only.
     var otaUrl by rememberSaveable { mutableStateOf("") }
     var otaState by remember { mutableStateOf<OtaParseState>(OtaParseState.Idle) }
     var pendingOverwrite by remember { mutableStateOf<List<GeneratedProfile>?>(null) }
-    val method = JailbreakMethod.valueOf(selected)
-    val context = LocalContext.current.applicationContext
+    val externalKsudPath = remember(context) { ExternalHandoverPreferences.ksudPath(context) }
+    val copiedToast = stringResource(R.string.maplesu_jailbreak_external_copied)
     var shizuku by remember { mutableStateOf(ShizukuAccess.State()) }
     val scope = rememberCoroutineScope()
     val onReboot = rememberRebootAction(lateLoad = true)
@@ -160,6 +162,9 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
     LaunchedEffect(method, rootTarget) {
         task = task.copy(outcome = null, cancellationFailed = false, startedAtMillis = 0)
         observed = withContext(Dispatchers.IO) { JailbreakController.status(context) }
+    }
+    LaunchedEffect(rootTarget) {
+        withContext(Dispatchers.IO) { ExternalHandoverPreferences.sync(context, rootTarget) }
     }
     LaunchedEffect(Unit) {
         ghostlockList = withContext(Dispatchers.IO) { GhostlockSupport.from(context) }
@@ -467,6 +472,14 @@ fun JailbreakSelectionDialog(onDismiss: () -> Unit, onActivated: () -> Unit = {}
         },
         onCancel = ::cancelAttempt,
         onShizukuPermission = { runCatching { ShizukuAccess.requestPermission() } },
+        externalKsudPath = externalKsudPath,
+        onCopyExternalKsudPath = {
+            runCatching {
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("libksud.so", externalKsudPath))
+                Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+            }
+        },
     )
 }
 
@@ -531,6 +544,8 @@ internal fun JailbreakSelectionDialogContent(
     onCancelOverwrite: () -> Unit,
     onCancel: () -> Unit = onConfirm,
     onShizukuPermission: () -> Unit = {},
+    externalKsudPath: String = "",
+    onCopyExternalKsudPath: () -> Unit = {},
 ) {
     val colors = hiddenFlowColors()
     val failed = ui.outcome?.failure != null && ui.outcome.stage != JailbreakStatus.STAGE_CANCELLED && !ui.running
@@ -704,6 +719,23 @@ internal fun JailbreakSelectionDialogContent(
                         selected = ui.rootTarget == backend,
                         enabled = !ui.running,
                         onClick = { onTargetSelected(backend) },
+                    )
+                }
+            }
+        }
+        if (externalKsudPath.isNotBlank()) {
+            JailbreakSection(stringResource(R.string.maplesu_jailbreak_external_title)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HiddenFlowText(
+                        stringResource(R.string.maplesu_jailbreak_external_description),
+                        secondary = true,
+                    )
+                    HiddenFlowText(externalKsudPath, secondary = true)
+                    HiddenFlowButton(
+                        text = stringResource(R.string.maplesu_jailbreak_external_copy_path),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !ui.running,
+                        onClick = onCopyExternalKsudPath,
                     )
                 }
             }

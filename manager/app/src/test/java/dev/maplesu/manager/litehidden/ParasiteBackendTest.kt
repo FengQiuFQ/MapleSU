@@ -1783,4 +1783,77 @@ class ParasiteBackendTest {
         val savedConf = File(bundleDir, "webui.conf").readText()
         assertTrue(savedConf, savedConf.contains("prefix=$generatedPrefix\n"))
     }
+
+    // 44
+    @Test
+    fun activationPreservesPreparedTokenAndPrefixEvenWhenPreviewDaemonWasStopped() {
+        val preparedToken = "e".repeat(64)
+        val preparedPrefix = "k9m4p2q8x1"
+        var pingCount = 0
+        val probe = object : HiddenDaemonProbe {
+            override fun ping(port: Int, token: String): Boolean =
+                ping(port, token, ParasitePaths.WEBUI_PATH_PREFIX)
+
+            override fun ping(port: Int, token: String, prefix: String): Boolean {
+                pingCount++
+                // First 3 attempts (existingDaemonEndpoint check) fail because preview daemon was stopped;
+                // subsequent pings after startWebUi launches recovery daemon succeed ONLY on the preserved (token, prefix)!
+                return pingCount > 3 && token == preparedToken && prefix == preparedPrefix
+            }
+        }
+        val root = object : HiddenRootRunner {
+            val delegate = FakeRoot()
+            override fun run(script: String): RecoveryCommandResult {
+                if (script.contains(ParasitePaths.WEBUI_CONFIG) && script.trimStart().startsWith("cat ")) {
+                    return RecoveryCommandResult(
+                        0,
+                        "webuiPort=$port\ntoken=$preparedToken\nprefix=$preparedPrefix\nworkMode=LITE\n",
+                    )
+                }
+                return delegate.run(script)
+            }
+        }
+        var uninstalledToken = ""
+        var uninstalledPrefix = ""
+        val removal = object : HiddenManagerRemoval {
+            override fun uninstall(port: Int, token: String): HiddenManagerRemovalResult =
+                uninstall(port, token, ParasitePaths.WEBUI_PATH_PREFIX)
+
+            override fun uninstall(port: Int, token: String, prefix: String): HiddenManagerRemovalResult {
+                uninstalledToken = token
+                uninstalledPrefix = prefix
+                return HiddenManagerRemovalResult(true)
+            }
+        }
+        val b = ProductionHiddenModeBackend(
+            modeProvider = { WorkMode.LITE },
+            deps = mapOf(
+                WorkMode.LITE to HiddenModeDeps(
+                    mode = WorkMode.LITE,
+                    root = root,
+                    suAuth = FakeSuAuth(),
+                    state = FakeState(),
+                    identity = { RecoveryIdentity.of("0123456789abcdef", "dev.maplesu.manager", 10489) },
+                ),
+            ),
+            hostFacts = FakeHostFacts(HostFactsLookup.Ok(facts())),
+            bundle = bundle(),
+            probe = probe,
+            managerApkPath = apk.absolutePath,
+            managerVersionCode = 2,
+            loaderSourcePath = loader.absolutePath,
+            tokenFactory = { "a".repeat(64) },
+            pause = {},
+            managerRemoval = removal,
+            prefixFactory = { "zzzzzzzzzz" },
+        )
+        val result = activate(b)
+        assertTrue(result.steps.toString(), result.success)
+        assertEquals("http://127.0.0.1:$port/$preparedPrefix/$preparedToken/", result.recoveryUrl)
+        assertEquals(preparedToken, uninstalledToken)
+        assertEquals(preparedPrefix, uninstalledPrefix)
+        val savedConf = File(bundleDir, "webui.conf").readText()
+        assertTrue(savedConf, savedConf.contains("token=$preparedToken\n"))
+        assertTrue(savedConf, savedConf.contains("prefix=$preparedPrefix\n"))
+    }
 }

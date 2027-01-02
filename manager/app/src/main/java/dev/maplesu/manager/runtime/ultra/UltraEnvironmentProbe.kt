@@ -43,7 +43,7 @@ object UltraEnvironmentProbe {
     }
 
     private const val TAG = "MapleSUUltraProbe"
-    private const val CACHE_TTL_MS = 3_000L
+    private const val CACHE_TTL_MS = 15_000L
     private val ADMISSION_FAILURES = setOf("MAPLESU_SDK_BUSY", "MAPLESU_SDK_INTERRUPTED", "MAPLESU_SDK_DEADLINE_EXCEEDED")
     private val snapshots = MutableStateFlow(Snapshot())
     private val snapshot: Snapshot get() = snapshots.value
@@ -51,6 +51,8 @@ object UltraEnvironmentProbe {
     private val probeLock = ReentrantLock()
     private var revision = 0L
     private var snapshotBootId: String? = null
+    @Volatile private var ownerAbsentScope: Pair<String?, ModeActivation>? = null
+    @Volatile private var legacyRootVerifiedScope: Triple<String?, String, ModeActivation>? = null
     private val refreshing = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "maplesu-ultra-probe").apply { isDaemon = true }
@@ -143,6 +145,8 @@ object UltraEnvironmentProbe {
 
     fun invalidateAvailability() = synchronized(lock) {
         revision++
+        ownerAbsentScope = null
+        legacyRootVerifiedScope = null
         // A failed command invalidates health, not the authenticated caller identity.
         publishSnapshot(if (snapshot.modeActivation === ModeRuntime.activation) {
             if (snapshot.state == State.Fault) snapshot.copy(observedAtElapsedMs = -1)
@@ -255,6 +259,19 @@ object UltraEnvironmentProbe {
                 (boot == null || observedBoot == null || observedBoot == boot) && removalCurrent()
         }
         if (!current()) return unknown("ULTRA_PROBE_SCOPE_CHANGED")
+        // Lock-free fast path for concurrent passive readers: reuse a fresh scoped
+        // snapshot (owner OR legacy/jailbreak) without blocking on probeLock or firing
+        // redundant queryManagerOwnerIdentity / environmentState / id -u calls.
+        if (!force && !fresh) {
+            val fast = currentSnapshot(app)
+            val fastAge = if (fast.observedAtElapsedMs >= 0) SystemClock.elapsedRealtime() - fast.observedAtElapsedMs else Long.MAX_VALUE
+            if (fast.observedBootId == boot &&
+                canReuse(fast.state, fastAge, fast.kernelRootVerified || fast.kernelChannelAbsent) &&
+                (fast.kernelRootVerified || fast.kernelChannelAbsent || fast.state == State.Running)
+            ) {
+                return fast
+            }
+        }
         val acquired = if (fresh) {
             probeLock.tryLock()
         } else {
@@ -273,14 +290,34 @@ object UltraEnvironmentProbe {
         if (!acquired) return if (fresh) unknown("MAPLESU_SDK_BUSY") else currentSnapshot(app)
         val expectedRevision = synchronized(lock) { revision }
         try {
+            // Double-check cache after acquiring probeLock so waiting concurrent callers
+            // immediately reuse the snapshot just populated by the previous holder.
+            if (!force && !fresh) {
+                val cachedNow = currentSnapshot(app)
+                val cachedAge = if (cachedNow.observedAtElapsedMs >= 0) SystemClock.elapsedRealtime() - cachedNow.observedAtElapsedMs else Long.MAX_VALUE
+                if (cachedNow.observedBootId == boot &&
+                    canReuse(cachedNow.state, cachedAge, cachedNow.kernelRootVerified || cachedNow.kernelChannelAbsent) &&
+                    (cachedNow.kernelRootVerified || cachedNow.kernelChannelAbsent || cachedNow.state == State.Running)
+                ) {
+                    return cachedNow
+                }
+            }
             val priorOwnerProbeDetail = priorOwnerObservation?.takeIf {
                 it.modeActivation === activation && boot != null && it.observedBootId == boot
             }?.ownerProbeDetail
             val client = UltraRuntimeClient().scoped(::current)
-            val ownerResult = client.queryManagerOwnerIdentity()
-            val owner = ownerResult.identity
+            val skipOwnerQuery = !force && !fresh && ownerAbsentScope?.let { it.first == boot && it.second === activation } == true
+            val ownerResult = if (skipOwnerQuery) null else client.queryManagerOwnerIdentity()
+            if (ownerResult != null) {
+                if (ownerResult.identity != null) {
+                    ownerAbsentScope = null
+                } else if (isKernelChannelAbsent(ownerResult.receipt)) {
+                    ownerAbsentScope = boot to activation
+                }
+            }
+            val owner = ownerResult?.identity
             val ownerProbeDetail = listOfNotNull(priorOwnerProbeDetail,
-                ownerResult.receipt.raw.takeIf { owner == null }?.let {
+                ownerResult?.receipt?.raw?.takeIf { owner == null }?.let {
                     ownerProbeDiagnostic(it, boot, activation)
                 }).joinToString("\n").takeIf(String::isNotBlank)
             if (!current()) return unknown("ULTRA_PROBE_SCOPE_CHANGED")
@@ -288,10 +325,19 @@ object UltraEnvironmentProbe {
             if (legacy != null) {
                 val legacyClient = UltraRuntimeClient().withLegacyCredential(legacy).scoped(::current)
                 val receipt = legacyClient.environmentState()
-                val root = if (current()) legacyClient.runRootCommand("/system/bin/id -u") else null
-                val rootUid = root?.takeIf { it.succeeded }?.let {
+                val scopeTriple = Triple(boot, legacy.fingerprint, activation)
+                val reuseVerifiedRoot = !force && !fresh &&
+                    receipt.succeeded && receipt.string("state") == "Running" &&
+                    legacyRootVerifiedScope == scopeTriple
+                val root = if (reuseVerifiedRoot) {
+                    NativeReceipt.rootCommand(SuExecResult(0, "0"))
+                } else if (current()) {
+                    legacyClient.runRootCommand("/system/bin/id -u")
+                } else null
+                val rootUid = if (reuseVerifiedRoot) 0 else root?.takeIf { it.succeeded }?.let {
                     legacyClient.decodeText(it.string("result"))?.trim()?.toIntOrNull()
                 }
+                if (root?.succeeded == true && rootUid == 0) legacyRootVerifiedScope = scopeTriple
                 val measured = legacyHealthSnapshot(receipt, root, rootUid, legacy.fingerprint, activation,
                     installationKnown = UltraEnvironmentUpgrade.installedKernelKnown(app) || UltraEnvironmentUpgrade.inProgress)
                     .copy(observedBootId = boot, ownerProbeDetail = ownerProbeDetail)
@@ -312,11 +358,11 @@ object UltraEnvironmentProbe {
                 cached.kernelRootVerified) return cached
             val receipt = client.environmentState()
             val root = if (current()) client.probeManagerOwnerRoot() else null
-            val confirmedResult = if (current()) client.queryManagerOwnerIdentity() else null
+            val confirmedResult = if (current() && (owner != null || root?.verified == true)) client.queryManagerOwnerIdentity() else null
             val confirmed = confirmedResult?.identity
             val measured = healthSnapshot(receipt, root, owner, confirmed, activation,
                 installationKnown = UltraEnvironmentUpgrade.installedKernelKnown(app) || UltraEnvironmentUpgrade.inProgress,
-                ownerReceipt = ownerResult.receipt)
+                ownerReceipt = ownerResult?.receipt)
                 .copy(observedBootId = boot, ownerProbeDetail = listOfNotNull(ownerProbeDetail,
                     confirmedResult?.receipt?.raw?.takeIf { confirmed == null }?.let {
                         ownerProbeDiagnostic(it, boot, activation)

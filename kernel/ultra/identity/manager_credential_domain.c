@@ -98,25 +98,75 @@ int msu_credential_domain_init(void)
     error = msu_runtime_facts_field(owner, "sid", &field);
     if (error == -ENOENT) owner = "cred_security_struct";
     else if (error) return error;
-    for (i = 0; i < MSU_DOMAIN_FIELDS; ++i) {
-        error = msu_runtime_facts_field(owner, members[i], &field);
-        if (error) return error;
-        if (!msu_domain_u32_field(&field) || (bytes && bytes != field.owner_bytes))
-            return -EOPNOTSUPP;
-        bytes = field.owner_bytes;
-        for (j = 0; j < i; ++j)
-            if (offsets[j] == field.offset) return -EOPNOTSUPP;
-        offsets[i] = field.offset;
+    if (!msu_runtime_facts_field(owner, "sid", &field)) {
+        for (i = 0; i < MSU_DOMAIN_FIELDS; ++i) {
+            error = msu_runtime_facts_field(owner, members[i], &field);
+            if (error) return error;
+            if (!msu_domain_u32_field(&field) || (bytes && bytes != field.owner_bytes))
+                return -EOPNOTSUPP;
+            bytes = field.owner_bytes;
+            for (j = 0; j < i; ++j)
+                if (offsets[j] == field.offset) return -EOPNOTSUPP;
+            offsets[i] = field.offset;
+        }
+    } else if (!msu_runtime_btf_available()) {
+        /* Standard SELinux task_security_struct (6 x u32 = 24B, unchanged 4.4..6.18);
+         * verified below against live init_cred.security == {SECINITSID_KERNEL(1), 1, 0, 0, 0, 0}. */
+        for (i = 0; i < MSU_DOMAIN_FIELDS; ++i) offsets[i] = i * sizeof(u32);
+        bytes = MSU_DOMAIN_FIELDS * sizeof(u32);
+    } else {
+        return -ENOENT;
     }
-    error = msu_runtime_facts_field("lsm_blob_sizes", "lbs_cred", &field);
-    if (error) return error;
-    if (!msu_domain_u32_field(&field)) return -EOPNOTSUPP;
+
     error = msu_init_bridge_lookup_size("selinux_blob_sizes", &address, &extent);
-    if (error) return error;
-    if (!address || (address & (__alignof__(int) - 1)) || extent < field.owner_bytes ||
-        extent > ~0UL - address) return -EOPNOTSUPP;
-    if (copy_from_kernel_nofault(&blob_offset, (const void *)(address + field.offset),
-        sizeof(blob_offset))) return -EFAULT;
+    if (error == -ENOENT && !msu_runtime_btf_available()) {
+        /* Linux < 5.1 (4.4..4.19): no LSM blob stacking; verify cred->security directly on init_cred. */
+        unsigned long init_cred_addr = msu_init_bridge_lookup("init_cred");
+        void *sec = NULL;
+        u32 sec_off = msu_runtime_layout.values[MSU_DYN_cred_security].offset;
+        u32 sids[MSU_DOMAIN_FIELDS];
+        if (!init_cred_addr || sec_off == ~0U ||
+            copy_from_kernel_nofault(&sec, (const void *)(init_cred_addr + sec_off), sizeof(sec)) ||
+            !sec || copy_from_kernel_nofault(sids, sec, sizeof(sids)) ||
+            sids[0] != 1U || sids[1] != 1U || sids[2] || sids[3] || sids[4] || sids[5])
+            return -EOPNOTSUPP;
+        blob_offset = 0;
+    } else if (!error) {
+        if (!msu_runtime_facts_field("lsm_blob_sizes", "lbs_cred", &field) &&
+            msu_domain_u32_field(&field)) {
+            if (!address || (address & (__alignof__(int) - 1)) || extent < field.owner_bytes ||
+                extent > ~0UL - address) return -EOPNOTSUPP;
+            if (copy_from_kernel_nofault(&blob_offset, (const void *)(address + field.offset),
+                sizeof(blob_offset))) return -EFAULT;
+        } else if (!msu_runtime_btf_available()) {
+            /* Probe selinux_blob_sizes int slots against live init_cred.security {1, 1, 0, 0, 0, 0}. */
+            unsigned long init_cred_addr = msu_init_bridge_lookup("init_cred");
+            void *sec = NULL;
+            u32 sec_off = msu_runtime_layout.values[MSU_DYN_cred_security].offset;
+            u32 k, limit, sids[MSU_DOMAIN_FIELDS];
+            blob_offset = -1;
+            if (!address || (address & (__alignof__(int) - 1)) || !init_cred_addr || sec_off == ~0U ||
+                copy_from_kernel_nofault(&sec, (const void *)(init_cred_addr + sec_off), sizeof(sec)) || !sec)
+                return -EOPNOTSUPP;
+            limit = (u32)(extent > 64UL ? 64UL : extent);
+            for (k = 0; k + sizeof(int) <= limit; k += sizeof(int)) {
+                int cand = -1;
+                if (copy_from_kernel_nofault(&cand, (const void *)(address + k), sizeof(cand)) ||
+                    cand < 0 || (cand & 3) || cand > 256)
+                    continue;
+                if (!copy_from_kernel_nofault(sids, (const char *)sec + cand, sizeof(sids)) &&
+                    sids[0] == 1U && sids[1] == 1U && !sids[2] && !sids[3] && !sids[4] && !sids[5]) {
+                    blob_offset = cand;
+                    break;
+                }
+            }
+            if (blob_offset < 0) return -EOPNOTSUPP;
+        } else {
+            return -ENOENT;
+        }
+    } else {
+        return error;
+    }
     if (blob_offset < 0 || (blob_offset & (__alignof__(u32) - 1))) return -EOPNOTSUPP;
     /* lbs_cred is the live offset within the prepared credential's LSM bundle,
      * not its allocation size. Native prepare/abort/commit own that lifetime. */

@@ -833,13 +833,13 @@ static int create_entries(void)
     struct msu_su_runtime_hook targets[MSU_SU_RUNTIME_MAX_HOOKS];
     struct msu_runtime_service_descriptor descriptor = {0};
     u64 entries[MSU_SU_RUNTIME_MAX_HOOKS];
-    u32 i, instruction, original_instruction;
-    int error = msu_su_runtime_target_hooks(targets, &runtime.count);
+    u32 i, out = 0, total = 0, instruction, original_instruction;
+    int error = msu_su_runtime_target_hooks(targets, &total);
     if (error) return entry_failure(~0U, 0, 0, 0, 0, error);
-    if (!runtime.count || runtime.count > MSU_SU_RUNTIME_MAX_HOOKS)
+    if (!total || total > MSU_SU_RUNTIME_MAX_HOOKS)
         return entry_failure(~0U, 0, 0, 0, 0, -EINVAL);
-    for (i = 0; i < runtime.count; ++i) {
-        struct msu_su_runtime_entry *entry = &runtime.entries[i];
+    for (i = 0; i < total; ++i) {
+        struct msu_su_runtime_entry *entry = &runtime.entries[out];
         entry->target = targets[i];
         entry->prefix = 0;
         instruction = 0;
@@ -851,8 +851,15 @@ static int create_entries(void)
               entry->target.flags_register == entry->target.argument_register ||
               entry->target.flags_register == entry->target.fd_register)) ||
             copy_from_kernel_nofault(&instruction,
-                (void *)(unsigned long)entry->target.entry, sizeof(instruction)))
+                (void *)(unsigned long)entry->target.entry, sizeof(instruction))) {
+            if (targets[i].optional) {
+                pr_warn("MapleSU su gate skipping optional index=%u symbol=%s (-EFAULT)\n",
+                    i, msu_su_runtime_target_name(i));
+                memset(entry, 0, sizeof(*entry));
+                continue;
+            }
             return entry_failure(i, targets[i].entry, instruction, 0, instruction, -EFAULT);
+        }
         original_instruction = instruction;
         if ((instruction & 0xffffff3fU) == 0xd503241fU ||
             instruction == 0xd503233fU || instruction == 0xd503237fU ||
@@ -860,14 +867,31 @@ static int create_entries(void)
             entry->prefix = instruction;
             entry->target.entry += 4;
             if (copy_from_kernel_nofault(&instruction,
-                (void *)(unsigned long)entry->target.entry, sizeof(instruction)))
+                (void *)(unsigned long)entry->target.entry, sizeof(instruction))) {
+                if (targets[i].optional) {
+                    pr_warn("MapleSU su gate skipping optional index=%u symbol=%s (-EFAULT)\n",
+                        i, msu_su_runtime_target_name(i));
+                    memset(entry, 0, sizeof(*entry));
+                    continue;
+                }
                 return entry_failure(i, targets[i].entry, original_instruction, entry->prefix, 0, -EFAULT);
+            }
         }
-        if (!msu_su_gate_instruction(instruction))
+        if (!msu_su_gate_instruction(instruction)) {
+            if (targets[i].optional) {
+                pr_warn("MapleSU su gate skipping optional index=%u symbol=%s entry=0x%llx opcode=0x%08x\n",
+                    i, msu_su_runtime_target_name(i), targets[i].entry, instruction);
+                memset(entry, 0, sizeof(*entry));
+                continue;
+            }
             return entry_failure(i, targets[i].entry, original_instruction, entry->prefix, instruction, -EOPNOTSUPP);
+        }
         entry->original = instruction;
-        entries[i] = entry->target.entry;
+        entries[out] = entry->target.entry;
+        ++out;
     }
+    if (!out) return entry_failure(~0U, 0, 0, 0, 0, -EOPNOTSUPP);
+    runtime.count = out;
     descriptor.host = runtime.host;
     descriptor.kind = MSU_RUNTIME_SERVICE_UID_SU;
     descriptor.lifecycle_owner = &runtime;

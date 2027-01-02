@@ -73,6 +73,73 @@ internal object UltraKernelA64 {
         return encodeB(replay, original + signExtend((word and 0x03FFFFFF).toLong(), 26) * 4)
     }
 
+    /** True for ARM64 hint instructions (NOP, PACIASP, PACIBSP, BTI, etc.). */
+    fun isHint(word: Int): Boolean = (word and 0xFFFFF01F.toInt()) == 0xD503201F.toInt()
+
+    /**
+     * Relocate a single displaced ARM64 instruction from [originalPc] to [replayPc] for pre-5.10
+     * lightweight hook_wrap. Non-PC-relative instructions are returned verbatim; PC-relative
+     * branches/loads/address calculations are re-encoded to their exact original target (fail-closed
+     * if out of encoding range).
+     */
+    fun relocateInstruction(word: Int, originalPc: Long, replayPc: Long): Int {
+        val w = word.toLong() and 0xFFFFFFFFL
+        return when {
+            // B / BL (imm26)
+            (w and 0x7C000000L) == 0x14000000L -> {
+                val target = originalPc + signExtend(w and 0x03FFFFFFL, 26) * 4L
+                if ((w and 0x80000000L) != 0L) encodeBl(replayPc, target) else encodeB(replayPc, target)
+            }
+            // B.cond (imm19)
+            (w and 0xFF000010L) == 0x54000000L -> {
+                val target = originalPc + signExtend((w ushr 5) and 0x7FFFFL, 19) * 4L
+                encodeBCond((w and 0xFL).toInt(), replayPc, target)
+            }
+            // CBZ / CBNZ (imm19)
+            (w and 0x7E000000L) == 0x34000000L -> {
+                val target = originalPc + signExtend((w ushr 5) and 0x7FFFFL, 19) * 4L
+                encodeCbz(
+                    rt = (w and 0x1FL).toInt(),
+                    here = replayPc,
+                    target = target,
+                    sf = (w and 0x80000000L) != 0L,
+                    nonZero = (w and 0x01000000L) != 0L,
+                )
+            }
+            // TBZ / TBNZ (imm14)
+            (w and 0x7E000000L) == 0x36000000L -> {
+                val target = originalPc + signExtend((w ushr 5) and 0x3FFFL, 14) * 4L
+                val delta = target - replayPc
+                require(delta % 4L == 0L) { "TBZ_NOT_ALIGNED:$delta" }
+                val imm14 = delta / 4L
+                require(imm14 >= -(1L shl 13) && imm14 < (1L shl 13)) { "TBZ_OUT_OF_RANGE:$delta" }
+                ((w and 0xFFF8001FL) or ((imm14 and 0x3FFFL) shl 5)).toInt()
+            }
+            // ADR (imm21 byte offset)
+            (w and 0x9F000000L) == 0x10000000L -> {
+                val imm = (((w ushr 5) and 0x7FFFFL) shl 2) or ((w ushr 29) and 3L)
+                val target = originalPc + signExtend(imm, 21)
+                encodeAdr(replayPc, target, (w and 0x1FL).toInt())
+            }
+            // ADRP (imm21 4KiB page offset)
+            (w and 0x9F000000L) == 0x90000000L -> {
+                val imm = (((w ushr 5) and 0x7FFFFL) shl 2) or ((w ushr 29) and 3L)
+                val target = (originalPc and -4096L) + (signExtend(imm, 21) shl 12)
+                encodeAdrp(replayPc, target, (w and 0x1FL).toInt())
+            }
+            // LDR (literal, imm19)
+            (w and 0x3B000000L) == 0x18000000L -> {
+                val target = originalPc + signExtend((w ushr 5) and 0x7FFFFL, 19) * 4L
+                val delta = target - replayPc
+                require(delta % 4L == 0L) { "LDR_LIT_NOT_ALIGNED:$delta" }
+                val imm19 = delta / 4L
+                require(imm19 >= -(1L shl 18) && imm19 < (1L shl 18)) { "LDR_LIT_OUT_OF_RANGE:$delta" }
+                ((w and 0xFF00001FL) or ((imm19 and 0x7FFFFL) shl 5)).toInt()
+            }
+            else -> word
+        }
+    }
+
     fun encodeBl(here: Long, target: Long): Int = encodeBranch(0x94000000.toInt(), here, target)
 
     private fun encodeBranch(opcode: Int, here: Long, target: Long): Int {

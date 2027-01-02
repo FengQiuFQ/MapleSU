@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
 import dev.maplesu.manager.jailbreak.Derived
+import dev.maplesu.manager.jailbreak.ExternalHandoverPreferences
 import dev.maplesu.manager.jailbreak.HookAttestServer
 import dev.maplesu.manager.jailbreak.HookWorker
 import dev.maplesu.manager.jailbreak.JailbreakExecutor
@@ -49,7 +50,17 @@ class NativeSuDirectoryProvider : ContentProvider() {
             }
             Thread({
                 runCatching {
-                    var status = JailbreakStatus.read(app) ?: return@runCatching
+                    val bootNow = dev.maplesu.manager.runtime.BootId.read()
+                    var status = JailbreakStatus.read(app)
+                    if (status == null || status.bootId != bootNow ||
+                        status.stage != JailbreakStatus.STAGE_DAEMON_READY ||
+                        status.failure != null
+                    ) {
+                        if (adoptExternalHandoverIfPresent(app)) {
+                            return@runCatching
+                        }
+                    }
+                    if (status == null) return@runCatching
                     val attemptId = status.attemptId ?: return@runCatching
                     // Entry trace: without it there was no way to tell "the branch never
                     // ran" from "it ran and the write failed".
@@ -167,8 +178,8 @@ class NativeSuDirectoryProvider : ContentProvider() {
                      * the previous boot would claim a root that no longer exists - W3 is
                      * explicitly a fresh attempt, not a resumption.
                      */
-                    val bootNow = dev.maplesu.manager.runtime.BootId.read()
-                    if (status.bootId == null || status.bootId != bootNow) {
+                    val currentBoot = dev.maplesu.manager.runtime.BootId.read()
+                    if (status.bootId == null || status.bootId != currentBoot) {
                         return@runCatching
                     }
                     val request = JailbreakRequest(
@@ -515,6 +526,16 @@ class NativeSuDirectoryProvider : ContentProvider() {
                 return NativeSuDaemon.run(app, arrayOf("/system/bin/sh", "-c", script))
             } finally { Binder.restoreCallingIdentity(token) }
         }
+        if (method == "adoptExternalHandover") {
+            check(caller == app.applicationInfo.uid) { "SU_DIRECTORY_MANAGER_ONLY" }
+            val token = Binder.clearCallingIdentity()
+            val adopted = try {
+                adoptExternalHandoverIfPresent(app)
+            } finally {
+                Binder.restoreCallingIdentity(token)
+            }
+            return Bundle().apply { putBoolean("adopted", adopted) }
+        }
         if (method == "cancel") {
             check(caller == app.applicationInfo.uid) { "SU_DIRECTORY_MANAGER_ONLY" }
             val token = Binder.clearCallingIdentity()
@@ -601,6 +622,74 @@ class NativeSuDirectoryProvider : ContentProvider() {
      * the reason survives the death of the process that called it (report Q2). The
      * attempt stays at `ROOT_WORKER_OBSERVED` - never backwards, never forwards.
      */
+    /**
+     * Passively adopts a root-owned `<DE>/maplesu-handover.json` written by an external
+     * escalation tool (`provider == "external"`, `target == "ultra"`) for the current boot.
+     * Never triggers any exploit; verifies root ownership, L3 gate, and real UID-0 execution.
+     */
+    @Synchronized
+    private fun adoptExternalHandoverIfPresent(app: android.content.Context): Boolean {
+        val currentBoot = BootId.read() ?: return false
+        val receipt = ExternalHandoverPreferences.readValidExternalReceipt(app, currentBoot)
+            ?: return false
+        val request = JailbreakRequest(
+            method = ExternalHandoverPreferences.PROVIDER_EXTERNAL,
+            attemptId = receipt.attemptId,
+            bootId = receipt.bootId,
+            rootBackend = JailbreakRequest.BACKEND_HOOK,
+        )
+        val existing = JailbreakStatus.read(app)
+        if (existing != null && existing.bootId == currentBoot &&
+            existing.attemptId == receipt.attemptId &&
+            existing.rootBackend == JailbreakRequest.BACKEND_HOOK &&
+            existing.stage == JailbreakStatus.STAGE_DAEMON_READY &&
+            existing.failure == null
+        ) {
+            val gate = SuGate.read(app, receipt.attemptId, receipt.bootId)
+            if (gate.armed) {
+                if (restrictedSu == null) {
+                    val pub = publishConfirmedHook(recordCarrierProof(app)) {
+                        publishHookSu(app, request)
+                    }
+                    return pub.ok
+                }
+                return true
+            }
+        }
+        val now = System.currentTimeMillis()
+        val synthesized = JailbreakStatus(
+            method = ExternalHandoverPreferences.PROVIDER_EXTERNAL,
+            stage = JailbreakStatus.STAGE_ROOT_WORKER_OBSERVED,
+            message = "adopted external Ultra handover receipt",
+            startedAtMillis = now,
+            updatedAtMillis = now,
+            bootId = receipt.bootId,
+            attemptId = receipt.attemptId,
+            ownerPid = Process.myPid(),
+            restoreState = "RESTORED_BASELINE",
+            restoreOrigin = "BASELINE",
+            restoreEnforcing = receipt.enforcingFinal,
+            restoreFailures = receipt.restoreFailures,
+            rootBackend = JailbreakRequest.BACKEND_HOOK,
+        )
+        synthesized.write(app).getOrElse {
+            android.util.Log.w("MapleSUSuDir", "external handover status write failed", it)
+            return false
+        }
+        val claim = claimHookDaemonReady(app, request)
+        android.util.Log.w(
+            "MapleSUSuDir",
+            "external handover claim: stage=${claim.stage} failure=${claim.failure} source=${claim.attestationSource}",
+        )
+        val publication = publishConfirmedHook(claim) { publishHookSu(app, request) }
+        if (!publication.ok) {
+            android.util.Log.w("MapleSUSuDir", "external handover publication failed: ${publication.failure}")
+            return false
+        }
+        android.util.Log.i("MapleSUSuDir", "external Ultra handover adopted: attempt=${receipt.attemptId.take(8)}")
+        return true
+    }
+
     private fun claimHookDaemonReady(app: android.content.Context, request: JailbreakRequest):
         ClaimResult {
         val sink = object : ClaimSink {

@@ -80,22 +80,39 @@ internal object HookSuCompat {
     fun publish(context: Context): String? {
         synchronized(lock) {
             val app = context.applicationContext
-            val enabled = DirectPolicy.isEnabled(app) ?: return REFUSAL(REASON_AUTH_UNREADABLE)
-            val granted = DirectPolicy.grantedUids(app) ?: return REFUSAL(REASON_AUTH_UNREADABLE)
+            val snapshot = dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(app)
+                ?: return REFUSAL(REASON_AUTH_UNREADABLE)
+            val enabled = snapshot.enabled
+            val granted = snapshot.grants
             val ownUid = app.applicationInfo.uid
             val previous = readRecord(app)
             val wanted = ArrayList<HookSuCompatCodec.Entry>(granted.size)
             val current = ArrayList<Published>(granted.size)
-            for (uid in granted.sorted()) {
+            var firstDeliveryFailure: String? = null
+            for (uid in granted.keys.sorted()) {
                 if (uid == ownUid) continue // the Manager is not delivered to itself
-                if (!HookSuCompatCodec.acceptedUid(uid)) return REFUSAL("HOOK_SU_COMPAT_UID_INVALID:$uid")
-                val packageName = packageNameOf(app, uid)
-                    ?: return REFUSAL("HOOK_SU_COMPAT_PACKAGE_AMBIGUOUS:$uid")
+                if (!HookSuCompatCodec.acceptedUid(uid)) {
+                    Log.w(TAG, "HOOK_SU_COMPAT_SKIP_UID_INVALID:$uid")
+                    continue
+                }
+                val installedPackages = packagesForUid(app, uid)
+                val packageName = resolvePackageForUid(installedPackages, granted[uid]?.packageName)
+                if (packageName == null) {
+                    // Uninstalled or stale UID still present in durable store: skip it instead of
+                    // aborting publication for all currently installed granted apps.
+                    Log.w(TAG, "HOOK_SU_COMPAT_SKIP_UNINSTALLED:$uid")
+                    continue
+                }
                 val info = runCatching { app.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
-                    ?: return REFUSAL("HOOK_SU_COMPAT_PACKAGE_UNRESOLVED:$uid")
-                if (info.uid != uid) return REFUSAL("HOOK_SU_COMPAT_UID_CHANGED:$uid")
+                if (info == null || info.uid != uid) {
+                    Log.w(TAG, "HOOK_SU_COMPAT_SKIP_UID_MISMATCH:$uid:$packageName")
+                    continue
+                }
                 var path = SuDelivery.deliveredPath(app, packageName)
-                    ?: return REFUSAL("HOOK_SU_COMPAT_PATH_UNAVAILABLE:$uid")
+                if (path == null) {
+                    Log.w(TAG, "HOOK_SU_COMPAT_SKIP_PATH_UNAVAILABLE:$uid:$packageName")
+                    continue
+                }
                 if (!enabled) {
                     // Grants are disabled: the kernel list must end up empty.
                     current += Published(uid, packageName, path)
@@ -107,7 +124,10 @@ internal object HookSuCompat {
                     // sets the client image's execute bit.
                     val delivered = SuDelivery.deliver(app, packageName)
                     if (!delivered.ok || delivered.path == null) {
-                        return REFUSAL("HOOK_SU_COMPAT_DELIVER_FAILED:$uid:${delivered.detail}")
+                        val reason = "HOOK_SU_COMPAT_DELIVER_FAILED:$uid:${delivered.detail}"
+                        Log.w(TAG, reason)
+                        if (firstDeliveryFailure == null) firstDeliveryFailure = reason
+                        continue
                     }
                     path = delivered.path
                 } else if (!resolvesToCurrentClient(app, path)) {
@@ -116,16 +136,23 @@ internal object HookSuCompat {
                     // replacing inode. Re-deliver instead of redirecting into ENOENT.
                     val delivered = SuDelivery.deliver(app, packageName)
                     if (!delivered.ok || delivered.path == null) {
-                        return REFUSAL("HOOK_SU_COMPAT_REDELIVER_FAILED:$uid:${delivered.detail}")
+                        val reason = "HOOK_SU_COMPAT_REDELIVER_FAILED:$uid:${delivered.detail}"
+                        Log.w(TAG, reason)
+                        if (firstDeliveryFailure == null) firstDeliveryFailure = reason
+                        continue
                     }
                     path = delivered.path
                 }
                 val entry = HookSuCompatCodec.Entry(uid, path)
                 if (!HookSuCompatCodec.validEntry(entry)) {
-                    return REFUSAL("HOOK_SU_COMPAT_PATH_INVALID:$uid")
+                    Log.w(TAG, "HOOK_SU_COMPAT_SKIP_PATH_INVALID:$uid")
+                    continue
                 }
                 wanted += entry
                 current += Published(uid, packageName, path)
+            }
+            if (enabled && wanted.isEmpty() && firstDeliveryFailure != null) {
+                return REFUSAL(firstDeliveryFailure)
             }
 
             val token = suToken(app) ?: return REFUSAL(REASON_TOKEN_UNAVAILABLE)
@@ -154,10 +181,23 @@ internal object HookSuCompat {
         return reason
     }
 
-    /** One package for this UID, or null when the identity is ambiguous. */
-    private fun packageNameOf(context: Context, uid: Int): String? = runCatching {
-        context.packageManager.getPackagesForUid(uid)?.toList()?.singleOrNull()
-    }.getOrNull()
+    /** Installed packages for [uid], or empty when the UID is uninstalled/stale. */
+    private fun packagesForUid(context: Context, uid: Int): List<String> = runCatching {
+        context.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+    }.getOrDefault(emptyList())
+
+    /**
+     * Resolves the delivery package for [uid]:
+     * - empty installed list -> null (uninstalled/stale grant, caller skips)
+     * - single package -> that package
+     * - shared UID -> prefer the explicitly granted package when installed, else first installed
+     */
+    internal fun resolvePackageForUid(installedPackages: List<String>, grantedPackageName: String?): String? {
+        if (installedPackages.isEmpty()) return null
+        if (installedPackages.size == 1) return installedPackages[0]
+        val preferred = grantedPackageName?.takeIf { it.isNotBlank() && it in installedPackages }
+        return preferred ?: installedPackages.first()
+    }
 
     /**
      * The delivered entry must still resolve to this installation's client image.

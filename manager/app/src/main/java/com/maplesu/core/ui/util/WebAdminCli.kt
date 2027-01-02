@@ -36,26 +36,35 @@ object WebAdminCli {
     } else runLegacy(args)
 
     private fun runNormal(args: String): String = when (args) {
-        "url" -> runNormal("sync")
+        "url" -> NormalHiddenEnv.activeRunningUrl() ?: runNormal("sync")
         "status" -> RecoveryWebUiControl().status().let { "${it.state} ${it.error}".trim() }
         "off" -> {
-            val legacyStopped = runLegacy("off").isNotEmpty()
+            runCatching { runLegacy("off") }
             val stopped = NormalHiddenEnv.configuredUrl() == null ||
                 RecoveryWebUiControl().stop().state == RecoveryWebUiState.STOPPED
-            if (legacyStopped && stopped) "disabled" else ""
+            if (stopped) "disabled" else ""
         }
-        "on", "sync", "restart" -> {
-            // Disable the old KSU listener before it can occupy the selected MapleSU port.
-            if (runLegacy("off").isEmpty()) ""
-            else runBlocking(Dispatchers.IO) {
-                val controller = NormalHiddenEnv.create(com.maplesu.core.ksuApp) ?: return@runBlocking ""
-                val result = controller.prepare(NormalHiddenEnv.configuredPort()
-                    ?: dev.maplesu.manager.liteweb.LiteWebPortPolicy.randomHighPort())
-                controller.cancel()
-                if (result.ok) result.recoveryUrl else ""
-            }
+        "sync" -> {
+            NormalHiddenEnv.activeRunningUrl() ?: prepareNormalDaemon()
+        }
+        "on", "restart" -> prepareNormalDaemon()
+        "reset-token" -> {
+            if (!NormalHiddenEnv.resetSessionCredentials()) ""
+            else prepareNormalDaemon()
         }
         else -> ""
+    }
+
+    private fun prepareNormalDaemon(): String {
+        // Best-effort retire any legacy KSU listener before binding MapleSU's port; never block on legacy absence.
+        runCatching { runLegacy("off") }
+        return runBlocking(Dispatchers.IO) {
+            val controller = NormalHiddenEnv.create(com.maplesu.core.ksuApp) ?: return@runBlocking ""
+            val result = controller.prepare(NormalHiddenEnv.configuredPort()
+                ?: dev.maplesu.manager.liteweb.LiteWebPortPolicy.randomHighPort())
+            controller.cancel()
+            if (result.ok) result.recoveryUrl else ""
+        }
     }
 
     /** Legacy CLI remains available to disable its listener during the Normal migration. */

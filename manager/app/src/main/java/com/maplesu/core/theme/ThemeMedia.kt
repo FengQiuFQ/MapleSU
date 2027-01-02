@@ -29,7 +29,7 @@ import java.io.File
 internal data class ThemePhoto(val file: File, val drawable: Drawable, val luminance: Float)
 private data class ThemePhotoLoad(val path: String?, val photo: ThemePhoto?)
 internal val LocalThemePhotoContent = staticCompositionLocalOf<Color?> { null }
-internal val LocalThemeHomeForeground = staticCompositionLocalOf { true }
+internal val LocalThemeHomeForeground = compositionLocalOf { true }
 
 @Composable
 internal fun rememberThemePhoto(file: File?): ThemePhoto? {

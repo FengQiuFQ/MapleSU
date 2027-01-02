@@ -268,13 +268,18 @@ class LiteWebDaemonCore(
         remoteLoopback: Boolean = true,
     ): DaemonResponse {
         if (!remoteLoopback) return drop(403)
+        if (method !in LiteWebConstants.ALLOWED_METHODS) return drop(405)
         // Host 头存在就必须合法；缺失由 wire 层（DaemonRequestHandler）强制拒绝。
         val hostHeader = headers.entries.firstOrNull { it.key.equals("Host", ignoreCase = true) }?.value
         if (hostHeader != null && !LiteWebAuth.hostAllowed(hostHeader)) return drop(403)
         if (!rawPath.startsWith("/") || rawPath.contains("..")) return drop(400)
-        val path = rawPath.substringBefore('?')
-        if (!path.startsWith("/")) return drop(400)
-        val query = rawPath.substringAfter('?', "")
+        val withoutFragment = rawPath.substringBefore('#')
+        val rawPathOnly = withoutFragment.substringBefore('?')
+        val path = dev.maplesu.manager.liteweb.LiteWebPaths.decode(rawPathOnly) ?: return drop(400)
+        if (!path.startsWith("/") || path.contains('\\') || path.split('/').any { it == ".." || it == "." }) {
+            return drop(400)
+        }
+        val query = withoutFragment.substringAfter('?', "")
         val segments = path.trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.isEmpty() || segments[0] != config.prefix) {
             return drop(404)
@@ -282,7 +287,8 @@ class LiteWebDaemonCore(
         val pathToken = segments.getOrNull(1)?.takeIf(::looksLikeToken)
         val routeSegments = if (pathToken != null) segments.drop(2) else segments.drop(1)
         if (!authorized(pathToken, query, headers)) return drop(404)
-        if (method == "GET" && pathToken != null && routeSegments.isEmpty() && !path.endsWith("/")) {
+        val isRead = method == "GET" || method == "HEAD"
+        if (isRead && pathToken != null && routeSegments.isEmpty() && !path.endsWith("/")) {
             val suffix = if (query.isEmpty()) "" else "?$query"
             return DaemonResponse(
                 status = 302,
@@ -293,9 +299,9 @@ class LiteWebDaemonCore(
         }
         val relative = if (routeSegments.isEmpty()) "/" else "/" + routeSegments.joinToString("/")
         return when {
-            method == "GET" && relative == "/ping" -> DaemonResponse(200, PING_JSON)
-            method == "GET" && relative == "/status" -> DaemonResponse(200, status())
-            method == "GET" && relative == "/api/restore/status" ->
+            isRead && relative == "/ping" -> DaemonResponse(200, PING_JSON)
+            isRead && relative == "/status" -> DaemonResponse(200, status())
+            isRead && relative == "/api/restore/status" ->
                 restoreStatus?.invoke() ?: json(501, "RECOVERY_HANDOVER_UNAVAILABLE")
             method == "POST" && relative == "/api/manager/confirm" -> {
                 val fields = dev.maplesu.manager.liteweb.LiteWebJson.parseFlatObject(body)
@@ -304,9 +310,9 @@ class LiteWebDaemonCore(
                     json(400, "RECOVERY_CONFIRM_BODY_INVALID")
                 } else confirmRestore?.invoke(nonce) ?: json(501, "RECOVERY_HANDOVER_UNAVAILABLE")
             }
-            method == "GET" && relative == "/api/manager/capabilities" ->
+            isRead && relative == "/api/manager/capabilities" ->
                 DaemonResponse(200, MANAGER_CAPABILITIES_JSON)
-            method == "GET" && relative == "/api/normal/ready" ->
+            isRead && relative == "/api/normal/ready" ->
                 if (normalHidden?.ready() == true) DaemonResponse(200, """{"ok":true,"mode":"KSU"}""")
                 else json(409, "NORMAL_INDEPENDENT_RECOVERY_UNVERIFIED")
             method == "POST" && relative == "/api/normal/activate" -> {

@@ -781,6 +781,7 @@ static int ksu_handoff(const char *daemon, const char *enforce_field) {
     touch("/dev/dfm5");
     char *load_argv[] = {(char *)daemon, "late-load", "--package-name",
                          MAPLESU_KSU_PACKAGE, NULL};
+    setenv("MAPLESU_FORCE_NORMAL_LATE_LOAD", "1", 1);
     setenv("MAPLESU_JAILBREAK_SELINUX_HIDE",
            read_byte(MAPLESU_ATTEMPT_DIRECTORY "/jailbreak-selinux-hide-request") == 0 ? "0" : "1", 1);
     const int load = run_ctx(NULL, load_argv);
@@ -1994,7 +1995,8 @@ static void hook_read_env(struct hook_state *state, const struct stat *home) {
     fd = openat(state->dirfd, MAPLESU_HOOK_ENV_NAME, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) goto rejected;
     if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) ||
-        status.st_uid != home->st_uid || status.st_nlink != 1 ||
+        !(status.st_uid == home->st_uid || (state->from_ghostlock == 3 && status.st_uid == 0)) ||
+        status.st_nlink != 1 ||
         (status.st_mode & 0077) != 0 || status.st_size <= 0 ||
         status.st_size > MAPLESU_HOOK_ENV_MAX) {
         close(fd);
@@ -2617,7 +2619,9 @@ static int attest_main(int argc, char **argv) {
                 (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &hello_timeout,
                                  sizeof(hello_timeout));
                 (void)read(client, hello, sizeof(hello) - 1);
-                const int enforcing_now = read_byte("/sys/fs/selinux/enforce");
+                const int enforcing_now = state.enforce_fd >= 0
+                    ? read_byte_fd(state.enforce_fd)
+                    : read_byte("/sys/fs/selinux/enforce");
                 char line[512];
                 const int length = snprintf(
                     line, sizeof(line),
@@ -2849,7 +2853,7 @@ static void hook_stage2(struct hook_state *state) {
     int fd = -1;
 
     hook_set_state(state->stage2_state, sizeof(state->stage2_state), "NOT_EXERCISED");
-    if (state->enforce_before != 0) {
+    if (state->enforce_before != 0 && state->from_ghostlock != 3) {
         /* No window, no kernel-side load and no ARM: name the reason, leave the
          * verdict to the restore rungs that actually failed. */
         hook_set_state(state->su_gate_reason, sizeof(state->su_gate_reason),
@@ -2898,11 +2902,13 @@ static void hook_stage2(struct hook_state *state) {
      * ARM/daemon/restore operations stay shared. DirtyFrag's real UMH and the
      * proven 93260 path retain finit_module with flags=0. No load retry: a
      * rejected image must reach the existing restore and failure reporting. */
-    const int from_buffer = state->from_ghostlock == 1;
+    const int from_buffer = state->from_ghostlock == 1 || state->from_ghostlock == 3;
     log_line("maplesu-hook: stage2 loader=%s transport=%s\n",
              from_buffer ? "init_module" : "finit_module", from_buffer ? "buffer" : "file");
     log_line("maplesu-hook: stage2 load begin source=%s bytes=%zu\n",
-             state->from_ghostlock == 2 ? "maplesu_93260" : state->from_ghostlock ? "ghostlock" : "dirtyfrag", size);
+             state->from_ghostlock == 3 ? "external"
+             : state->from_ghostlock == 2 ? "maplesu_93260"
+             : state->from_ghostlock ? "ghostlock" : "dirtyfrag", size);
     int watch_stop = -1;
     const pid_t watch = from_buffer ? hook_stage2_watch_start(&watch_stop) : -1;
     const int rc = from_buffer
@@ -3004,7 +3010,7 @@ static void hook_daemon(struct hook_state *state) {
 
     hook_set_state(state->daemon_state, sizeof(state->daemon_state), "NOT_EXERCISED");
     state->daemon_pid = -1;
-    if (state->enforce_before != 0) return;
+    if (state->enforce_before != 0 && state->from_ghostlock != 3) return;
     if (access(state->daemon_path, F_OK) != 0) return;
     if (state->attempt[0] == '\0') {
         /* No attempt binding means no socket name, so a worker could not answer for
@@ -3139,7 +3145,8 @@ static int hook_unload_child(struct hook_state *state) {
     if (state->from_ghostlock) {
         rc = 0;
         log_line("maplesu-hook: unload skipped source=%s\n",
-                 state->from_ghostlock == 2 ? "maplesu_93260" : "ghostlock");
+                 state->from_ghostlock == 3 ? "external"
+                 : state->from_ghostlock == 2 ? "maplesu_93260" : "ghostlock");
     } else {
         for (attempts = 1; attempts <= MAPLESU_DELETE_ATTEMPTS; ++attempts) {
             rc = (int)syscall(MAPLESU_NR_DELETE_MODULE, MAPLESU_HOOK_MODULE_NAME, O_NONBLOCK);
@@ -3264,7 +3271,8 @@ static const char *hook_verdict(const struct hook_state *state) {
      * check instead, and the token (MA_HOOK_DAEMON_*) still names the cause.
      */
     if (daemon_failed) return "DEGRADED";
-    if (strcmp(state->unload_state, "DONE") != 0 || state->enforce_before != 0)
+    if (strcmp(state->unload_state, "DONE") != 0 ||
+        (state->enforce_before != 0 && state->from_ghostlock != 3))
         return "DEGRADED";
     return "OK";
 }
@@ -3323,7 +3331,9 @@ static void hook_write_main_json(struct hook_state *state) {
         state->boot_id[0] != '\0' ? state->boot_id : "?",
         attempt_field,
         hook_json_char(state->entry_argv),
-        state->from_ghostlock == 2 ? "maplesu_93260" : state->from_ghostlock ? "ghostlock" : "kernel-saved",
+        state->from_ghostlock == 3 ? "external"
+        : state->from_ghostlock == 2 ? "maplesu_93260"
+        : state->from_ghostlock ? "ghostlock" : "kernel-saved",
         hook_json_int(state->enforce_before, before, sizeof(before)),
         state->enforce_before == 0 ? 1 : 0,
         state->stage2_state, state->stage2_path,
@@ -3490,7 +3500,7 @@ static int umh_main(int argc, char **argv, int from_ghostlock,
     state.enforce_before = read_byte(MAPLESU_ENFORCE_PATH);
     log_line("maplesu-hook: window enforce_before=%d open=%d\n",
              state.enforce_before, state.enforce_before == 0 ? 1 : 0);
-    if (state.enforce_before != 0) hook_fail(&state, "MA_HOOK_WINDOW_CLOSED");
+    if (state.enforce_before != 0 && from_ghostlock != 3) hook_fail(&state, "MA_HOOK_WINDOW_CLOSED");
     if (parsed == 0) state.entry_argv = request.entry;
 
     /* Step 4.5 (step-4 §2.1.3): the total decision function. It is the only writer of
@@ -3959,7 +3969,9 @@ static int handover_env_parse(const char *text, struct handover_env *env) {
             snprintf(env->root_sha256, sizeof(env->root_sha256), "%s", value);
             seen_root = 1;
         } else if (!strcmp(key, "provider")) {
-            if (seen_provider++ || (strcmp(value, "ghostlock") && strcmp(value, "maplesu_93260"))) return -1;
+            if (seen_provider++ ||
+                (strcmp(value, "ghostlock") && strcmp(value, "maplesu_93260") &&
+                 strcmp(value, "external"))) return -1;
             snprintf(env->provider, sizeof(env->provider), "%s", value);
         } else if (!strcmp(key, "stage2_sha256")) {
             if (!handover_valid_hex64(value)) return -1;
@@ -4238,6 +4250,7 @@ static int handover_main(int argc, char **argv) {
     result.provider = env.provider;
 
     if (!strcmp(env.provider, "maplesu_93260") ||
+        !strcmp(env.provider, "external") ||
         (request.pre && request.ultra && !strcmp(env.provider, "ghostlock"))) {
         /* Normalize the independent exec worker, never Ghostlock's parked raw
          * victim. Reuse the 93260 entry contract before the strict UMH ID check. */
@@ -4259,7 +4272,9 @@ static int handover_main(int argc, char **argv) {
                      env.provider, identity_step, identity_errno,
                      getuid(), geteuid(), getgid(), getegid());
             result.failed = 1;
-            result.token = !strcmp(env.provider, "maplesu_93260")
+            result.token = !strcmp(env.provider, "external")
+                ? "EXTERNAL_IDENTITY_INVALID"
+                : !strcmp(env.provider, "maplesu_93260")
                 ? "MAPLESU_93260_IDENTITY_INVALID" : "GHOSTLOCK_IDENTITY_INVALID";
             result.detail = "root credential normalization failed";
             handover_write_evidence(&result, request.attempt, request.boot);
@@ -4305,7 +4320,9 @@ static int handover_main(int argc, char **argv) {
             struct hook_state observed;
             memset(&observed, 0, sizeof(observed));
             observed.readback_final = -1;
-            const int rc = !strcmp(env.provider, "maplesu_93260")
+            const int rc = !strcmp(env.provider, "external")
+                ? umh_main(4, helper_argv, 3, &observed)
+                : !strcmp(env.provider, "maplesu_93260")
                 ? umh_main(4, helper_argv, 2, &observed)
                 : umh_main(4, helper_argv, 1, &observed);
             result.enforcing_final = observed.readback_final;
@@ -4356,6 +4373,7 @@ static int handover_main(int argc, char **argv) {
             if (init != 0) log_line("maplesu-dirtyfrag: handover: init domain failed errno=%d\n", errno);
             char *late_load_argv[] = {(char *)ksud, "late-load", "--package-name",
                                       MAPLESU_KSU_PACKAGE, NULL};
+            setenv("MAPLESU_FORCE_NORMAL_LATE_LOAD", "1", 1);
             setenv("MAPLESU_JAILBREAK_SELINUX_HIDE",
                    read_byte(MAPLESU_ATTEMPT_DIRECTORY "/jailbreak-selinux-hide-request") == 0 ? "0" : "1", 1);
             const int load = run_ctx(NULL, late_load_argv);

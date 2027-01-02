@@ -2,8 +2,6 @@ package com.maplesu.core.ui.component
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,9 +26,6 @@ import com.maplesu.core.ui.UiMode
 import com.maplesu.core.ui.util.AppIconCache
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-
-private data class IconKey(val uid: Int, val packageName: String, val sourceDir: String?)
-
 @Composable
 fun AppIconImage(
     modifier: Modifier = Modifier,
@@ -40,26 +35,26 @@ fun AppIconImage(
     val density = LocalDensity.current
     val context = LocalContext.current
     val targetSizePx = with(density) { 48.dp.roundToPx() }
-
-    val iconKey = IconKey(applicationInfo.uid, applicationInfo.packageName, applicationInfo.sourceDir)
+    val uid = applicationInfo.uid
+    val packageName = applicationInfo.packageName
+    val sourceDir = applicationInfo.sourceDir
 
     Box(modifier = modifier) {
-        val initiallyCached = remember(iconKey) {
-            AppIconCache.getCached(applicationInfo, targetSizePx) != null
+        val initialBitmap = remember(uid, packageName, sourceDir, targetSizePx) {
+            AppIconCache.getCached(applicationInfo, targetSizePx)
+        }
+        var appBitmap by remember(uid, packageName, sourceDir, targetSizePx) {
+            mutableStateOf(initialBitmap)
         }
 
-        var appBitmap by remember(iconKey) {
-            mutableStateOf(AppIconCache.getCached(applicationInfo, targetSizePx))
-        }
-
-        if (!initiallyCached) {
-            LaunchedEffect(iconKey) {
+        if (appBitmap == null) {
+            LaunchedEffect(uid, packageName, sourceDir, targetSizePx) {
                 appBitmap = AppIconCache.loadIcon(context, applicationInfo, targetSizePx)
             }
         }
 
         val icon = appBitmap
-        if (initiallyCached && icon != null) {
+        if (icon != null && !icon.isRecycled) {
             val imageBitmap = remember(icon) { icon.asImageBitmap() }
             Image(
                 bitmap = imageBitmap,
@@ -67,22 +62,7 @@ fun AppIconImage(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Crossfade(
-                targetState = icon,
-                animationSpec = tween(durationMillis = 150),
-                label = "IconFade"
-            ) { bitmap ->
-                if (bitmap != null) {
-                    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = label,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    PlaceHolderBox(Modifier.fillMaxSize())
-                }
-            }
+            PlaceHolderBox(Modifier.fillMaxSize())
         }
     }
 }

@@ -66,7 +66,7 @@ extern int _printk(const char *fmt, ...);
 #define MAPLESU_L3_OP_ORIGIN	6u	/* arg2 = 6: claim the escaped caller uid */
 #define MAPLESU_L3_ORIGIN_TAG_LO	0x4f524947u
 #define MAPLESU_L3_ORIGIN_TAG_HI	0x2d33554du
-#define MAPLESU_L3_ORIGIN_SLOTS	8u
+#define MAPLESU_L3_ORIGIN_SLOTS	32u
 
 #define MAPLESU_L3_MAGIC(arg3, arg4) \
 	((((u32)(arg3)) | ((u32)(arg4))) != 0u)
@@ -109,6 +109,20 @@ extern int _printk(const char *fmt, ...);
 #define MAPLESU_CRED_INIT_TASK	1
 
 #define MAPLESU_KERNEL_VA_MIN	0xFFFF000000000000UL
+
+static inline uptr maplesu_untag_va(uptr addr)
+{
+	/* ARM64 TBI / Hardware MTE (CONFIG_KASAN_HW_TAGS=y) tags kernel slab pointers
+	 * in bits [63:56] (0xF0..0xFE) while bit 55 remains 1 for TTBR1 addresses. */
+	if (addr & (1ULL << 55))
+		return addr | (0xffULL << 56);
+	return addr;
+}
+
+static inline int maplesu_is_kernel_va(uptr addr)
+{
+	return addr != 0 && maplesu_untag_va(addr) >= MAPLESU_KERNEL_VA_MIN;
+}
 
 #ifndef MAPLESU_L3_PRE_KCFI_ID
 #error "MAPLESU_L3_PRE_KCFI_ID must be injected from the reference TU (build_root_module.py)"
@@ -225,14 +239,17 @@ static maplesu_void_fn maplesu_rcu_unlock_fn;
 static maplesu_void_fn maplesu_rcu_barrier_fn;
 static maplesu_kp_toggle_fn maplesu_disable_kp_fn;
 static maplesu_kp_toggle_fn maplesu_enable_kp_fn;
+static long (*maplesu_copy_from_kernel)(void *dst, const void *src, unsigned long size);
 static uptr maplesu_tp_registered_fn;
 
-/* Static .bss probe objects: cold-path carrier, on-demand AVC, and TP trackers. */
-static struct maplesu_l3_probe maplesu_ni_probe;
-static struct maplesu_l3_probe maplesu_avc_probe;
-static struct maplesu_l3_probe maplesu_tp_reg_probe;
-static struct maplesu_l3_probe maplesu_tp_reg_exist_probe;
-static struct maplesu_l3_probe maplesu_tp_unreg_probe;
+/* Static .bss probe objects: aligned to 256 bytes so each 128-byte struct kprobe has
+ * 128 bytes of zeroed tail padding against OEM struct kprobe growth while preserving
+ * exact ELF symbol sizes for the ABI verification gate. */
+static struct maplesu_l3_probe maplesu_ni_probe __attribute__((aligned(256)));
+static struct maplesu_l3_probe maplesu_avc_probe __attribute__((aligned(256)));
+static struct maplesu_l3_probe maplesu_tp_reg_probe __attribute__((aligned(256)));
+static struct maplesu_l3_probe maplesu_tp_reg_exist_probe __attribute__((aligned(256)));
+static struct maplesu_l3_probe maplesu_tp_unreg_probe __attribute__((aligned(256)));
 
 static u32 maplesu_ni_registered;
 static u32 maplesu_tp_enter_registered;
@@ -241,6 +258,7 @@ static u32 maplesu_tp_reg_exist_registered;
 static u32 maplesu_tp_unreg_registered;
 static u32 maplesu_tp_shared_override;
 static u32 maplesu_tp_recheck_needed;
+static u32 maplesu_tp_layout_ok;
 
 static u32 maplesu_avc_registered;
 static u32 maplesu_avc_enabled;
@@ -483,10 +501,10 @@ static int maplesu_root_subject(uptr task)
 {
 	uptr cred;
 	if (!__atomic_load_n(&maplesu_ready, __ATOMIC_ACQUIRE) ||
-	    !maplesu_groups || !task)
+	    !maplesu_groups || !maplesu_is_kernel_va(task))
 		return 0;
 	cred = *(const volatile uptr *)(task + MAPLESU_TASK_CRED_OFF);
-	if (!cred)
+	if (!maplesu_is_kernel_va(cred))
 		return 0;
 	return *(const volatile u32 *)(cred + MAPLESU_CRED_UID_OFF) == 0 &&
 	       *(const volatile u32 *)(cred + MAPLESU_CRED_EUID_OFF) == 0 &&
@@ -540,10 +558,10 @@ static long (*maplesu_copy_out)(void *, const void *, unsigned long);
 static MAPLESU_NOCFI int maplesu_module_root_cred(uptr task)
 {
 	uptr cred;
-	if (!maplesu_groups || !task || task < MAPLESU_KERNEL_VA_MIN)
+	if (!maplesu_groups || !maplesu_is_kernel_va(task))
 		return 0;
 	cred = *(const volatile uptr *)(task + MAPLESU_TASK_CRED_OFF);
-	if (!cred || cred < MAPLESU_KERNEL_VA_MIN)
+	if (!maplesu_is_kernel_va(cred))
 		return 0;
 	return *(const volatile u32 *)(cred + MAPLESU_CRED_UID_OFF) == 0 &&
 	       *(const volatile u32 *)(cred + MAPLESU_CRED_EUID_OFF) == 0 &&
@@ -562,8 +580,17 @@ static void maplesu_escape_seccomp_disable(uptr task)
 
 static void maplesu_su_origin_store(uptr task, u32 uid)
 {
-	u32 slot = __atomic_fetch_add(&maplesu_su_origin_cursor, 1u,
+	u32 base = __atomic_fetch_add(&maplesu_su_origin_cursor, 1u,
 				      __ATOMIC_RELAXED) % MAPLESU_L3_ORIGIN_SLOTS;
+	u32 i, slot = base;
+	for (i = 0; i < MAPLESU_L3_ORIGIN_SLOTS; ++i) {
+		u32 cand = (base + i) % MAPLESU_L3_ORIGIN_SLOTS;
+		if (__atomic_load_n(&maplesu_su_origins[cand].used,
+				    __ATOMIC_ACQUIRE) == 0u) {
+			slot = cand;
+			break;
+		}
+	}
 	__atomic_store_n(&maplesu_su_origins[slot].used, 0u, __ATOMIC_RELAXED);
 	maplesu_su_origins[slot].task = task;
 	maplesu_su_origins[slot].uid = uid;
@@ -573,12 +600,13 @@ static void maplesu_su_origin_store(uptr task, u32 uid)
 static void maplesu_su_origin_clear(uptr task)
 {
 	u32 slot;
-	if (!task)
+	uptr target = maplesu_untag_va(task);
+	if (!target)
 		return;
 	for (slot = 0; slot < MAPLESU_L3_ORIGIN_SLOTS; ++slot) {
 		if (__atomic_load_n(&maplesu_su_origins[slot].used,
 				    __ATOMIC_ACQUIRE) &&
-		    maplesu_su_origins[slot].task == task) {
+		    maplesu_untag_va(maplesu_su_origins[slot].task) == target) {
 			__atomic_store_n(&maplesu_su_origins[slot].used, 0u,
 					 __ATOMIC_RELEASE);
 			maplesu_su_origins[slot].task = 0;
@@ -590,13 +618,14 @@ static void maplesu_su_origin_clear(uptr task)
 static int maplesu_su_origin_claim(uptr task, u32 *uid)
 {
 	u32 slot;
-	if (!task || !uid)
+	uptr target = maplesu_untag_va(task);
+	if (!target || !uid)
 		return -1;
 	for (slot = 0; slot < MAPLESU_L3_ORIGIN_SLOTS; ++slot) {
 		if (!__atomic_load_n(&maplesu_su_origins[slot].used,
 				     __ATOMIC_ACQUIRE))
 			continue;
-		if (maplesu_su_origins[slot].task != task)
+		if (maplesu_untag_va(maplesu_su_origins[slot].task) != target)
 			continue;
 		*uid = maplesu_su_origins[slot].uid;
 		__atomic_store_n(&maplesu_su_origins[slot].used, 0u,
@@ -626,10 +655,10 @@ int msu_l3_su_escape_begin(void)
 	uptr root;
 	u32 uid;
 
-	if (!task || task < MAPLESU_KERNEL_VA_MIN)
+	if (!maplesu_is_kernel_va(task))
 		return 0;
 	cred = *(const volatile uptr *)(task + MAPLESU_TASK_CRED_OFF);
-	if (!cred || cred < MAPLESU_KERNEL_VA_MIN)
+	if (!maplesu_is_kernel_va(cred))
 		return 0;
 	uid = *(const volatile u32 *)(cred + MAPLESU_CRED_UID_OFF);
 	if (uid < MAPLESU_L3_OWNER_MIN || uid >= MAPLESU_L3_OWNER_MAX ||
@@ -653,9 +682,15 @@ void msu_l3_su_escape_abort(void)
 static MAPLESU_NOCFI __attribute__((noinline))
 int maplesu_origin_uid_write(uptr destination, const u32 *uid)
 {
-	if (!maplesu_copy_out)
+	uptr untagged;
+	if (!maplesu_copy_out || !destination)
 		return -1;
-	return maplesu_copy_out((void *)destination, uid, sizeof *uid) ? -1 : 0;
+	if (maplesu_copy_out((void *)destination, uid, sizeof *uid) == 0)
+		return 0;
+	untagged = (destination & (1ULL << 55)) ? destination : (destination & ~(0xffULL << 56));
+	if (untagged != destination && untagged != 0)
+		return maplesu_copy_out((void *)untagged, uid, sizeof *uid) ? -1 : 0;
+	return -1;
 }
 #endif
 
@@ -815,25 +850,110 @@ static int maplesu_uid_should_mark(u32 uid)
 	return 0;
 }
 
+static MAPLESU_NOCFI int maplesu_read_uptr(uptr addr, uptr *out)
+{
+	uptr value = 0;
+	if (!maplesu_is_kernel_va(addr) || !out)
+		return -1;
+	if (maplesu_copy_from_kernel) {
+		if (maplesu_copy_from_kernel(&value, (const void *)addr, sizeof(value)) != 0)
+			return -1;
+		*out = value;
+		return 0;
+	}
+	*out = __atomic_load_n((const uptr *)addr, __ATOMIC_ACQUIRE);
+	return 0;
+}
+
+static MAPLESU_NOCFI int maplesu_read_u32(uptr addr, u32 *out)
+{
+	u32 value = 0;
+	if (!maplesu_is_kernel_va(addr) || !out)
+		return -1;
+	if (maplesu_copy_from_kernel) {
+		if (maplesu_copy_from_kernel(&value, (const void *)addr, sizeof(value)) != 0)
+			return -1;
+		*out = value;
+		return 0;
+	}
+	*out = __atomic_load_n((const u32 *)addr, __ATOMIC_ACQUIRE);
+	return 0;
+}
+
+/* Verify that the running kernel's task_struct / signal_struct / cred offsets agree
+ * with our compiled constants before enabling task-list walking or unmarking tasks.
+ * Any OEM shift safely degrades to shared tracepoint mode (no task walk, no panic). */
+static MAPLESU_NOCFI u32 maplesu_validate_task_walk_layout(void)
+{
+	uptr init = maplesu_init_task;
+	uptr cur = maplesu_current_task();
+	uptr tasks_head;
+	uptr next_tasks = 0, prev_tasks = 0;
+	uptr next_prev = 0, prev_next = 0;
+	uptr sig = 0, thead = 0, tnext = 0, tnext_prev = 0;
+	uptr cred = 0;
+	u32 uid = 0xffffffffu, euid = 0xffffffffu;
+
+	if (!maplesu_is_kernel_va(init) || !maplesu_is_kernel_va(cur))
+		return 0;
+	/* 1. Verify init_task.tasks circular doubly-linked list invariant. */
+	tasks_head = init + MAPLESU_TASK_TASKS_OFF;
+	if (maplesu_read_uptr(tasks_head, &next_tasks) != 0 ||
+	    maplesu_read_uptr(tasks_head + sizeof(uptr), &prev_tasks) != 0)
+		return 0;
+	if (!maplesu_is_kernel_va(next_tasks) || !maplesu_is_kernel_va(prev_tasks))
+		return 0;
+	if (maplesu_read_uptr(next_tasks + sizeof(uptr), &next_prev) != 0 ||
+	    maplesu_read_uptr(prev_tasks, &prev_next) != 0)
+		return 0;
+	if (maplesu_untag_va(next_prev) != maplesu_untag_va(tasks_head) ||
+	    maplesu_untag_va(prev_next) != maplesu_untag_va(tasks_head))
+		return 0;
+	/* 2. Verify init_task.signal->thread_head circular list invariant. */
+	if (maplesu_read_uptr(init + MAPLESU_TASK_SIGNAL_OFF, &sig) != 0 ||
+	    !maplesu_is_kernel_va(sig))
+		return 0;
+	thead = sig + MAPLESU_SIGNAL_THREAD_HEAD_OFF;
+	if (maplesu_read_uptr(thead, &tnext) != 0 || !maplesu_is_kernel_va(tnext))
+		return 0;
+	if (maplesu_read_uptr(tnext + sizeof(uptr), &tnext_prev) != 0 ||
+	    maplesu_untag_va(tnext_prev) != maplesu_untag_va(thead))
+		return 0;
+	/* 3. Verify current->cred matches uid=0 (init_module always runs as uid=0). */
+	if (maplesu_read_uptr(cur + MAPLESU_TASK_CRED_OFF, &cred) != 0 ||
+	    !maplesu_is_kernel_va(cred))
+		return 0;
+	if (maplesu_read_u32(cred + MAPLESU_CRED_UID_OFF, &uid) != 0 ||
+	    maplesu_read_u32(cred + MAPLESU_CRED_EUID_OFF, &euid) != 0)
+		return 0;
+	if (uid != 0u || euid != 0u)
+		return 0;
+	return 1u;
+}
+
 static int maplesu_task_should_mark(uptr task)
 {
-	uptr cred;
-	u32 uid;
-	u32 euid;
+	uptr cred = 0;
+	uptr groups = 0;
+	u32 uid = 0xffffffffu;
+	u32 euid = 0xffffffffu;
 
-	if (__atomic_load_n(&maplesu_tp_shared_override, __ATOMIC_ACQUIRE))
+	if (__atomic_load_n(&maplesu_tp_shared_override, __ATOMIC_ACQUIRE) ||
+	    !__atomic_load_n(&maplesu_tp_layout_ok, __ATOMIC_ACQUIRE))
 		return 1;
-	if (!task || task < MAPLESU_KERNEL_VA_MIN)
+	if (!maplesu_is_kernel_va(task))
 		return 0;
-	cred = *(const volatile uptr *)(task + MAPLESU_TASK_CRED_OFF);
-	if (!cred || cred < MAPLESU_KERNEL_VA_MIN)
+	if (maplesu_read_uptr(task + MAPLESU_TASK_CRED_OFF, &cred) != 0 ||
+	    !maplesu_is_kernel_va(cred))
 		return 0;
-	uid = *(const volatile u32 *)(cred + MAPLESU_CRED_UID_OFF);
-	euid = *(const volatile u32 *)(cred + MAPLESU_CRED_EUID_OFF);
+	if (maplesu_read_u32(cred + MAPLESU_CRED_UID_OFF, &uid) != 0 ||
+	    maplesu_read_u32(cred + MAPLESU_CRED_EUID_OFF, &euid) != 0)
+		return 0;
 	if (maplesu_uid_should_mark(uid) || maplesu_uid_should_mark(euid))
 		return 1;
 	if (maplesu_groups &&
-	    *(const volatile uptr *)(cred + MAPLESU_CRED_GROUPS_OFF) == maplesu_groups)
+	    maplesu_read_uptr(cred + MAPLESU_CRED_GROUPS_OFF, &groups) == 0 &&
+	    maplesu_untag_va(groups) == maplesu_untag_va(maplesu_groups))
 		return 1;
 	return 0;
 }
@@ -841,7 +961,9 @@ static int maplesu_task_should_mark(uptr task)
 static void maplesu_task_apply_tp_mark(uptr task, int mark)
 {
 	u64 *flags;
-	if (!task || task < MAPLESU_KERNEL_VA_MIN)
+	if (!__atomic_load_n(&maplesu_tp_layout_ok, __ATOMIC_ACQUIRE))
+		return;
+	if (!maplesu_is_kernel_va(task))
 		return;
 	flags = (u64 *)(task + MAPLESU_TASK_THREAD_FLAGS_OFF);
 	if (mark)
@@ -857,50 +979,54 @@ static void maplesu_walk_tasks_rcu_held(int force_mode)
 {
 	uptr init = maplesu_init_task;
 	uptr tasks_head;
+	uptr tasks_head_untagged;
 	uptr p;
 	u32 outer;
 
-	if (!init || init < MAPLESU_KERNEL_VA_MIN)
+	if (!__atomic_load_n(&maplesu_tp_layout_ok, __ATOMIC_ACQUIRE) ||
+	    !maplesu_is_kernel_va(init))
 		return;
 	tasks_head = init + MAPLESU_TASK_TASKS_OFF;
+	tasks_head_untagged = maplesu_untag_va(tasks_head);
 	p = init;
 	for (outer = 0; outer < 65536u; ++outer) {
 		int want = force_mode > 0 ? 1 :
 			   (force_mode < 0 ? 0 : maplesu_task_should_mark(p));
-		uptr sig;
-		uptr next_tasks;
+		uptr sig = 0;
+		uptr next_tasks = 0;
 
 		maplesu_task_apply_tp_mark(p, want);
-		sig = __atomic_load_n(
-			(const uptr *)(p + MAPLESU_TASK_SIGNAL_OFF),
-			__ATOMIC_ACQUIRE);
-		if (sig >= MAPLESU_KERNEL_VA_MIN) {
+		if (maplesu_read_uptr(p + MAPLESU_TASK_SIGNAL_OFF, &sig) == 0 &&
+		    maplesu_is_kernel_va(sig)) {
 			uptr thead = sig + MAPLESU_SIGNAL_THREAD_HEAD_OFF;
-			uptr tnode = __atomic_load_n((const uptr *)thead,
-						     __ATOMIC_ACQUIRE);
+			uptr thead_untagged = maplesu_untag_va(thead);
+			uptr tnode = 0;
 			u32 inner;
-			for (inner = 0; inner < 16384u; ++inner) {
-				uptr t;
-				int twant;
-				if (tnode < MAPLESU_KERNEL_VA_MIN ||
-				    tnode == thead)
-					break;
-				t = tnode - MAPLESU_TASK_THREAD_NODE_OFF;
-				if (t >= MAPLESU_KERNEL_VA_MIN && t != p) {
-					twant = force_mode > 0 ? 1 :
-						(force_mode < 0 ? 0 :
-						 maplesu_task_should_mark(t));
-					maplesu_task_apply_tp_mark(t, twant);
+			if (maplesu_read_uptr(thead, &tnode) == 0) {
+				for (inner = 0; inner < 16384u; ++inner) {
+					uptr t;
+					uptr next_tnode = 0;
+					int twant;
+					if (!maplesu_is_kernel_va(tnode) ||
+					    maplesu_untag_va(tnode) == thead_untagged)
+						break;
+					t = tnode - MAPLESU_TASK_THREAD_NODE_OFF;
+					if (maplesu_is_kernel_va(t) &&
+					    maplesu_untag_va(t) != maplesu_untag_va(p)) {
+						twant = force_mode > 0 ? 1 :
+							(force_mode < 0 ? 0 :
+							 maplesu_task_should_mark(t));
+						maplesu_task_apply_tp_mark(t, twant);
+					}
+					if (maplesu_read_uptr(tnode, &next_tnode) != 0)
+						break;
+					tnode = next_tnode;
 				}
-				tnode = __atomic_load_n((const uptr *)tnode,
-							__ATOMIC_ACQUIRE);
 			}
 		}
-		next_tasks = __atomic_load_n(
-			(const uptr *)(p + MAPLESU_TASK_TASKS_OFF),
-			__ATOMIC_ACQUIRE);
-		if (next_tasks < MAPLESU_KERNEL_VA_MIN ||
-		    next_tasks == tasks_head)
+		if (maplesu_read_uptr(p + MAPLESU_TASK_TASKS_OFF, &next_tasks) != 0 ||
+		    !maplesu_is_kernel_va(next_tasks) ||
+		    maplesu_untag_va(next_tasks) == tasks_head_untagged)
 			break;
 		p = next_tasks - MAPLESU_TASK_TASKS_OFF;
 	}
@@ -908,33 +1034,31 @@ static void maplesu_walk_tasks_rcu_held(int force_mode)
 
 static int maplesu_is_sole_tp_listener_rcu_held(void)
 {
-	uptr enter_funcs;
-	uptr exit_funcs;
-	uptr fn0;
-	uptr fn1;
+	uptr enter_funcs = 0;
+	uptr exit_funcs = 0;
+	uptr fn0 = 0;
+	uptr fn1 = 0;
 
 	if (!maplesu_tp_sys_enter || !maplesu_tp_sys_exit ||
 	    !maplesu_tp_registered_fn)
 		return 0;
-	enter_funcs = __atomic_load_n(
-		(const uptr *)((uptr)maplesu_tp_sys_enter + MAPLESU_TP_FUNCS_OFF),
-		__ATOMIC_ACQUIRE);
-	exit_funcs = __atomic_load_n(
-		(const uptr *)((uptr)maplesu_tp_sys_exit + MAPLESU_TP_FUNCS_OFF),
-		__ATOMIC_ACQUIRE);
-	if (!enter_funcs || enter_funcs < MAPLESU_KERNEL_VA_MIN ||
-	    exit_funcs != 0)
+	if (maplesu_read_uptr((uptr)maplesu_tp_sys_enter + MAPLESU_TP_FUNCS_OFF,
+			      &enter_funcs) != 0 ||
+	    maplesu_read_uptr((uptr)maplesu_tp_sys_exit + MAPLESU_TP_FUNCS_OFF,
+			      &exit_funcs) != 0)
 		return 0;
-	fn0 = __atomic_load_n((const uptr *)(enter_funcs + 0x00),
-			      __ATOMIC_ACQUIRE);
-	fn1 = __atomic_load_n((const uptr *)(enter_funcs + 0x18),
-			      __ATOMIC_ACQUIRE);
+	if (!maplesu_is_kernel_va(enter_funcs) || exit_funcs != 0)
+		return 0;
+	if (maplesu_read_uptr(enter_funcs + 0x00, &fn0) != 0 ||
+	    maplesu_read_uptr(enter_funcs + 0x18, &fn1) != 0)
+		return 0;
 	return fn0 == maplesu_tp_registered_fn && fn1 == 0;
 }
 
 void msu_l3_refresh_task_marks(void)
 {
-	if (!maplesu_tp_enter_registered)
+	if (!maplesu_tp_enter_registered ||
+	    !__atomic_load_n(&maplesu_tp_layout_ok, __ATOMIC_ACQUIRE))
 		return;
 	maplesu_rcu_lock();
 	if (maplesu_is_sole_tp_listener_rcu_held()) {
@@ -949,7 +1073,10 @@ void msu_l3_refresh_task_marks(void)
 	maplesu_rcu_unlock();
 }
 
-/* Cold-path pre-handler when an external tracer attaches to sys_enter/sys_exit. */
+/* Cold-path pre-handler when an external tracer attaches to sys_enter/sys_exit.
+ * Runs in BRK kprobe context (IRQs disabled): never acquire RCU locks or walk
+ * task lists here; simply raise shared_override so maplesu_l3_sys_enter stops
+ * clearing TIF_SYSCALL_TRACEPOINT while the kernel's own syscall_regfunc marks tasks. */
 __attribute__((noinline))
 int maplesu_tp_reg_pre(struct kprobe *p, struct pt_regs *regs)
 {
@@ -967,9 +1094,6 @@ int maplesu_tp_reg_pre(struct kprobe *p, struct pt_regs *regs)
 	    probe_fn != maplesu_tp_registered_fn) {
 		__atomic_store_n(&maplesu_tp_shared_override, 1u,
 				 __ATOMIC_RELEASE);
-		maplesu_rcu_lock();
-		maplesu_walk_tasks_rcu_held(1);
-		maplesu_rcu_unlock();
 	}
 	return 0;
 }
@@ -1010,7 +1134,7 @@ int maplesu_l3_gate(const struct maplesu_pt_regs *argp)
 	u32 owner;
 	uptr cred;
 
-	if (argp == MAPLESU_NULL || (uptr)argp < MAPLESU_KERNEL_VA_MIN)
+	if (argp == MAPLESU_NULL || !maplesu_is_kernel_va((uptr)argp))
 		return 0;
 
 	option = (u32)argp->regs[0];
@@ -1275,7 +1399,7 @@ int maplesu_ni_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!frame)
 		return 0;
 	user_regs = (struct maplesu_pt_regs *)(uptr)frame->regs[0];
-	if (!user_regs || (uptr)user_regs < MAPLESU_KERNEL_VA_MIN)
+	if (!maplesu_is_kernel_va((uptr)user_regs))
 		return 0;
 	/* Unredirected direct syscall(295) calls find no token and get -ENOSYS. */
 	if (!maplesu_ni_consume(task, &orig_scno, &kind))
@@ -1331,7 +1455,7 @@ void maplesu_l3_sys_enter(void *data, struct pt_regs *regs, long id)
 	uptr task = maplesu_current_task();
 
 	(void)data;
-	if (!user_regs || (uptr)user_regs < MAPLESU_KERNEL_VA_MIN || !task)
+	if (!maplesu_is_kernel_va((uptr)user_regs) || !maplesu_is_kernel_va(task))
 		return;
 
 	/* Reconcile sole-listener mode after an external tracer detaches.
@@ -1506,11 +1630,18 @@ static MAPLESU_NOCFI __attribute__((noinline)) u32 maplesu_identity_hide(void)
 MAPLESU_NOCFI __attribute__((section(".init.text"))) __attribute__((noinline))
 int init_module(void)
 {
-	struct maplesu_l3_probe probe;
-	u8 *raw = (u8 *)&probe;
+	struct {
+		struct maplesu_l3_probe kp;
+		u64 oem_pad[16];
+	} lookup_slot;
+	u8 *raw = (u8 *)&lookup_slot;
 	uptr cred;
 	uptr source;
 	uptr ni_entry;
+	uptr avc_entry;
+	uptr tp_reg_entry;
+	uptr tp_reg_exist_entry;
+	uptr tp_unreg_entry;
 	u32 got = 0;
 	u32 index;
 	u32 enforcing = 0xffffffffu;
@@ -1518,15 +1649,15 @@ int init_module(void)
 
 	_printk(MAPLESU_TAG "init stage=entry\n");
 	/* 1. kallsyms_lookup_name, through a kprobe on its own name. */
-	for (index = 0; index < (u32)sizeof(probe); ++index)
+	for (index = 0; index < (u32)sizeof(lookup_slot); ++index)
 		raw[index] = 0;
-	probe.symbol_name = "kallsyms_lookup_name";
-	if (register_kprobe(&probe) < 0) {
+	lookup_slot.kp.symbol_name = "kallsyms_lookup_name";
+	if (register_kprobe(&lookup_slot.kp) < 0) {
 		_printk(MAPLESU_TAG "kallsyms_lookup_name not found\n");
 		return -MAPLESU_ENOSYS;
 	}
-	maplesu_lookup = (maplesu_kallsyms_lookup_name_fn)probe.addr;
-	unregister_kprobe(&probe);
+	maplesu_lookup = (maplesu_kallsyms_lookup_name_fn)lookup_slot.kp.addr;
+	unregister_kprobe(&lookup_slot.kp);
 	if (maplesu_lookup == MAPLESU_NULL) {
 		_printk(MAPLESU_TAG "kprobe resolved no address\n");
 		return -MAPLESU_ENOSYS;
@@ -1542,6 +1673,11 @@ int init_module(void)
 		maplesu_put_final = (maplesu_put_cred_fn)maplesu_sym("__put_cred");
 	maplesu_getuid = (maplesu_getuid_fn)maplesu_sym("__arm64_sys_getuid");
 	maplesu_orig_prctl = (maplesu_syscall_fn)maplesu_sym(MAPLESU_L3_SYMBOL);
+	maplesu_copy_from_kernel = (long (*)(void *, const void *, unsigned long))
+		(void *)maplesu_sym("copy_from_kernel_nofault");
+	if (!maplesu_copy_from_kernel)
+		maplesu_copy_from_kernel = (long (*)(void *, const void *, unsigned long))
+			(void *)maplesu_sym("probe_kernel_read");
 #ifdef MAPLESU_L3_BOOT_SDK
 	maplesu_copy_out = (long (*)(void *, const void *, unsigned long))
 		(void *)maplesu_sym("copy_to_user_nofault");
@@ -1549,11 +1685,9 @@ int init_module(void)
 	maplesu_selinux =
 		(struct maplesu_selinux_state *)maplesu_sym("selinux_state");
 	maplesu_init_task = maplesu_sym("init_task");
-#if MAPLESU_CRED_SOURCE == MAPLESU_CRED_INIT_TASK
+	/* Always pass &init_task to prepare_kernel_cred(): works on 5.10-6.18 and avoids
+	 * WARN_ON(!daemon) panics on OEM 6.1 kernels that backported the Linux 6.2 check. */
 	source = maplesu_init_task;
-#else
-	source = 0;
-#endif
 	maplesu_tp_sys_enter = (void *)maplesu_sym("__tracepoint_sys_enter");
 	maplesu_tp_sys_exit = (void *)maplesu_sym("__tracepoint_sys_exit");
 	maplesu_tp_reg_prio = (maplesu_tp_reg_prio_fn)
@@ -1566,6 +1700,10 @@ int init_module(void)
 	maplesu_disable_kp_fn = (maplesu_kp_toggle_fn)maplesu_sym("disable_kprobe");
 	maplesu_enable_kp_fn = (maplesu_kp_toggle_fn)maplesu_sym("enable_kprobe");
 	ni_entry = maplesu_sym(MAPLESU_L3_CARRIER_SYMBOL);
+	avc_entry = maplesu_sym("avc_denied");
+	tp_reg_entry = (uptr)(void *)maplesu_tp_reg_prio;
+	tp_reg_exist_entry = maplesu_sym("tracepoint_probe_register_prio_may_exist");
+	tp_unreg_entry = (uptr)(void *)maplesu_tp_unreg;
 
 	if (maplesu_prepare == MAPLESU_NULL || maplesu_commit == MAPLESU_NULL ||
 	    (maplesu_put == MAPLESU_NULL && maplesu_put_final == MAPLESU_NULL) ||
@@ -1670,6 +1808,11 @@ int init_module(void)
 		maplesu_pool_release("avc registration failed", got);
 		return rc;
 	}
+	if (avc_entry && !maplesu_valid_entry_landing(avc_entry, maplesu_avc_probe.addr)) {
+		unregister_kprobe(&maplesu_avc_probe);
+		maplesu_pool_release("avc landing invalid", got);
+		return -MAPLESU_ENOENT;
+	}
 	maplesu_avc_registered = 1;
 	if (maplesu_kp_disable(&maplesu_avc_probe) == 0)
 		maplesu_avc_enabled = 0;
@@ -1710,19 +1853,40 @@ int init_module(void)
 	}
 	maplesu_tp_reg_probe.symbol_name = "tracepoint_probe_register_prio";
 	maplesu_tp_reg_probe.pre_handler = maplesu_tp_reg_pre;
-	if (register_kprobe(&maplesu_tp_reg_probe) == 0)
-		maplesu_tp_reg_registered = 1;
-	if (maplesu_sym("tracepoint_probe_register_prio_may_exist") != 0) {
+	if (register_kprobe(&maplesu_tp_reg_probe) == 0) {
+		if (!tp_reg_entry || maplesu_valid_entry_landing(tp_reg_entry, maplesu_tp_reg_probe.addr))
+			maplesu_tp_reg_registered = 1;
+		else
+			unregister_kprobe(&maplesu_tp_reg_probe);
+	}
+	if (tp_reg_exist_entry != 0) {
 		maplesu_tp_reg_exist_probe.symbol_name =
 			"tracepoint_probe_register_prio_may_exist";
 		maplesu_tp_reg_exist_probe.pre_handler = maplesu_tp_reg_pre;
-		if (register_kprobe(&maplesu_tp_reg_exist_probe) == 0)
-			maplesu_tp_reg_exist_registered = 1;
+		if (register_kprobe(&maplesu_tp_reg_exist_probe) == 0) {
+			if (maplesu_valid_entry_landing(tp_reg_exist_entry, maplesu_tp_reg_exist_probe.addr))
+				maplesu_tp_reg_exist_registered = 1;
+			else
+				unregister_kprobe(&maplesu_tp_reg_exist_probe);
+		}
 	}
 	maplesu_tp_unreg_probe.symbol_name = "tracepoint_probe_unregister";
 	maplesu_tp_unreg_probe.pre_handler = maplesu_tp_unreg_pre;
-	if (register_kprobe(&maplesu_tp_unreg_probe) == 0)
-		maplesu_tp_unreg_registered = 1;
+	if (register_kprobe(&maplesu_tp_unreg_probe) == 0) {
+		if (!tp_unreg_entry || maplesu_valid_entry_landing(tp_unreg_entry, maplesu_tp_unreg_probe.addr))
+			maplesu_tp_unreg_registered = 1;
+		else
+			unregister_kprobe(&maplesu_tp_unreg_probe);
+	}
+
+	/* Verify task_struct / signal_struct / cred offsets BEFORE enabling __tracepoint_sys_enter.
+	 * On OEM kernels with shifted task_struct fields, skip task walking and keep shared_override=1
+	 * so init_module never dereferences shifted offsets or corrupts thread_info flags. */
+	__atomic_store_n(&maplesu_tp_layout_ok, maplesu_validate_task_walk_layout(), __ATOMIC_RELEASE);
+	if (!__atomic_load_n(&maplesu_tp_layout_ok, __ATOMIC_ACQUIRE)) {
+		__atomic_store_n(&maplesu_tp_shared_override, 1u, __ATOMIC_RELEASE);
+		_printk(MAPLESU_TAG "tp layout mismatch; falling back to shared tracepoint mode\n");
+	}
 
 	/* 8. Register __tracepoint_sys_enter and prune TIF_SYSCALL_TRACEPOINT off
 	 *    every unprivileged task so third-party apps run at 0.0 ns overhead. */
@@ -1748,7 +1912,8 @@ int init_module(void)
 		return rc;
 	}
 	maplesu_tp_enter_registered = 1;
-	if (maplesu_tp_reg_registered && maplesu_tp_unreg_registered) {
+	if (maplesu_tp_reg_registered && maplesu_tp_unreg_registered &&
+	    __atomic_load_n(&maplesu_tp_layout_ok, __ATOMIC_ACQUIRE)) {
 		msu_l3_refresh_task_marks();
 	} else {
 		__atomic_store_n(&maplesu_tp_shared_override, 1u,

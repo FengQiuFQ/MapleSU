@@ -39,7 +39,11 @@ int maplesu_legacy_hook_provider_register(const struct maplesu_legacy_hook_provi
 	}
 #ifndef MSU_CLAIM_RAW_RESIDENT
 	preempt_disable();
+#ifdef MSU_INIT_BRIDGE_HOST_IMPORTS
+	module = msu_native___module_address ? __module_address((unsigned long)table) : NULL;
+#else
 	module = __module_address((unsigned long)table);
+#endif
 	if (module && !try_module_get(module)) {
 		preempt_enable();
 		error = -ENODEV;

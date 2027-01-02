@@ -206,12 +206,16 @@ class LiteWebServer(
                     handled
                 }
             }
+            if (parsed is LiteWebParseResult.Rejected && !response.dropConnection && response.body.isEmpty()) {
+                return
+            }
             if (response.dropConnection) {
                 abortConnection(client)
                 return
             }
+            val isHead = (parsed as? LiteWebParseResult.Parsed)?.request?.method == "HEAD"
             client.getOutputStream().use { output ->
-                output.write(LiteWebResponses.render(response))
+                output.write(LiteWebResponses.render(response, includeBody = !isHead))
                 output.flush()
             }
             response.afterResponse?.let { completed -> runCatching(completed) }

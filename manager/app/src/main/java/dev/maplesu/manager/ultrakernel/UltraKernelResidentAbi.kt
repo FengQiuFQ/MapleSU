@@ -1269,4 +1269,39 @@ internal object UltraKernelResidentAbi {
         return (configs + cfiConfigs + managementConfigKeys + uidConfigKeys + procattrConfigKeys + taskConfigKeys + sessionConfigKeys + bootConfigKeys)
             .associateWith { result[it] ?: "n" }
     }
+
+    /**
+     * Exact embedded IKCFG_ST on >= 5.10 (unchanged); on < 5.10 kernels with IKCONFIG stripped,
+     * derives boolean capability flags from live kallsyms symbols instead of failing closed.
+     */
+    internal fun targetConfigOrInfer(kernel: ByteArray, symbols: UltraKernelSymbols): Map<String, String> {
+        return try {
+            targetConfig(kernel)
+        } catch (error: IllegalArgumentException) {
+            if (!KernelSeries.isPre510(UltraKernelSpec.releaseOf(kernel)) ||
+                error.message != "ULTRA_KERNEL_RESIDENT_ABI_CONFIG_MISSING") throw error
+            val hasCfi = symbols.offsetOf("__cfi_slowpath") != null ||
+                symbols.offsetOf("__cfi_slowpath_diag") != null ||
+                symbols.offsetOf("__ubsan_handle_cfi_check_fail") != null
+            val hasCompat = symbols.offsetOf("__arm64_compat_sys_execve") != null ||
+                symbols.offsetOf("compat_sys_execve") != null
+            val hasModules = symbols.offsetOf("__arm64_sys_init_module") != null ||
+                symbols.offsetOf("sys_init_module") != null ||
+                symbols.offsetOf("module_alloc") != null
+            val hasKprobes = symbols.offsetOf("register_kprobe") != null
+            val hasSelinux = symbols.offsetOf("avc_denied") != null
+            val hasThreadInfoInTask = UltraKernelStructOffsets.detectThreadInfoInTask(symbols, kernel)
+            val inferred = mapOf(
+                "CONFIG_CFI" to if (hasCfi) "y" else "n",
+                "CONFIG_CFI_CLANG" to if (hasCfi) "y" else "n",
+                "CONFIG_COMPAT" to if (hasCompat) "y" else "n",
+                "CONFIG_MODULES" to if (hasModules) "y" else "n",
+                "CONFIG_KPROBES" to if (hasKprobes) "y" else "n",
+                "CONFIG_SECURITY_SELINUX" to if (hasSelinux) "y" else "n",
+                "CONFIG_THREAD_INFO_IN_TASK" to if (hasThreadInfoInTask) "y" else "n",
+            )
+            (configs + cfiConfigs + managementConfigKeys + uidConfigKeys + procattrConfigKeys + taskConfigKeys + sessionConfigKeys + bootConfigKeys)
+                .associateWith { inferred[it] ?: "n" }
+        }
+    }
 }

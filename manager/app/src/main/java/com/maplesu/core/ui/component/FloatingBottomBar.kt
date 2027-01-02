@@ -139,10 +139,10 @@ private fun rememberQuantizedGravityAngle(): State<Float> {
 @Composable
 private fun rememberGravityRotatedHighlight(
     base: Highlight,
+    angle: State<Float>,
     extraDegrees: Float = 0f,
 ): State<Highlight> {
     val baseStyle = base.style as BloomStroke
-    val angle = rememberQuantizedGravityAngle()
     return remember(angle, base, extraDegrees) {
         derivedStateOf {
             val basePrimary = baseStyle.primaryLight
@@ -331,8 +331,13 @@ fun FloatingBottomBar(
         )
     }
 
-    val baseHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = -45f)
-    val pillHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = 90f)
+    val gravityAngle = if (useBackdropBlur) {
+        rememberQuantizedGravityAngle()
+    } else {
+        remember { mutableFloatStateOf((-PI / 2).toFloat()) }
+    }
+    val baseHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, gravityAngle, extraDegrees = -45f)
+    val pillHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, gravityAngle, extraDegrees = 90f)
 
     val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
 
@@ -456,7 +461,10 @@ fun FloatingBottomBar(
                                     chromaticAberration = 0.5f,
                                 )
                             },
-                            highlight = { pillHighlight.value.copy(alpha = dampedDragAnimation.pressProgress) },
+                            highlight = {
+                                val p = dampedDragAnimation.pressProgress
+                                if (p <= 0f) iosIndicatorSpecular.copy(alpha = 0f) else pillHighlight.value.copy(alpha = p)
+                            },
                             layerBlock = {
                                 scaleX = dampedDragAnimation.scaleX
                                 scaleY = dampedDragAnimation.scaleY

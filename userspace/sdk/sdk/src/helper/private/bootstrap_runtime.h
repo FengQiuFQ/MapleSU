@@ -14,5 +14,6 @@ KModErr initialize(helper_context& context, std::optional<storage::WorkerScope>&
 KModErr initialize_core(helper_context& context, std::optional<storage::WorkerScope>& worker);
 KModErr initialize_modules(helper_context& context);
 int load_single(helper_context& context, const char* id);
+int load_hotload_batch(helper_context& context);
 module::SdkVersion sdk_version();
 }

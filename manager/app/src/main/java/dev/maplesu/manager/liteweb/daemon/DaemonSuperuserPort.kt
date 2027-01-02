@@ -136,11 +136,16 @@ private class DaemonSuSdk(
         }
 
     override fun packages(): LiteWebSuResult<Set<String>> = withClient { client ->
-        if (bootAuthority) {
-            val authPackages = authority(client)?.packages()
-            if (authPackages != null) return@withClient LiteWebSuResult.Ok(authPackages)
-        }
+        val authPackages = if (bootAuthority) authority(client)?.packages() else null
         val snapshot = client.suAuthSnapshot()
+        if (authPackages != null) {
+            val livePackages = if (snapshot.receipt.succeeded &&
+                snapshot.receipt.array("packages")?.length() == snapshot.packages.size &&
+                snapshot.packages.all { LiteWebSuperuserManager.validPackage(it) }) {
+                snapshot.packages.toSet()
+            } else emptySet()
+            return@withClient LiteWebSuResult.Ok(authPackages + livePackages)
+        }
         if (!snapshot.receipt.succeeded) return@withClient failed(snapshot.receipt)
         if (snapshot.receipt.array("packages")?.length() != snapshot.packages.size ||
             snapshot.packages.any { !LiteWebSuperuserManager.validPackage(it) }) {
@@ -152,9 +157,8 @@ private class DaemonSuSdk(
     override fun setAllowed(packageName: String, allowed: Boolean): LiteWebSuResult<Unit> = withClient { client ->
         if (bootAuthority) {
             val auth = authority(client)
-            if (auth != null) {
-                return@withClient if (auth.setAllowed(packageName, allowed)) LiteWebSuResult.Ok(Unit)
-                else LiteWebSuResult.Failed("SU_AUTH_AUTHORITY_SYNC_PENDING", rollback = "pending-apply")
+            if (auth != null && auth.setAllowed(packageName, allowed)) {
+                return@withClient LiteWebSuResult.Ok(Unit)
             }
         }
         outcome(if (allowed) client.addSuAuth(packageName) else client.removeSuAuth(packageName))

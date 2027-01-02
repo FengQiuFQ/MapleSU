@@ -8,6 +8,8 @@ import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.TimeUnit
 
 /**
  * Attempt status shared between the `:root_directory` process (where the provider
@@ -279,6 +281,21 @@ data class JailbreakStatus(
             ))
         }
 
+        private data class ParsedFileCache(
+            val path: String,
+            val fileKey: Any?,
+            val lastModifiedNanos: Long,
+            val size: Long,
+            val status: JailbreakStatus,
+        )
+
+        @Volatile
+        private var parsedFileCache: ParsedFileCache? = null
+
+        private fun invalidateParseCache() {
+            parsedFileCache = null
+        }
+
         /** Atomic write with fsync; returns the failure instead of throwing it (T1.3). */
         internal fun writeFile(file: File, status: JailbreakStatus): Result<Unit> = runCatching {
             val json = status.toJson()
@@ -294,6 +311,7 @@ data class JailbreakStatus(
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(staging.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
+            invalidateParseCache()
         }
 
         private fun JailbreakStatus.toJson(): JSONObject = JSONObject().apply {
@@ -323,38 +341,60 @@ data class JailbreakStatus(
         }
 
         private fun parse(file: File): JailbreakStatus? = try {
-            val json = JSONObject(file.readText())
-            JailbreakStatus(
-                method = json.getString("method"),
-                stage = json.getString("stage"),
-                message = json.optString("message"),
-                startedAtMillis = json.optLong("startedAtMillis"),
-                updatedAtMillis = json.optLong("updatedAtMillis"),
-                bootId = json.optString("bootId").takeIf { it.isNotEmpty() && it != "null" },
-                attemptId = json.optString("attemptId").takeIf { it.isNotEmpty() && it != "null" },
-                ownerPid = json.optInt("ownerPid", -1).takeIf { it > 1 },
-                workerPid = json.optInt("workerPid", -1).takeIf { it > 1 },
-                workerDomain = json.optString("workerDomain").takeIf { it.isNotEmpty() && it != "null" },
-                enforcingAtLease = json.optInt("enforcingAtLease", -1).takeIf { it >= 0 },
-                restoreState = json.optString("restoreState").takeIf { it.isNotEmpty() && it != "null" },
-                restoreOrigin = json.optString("restoreOrigin").takeIf { it.isNotEmpty() && it != "null" },
-                restoreEnforcing = json.optInt("restoreEnforcing", -1).takeIf { it >= 0 },
-                restoreCheckreqprot = json.optInt("restoreCheckreqprot", -1).takeIf { it >= 0 },
-                restorePolicy = json.optInt("restorePolicy", -1).takeIf { it >= 0 },
-                restoreUnloadErrno = json.optInt("restoreUnloadErrno", Int.MIN_VALUE)
-                    .takeIf { it != Int.MIN_VALUE },
-                restoreFailures = json.optInt("restoreFailures", Int.MIN_VALUE)
-                    .takeIf { it != Int.MIN_VALUE },
-                target = json.optString("target").takeIf { it.isNotEmpty() && it != "null" },
-                rootBackend = json.optString("rootBackend").takeIf { it.isNotEmpty() && it != "null" },
-                suGate = json.optString("suGate").takeIf { it.isNotEmpty() && it != "null" },
-                suToken = json.optString("suToken").takeIf { it.isNotEmpty() && it != "null" },
-                failure = json.optString("failure").takeIf { it.isNotEmpty() && it != "null" }
-                    ?.let(::jailbreakErrorCode),
-                schema = json.optInt("schema", 1),
-                revision = json.optLong("revision", 0L),
-                carrier = json.optJSONObject("carrier")?.let { CarrierProof.fromJson(it) },
-            )
+            val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+            if (!attrs.isRegularFile) {
+                null
+            } else {
+                val path = file.path
+                val fileKey = attrs.fileKey()
+                val mtimeNanos = attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS)
+                val size = attrs.size()
+                val cached = parsedFileCache
+                if (cached != null &&
+                    cached.path == path &&
+                    cached.fileKey == fileKey &&
+                    cached.lastModifiedNanos == mtimeNanos &&
+                    cached.size == size
+                ) {
+                    // Return a fresh copy because callers attach per-read mutable [derived] facts.
+                    cached.status.copy()
+                } else {
+                    val json = JSONObject(file.readText())
+                    val parsed = JailbreakStatus(
+                        method = json.getString("method"),
+                        stage = json.getString("stage"),
+                        message = json.optString("message"),
+                        startedAtMillis = json.optLong("startedAtMillis"),
+                        updatedAtMillis = json.optLong("updatedAtMillis"),
+                        bootId = json.optString("bootId").takeIf { it.isNotEmpty() && it != "null" },
+                        attemptId = json.optString("attemptId").takeIf { it.isNotEmpty() && it != "null" },
+                        ownerPid = json.optInt("ownerPid", -1).takeIf { it > 1 },
+                        workerPid = json.optInt("workerPid", -1).takeIf { it > 1 },
+                        workerDomain = json.optString("workerDomain").takeIf { it.isNotEmpty() && it != "null" },
+                        enforcingAtLease = json.optInt("enforcingAtLease", -1).takeIf { it >= 0 },
+                        restoreState = json.optString("restoreState").takeIf { it.isNotEmpty() && it != "null" },
+                        restoreOrigin = json.optString("restoreOrigin").takeIf { it.isNotEmpty() && it != "null" },
+                        restoreEnforcing = json.optInt("restoreEnforcing", -1).takeIf { it >= 0 },
+                        restoreCheckreqprot = json.optInt("restoreCheckreqprot", -1).takeIf { it >= 0 },
+                        restorePolicy = json.optInt("restorePolicy", -1).takeIf { it >= 0 },
+                        restoreUnloadErrno = json.optInt("restoreUnloadErrno", Int.MIN_VALUE)
+                            .takeIf { it != Int.MIN_VALUE },
+                        restoreFailures = json.optInt("restoreFailures", Int.MIN_VALUE)
+                            .takeIf { it != Int.MIN_VALUE },
+                        target = json.optString("target").takeIf { it.isNotEmpty() && it != "null" },
+                        rootBackend = json.optString("rootBackend").takeIf { it.isNotEmpty() && it != "null" },
+                        suGate = json.optString("suGate").takeIf { it.isNotEmpty() && it != "null" },
+                        suToken = json.optString("suToken").takeIf { it.isNotEmpty() && it != "null" },
+                        failure = json.optString("failure").takeIf { it.isNotEmpty() && it != "null" }
+                            ?.let(::jailbreakErrorCode),
+                        schema = json.optInt("schema", 1),
+                        revision = json.optLong("revision", 0L),
+                        carrier = json.optJSONObject("carrier")?.let { CarrierProof.fromJson(it) },
+                    )
+                    parsedFileCache = ParsedFileCache(path, fileKey, mtimeNanos, size, parsed)
+                    parsed.copy()
+                }
+            }
         } catch (_: IOException) {
             null
         } catch (_: org.json.JSONException) {
@@ -375,6 +415,7 @@ data class JailbreakStatus(
                     context.filesDir, previous, file(context).readText())
             }.onFailure { android.util.Log.w("JailbreakDiagnostics", "Previous attempt snapshot failed", it) }
             file(context).delete()
+            invalidateParseCache()
         }
     }
 }

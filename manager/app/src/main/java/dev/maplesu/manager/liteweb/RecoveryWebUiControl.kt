@@ -67,9 +67,10 @@ internal object RecoveryWebUiScripts {
               esac;;
             *) return 1;;
           esac
-          [ -r "/proc/${'$'}P/status" ] && [ -r "/proc/${'$'}P/environ" ] || return 2
-          UID_VALUE=${'$'}(awk '/^Uid:/ {print ${'$'}2}' "/proc/${'$'}P/status" 2>/dev/null) || return 2
-          [ "${'$'}UID_VALUE" = 0 ] || return 2
+          [ -r "/proc/${'$'}P/status" ] || return 1
+          UID_VALUE=${'$'}(awk '/^Uid:/ {print ${'$'}2}' "/proc/${'$'}P/status" 2>/dev/null) || return 1
+          [ "${'$'}UID_VALUE" = 0 ] || return 1
+          [ -r "/proc/${'$'}P/environ" ] || return 2
           CP=${'$'}(tr '\000' '\n' < "/proc/${'$'}P/environ" 2>/dev/null | sed -n 's/^CLASSPATH=//p')
           case "${'$'}CP" in
             "${'$'}R/manager.apk"|/data/app/*dev.maplesu.manager*/base.apk) return 0;;

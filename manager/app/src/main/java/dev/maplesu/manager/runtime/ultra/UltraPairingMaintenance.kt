@@ -48,7 +48,7 @@ internal object UltraPairingMaintenance {
         }, "maplesu-ultra-pairing-maintenance").apply { isDaemon = true }
     }, SystemClock::elapsedRealtime)
 
-    fun request(context: Context) {
+    fun request(context: Context, whitelistAlreadyVerified: Boolean = false) {
         val app = context.applicationContext
         val observation = UltraEnvironmentProbe.currentSnapshot(app)
         val owner = observation.managerOwnerIdentity
@@ -62,8 +62,13 @@ internal object UltraPairingMaintenance {
             val client = scope.client
             UltraSdkLogging.apply(client)
             if (!current()) return@work false
-            val whitelist = UltraSelfWhitelist.ensureCurrentAuthority(app, client, current)
-            if (!whitelist.succeeded || !current()) return@work false
+            if (!whitelistAlreadyVerified) {
+                val whitelist = UltraSelfWhitelist.ensureCurrentAuthority(app, client, current)
+                if (!whitelist.succeeded || !current()) return@work false
+            }
+            // Legacy / Boot-SDK jailbreak mode has no Owner-v3 kernel host; avoid spawning
+            // a persistent root InstallerPartitionService app_process just to receive IDENTITY_PENDING.
+            if (owner == null) return@work current()
             val restored = dev.maplesu.manager.installer.InstallerServiceClient.withService(app, persistent = true) {
                 it.refreshUltraAuthorization()
             }

@@ -179,12 +179,13 @@ internal class UltraKernelRecipe(
             )
         }
         // __do_execve_file also accepts a NULL filename with an open file in X7.
-        // Such calls must replay the native prologue without entering the SDK filename gate.
+        // Pre-5.10 do_execve_common passes filename in X0 and uses the same +52 trampoline slot
+        // to copy X0 -> X1 after saving X0..X7 without growing execve-frame beyond 52 bytes.
         if (records.any { it.code == "execve-frame" } &&
             records.none { it.code == "execve-null-guard" } &&
-            symbols.offsetOf("__do_execve_file")?.let {
+            (symbols.offsetOf("__do_execve_file")?.let {
                 it == symbols.offsetOf("do_execveat_common")
-            } == true
+            } == true || UltraKernelExecveEntry.filenameInX0(symbols))
         ) {
             return UltraKernelRecipe(id, referenceRelease, credentialLength, initPathTemplate,
                 records + Record("execve-null-guard", "arm64_notify_die", 52,
@@ -215,9 +216,12 @@ internal class UltraKernelRecipe(
                     code = "module-alloc-adapter", cave = "die"), legacyMetadataDisplacement)
                 .renderDetailed(symbols, kernel, credential, structOverrides, preservedMetadataDisplacement, deploymentNamespace)
         }
-        // Retain the native prefix at its original address, including PAC's unwind address.
-        // Feature symbol names are not a reliable proof that dynamic SCS is absent.
+        // Retain the native prefix at its original address on >= 5.10, including PAC's unwind
+        // address. On < 5.10 (Plan A lightweight hook_wrap), relocate any single displaced entry
+        // instruction at +0 (or +4 when +0 is a PAC/BTI/NOP hint) without a fixed prologue list.
+        val pre510 = KernelSeries.isPre510(UltraKernelSpec.releaseOf(kernel))
         var execvePrologue: Int? = null
+        var execveHookDelta = 4
         if (records.any { it.code == "execve-frame" }) {
             val entry = symbols.offsetOf("do_execveat_common")
                 ?: throw UltraKernelGenerateException(UltraKernelGenerateCodes.TARGET_SYMBOL_MISSING,
@@ -225,30 +229,40 @@ internal class UltraKernelRecipe(
             if (entry < 0 || entry.toLong() + 4 > kernel.size) throw UltraKernelGenerateException(
                 UltraKernelGenerateCodes.SITE, "HOOK_ENTRY_UNSUPPORTED:do_execveat_common")
             val prefix = UltraKernelA64.le32Bits(kernel, entry)
-            val retainsPac = prefix == UltraKernelA64.PACIA1716
-            val stackBytes = (prefix ushr 10) and 0xFFF
-            // A reviewed non-PAC shape allocates the aligned ordinary frame before pushing LR
-            // to SCS. Leave SUB SP,SP,#imm in place and replay only that exact SCS instruction.
-            val retainsStack = prefix and 0xFFC003FF.toInt() == 0xD10003FF.toInt() &&
-                stackBytes > 0 && stackBytes % 16 == 0
-            if (!retainsPac && !retainsStack) throw UltraKernelGenerateException(UltraKernelGenerateCodes.SITE,
-                "HOOK_ENTRY_UNSUPPORTED:do_execveat_common")
             val end = symbols.nextOffset(entry)?.coerceAtMost(kernel.size) ?: kernel.size
-            if (entry + 8 > end) throw UltraKernelGenerateException(UltraKernelGenerateCodes.SITE,
-                "HOOK_FRAME_UNSUPPORTED:do_execveat_common")
-            val word = UltraKernelA64.le32Bits(kernel, entry + 4)
-            // Some 5.15 builds push LR to SCS; outlined Android 16 prologues branch
-            // directly to their frame setup. The latter is re-encoded at each replay site.
-            val savesFrame = word and 0xFFC07FFF.toInt() == 0xA9807BFD.toInt() &&
-                UltraKernelA64.signExtend(((word ushr 15) and 0x7F).toLong(), 7) < 0
-            val allocatesStack = word and 0xFFC003FF.toInt() == 0xD10003FF.toInt() &&
-                (word ushr 10) and 0xFFF != 0
-            val pushesShadow = word == 0xF800865E.toInt()
-            val branchesToFrame = word and 0xFC000000.toInt() == 0x14000000
-            val supportedFrame = if (retainsPac) savesFrame || allocatesStack || pushesShadow || branchesToFrame else pushesShadow
-            if (!supportedFrame) throw UltraKernelGenerateException(
-                UltraKernelGenerateCodes.SITE, "HOOK_FRAME_UNSUPPORTED:do_execveat_common")
-            execvePrologue = word
+            if (pre510) {
+                execveHookDelta = if (UltraKernelA64.isHint(prefix)) 4 else 0
+                if (entry + execveHookDelta + 4 > end) throw UltraKernelGenerateException(
+                    UltraKernelGenerateCodes.SITE, "HOOK_FRAME_UNSUPPORTED:do_execveat_common")
+                val displaced = UltraKernelA64.le32Bits(kernel, entry + execveHookDelta)
+                if (!UltraKernelA64Verify.isInstruction(displaced)) throw UltraKernelGenerateException(
+                    UltraKernelGenerateCodes.SITE, "HOOK_FRAME_UNSUPPORTED:do_execveat_common")
+                execvePrologue = displaced
+            } else {
+                val retainsPac = prefix == UltraKernelA64.PACIA1716
+                val stackBytes = (prefix ushr 10) and 0xFFF
+                // A reviewed non-PAC shape allocates the aligned ordinary frame before pushing LR
+                // to SCS. Leave SUB SP,SP,#imm in place and replay only that exact SCS instruction.
+                val retainsStack = prefix and 0xFFC003FF.toInt() == 0xD10003FF.toInt() &&
+                    stackBytes > 0 && stackBytes % 16 == 0
+                if (!retainsPac && !retainsStack) throw UltraKernelGenerateException(
+                    UltraKernelGenerateCodes.SITE, "HOOK_ENTRY_UNSUPPORTED:do_execveat_common")
+                if (entry + 8 > end) throw UltraKernelGenerateException(UltraKernelGenerateCodes.SITE,
+                    "HOOK_FRAME_UNSUPPORTED:do_execveat_common")
+                val word = UltraKernelA64.le32Bits(kernel, entry + 4)
+                // Some 5.15 builds push LR to SCS; outlined Android 16 prologues branch
+                // directly to their frame setup. The latter is re-encoded at each replay site.
+                val savesFrame = word and 0xFFC07FFF.toInt() == 0xA9807BFD.toInt() &&
+                    UltraKernelA64.signExtend(((word ushr 15) and 0x7F).toLong(), 7) < 0
+                val allocatesStack = word and 0xFFC003FF.toInt() == 0xD10003FF.toInt() &&
+                    (word ushr 10) and 0xFFF != 0
+                val pushesShadow = word == 0xF800865E.toInt()
+                val branchesToFrame = word and 0xFC000000.toInt() == 0x14000000
+                val supportedFrame = if (retainsPac) savesFrame || allocatesStack || pushesShadow || branchesToFrame else pushesShadow
+                if (!supportedFrame) throw UltraKernelGenerateException(
+                    UltraKernelGenerateCodes.SITE, "HOOK_FRAME_UNSUPPORTED:do_execveat_common")
+                execvePrologue = word
+            }
         }
         val path = (credential?.let(::initPath) ?: "/data/${requireNotNull(deploymentNamespace) { "ULTRA_KERNEL_DEPLOYMENT_REQUIRED" }.name()}/init").toByteArray(Charsets.US_ASCII)
         val layout = resolveLayout(symbols, kernel, structOverrides)
@@ -256,6 +270,7 @@ internal class UltraKernelRecipe(
         layout.offset(UltraKernelStructOffsets.SECCOMP_MODE)?.let {
             structs[UltraKernelStructOffsets.SECCOMP] = it
         }
+        val threadInfoInTask = if (pre510) UltraKernelStructOffsets.detectThreadInfoInTask(symbols, kernel) else true
         val fields = UltraKernelFields(
             cred = layout.offset(UltraKernelStructOffsets.CRED),
             comm = layout.offset(UltraKernelStructOffsets.COMM),
@@ -263,6 +278,9 @@ internal class UltraKernelRecipe(
             credSuid = layout.offset(UltraKernelStructOffsets.SUID),
             credEuid = layout.offset(UltraKernelStructOffsets.CRED_EUID),
             execvePrologue = execvePrologue,
+            execveHookDelta = execveHookDelta,
+            execveFilenameInX0 = pre510 && UltraKernelExecveEntry.filenameInX0(symbols),
+            threadInfoInTask = threadInfoInTask,
             requestV2 = records.any { it.code == "request-v2" },
             pageShift = if (records.none { it.code == "printfn-bracket" }) 12 else when (
                 (UltraKernelA64.le32Bits(kernel, 24) ushr 1) and 3
@@ -387,7 +405,7 @@ internal class UltraKernelRecipe(
             }
             for (reloc in record.relocs) {
                 applyReloc(record, reloc, blob, site, symbols, path, credential, structs,
-                    allocation.siteByRole)
+                    allocation.siteByRole, fields.execveFilenameInX0)
             }
             if (blob.size != record.length) {
                 throw UltraKernelGenerateException(
@@ -457,6 +475,7 @@ internal class UltraKernelRecipe(
         credential: UltraKernelCredential? = null,
         structs: Map<String, Int>,
         sites: Map<String, Int>,
+        execveFilenameInX0: Boolean = false,
     ) {
         val at = reloc.at
         when (reloc.kind) {
@@ -465,7 +484,7 @@ internal class UltraKernelRecipe(
                 val afterPac = record.role == "do_execveat_common+0x0" &&
                     reloc.targetSymbol == "arm64_notify_die" && reloc.targetDelta == 24
                 // The dynamic frame's save half starts at +28; +24 is its resume branch.
-                val target = if (afterPac && sites["execve-null-guard"] != null) {
+                val target = if (afterPac && sites["execve-null-guard"] != null && !execveFilenameInX0) {
                     sites.getValue("execve-null-guard").toLong()
                 } else target(reloc, symbols) + if (afterPac) 4 else 0
                 val here = (site + at).toLong()

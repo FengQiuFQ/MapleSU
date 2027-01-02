@@ -16,8 +16,7 @@ import dev.maplesu.manager.modules.webui.ModuleWebUiPlan
 /** HTTP modules keep their own request handling, including POST bodies. */
 internal fun createHttpModuleWebView(context: Context, entryUrl: String, state: WebUIState): WebView {
     val origin = requireNotNull(ModuleWebOrigin.from(entryUrl)) { "Invalid module HTTP origin" }
-    val exposeCommands = !ModuleWebUiPlan.isUltraModuleId(state.moduleId.orEmpty())
-    return createScopedModuleWebView(context, origin, state, exposeCommands)
+    return createScopedModuleWebView(context, origin, state, exposeCommands = true)
 }
 
 /** Binds `ksu` and `ksu_download` strictly to [origin] across main frames and subframes. */

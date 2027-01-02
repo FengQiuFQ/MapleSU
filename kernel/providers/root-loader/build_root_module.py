@@ -131,8 +131,8 @@ CLANG_FLAGS = [
     "-mno-outline-atomics",      # otherwise __aarch64_* helpers become imports
     "-fno-delete-null-pointer-checks",   # the != NULL guards must survive -O2
     "-fsanitize=kcfi",           # emits the prefix AND the checks; never strip it
-    "-mbranch-protection=pac-ret",       # CONFIG_ARM64_PTR_AUTH_KERNEL; not
-                                 # "standard", because CONFIG_ARM64_BTI_KERNEL is off
+    "-mbranch-protection=standard",      # PAC + BTI c/j landing pads (NOPs on non-BTI CPUs;
+                                         # required on CONFIG_ARM64_BTI_KERNEL=y devices)
     "-O2",
     "-Wall",
     "-Wextra",
@@ -296,6 +296,8 @@ L2_LOOKUP_WHITELIST = {
     "__arm64_sys_ni_syscall",      # H1 carrier (runtime lookup, never an import)
     "sys_call_table",              # read one slot at ARM, never written
     "copy_to_user_nofault",        # 32-byte result block (unexported)
+    "copy_from_kernel_nofault",    # safe nofault kernel reads for OEM offset validation
+    "probe_kernel_read",           # legacy 5.10 fallback for nofault kernel reads
     "selinux_state",               # WL_SELINUX target (.bss object, not listed)
     "do_execveat_common",          # probe target, resolved by kprobe by name
 }
@@ -578,7 +580,8 @@ L3_LOOKUP_WHITELIST = {
     "__rcu_read_lock", "__rcu_read_unlock", "rcu_barrier",
     "vm_map_ram", "vm_unmap_ram", "mutex_lock", "mutex_unlock", "try_module_get",
     "selinux_kernel_status_page", "simple_read_from_buffer",
-    "copy_from_user_nofault", "copy_to_user_nofault", "sel_read_handle_status",
+    "copy_from_user_nofault", "copy_to_user_nofault", "copy_from_kernel_nofault",
+    "probe_kernel_read", "sel_read_handle_status",
     "__inittext_begin", "__inittext_end", "_sinittext", "_einittext", # boot SDK init-text bounds
     "_stext",                # boot SDK image-base fallback when _text is absent
     "filp_open", "vfs_write", "filp_close", # Lead-wired CRED_PROCATTR writer

@@ -29,7 +29,9 @@ internal class DaemonBootSuperuserAuthority(
         val current = snapshot() ?: return null
         val last = current.appliedOf(mirror.backend)
         if (mirror !is NoSuperuserMirror &&
-            (current.pendingApply() || last == null || !last.ok || last.rev != current.rev) && !sync(current).ok) return null
+            (current.pendingApply() || last == null || !last.ok || last.rev != current.rev)) {
+            runCatching { sync(current) }
+        }
         return current.grants.values.filter { record ->
             ManagerSuperuserPolicy.decide(current, record.uid, identityOf(record.uid)).allowed
         }.flatMap { it.members.keys }.toSet()
@@ -172,9 +174,16 @@ internal class DaemonBootSuperuserAuthority(
                     if (client.suUidProfiles().receipt.sdkErrorCode != -21001) return false
                     return UltraAuthorizationAttempt.from(client.refreshSuAuthList()).succeeded
                 }
-                override fun setAllowed(uid: Int, packageName: String, allowed: Boolean): UltraAuthorizationAttempt =
-                    UltraAuthorizationState().setUidGranted(UltraSelfWhitelist.clientPort(client), uid, packageName, allowed,
-                        durableDecisionCommitted = true)
+                override fun setAllowed(uid: Int, packageName: String, allowed: Boolean): UltraAuthorizationAttempt {
+                    val uidAttempt = UltraAuthorizationState().setUidGranted(
+                        UltraSelfWhitelist.clientPort(client), uid, packageName, allowed,
+                        durableDecisionCommitted = true,
+                    )
+                    if (uidAttempt.succeeded) return uidAttempt
+                    // When Manager is uninstalled, UID-0 daemon cannot use Owner-only uid_prepare/uid_commit;
+                    // su_auth_transaction (addSuAuth/removeSuAuth) works natively as UID 0.
+                    return setAllowed(packageName, allowed)
+                }
                 override fun identity(uid: Int) = observedIdentities?.get(uid)
                 override fun uniquelyMapped(packageName: String, uid: Int): Boolean =
                     catalog?.filter { it.packageName == packageName }?.singleOrNull()?.uid == uid

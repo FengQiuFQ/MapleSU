@@ -9,7 +9,6 @@ int msu_early_root_backend_target_bind(unsigned long (*lookup)(const char *),
 int msu_early_root_backend_create(const maplesu_host_instance *host,
     const struct msu_deployment_namespace_record *deployment,
     const unsigned char generation[16], struct msu_early_root_ops *ops);
-#ifdef MSU_BOOT_SDK_NATIVE
 /* The boot-pinned AVC probe keeps its private ROOT/SU subjects. ROOT_ENV owns
  * only this generation-bound predicate lease; unsubscribe drains its readers.
  * eligible runs in the probe's RCU read section without sleeping or acquiring
@@ -27,5 +26,4 @@ void msu_native_root_avc_sync(void);
 void msu_native_root_avc_schedule_sync(void);
 void msu_native_root_io_begin(void);
 void msu_native_root_io_end(void);
-#endif
 #endif

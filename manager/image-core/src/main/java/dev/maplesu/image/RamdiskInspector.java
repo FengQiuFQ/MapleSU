@@ -676,11 +676,16 @@ public final class RamdiskInspector {
                 decoded = encoded.clone();
             } else {
                 int limit = (int) Math.min(maxBytes, (long) KernelCompression.MAX_KERNEL_BYTES);
-                if ("LZ4_FRAME".equals(compression) || "XZ".equals(compression) || "ZSTD".equals(compression)) {
+                if ("LZ4_FRAME".equals(compression) || "XZ".equals(compression) || "ZSTD".equals(compression)
+                        || "BZIP2".equals(compression) || "LZMA".equals(compression)
+                        || "LZ4_LEGACY".equals(compression)) {
                     int[] consumed = {0};
                     decoded = "LZ4_FRAME".equals(compression)
                             ? Lz4FrameCodec.decode(encoded, limit, consumed)
                             : "XZ".equals(compression) ? XzCodec.decode(encoded, limit, consumed)
+                            : "BZIP2".equals(compression) ? Bzip2Codec.decode(encoded, limit, consumed)
+                            : "LZMA".equals(compression) ? XzCodec.decodeLzmaAlone(encoded, limit, consumed)
+                            : "LZ4_LEGACY".equals(compression) ? KernelCompression.decodeLegacy(encoded, limit, consumed)
                             : ZstdCodec.decode(encoded, limit, consumed);
                     encodedEnd = consumed[0];
                 } else if ("GZIP".equals(compression)) {
@@ -742,6 +747,8 @@ public final class RamdiskInspector {
                 && bytes[3] == 0x58 && bytes[4] == 0x5a && bytes[5] == 0x00) {
             return "XZ";
         }
+        if (Bzip2Codec.matches(bytes)) return "BZIP2";
+        if (XzCodec.matchesLzmaAlone(bytes, 0)) return "LZMA";
         if (startsWith(bytes, "070701") || startsWith(bytes, "070702")) return "RAW";
         return null;
     }
@@ -1084,7 +1091,11 @@ public final class RamdiskInspector {
             location.errorCode = "TRUNCATED_HEADER";
             return location;
         }
-        long version = u32(bytes, 40);
+        long rawVersion = u32(bytes, 40);
+        long candidateLegacyPage = u32(bytes, 36);
+        boolean legacyV0Dt = rawVersion >= 40 && (candidateLegacyPage == 2048 || candidateLegacyPage == 4096
+                || candidateLegacyPage == 8192 || candidateLegacyPage == 16384 || candidateLegacyPage == 32768);
+        long version = legacyV0Dt ? 0 : rawVersion;
         if (version > 4) {
             location.errorCode = "UNSUPPORTED_HEADER";
             return location;
@@ -1096,12 +1107,13 @@ public final class RamdiskInspector {
             return location;
         }
         boolean legacy = version < 3;
-        long pageSize = legacy ? u32(bytes, 36) : 4096;
-        if (pageSize != 2048 && pageSize != 4096 && pageSize != 8192 && pageSize != 16384) {
+        long pageSize = legacy ? candidateLegacyPage : 4096;
+        if (pageSize != 2048 && pageSize != 4096 && pageSize != 8192 && pageSize != 16384 && pageSize != 32768) {
             location.errorCode = "INVALID_PAGE_SIZE";
             return location;
         }
-        long headerSize = version == 0 ? minimum : u32(bytes, legacy ? 1644 : 20);
+        long rawHeaderSize = version == 0 ? minimum : u32(bytes, legacy ? 1644 : 20);
+        long headerSize = (legacy && rawHeaderSize == 0) ? minimum : rawHeaderSize;
         if (headerSize < minimum || headerSize > pageSize) {
             location.errorCode = "INVALID_HEADER_SIZE";
             return location;

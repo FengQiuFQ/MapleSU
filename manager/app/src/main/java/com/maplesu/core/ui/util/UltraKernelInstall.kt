@@ -163,7 +163,7 @@ internal class UltraKernelSourcedGeneration(
 internal object UltraKernelGeneration {
     val port: UltraKernelGenerationPort = UltraKernelSourcedGeneration(
         render = { boot -> UltraKernelFlow(ksuApp).generatePlan(boot) },
-        legacyModuleRequired = { boot -> UltraKernelFlow(ksuApp).usesLegacyModule(boot) },
+        legacyModuleRequired = { boot -> UltraKernelFlow(ksuApp).usesModuleRoute(boot) },
     )
 }
 

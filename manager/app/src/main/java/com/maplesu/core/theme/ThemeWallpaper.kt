@@ -15,9 +15,9 @@ import com.maplesu.core.ui.util.WallpaperPrefs
 import com.maplesu.core.ui.util.rememberWallpaperSlot
 import java.io.File
 
-internal val LocalThemeWallpaperPage = staticCompositionLocalOf { 0 }
-internal val LocalThemeWallpaperStyle = staticCompositionLocalOf<ThemeWallpaperStyle?> { null }
-internal val LocalThemeWallpaperFrame = staticCompositionLocalOf<ThemeWallpaperFrame?> { null }
+internal val LocalThemeWallpaperPage = compositionLocalOf { 0 }
+internal val LocalThemeWallpaperStyle = compositionLocalOf<ThemeWallpaperStyle?> { null }
+internal val LocalThemeWallpaperFrame = compositionLocalOf<ThemeWallpaperFrame?> { null }
 
 internal data class ThemeWallpaperStyle(val opacity: Float, val darkNeutral: Boolean, val dim: Float) {
     // Keep body text readable even over the brightest/darkest parts of a wallpaper.

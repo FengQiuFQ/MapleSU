@@ -80,9 +80,10 @@ class PackageManagerHostSource(private val context: Context) : HostCandidateSour
         val abis = listOfNotNull(
             nativeDir?.let { abiOfDirectory(File(it).name) }?.takeIf { it.isNotBlank() },
         )
-        val hasNativeLib = nativeDir
+        val extractsNativeLibs = (flags and ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) != 0
+        val hasNativeLib = extractsNativeLibs && (nativeDir
             ?.let { dir -> File(dir).listFiles()?.any { it.isFile && it.name.endsWith(".so") } == true }
-            ?: false
+            ?: false)
         val label = runCatching { pm.getApplicationLabel(this).toString() }.getOrDefault("")
         return HostAppFacts(
             packageName = packageName,

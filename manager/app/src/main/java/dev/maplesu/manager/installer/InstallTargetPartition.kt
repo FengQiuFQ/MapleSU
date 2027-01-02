@@ -196,7 +196,10 @@ object InstallPartitionPolicy {
         fun u32(at: Int): Long = (0..3).fold(0L) { value, i ->
             value or ((header[at + i].toLong() and 255L) shl (8 * i))
         }
-        val version = u32(40)
+        val rawVersion = u32(40)
+        val legacyPage = u32(36)
+        val legacyV0Dt = rawVersion >= 40L && legacyPage in setOf(2048L, 4096L, 8192L, 16384L, 32768L)
+        val version = if (legacyV0Dt) 0L else rawVersion
         if (version !in 0L..4L) return null
         if (u32(8) > 0) return InstallPartition.BOOT
         return InstallPartition.INIT_BOOT.takeIf { version == 4L && u32(12) > 0 }

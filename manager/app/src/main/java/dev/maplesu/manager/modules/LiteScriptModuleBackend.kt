@@ -112,7 +112,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                 // An existing KSU tree is installed even without our private execution receipt.
                 // Merely listing it never grants boot execution or changes its ownership.
                 val retained = entry.disk && !owns(report)
-                val installed = regular(File(tree, "module.prop")) && (entry.disk || state != null && owns(report))
+                val installed = entry.disk || (regular(File(tree, "module.prop")) && state != null && owns(report))
                 val lateScripts = bootScripts.filter { regular(File(tree, "$it.sh")) }
                 val hasProps = regular(File(tree, "system.prop"))
                 val hasMount = needsMount(tree) ||
@@ -802,7 +802,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         val scriptStage = if (stage == MOUNT_STAGE) "metamount" else stage
         val script = File(directory, "$scriptStage.sh")
         // prepareInstall verified module.prop through Root; the app UID cannot stat modules_update.
-        require(stage == "customize" || if (stage == "uninstall") regular(File(directory, "module.prop")) else regular(script)) {
+        require(stage == "customize" || stage == "uninstall" || regular(script)) {
             "Module script is missing or is not a regular file."
         }
         val argv = synchronized(lock) {
@@ -1472,8 +1472,9 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
         if (migrationCleanupRunning) return@synchronized
         rootSnapshot = if (targetId == null) observed else rootSnapshot + observed
         val refreshed = observed.mapNotNull { (id, value) ->
-            if (!value.directory || value.pendingTransaction || value.legacyTarget.isNotEmpty() || value.metadata == null ||
+            if (!value.directory || value.pendingTransaction || value.legacyTarget.isNotEmpty() ||
                 (value.revision.isNotEmpty() && !value.revision.matches(Regex("[0-9a-f]{64}")))) return@mapNotNull null
+            val effectiveMetadata = value.metadata ?: "id=$id\nname=$id\nversion=\nversionCode=0\nauthor=\ndescription=Residual module directory (missing module.prop)\n"
             val entry = known[id]
             val pendingReport = value.pending?.takeIf {
                 it.directory && it.metadata != null && it.revision.matches(Regex("[0-9a-f]{64}"))
@@ -1487,7 +1488,7 @@ class LiteScriptModuleBackend @JvmOverloads constructor(
                     catalogToken = entry.revisionToken, pendingReport = pendingReport)
             }
             val report = runCatching {
-                ModuleArchiveInspector.installedKsu(id, value.metadata, value.identity, value.files, value.directories, value.zygisk)
+                ModuleArchiveInspector.installedKsu(id, effectiveMetadata, value.identity, value.files, value.directories, value.zygisk)
             }.onFailure { android.util.Log.w("MapleSUModules", "Invalid installed module metadata: $id", it) }
                 .getOrNull() ?: return@mapNotNull null
             // A disk-only inventory never supplies an archive or replays installation.

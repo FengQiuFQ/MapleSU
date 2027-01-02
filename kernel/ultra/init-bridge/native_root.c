@@ -21,6 +21,20 @@
 
 /* Also declared by the optional ROOT_ENV backend; this TU is staged even when
  * that backend is absent. Keep its producer independent of those headers. */
+#if !defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+static typeof(&disable_kprobe) msu_root_disable_kprobe_fn;
+static typeof(&enable_kprobe) msu_root_enable_kprobe_fn;
+static bool msu_root_kprobe_toggle_checked;
+static noinline int msu_root_kprobe_toggle_proto(struct kprobe *kp)
+{
+    (void)kp;
+    return -EOPNOTSUPP;
+}
+_Static_assert(__builtin_types_compatible_p(typeof(&msu_root_kprobe_toggle_proto),
+    typeof(&disable_kprobe)), "target disable_kprobe prototype");
+_Static_assert(__builtin_types_compatible_p(typeof(&msu_root_kprobe_toggle_proto),
+    typeof(&enable_kprobe)), "target enable_kprobe prototype");
+#endif
 int msu_native_root_avc_subscribe(const void *owner,
     const unsigned char generation[16], bool (*eligible)(const void *), u64 *lease);
 int msu_native_root_avc_unsubscribe(const void *owner,
@@ -218,17 +232,46 @@ static bool msu_root_avc_needed_locked(void)
 static void msu_root_avc_sync_locked(bool force_active)
 {
     bool needed;
+#if defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+    typeof(&disable_kprobe) do_disable = msu_native_disable_kprobe;
+    typeof(&enable_kprobe) do_enable = msu_native_enable_kprobe;
+#else
+    typeof(&disable_kprobe) do_disable;
+    typeof(&enable_kprobe) do_enable;
+#endif
 
     if (msu_root_avc_inline_active || !msu_root_avc_probe_registered)
         return;
-    if (!msu_native_disable_kprobe || !msu_native_enable_kprobe)
+#if !defined(MSU_INIT_BRIDGE_HOST_IMPORTS)
+    do_disable = msu_root_disable_kprobe_fn;
+    do_enable = msu_root_enable_kprobe_fn;
+    if (!msu_root_kprobe_toggle_checked) {
+        unsigned long addr = 0;
+        int err_disable = msu_init_bridge_resolve_cfi("disable_kprobe",
+                (const void *)msu_root_kprobe_toggle_proto, &addr);
+        int err_enable;
+        if (!err_disable && addr)
+            do_disable = (typeof(do_disable))addr;
+        addr = 0;
+        err_enable = msu_init_bridge_resolve_cfi("enable_kprobe",
+                (const void *)msu_root_kprobe_toggle_proto, &addr);
+        if (!err_enable && addr)
+            do_enable = (typeof(do_enable))addr;
+        if (err_disable != -EAGAIN && err_enable != -EAGAIN) {
+            msu_root_disable_kprobe_fn = do_disable;
+            msu_root_enable_kprobe_fn = do_enable;
+            msu_root_kprobe_toggle_checked = true;
+        }
+    }
+#endif
+    if (!do_disable || !do_enable)
         return;
     needed = force_active || msu_root_avc_needed_locked();
     if (needed && msu_root_avc_probe_disabled) {
-        if (!enable_kprobe(&msu_root_avc_probe))
+        if (!do_enable(&msu_root_avc_probe))
             msu_root_avc_probe_disabled = false;
     } else if (!needed && !msu_root_avc_probe_disabled) {
-        if (!disable_kprobe(&msu_root_avc_probe))
+        if (!do_disable(&msu_root_avc_probe))
             msu_root_avc_probe_disabled = true;
     }
 }

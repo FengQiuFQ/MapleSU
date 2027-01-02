@@ -337,9 +337,17 @@ static MAPLESU_NOCFI __attribute__((noinline))
 int l3p_core_copy_from_user(void *destination, unsigned long source,
                             unsigned long bytes)
 {
-    return l3p_core.copy_from_user
-               ? l3p_core.copy_from_user(destination, (const void *)source, bytes)
-               : MAPLESU_REQUEST_STATUS_FAULT;
+    int rc;
+    unsigned long untagged;
+    if (!l3p_core.copy_from_user)
+        return MAPLESU_REQUEST_STATUS_FAULT;
+    rc = l3p_core.copy_from_user(destination, (const void *)source, bytes);
+    if (rc == 0)
+        return 0;
+    untagged = (source & (1ULL << 55)) ? source : (source & ~(0xffULL << 56));
+    if (untagged != source && untagged != 0)
+        return l3p_core.copy_from_user(destination, (const void *)untagged, bytes);
+    return rc;
 }
 
 static MAPLESU_NOCFI __attribute__((noinline))
@@ -540,9 +548,11 @@ unsigned long long l3p_begin(unsigned long long gateway_id)
 #ifndef MSU_L3_PROVIDER_HOST_TEST
     {
         unsigned long caller = (unsigned long)__builtin_return_address(0);
-        if (caller < (unsigned long)l3p.gateways[gateway_id - 1u].base ||
-            caller - (unsigned long)l3p.gateways[gateway_id - 1u].base >=
-                (unsigned long)l3p.gateways[gateway_id - 1u].bytes) {
+        unsigned long base = (unsigned long)l3p.gateways[gateway_id - 1u].base;
+        unsigned long ucaller = (caller & (1ULL << 55)) ? (caller | (0xffULL << 56)) : caller;
+        unsigned long ubase = (base & (1ULL << 55)) ? (base | (0xffULL << 56)) : base;
+        if (ucaller < ubase ||
+            ucaller - ubase >= (unsigned long)l3p.gateways[gateway_id - 1u].bytes) {
             L3P_DIAG("G4", "caller=%lx base=%llx bytes=%llx", caller,
                      l3p.gateways[gateway_id - 1u].base,
                      l3p.gateways[gateway_id - 1u].bytes);

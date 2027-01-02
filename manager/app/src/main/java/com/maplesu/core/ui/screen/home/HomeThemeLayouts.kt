@@ -68,7 +68,7 @@ internal fun BoxScope.StatusThemeBackdrop(art: StatusThemeArt) {
 }
 
 internal data class ThemeHomeCounts(val authorized: Int? = null, val modules: Int? = null)
-internal val LocalThemeHomeCounts = staticCompositionLocalOf { ThemeHomeCounts() }
+internal val LocalThemeHomeCounts = compositionLocalOf { ThemeHomeCounts() }
 
 @Composable
 internal fun homeStatusContainerColor(): Color {

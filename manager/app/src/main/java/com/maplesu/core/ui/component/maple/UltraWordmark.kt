@@ -94,8 +94,15 @@ fun rememberUltraWordmarkState(visible: Boolean, foreground: Boolean): UltraWord
         session.introPlayed = true
     }
 
-    LaunchedEffect(ticking) {
-        if (ticking) runBrandClock(state.time)
+    // Keep Ultra wordmark shimmer alive while Home is visible; 60fps during intro reveal, 30fps steady flow.
+    val steadyClock = session.introPlayed
+    LaunchedEffect(ticking, steadyClock) {
+        if (ticking) {
+            runBrandClock(
+                time = state.time,
+                minFrameIntervalNanos = if (steadyClock) 33_333_333L else 16_666_667L,
+            )
+        }
     }
     return state
 }

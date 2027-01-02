@@ -14,7 +14,7 @@ internal class UltraAppListSnapshot private constructor(private val packages: Se
 
     companion object {
         suspend fun <T> withPackages(
-            packages: () -> T,
+            packages: suspend () -> T,
             refresh: () -> Boolean,
             grantedPackages: () -> Set<String>,
             grantedUids: (() -> Set<Int>)? = null,

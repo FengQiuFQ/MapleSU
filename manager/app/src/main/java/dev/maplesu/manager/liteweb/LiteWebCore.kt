@@ -41,8 +41,8 @@ object LiteWebConstants {
     const val SOCKET_TIMEOUT_MS = 10_000
     const val SOCKET_BACKLOG = 16
     const val SERVER_VERSION = 1
-    val ALLOWED_HOSTS: Set<String> = setOf("127.0.0.1", "localhost")
-    val ALLOWED_METHODS: Set<String> = setOf("GET", "POST")
+    val ALLOWED_HOSTS: Set<String> = setOf("127.0.0.1", "localhost", "::1", "[::1]")
+    val ALLOWED_METHODS: Set<String> = setOf("GET", "POST", "HEAD")
 }
 
 /** 随机 64-hex token（root 进程生成，App 只在内存持有）。 */
@@ -241,14 +241,35 @@ object LiteWebAuth {
         return LiteWebAuthorization.Allowed(route)
     }
 
-    /** Host 只允许 `127.0.0.1[:port]` / `localhost[:port]`（大小写不敏感、禁止 userinfo）。 */
+    /** Host 只允许 `127.0.0.1[:port]` / `localhost[:port]` / `[::1][:port]`（大小写不敏感、禁止 userinfo）。 */
     fun hostAllowed(hostHeader: String?): Boolean {
         if (hostHeader.isNullOrBlank()) return false
-        if (hostHeader.contains('@')) return false
-        val host = hostHeader.substringBefore(':').trim().lowercase()
+        val trimmed = hostHeader.trim()
+        if (trimmed.contains('@')) return false
+        val host: String
+        val portPart: String
+        if (trimmed.startsWith("[")) {
+            val close = trimmed.indexOf(']')
+            if (close <= 1) return false
+            host = trimmed.substring(0, close + 1).lowercase()
+            val rest = trimmed.substring(close + 1)
+            portPart = when {
+                rest.isEmpty() -> ""
+                rest.startsWith(":") -> rest.substring(1)
+                else -> return false
+            }
+        } else {
+            val firstColon = trimmed.indexOf(':')
+            val lastColon = trimmed.lastIndexOf(':')
+            if (firstColon != lastColon) {
+                return trimmed.lowercase() == "::1"
+            }
+            val rawHost = (if (firstColon < 0) trimmed else trimmed.substring(0, firstColon)).trim().lowercase()
+            host = if (rawHost.endsWith(".") && !rawHost.endsWith("..")) rawHost.dropLast(1) else rawHost
+            portPart = if (firstColon < 0) "" else trimmed.substring(firstColon + 1)
+        }
         if (host !in LiteWebConstants.ALLOWED_HOSTS) return false
-        val portPart = hostHeader.substringAfter(':', "")
-        return portPart.isEmpty() || portPart.toIntOrNull() in 1..65535
+        return portPart.isEmpty() || (portPart.all { it in '0'..'9' } && portPart.toIntOrNull() in 1..65535)
     }
 }
 
@@ -724,7 +745,12 @@ object LiteWebHttpParser {
                     readLine(input, limit = maxHeaderBytes - headerBytes)
                 } catch (_: HeaderTooLarge) {
                     return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(431))
-                } ?: return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
+                } ?: return if (head.isEmpty() && headerBytes == 0) {
+                    // Browser speculative preconnect sockets may close cleanly before sending any byte.
+                    LiteWebParseResult.Rejected(LiteWebHttpResponse.empty(400))
+                } else {
+                    LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(400))
+                }
                 headerBytes += line.length + 2
                 if (headerBytes > maxHeaderBytes) {
                     return LiteWebParseResult.Rejected(LiteWebHttpResponse.drop(431))

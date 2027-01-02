@@ -383,3 +383,26 @@ unsigned long msu_init_bridge_observation_entry(const char *name)
     address = msu_init_bridge_lookup(name);
     return address && !(address & 3) ? address : 0;
 }
+
+void *msu_init_bridge_alloc_exec_arena(unsigned long bytes)
+{
+#if __has_include(<linux/execmem.h>)
+#if MSU_MANAGEMENT_EXECMEM_ALLOC_RW
+    return msu_native_execmem_alloc_rw ? msu_native_execmem_alloc_rw(EXECMEM_DEFAULT, bytes) : NULL;
+#else
+    return msu_native_execmem_alloc ? msu_native_execmem_alloc(EXECMEM_DEFAULT, bytes) : NULL;
+#endif
+#else
+    return msu_native_module_alloc ? msu_native_module_alloc(bytes) : NULL;
+#endif
+}
+
+void msu_init_bridge_free_exec_arena(void *address)
+{
+    if (!address) return;
+#if __has_include(<linux/execmem.h>)
+    if (msu_native_execmem_free) msu_native_execmem_free(address);
+#else
+    if (msu_native_module_memfree) msu_native_module_memfree(address);
+#endif
+}

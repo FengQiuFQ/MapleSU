@@ -115,7 +115,7 @@ fun rememberGravityHolder(tiltEnabled: Boolean, gravityMode: Int): GravityHolder
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
         onDispose { sm.unregisterListener(listener) }
     }
     return holder
@@ -193,11 +193,14 @@ fun rememberGravityField(
 
     LaunchedEffect(field, running) {
         if (!running) return@LaunchedEffect
+        // Cap ambient particle overlay at 30 FPS to avoid saturating RenderThread on 120Hz panels.
+        val minFrameNanos = 33_333_333L
         var last = 0L
         var t = field.time.floatValue
         while (true) {
             withFrameNanos { now ->
                 if (last != 0L) {
+                    if (now - last < minFrameNanos) return@withFrameNanos
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     t += dt
                     step(field, dt, gravity, speedState.value, accelState.value)

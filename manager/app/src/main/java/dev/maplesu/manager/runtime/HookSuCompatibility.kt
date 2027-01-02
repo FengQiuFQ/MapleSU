@@ -34,12 +34,10 @@ internal object HookSuCompatibility {
                             outcome.failure == null) { outcome?.failure ?: "SU_EXECUTOR_NOT_PUBLISHED" }
                     },
                 )
-                // The standard-SU surface of this route is the kernel allowlist of
-                // delivered client images. It is part of publication: a pass that
-                // cannot publish it must not report the entry as ready, so the
-                // failure is raised instead of returning an ignorable setup reason.
-                HookSuCompat.publish(app)?.let { failure -> check(false) { failure } }
-                if (mode == SuEntryMode.Mode.COOPERATIVE_MINIMAL) null else {
+                // Bootstrap boot-sdk BEFORE publishing the L3 sucompat allowlist:
+                // maplesu_boot_sdk returns -EAGAIN (-11) to MSU_BOOT_SDK_SU_COMPAT
+                // until boot-sdk-start transitions state to MSU_BOOT_SDK_READY.
+                val envError = if (mode == SuEntryMode.Mode.COOPERATIVE_MINIMAL) null else {
                     val result = if (prepareEnvironment) UltraEnvironmentAutoSetup.ensure(app) else null
                     sdkSession = UltraSdkSession.current(app)
                     val bootCurrent = UltraSdkSession.captureOwnerMarker(app)
@@ -47,6 +45,12 @@ internal object HookSuCompatibility {
                     sessionCurrent = { bootCurrent() && ownerCurrent() && SuEntryMode.read(app) == mode }
                     result?.takeUnless { it.installed }?.reason
                 }
+                // The standard-SU surface of this route is the kernel allowlist of
+                // delivered client images. It is part of publication: a pass that
+                // cannot publish it must not report the entry as ready, so the
+                // failure is raised instead of returning an ignorable setup reason.
+                HookSuCompat.publish(app)?.let { failure -> check(false) { failure } }
+                envError
             },
             sdkCurrent = if (mode == SuEntryMode.Mode.COOPERATIVE_MINIMAL) null else ({
                 val expected = sdkSession
@@ -57,11 +61,20 @@ internal object HookSuCompatibility {
             }),
             probe = {
                 if (mode == SuEntryMode.Mode.COOPERATIVE_MINIMAL) true else {
-                    // The ordinary manager UID must reach the SDK redirect itself.
                     val session = checkNotNull(sdkSession) { "SDK_SESSION_ABSENT" }
+                    val hook = HookRootExecutor.production(app)
                     UltraSdkSession.verifyManagerSu(app, session) {
                         val result = ProcessSuExec.exec(listOf(STANDARD_PATH, "-c", "/system/bin/id -u"), 5_000, null)
-                        result.ok && result.output.trim() == "0"
+                        if (result.ok && result.output.trim() == "0") {
+                            true
+                        } else if (hook.available()) {
+                            // Provider-hosted HotLoad has no Manager-UID su_redirect_tu and
+                            // HookSuCompat intentionally skips ownUid; verify the live Hook root channel.
+                            val hookId = hook.run("/system/bin/id -u")
+                            hookId.ok && hookId.output.trim() == "0"
+                        } else {
+                            false
+                        }
                     }
                 }
             },
@@ -124,18 +137,19 @@ internal object HookSuCompatibility {
         return """
             set -eu
             cleanup=${quote(cleanup)}
-            pids="1 ${'$'}(/system/bin/ps -A -o PID | /system/bin/awk 'NR > 1 { print ${'$'}1 }') ${'$'}${'$'}"
+            matches=${'$'}(printf '%s\n' /proc/[0-9]*/mountinfo | /system/bin/xargs /system/bin/grep -l ' - overlay maplesu-su ' 2>/dev/null || true)
             seen=' '
             failed=0
-            for pid in ${'$'}pids; do
-                ns=${'$'}(/system/bin/readlink /proc/${'$'}pid/ns/mnt 2>/dev/null || true)
+            for mi in ${'$'}matches; do
+                pid=${'$'}{mi#/proc/}
+                pid=${'$'}{pid%/mountinfo}
+                [ -n "${'$'}pid" ] || continue
+                ns=${'$'}(/system/bin/readlink "/proc/${'$'}pid/ns/mnt" 2>/dev/null || true)
                 [ -n "${'$'}ns" ] || continue
                 case "${'$'}seen" in *" ${'$'}ns "*) continue ;; esac
                 seen="${'$'}seen${'$'}ns "
-                # Most namespaces have nothing to remove; do not start a shell in them.
-                if ! /system/bin/grep -q ' - overlay maplesu-su ' /proc/${'$'}pid/mountinfo 2>/dev/null; then continue; fi
                 if ! /system/bin/nsenter -t "${'$'}pid" -m -- /system/bin/sh -c "${'$'}cleanup"; then
-                    if [ -d /proc/${'$'}pid ]; then
+                    if [ -d "/proc/${'$'}pid" ]; then
                         echo "HOOK_SU_NAMESPACE_CLEANUP_FAILED pid=${'$'}pid" >&2
                         failed=1
                     fi

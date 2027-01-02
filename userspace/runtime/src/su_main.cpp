@@ -732,7 +732,8 @@ void switch_cgroups() noexcept {
 int run_with_root_credentials(const maplesu::SuRequest& request, bool has_command,
                               uid_t caller_uid, bool has_explicit_gid = false,
                               gid_t explicit_gid = 0,
-                              const std::vector<gid_t>& extra_groups = {}) {
+                              const std::vector<gid_t>& extra_groups = {},
+                              bool preserve_root_ruid = false) {
     switch_cgroups();
     umask(0022);
     if (request.global_mount) {
@@ -747,14 +748,26 @@ int run_with_root_credentials(const maplesu::SuRequest& request, bool has_comman
             return fail("root environment setup failed", 71);
     }
     const gid_t target_gid = has_explicit_gid ? explicit_gid : static_cast<gid_t>(request.uid);
-    const int groups_rc = extra_groups.empty()
-        ? setgroups(0, nullptr)
-        : setgroups(extra_groups.size(), extra_groups.data());
-    if (groups_rc != 0 || setresgid(target_gid, target_gid, target_gid) != 0 ||
-        setresuid(request.uid, request.uid, request.uid) != 0) return fail("identity setup failed", 71);
-    // Keep the caller's real uid: a process whose real uid is root cannot be signalled by
-    // the application that started it, so a cancelled session would keep running.
-    if (request.uid == 0 && caller_uid != 0 && setresuid(caller_uid, 0, 0) != 0) {
+    // For kernel-escaped L3 root credentials, `cred->group_info` is the module's
+    // private `groups_alloc(0)` identity tag (`maplesu_root_subject`). Never call
+    // `setgroups()` on it (even with -g/-G), or it replaces `group_info` and disables
+    // the L3 root-subject AVC gate under enforcing SELinux (causing EACCES / 126).
+    const int groups_rc = preserve_root_ruid
+        ? 0
+        : (extra_groups.empty()
+            ? setgroups(0, nullptr)
+            : setgroups(extra_groups.size(), extra_groups.data()));
+    const bool already_root_ids = preserve_root_ruid && request.uid == 0 && target_gid == 0 &&
+        getuid() == 0 && geteuid() == 0 && getgid() == 0 && getegid() == 0;
+    if (groups_rc != 0 ||
+        (!already_root_ids && (setresgid(target_gid, target_gid, target_gid) != 0 ||
+            setresuid(request.uid, request.uid, request.uid) != 0))) {
+        return fail("identity setup failed", 71);
+    }
+    // Keep the caller's real uid only when not running under a kernel-escaped L3 root
+    // credential: L3's root-subject AVC gate requires both real and effective UID == 0,
+    // and KernelSU/Magisk `su` always exposes real uid=0(root) to the target shell.
+    if (!preserve_root_ruid && request.uid == 0 && caller_uid != 0 && setresuid(caller_uid, 0, 0) != 0) {
         return fail("caller identity restore failed", 71);
     }
     std::vector<char*> arguments;
@@ -811,14 +824,14 @@ int main(int argc, char** argv) {
     // Manager-endpoint / kernel-direct authorization runs unchanged.
     unsigned escape_origin = 0;
     const bool kernel_escaped = (geteuid() == 0) && maplesu::claim_kernel_escape_origin(escape_origin);
-    bool identity_restored = false;
-    if (kernel_escaped) identity_restored = maplesu::restore_application_identity(escape_origin);
-    if (kernel_escaped && !identity_restored) return fail("application identity restore failed", 71);
+    // When kernel_escaped is true, the L3 exec hook already verified this caller's real UID
+    // against the Manager-published allowlist (HookSuCompat) and committed a private L3 root
+    // credential (`maplesu_root_subject` requires uid==0 && euid==0). Keep the root credential
+    // directly instead of dropping to `u:r:kernel:s0` + app uid (which SELinux denies on
+    // Android 16/17 before app_process can even connect to Binder).
+    const uid_t caller_uid = kernel_escaped ? static_cast<uid_t>(escape_origin) : getuid();
     // Hand over to the application's delivered image before normal UID admission.
-    if (thin_shared_client()) {
-        // The Manager publishes u/<fullUID> as a link to that installation's library
-        // directory. Read the exact caller's link before the existing own-process
-        // fallback; this lookup does not enumerate another user's granted identities.
+    if (!kernel_escaped && thin_shared_client()) {
         std::string directory = directory_from_uid_table(static_cast<int>(getuid()));
         if (directory.empty()) directory = own_library_directory();
         if (directory.empty()) return fail("this application has no delivered client", 76);
@@ -828,11 +841,6 @@ int main(int argc, char** argv) {
         execv(delivered.c_str(), argv);
         return fail("delivered client could not be started", 75);
     }
-    // The caller must stay able to signal us after we escalate: a process whose real uid
-    // is root cannot be signalled by the application that started it, so a cancelled
-    // session would keep running. The real uid is restored before the final exec. For an
-    // escaped client that is the recorded application uid, not the escaped root uid.
-    const uid_t caller_uid = kernel_escaped ? static_cast<uid_t>(escape_origin) : getuid();
     g_argc = argc;
     std::vector<std::string> args;
     args.reserve(static_cast<size_t>(argc));
@@ -1032,8 +1040,10 @@ int main(int argc, char** argv) {
             }
         }
     }
-    // Already-root module scripts keep conventional su semantics without consulting an app grant.
-    if (geteuid() == 0) return run_with_root_credentials(request, has_command, caller_uid, has_explicit_gid, explicit_gid, extra_groups);
+    // Already-root module scripts and kernel-escaped allowlisted app su calls keep
+    // conventional su semantics directly under the committed root credential.
+    if (geteuid() == 0) return run_with_root_credentials(request, has_command, caller_uid,
+        has_explicit_gid, explicit_gid, extra_groups, /*preserve_root_ruid=*/kernel_escaped);
     // Refuse to bootstrap for anything that is not a real application identity. The
     // helper must run as the caller's own UID: the Root endpoint authorizes this
     // exact installation by the real Binder caller UID, and shell/system callers

@@ -45,6 +45,10 @@
     <string name="maplesu_jailbreak_target_title">Target mode</string>
     <string name="maplesu_jailbreak_target_normal">MapleSU_Normal (Compatibility mode)</string>
     <string name="maplesu_jailbreak_target_ultra">MapleSU_Ultra (Stealth mode)</string>
+    <string name="maplesu_jailbreak_external_title">External escalation handover</string>
+    <string name="maplesu_jailbreak_external_description">When an external escalation tool invokes MapleSU\'s libksud.so, MapleSU passively adopts root into the target mode selected above (default Ultra) without running built-in exploits.</string>
+    <string name="maplesu_jailbreak_external_copy_path">Copy libksud.so path</string>
+    <string name="maplesu_jailbreak_external_copied">libksud.so path copied</string>
     <string name="maplesu_jailbreak_method_title">Method</string>
     <string name="maplesu_jailbreak_dirtyfrag_summary">No boot image needed</string>
     <string name="maplesu_jailbreak_ghostlock_summary">Uses a matching kernel configuration</string>

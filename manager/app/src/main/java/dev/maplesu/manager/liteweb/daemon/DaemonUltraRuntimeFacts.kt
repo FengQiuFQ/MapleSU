@@ -108,7 +108,13 @@ internal object DaemonSdkFactMapping {
     }
 
     fun modules(receipt: NativeReceipt): DaemonModulesSnapshot {
-        if (!receipt.succeeded) return DaemonModulesSnapshot(error = "ULTRA_MODULES_UNAVAILABLE")
+        if (!receipt.succeeded) {
+            return if (receipt.sdkError in setOf("ERR_MAPLESU_ENV_UNPREPARED", "ERR_MODULE_NOT_INIT")) {
+                DaemonModulesSnapshot("[]")
+            } else {
+                DaemonModulesSnapshot(error = "ULTRA_MODULES_UNAVAILABLE")
+            }
+        }
         val array = receipt.array("modules") ?: return DaemonModulesSnapshot(error = "ULTRA_MODULE_LIST_INVALID")
         if (array.length() > DaemonLiteWebLimits.MAX_MODULES) return DaemonModulesSnapshot(error = "ULTRA_MODULE_LIST_INVALID")
         val rows = ArrayList<DaemonUltraModule>(array.length())

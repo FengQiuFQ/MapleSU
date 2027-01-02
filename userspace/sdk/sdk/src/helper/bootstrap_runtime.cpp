@@ -385,4 +385,19 @@ int load_single(helper_context& context, const char* id) {
     if (is_failed(closed)) helper_log_error(&context, "single-worker-close rc=", static_cast<int64_t>(closed));
     return succeeded && is_ok(closed) ? HELPER_EXIT_OK : HELPER_EXIT_ENVIRONMENT;
 }
+
+int load_hotload_batch(helper_context& context) {
+    storage::WorkerScope worker;
+    const KModErr rooted = worker.root();
+    if (is_failed(rooted)) { stage(context, "hotload-batch-root rc=", rooted); return HELPER_EXIT_ENVIRONMENT; }
+    std::vector<module_runtime::Record> results;
+    const auto batch = module_runtime::run_boot_batch(sdk_version(), results);
+    helper_log_error(&context, "hotload-batch rc=", static_cast<int64_t>(batch.first_error));
+    if (is_failed(batch.bootstrap_error)) {
+        helper_log_error(&context, "hotload-batch-bootstrap rc=", static_cast<int64_t>(batch.bootstrap_error));
+    }
+    const KModErr closed = worker.close_checked();
+    if (is_failed(closed)) helper_log_error(&context, "hotload-batch-close rc=", static_cast<int64_t>(closed));
+    return is_ok(batch.bootstrap_error) && is_ok(closed) ? HELPER_EXIT_OK : HELPER_EXIT_ENVIRONMENT;
+}
 }

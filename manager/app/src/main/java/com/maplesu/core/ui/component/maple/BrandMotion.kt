@@ -33,16 +33,24 @@ fun rememberMotionEnabled(): Boolean {
  *
  * 单帧增量封顶：页面暂停后回来接着流动，不会跳变。
  */
-internal suspend fun runBrandClock(time: MutableFloatState) {
+internal suspend fun runBrandClock(
+    time: MutableFloatState,
+    minFrameIntervalNanos: Long = 16_666_667L,
+) {
     var last = 0L
+    var lastEmit = 0L
     var seconds = time.floatValue
     while (true) {
         withFrameNanos { now ->
             if (last != 0L) {
+                if (minFrameIntervalNanos > 0L && now - lastEmit < minFrameIntervalNanos) {
+                    return@withFrameNanos
+                }
                 seconds += ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 time.floatValue = seconds
             }
             last = now
+            lastEmit = now
         }
     }
 }

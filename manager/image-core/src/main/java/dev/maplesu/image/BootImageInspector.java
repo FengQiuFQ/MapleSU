@@ -95,17 +95,20 @@ public final class BootImageInspector {
             for (int i = 0; i < magic.length; i++) {
                 if (header[i] != magic[i]) throw invalid("INVALID_MAGIC");
             }
-            long version = u32(header, 40);
+            long rawVersion = u32(header, 40);
+            long candidateLegacyPage = u32(header, 36);
+            boolean legacyV0Dt = rawVersion >= 40 && isSupportedLegacyPageSize(candidateLegacyPage);
+            long version = legacyV0Dt ? 0 : rawVersion;
             if (version > 4) throw invalid("UNSUPPORTED_HEADER");
             int minimumHeader = new int[]{1632, 1648, 1660, 1580, 1584}[(int) version];
             if (header.length < minimumHeader) throw invalid("TRUNCATED_HEADER");
             boolean legacy = version < 3;
-            long pageSize = legacy ? u32(header, 36) : PAGE_SIZE;
-            // Match the supported page sizes in AOSP mkbootimg; do not infer vendor layouts.
-            if (pageSize != 2048 && pageSize != 4096 && pageSize != 8192 && pageSize != 16384) {
+            long pageSize = legacy ? candidateLegacyPage : PAGE_SIZE;
+            if (legacy && !isSupportedLegacyPageSize(pageSize)) {
                 throw invalid("INVALID_PAGE_SIZE");
             }
-            long headerSize = version == 0 ? minimumHeader : u32(header, legacy ? 1644 : 20);
+            long rawHeaderSize = version == 0 ? minimumHeader : u32(header, legacy ? 1644 : 20);
+            long headerSize = (legacy && rawHeaderSize == 0) ? minimumHeader : rawHeaderSize;
             if (headerSize < minimumHeader || headerSize > pageSize) {
                 throw invalid("INVALID_HEADER_SIZE");
             }
@@ -114,7 +117,7 @@ public final class BootImageInspector {
             long ramdiskSize = u32(header, legacy ? 16 : 12);
             long secondSize = legacy ? u32(header, 24) : 0;
             long recoveryDtboSize = version == 1 || version == 2 ? u32(header, 1632) : 0;
-            long dtbSize = version == 2 ? u32(header, 1648) : 0;
+            long dtbSize = legacyV0Dt ? rawVersion : (version == 2 ? u32(header, 1648) : 0);
             long signatureSize = version == 4 ? u32(header, 1580) : 0;
             checkRegion(pageSize, kernelSize, length);
             long ramdiskOffset = align(pageSize + kernelSize, pageSize);
@@ -136,7 +139,7 @@ public final class BootImageInspector {
                 }
             }
             checkRegion(recoveryDtboOffset, recoveryDtboSize, length);
-            long dtbOffset = version == 2 ? align(afterSecond + recoveryDtboSize, pageSize) : 0;
+            long dtbOffset = legacyV0Dt ? afterSecond : (version == 2 ? align(afterSecond + recoveryDtboSize, pageSize) : 0);
             checkRegion(dtbOffset, dtbSize, length);
             long signatureOffset = legacy ? 0 : afterRamdisk;
             checkRegion(signatureOffset, signatureSize, length);
@@ -160,6 +163,11 @@ public final class BootImageInspector {
                     recoveryDtboOffset, recoveryDtboSize, dtbOffset, dtbSize, signatureOffset, signatureSize,
                     compression, sha256);
         }
+    }
+
+    private static boolean isSupportedLegacyPageSize(long pageSize) {
+        return pageSize == 2048 || pageSize == 4096 || pageSize == 8192
+                || pageSize == 16384 || pageSize == 32768;
     }
 
     private static long u32(byte[] bytes, int offset) {

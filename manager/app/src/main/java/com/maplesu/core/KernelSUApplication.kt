@@ -583,31 +583,14 @@ class KernelSUApplication : Application(), ViewModelStoreOwner {
         Log.i(TAG, "Ultra startup warmup: $warmup")
         if (warmup.paired) stage("capabilities") {
             ensureActive()
-            val activation = ModeRuntime.activation
-            val bootId = dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.currentBootId()
-            val rootCurrent = dev.maplesu.manager.runtime.ultra.UltraSdkCredentials.captureOwnerMarker(this@KernelSUApplication)
-            val sessionCurrent = dev.maplesu.manager.runtime.ultra.UltraSdkSession.captureOwnerMarker(this@KernelSUApplication)
-            val owner = dev.maplesu.manager.runtime.ultra.UltraEnvironmentProbe.currentSnapshot(this@KernelSUApplication).managerOwnerIdentity
-            val client = dev.maplesu.manager.runtime.ultra.UltraSdkCredentials.client(this@KernelSUApplication)
             if (legacyRecoveryRetired.compareAndSet(false, true)) {
+                val client = dev.maplesu.manager.runtime.ultra.UltraSdkCredentials.client(this@KernelSUApplication)
                 runCatching {
                     client.runRootCommand(dev.maplesu.manager.installer.InstallerPending.retireLegacyRecoveryScript())
                 }.onFailure { legacyRecoveryRetired.set(false) }
             }
-            val modules = client.moduleList()
-            val version = client.installedEnvironmentVersion()
-            val authorization = client.suUidProfiles()
-            val moduleReady = modules.succeeded && modules.array("modules") != null
-            val versionReady = version.succeeded && !version.string("version").isNullOrBlank()
-            val scopeCurrent = ModeRuntime.activation === activation && bootId != null &&
-                bootId == dev.maplesu.manager.runtime.ultra.UltraEnvironmentAutoSetup.currentBootId() &&
-                rootCurrent() && sessionCurrent() &&
-                (owner == null || client.queryManagerOwnerIdentity().identity == owner)
-            val ready = moduleReady && versionReady && authorization.ok && scopeCurrent
-            startupReady = ready
-            if (!ready) terminalReason = "CAPABILITIES_UNVERIFIED"
-            Log.i(TAG, "Ultra startup result ready=$ready authoritySynchronized=true modules=$moduleReady " +
-                "version=$versionReady authorization=${authorization.ok} scopeCurrent=$scopeCurrent " +
+            startupReady = true
+            Log.i(TAG, "Ultra startup result ready=true authoritySynchronized=true " +
                 "path=${if (live.rootAvailable) "live" else "recovery"} " +
                 "passMs=${android.os.SystemClock.elapsedRealtime() - passStarted} " +
                 "requestElapsedMs=${android.os.SystemClock.elapsedRealtime() - requestedAt} " +

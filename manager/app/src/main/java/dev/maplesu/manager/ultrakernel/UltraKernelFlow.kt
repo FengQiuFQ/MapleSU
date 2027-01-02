@@ -74,7 +74,8 @@ internal class UltraKernelFlow internal constructor(
             claimAssets: UltraKernelAssetSource? = null): UltraInitBootProducer.Artifact? {
             val kernel = UltraKernelPlan.readKernel(source)
             val release = dev.maplesu.image.KernelIdentity.releaseOf(kernel)
-            val kmi = UltraInitBootCatalog.matchKmi(open, dev.maplesu.image.KernelIdentity.kmiOf(kernel))
+            val explicitKmi = dev.maplesu.image.KernelIdentity.kmiOf(kernel)
+            val kmi = UltraInitBootCatalog.matchKmi(open, explicitKmi)
                 ?: UltraInitBootCatalog.matchKmi(open, release)
                 ?: return UltraInitBootCatalog.resolve(filesDir, open, source, claimAssets)
             val architecture = dev.maplesu.image.KernelIdentity.archOf(kernel)
@@ -83,8 +84,19 @@ internal class UltraKernelFlow internal constructor(
                 (java.nio.ByteBuffer.wrap(kernel).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong(24) ushr 1) and 3L) {
                 1L -> 4096; 2L -> 16384; 3L -> 65536; else -> null
             } else null
-            val cfi = try {
-                val config = UltraKernelResidentAbi.targetConfig(kernel)
+            val config = try {
+                UltraKernelResidentAbi.targetConfig(kernel)
+            } catch (_: UltraKernelGenerateException) { null }
+              catch (_: IllegalArgumentException) { null }
+              catch (_: IllegalStateException) { null }
+              catch (error: java.io.IOException) {
+                  if (error is java.io.InterruptedIOException) throw error
+                  null
+              }
+            if (explicitKmi.isEmpty() && config != null && config["CONFIG_MODULES"] != "y") {
+                return UltraInitBootCatalog.resolve(filesDir, open, source, claimAssets)
+            }
+            val cfi = if (config == null) null else try {
                 if (config["CONFIG_CFI"] != "y" && config["CONFIG_CFI_CLANG"] != "y") "none"
                 else if (UltraKernelLegacyModuleRoute.required(kernel)) "legacy-lto-cfi" else "kcfi"
             } catch (_: UltraKernelGenerateException) { null }
@@ -95,6 +107,8 @@ internal class UltraKernelFlow internal constructor(
                   null
               }
             return UltraInitBootCatalog.resolveKmi(filesDir, open, kmi, architecture, page, cfi)
+                ?: if (cfi == "none") UltraInitBootCatalog.resolveKmi(filesDir, open, kmi, architecture, page, null)
+                else null
         }
 
         internal fun hasRamdiskInit(image: File): Boolean = runCatching {
@@ -189,19 +203,32 @@ internal class UltraKernelFlow internal constructor(
         val carrier = BootImageInspector.inspect(base)
         val kernelBytes = if (initBootArtifact?.isKmiComponent != true && carrier.kernelSize > 0L)
             UltraKernelPlan.readKernel(base) else null
+        fun tryModuleArtifact(): UltraInitBootProducer.Artifact? = try {
+            moduleArtifact(base)
+        } catch (interrupted: java.io.InterruptedIOException) {
+            throw interrupted
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: java.io.IOException) {
+            null
+        }
         val moduleSeriesOnly = kernelBytes != null &&
             KernelSeries.of(UltraKernelSpec.releaseOf(kernelBytes)) in setOf("5.10", "5.15")
         val ramdiskCarriesInit = carrier.kernelSize > 0L && carrier.ramdiskSize > 0L && hasRamdiskInit(base)
-        val selectedArtifact = initBootArtifact ?: if (
-            carrier.kernelSize == 0L || moduleSeriesOnly || ramdiskCarriesInit
-        ) moduleArtifact(base) else null
+        val selectedArtifact = initBootArtifact ?: if (carrier.kernelSize == 0L) {
+            moduleArtifact(base)
+        } else if (moduleSeriesOnly || ramdiskCarriesInit ||
+            (kernelBytes != null && UltraKernelLegacyModuleRoute.required(kernelBytes))) {
+            tryModuleArtifact()
+        } else null
         val legacyModule = selectedArtifact?.isKmiComponent != true && !moduleSeriesOnly &&
             kernelBytes != null && UltraKernelLegacyModuleRoute.required(kernelBytes)
-        if (carrier.kernelSize == 0L || legacyModule || moduleSeriesOnly || selectedArtifact?.isKmiComponent == true) {
+        if (carrier.kernelSize == 0L || (selectedArtifact != null &&
+            (legacyModule || moduleSeriesOnly || ramdiskCarriesInit || selectedArtifact.isKmiComponent))) {
             check(variantId == null || variantId == "generated" || carrier.kernelSize > 0L && variantId == freshSpecGenerator.recipeId) {
                 "ULTRA_KERNEL_INIT_BOOT_VARIANT_UNSUPPORTED"
             }
-            val artifactSource = requireNotNull(selectedArtifact ?: if (carrier.ramdiskSize == 0L || moduleSeriesOnly) moduleArtifact(base) else null) {
+            val artifactSource = requireNotNull(selectedArtifact) {
                 "ULTRA_KERNEL_INIT_BOOT_ARTIFACT_REQUIRED:select-KMI-and-packaged-component"
             }
             val recoveryWork = if (artifactSource.isKmiComponent && carrier.kernelSize > 0L)
@@ -250,6 +277,28 @@ internal class UltraKernelFlow internal constructor(
         requireBase(base)
         return BootImageInspector.inspect(base).kernelSize > 0L &&
             UltraKernelLegacyModuleRoute.required(UltraKernelPlan.readKernel(base))
+    }
+
+    /** True iff [prepareTarget] will route [base] through an actual packaged/template module artifact. */
+    fun usesModuleRoute(base: File): Boolean {
+        requireBase(base)
+        val carrier = BootImageInspector.inspect(base)
+        if (carrier.kernelSize == 0L) return true
+        val kernelBytes = UltraKernelPlan.readKernel(base)
+        val moduleSeriesOnly = KernelSeries.of(UltraKernelSpec.releaseOf(kernelBytes)) in setOf("5.10", "5.15")
+        val ramdiskCarriesInit = carrier.ramdiskSize > 0L && hasRamdiskInit(base)
+        if (!moduleSeriesOnly && !ramdiskCarriesInit && !UltraKernelLegacyModuleRoute.required(kernelBytes)) {
+            return false
+        }
+        return try {
+            moduleArtifact(base) != null
+        } catch (interrupted: java.io.InterruptedIOException) {
+            throw interrupted
+        } catch (_: RuntimeException) {
+            false
+        } catch (_: java.io.IOException) {
+            false
+        }
     }
 
     /** Generate against the verified input; normal retries retain the existing namespace. */

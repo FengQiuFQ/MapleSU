@@ -828,6 +828,10 @@ class ProductionHiddenModeBackend(
                   echo PARASITE_CP_EXTERNAL
                   exit 0
                 fi
+                if grep -qE '(^|/)uid_[1-9][0-9]{4,}(/|$)' "/proc/${'$'}P/cgroup" 2>/dev/null; then
+                  echo PARASITE_CP_EXTERNAL
+                  exit 0
+                fi
               fi
             fi
             echo PARASITE_CP_RECOVERY
@@ -837,9 +841,8 @@ class ProductionHiddenModeBackend(
     }
 
     /**
-     * 现有 daemon 可复用吗：读 `webui.conf` 的 token 与 prefix，且能 ping 通才沿用凭据；
-     * 仅当运行中的 daemon CLASSPATH 已位于 `/data/adb/maplesu/recovery/manager.apk` 且模式一致时才直接复用进程，
-     * 避免复用仍挂载 `/data/app/.../base.apk` 的 daemon 在 `pm uninstall -k` 后丢失类路径。
+     * 读 `webui.conf` 中已保存的 token 与 prefix（保证用户提前准备并复制的恢复链接在激活后不会因随机轮换而失效）；
+     * 仅当 daemon 当前能 ping 通、模式一致、CLASSPATH 已指向 `recovery/manager.apk` 且已脱离应用 cgroup 时才直接复用进程。
      */
     private fun existingDaemonEndpoint(plan: HiddenModeDeps, port: Int): ExistingDaemon? {
         val result = runCatching {
@@ -855,12 +858,12 @@ class ProductionHiddenModeBackend(
             ?.substringAfter('=')?.trim()
             ?.takeIf { dev.maplesu.manager.liteweb.LiteWebPrefix.isValid(it) }
             ?: ParasitePaths.WEBUI_PATH_PREFIX
-        if (!pingDaemon(port, token, prefix)) return null
         val confMode = result.output.lineSequence()
             .firstOrNull { it.trimStart().startsWith("workMode=") }
             ?.substringAfter('=')?.trim()
         val modeMatches = confMode.isNullOrEmpty() || confMode == plan.mode.name
-        val reusable = modeMatches && isDaemonUsingRecoveryApk(plan)
+        val pingOk = pingDaemon(port, token, prefix)
+        val reusable = pingOk && modeMatches && isDaemonUsingRecoveryApk(plan)
         return ExistingDaemon(token, prefix, reusable)
     }
 

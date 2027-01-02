@@ -778,7 +778,7 @@ policies() {
     if [ -f "$directory/sepolicy.rule" ] && [ ! -L "$directory/sepolicy.rule" ]; then
       set -- "$@" --rules "$directory/sepolicy.rule"
     fi
-    case "${directory##*/}" in zygisksu|rezygisk) zygisk=1 ;; esac
+    case "${directory##*/}" in zygisksu|rezygisk|maplesu_zygisk) zygisk=1 ;; esac
   done
   [ "$active_modules" = 1 ] || return 0
   if [ ! -L "$policy_dir" ] && [ -f "$policy_dir/effective" ] && [ ! -L "$policy_dir/effective" ]; then

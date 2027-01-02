@@ -309,11 +309,37 @@ class ModuleWebUIActivity : ComponentActivity() {
                             setDownloadListener { target, _, _, _, _ ->
                                 if (Uri.parse(target).host != BlobDownloadHandler.HOST) pageState.downloadBridge?.openExternal(target)
                             }
+                            val icons = WebUiIconCache()
                             webViewClient = object : WebViewClient() {
                                 private var mainFrameFailed = false
 
-                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                                    if (pageState.acceptsPage(view)) pageState.downloadBridge?.blobs?.shouldInterceptRequest(request) else null
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                    if (!pageState.acceptsPage(view)) return null
+                                    val reqUrl = request.url
+                                    if (!request.isForMainFrame &&
+                                        reqUrl.scheme.equals("ksu", ignoreCase = true) &&
+                                        reqUrl.host.equals("icon", ignoreCase = true)
+                                    ) {
+                                        val packageName = reqUrl.path?.substring(1)
+                                        if (!packageName.isNullOrEmpty()) {
+                                            val png = icons.load(context, packageName)
+                                            return if (png != null) {
+                                                WebResourceResponse(
+                                                    "image/png", null, 200, "OK",
+                                                    mapOf("Access-Control-Allow-Origin" to "*"),
+                                                    java.io.ByteArrayInputStream(png),
+                                                )
+                                            } else {
+                                                WebResourceResponse(
+                                                    "text/plain", "utf-8", 404, "Not Found",
+                                                    mapOf("Access-Control-Allow-Origin" to "*"),
+                                                    java.io.ByteArrayInputStream("No such package".toByteArray(Charsets.UTF_8)),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    return pageState.downloadBridge?.blobs?.shouldInterceptRequest(request)
+                                }
 
                                 private fun reportBlockedNavigation(view: WebView) {
                                     mainFrameFailed = true
@@ -714,10 +740,10 @@ private data class ModuleWebUiPalette(
             put("motion", ValueAnimator.areAnimatorsEnabled())
             put("scheme", if (dark) "dark" else "light")
             put("colors", JSONObject().apply {
-                put("--bg", background.css()); put("--card", surface.css())
-                put("--text", text.css()); put("--text-2", summary.css()); put("--muted", summary.css())
-                put("--accent", primary.css()); put("--accent-fg", onPrimary.css())
-                put("--line", outline.css()); put("--error", error.css())
+                put("--maplesu-bg", background.css()); put("--maplesu-card", surface.css())
+                put("--maplesu-text", text.css()); put("--maplesu-text-2", summary.css()); put("--maplesu-muted", summary.css())
+                put("--maplesu-accent", primary.css()); put("--maplesu-accent-fg", onPrimary.css())
+                put("--maplesu-line", outline.css()); put("--maplesu-error", error.css())
             })
         }
         return """(function(){var a=$values;window.MapleSUAppearance=a;

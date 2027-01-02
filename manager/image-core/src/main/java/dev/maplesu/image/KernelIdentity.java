@@ -33,6 +33,9 @@ public final class KernelIdentity {
     public static final String FORMAT_LZ4_FRAME = "LZ4_FRAME";
     public static final String FORMAT_ZSTD = "ZSTD";
     public static final String FORMAT_XZ = "XZ";
+    public static final String FORMAT_LZMA = "LZMA";
+    public static final String FORMAT_BZIP2 = "BZIP2";
+    public static final String FORMAT_UNCOMPRESSED_IMG = "UNCOMPRESSED_IMG";
     public static final String FORMAT_RAW_ARM64 = "RAW_ARM64";
     public static final String FORMAT_UNKNOWN = "UNKNOWN";
 
@@ -153,24 +156,31 @@ public final class KernelIdentity {
 
     public static String formatOf(byte[] bytes, int offset) {
         if (bytes == null || offset < 0) return FORMAT_UNKNOWN;
-        if (starts(bytes, offset, 31, 139)) return FORMAT_GZIP;
+        if (starts(bytes, offset, 31, 139) || starts(bytes, offset, 31, 158)) return FORMAT_GZIP;
         if (starts(bytes, offset, 2, 33, 76, 24)) return FORMAT_LZ4_LEGACY;
         if (starts(bytes, offset, 4, 34, 77, 24)) return FORMAT_LZ4_FRAME;
         if (starts(bytes, offset, 40, 181, 47, 253)) return FORMAT_ZSTD;
         if (starts(bytes, offset, 253, 55, 122, 88, 90, 0)) return FORMAT_XZ;
+        if (Bzip2Codec.matches(bytes, offset)) return FORMAT_BZIP2;
+        if (XzCodec.matchesLzmaAlone(bytes, offset)) return FORMAT_LZMA;
+        if (startsAscii(bytes, offset, "UNCOMPRESSED_IMG") && bytes.length - offset >= 20) {
+            return FORMAT_UNCOMPRESSED_IMG;
+        }
         if (bytes.length - offset >= 60 && bytes[offset + 56] == 'A' && bytes[offset + 57] == 'R'
                 && bytes[offset + 58] == 'M' && bytes[offset + 59] == 'd') return FORMAT_RAW_ARM64;
         return FORMAT_UNKNOWN;
     }
 
-    /** True when the kernel block is a compressed container this build can decode. */
+    /** True when the kernel block is a compressed/wrapped container this build can decode. */
     public static boolean isCompressed(byte[] prefix) {
         return isCompressedFormat(formatOf(prefix));
     }
 
     public static boolean isCompressedFormat(String format) {
         return FORMAT_GZIP.equals(format) || FORMAT_LZ4_LEGACY.equals(format)
-                || FORMAT_LZ4_FRAME.equals(format) || FORMAT_ZSTD.equals(format) || FORMAT_XZ.equals(format);
+                || FORMAT_LZ4_FRAME.equals(format) || FORMAT_ZSTD.equals(format) || FORMAT_XZ.equals(format)
+                || FORMAT_BZIP2.equals(format) || FORMAT_LZMA.equals(format)
+                || FORMAT_UNCOMPRESSED_IMG.equals(format);
     }
 
     public static String sha256(byte[] bytes) {
@@ -214,6 +224,14 @@ public final class KernelIdentity {
         if (offset < 0 || bytes.length - offset < prefix.length) return false;
         for (int index = 0; index < prefix.length; index++) {
             if ((bytes[offset + index] & 255) != prefix[index]) return false;
+        }
+        return true;
+    }
+
+    private static boolean startsAscii(byte[] bytes, int offset, String prefix) {
+        if (offset < 0 || bytes.length - offset < prefix.length()) return false;
+        for (int index = 0; index < prefix.length(); index++) {
+            if ((bytes[offset + index] & 255) != prefix.charAt(index)) return false;
         }
         return true;
     }

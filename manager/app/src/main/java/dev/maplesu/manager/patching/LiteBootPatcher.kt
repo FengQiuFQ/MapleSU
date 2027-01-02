@@ -114,7 +114,12 @@ class LiteBootPatcher(context: Context) {
             cancelled()
             val patched = encodePatchedKernel(patchedRaw, component, sourceBoot, source, before)
             onLog(context.getString(R.string.install_patch_rebuilding))
-            val rebuilt = BootImageRebuilder.rebuild(sourceBoot, component, image)
+            val rebuilt = BootImageRebuilder.rebuildWithPolicy(
+                sourceBoot,
+                component,
+                image,
+                BootImageRebuilder.OutputPolicy.DISCARD_INVALID_AVB_IF_ZERO_TAIL,
+            )
             check(rebuilt.source.sha256 == source.sha256 && rebuilt.kernelChanged) { "PATCH_SOURCE_CHANGED" }
             onLog(context.getString(R.string.install_patch_verifying))
             val after = decodeIdentity(image, rebuilt.image)

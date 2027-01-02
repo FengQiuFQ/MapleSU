@@ -126,6 +126,7 @@ ADDITIONAL_UNITS = (
     "su_nonroot_transition_work",
     "su_nonroot_mount_source",
     "native_lookup",
+    "native_root",
     "su_exec_session",
     "boot_events",
     "manager_ksu_compat",
@@ -569,7 +570,15 @@ def stage_and_compile_claim(kmi: str, kdir: Path, ksrc: Path, work56_overlay: bo
         shutil.copyfile(REPO_ROOT / "userspace/sdk/sdk/src/payload/su/su_session_receipt.h", receipt_dst)
 
         bridge_dir = REPO_ROOT / "kernel/ultra/init-bridge"
-        for name in ("native_lookup.c", "native_lookup.h", "native_cfi.h", "boot_events.c", "boot_events.h", "preinit.h"):
+        for name in (
+            "native_lookup.c",
+            "native_lookup.h",
+            "native_root.c",
+            "native_cfi.h",
+            "boot_events.c",
+            "boot_events.h",
+            "preinit.h",
+        ):
             shutil.copyfile(bridge_dir / name, stage / name)
 
         qualifier = "const" if path_mount_const else ""

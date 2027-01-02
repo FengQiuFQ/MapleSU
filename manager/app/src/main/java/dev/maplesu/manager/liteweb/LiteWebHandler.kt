@@ -38,7 +38,8 @@ class LiteWebRequestHandler(
             return LiteWebHttpResponse.error(413, "BODY_TOO_LARGE", "limit=${LiteWebConstants.MAX_BODY_BYTES}")
         }
         val route = (authorization as LiteWebAuthorization.Allowed).route
-        if (route.isEmpty() && request.method == "GET") {
+        val isRead = request.method == "GET" || request.method == "HEAD"
+        if (route.isEmpty() && isRead) {
             val query = request.target.substringAfter('?', "").substringBefore('#')
             val suffix = if (query.isEmpty()) "" else "?$query"
             val publicToken = documentTokenProvider() ?: token
@@ -48,6 +49,9 @@ class LiteWebRequestHandler(
                 body = ByteArray(0),
                 headers = mapOf("Location" to "/$prefix/$publicToken/$suffix"),
             )
+        }
+        if (route == "/ping" && isRead) {
+            return LiteWebHttpResponse.json(200, "{\"ok\":true,\"service\":\"maplesu-liteweb-daemon\"}")
         }
         if (route.isEmpty() || route == "/") return serveStatic("index.html")
         if (route == "/modweb" || route.startsWith("/modweb/")) {
@@ -66,7 +70,7 @@ class LiteWebRequestHandler(
 
     private fun handleApi(request: LiteWebHttpRequest, apiPath: String): LiteWebHttpResponse {
         val normalized = apiPath.trimEnd('/').ifEmpty { "/" }
-        val get = request.method == "GET"
+        val get = request.method == "GET" || request.method == "HEAD"
         val post = request.method == "POST"
         return when {
             get && normalized == "/ping" -> LiteWebHttpResponse.ok()
@@ -671,7 +675,7 @@ class LiteWebRequestHandler(
         route: String,
         token: String,
     ): LiteWebHttpResponse {
-        if (request.method != "GET") {
+        if (request.method != "GET" && request.method != "HEAD") {
             return LiteWebHttpResponse.error(
                 405, "METHOD_NOT_ALLOWED", "module WebUI proxy is read-only (GET)",
             )

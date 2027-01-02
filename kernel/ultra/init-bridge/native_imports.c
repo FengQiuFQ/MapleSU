@@ -231,6 +231,11 @@ IMPORT_RETURN(void *, execmem_alloc, (enum execmem_type type, size_t bytes), (ty
 IMPORT_VOID(execmem_free, (void *address), (address))
 #endif
 #if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
+noinline __used bool msu_cancel_work_fallback(struct work_struct *work)
+{
+    (void)work;
+    return false;
+}
 IMPORT_VOID(__put_cred, (struct cred *cred), (cred))
 IMPORT_RETURN(bool, cancel_work, (struct work_struct *work), (work))
 IMPORT_RETURN(struct cred *, prepare_creds, (void), ())
@@ -308,8 +313,16 @@ int msu_init_bridge_imports_init(void)
 
 #define RESOLVE_TYPED(pointer, name, prototype) do { \
     error = msu_init_bridge_resolve_cfi(name, (void *)prototype, &address); \
-    if (error) return error; \
+    if (error) { \
+        pr_err("MapleSU init bridge import %s failed: %d\n", name, error); \
+        return error; \
+    } \
     pointer = (typeof(pointer))address; \
+} while (0)
+#define RESOLVE_OPTIONAL(pointer, name, prototype) do { \
+    pointer = NULL; \
+    if (!msu_init_bridge_resolve_cfi(name, (void *)prototype, &address)) \
+        pointer = (typeof(pointer))address; \
 } while (0)
 #if !MSU_INIT_BRIDGE_CFI_LEGACY || !defined(MODULE)
     RESOLVE_TYPED(native_ro, "set_memory_ro", msu_native_set_memory_ro);
@@ -318,15 +331,17 @@ int msu_init_bridge_imports_init(void)
     RESOLVE_TYPED(native_nx, "set_memory_nx", msu_native_set_memory_nx);
     RESOLVE_TYPED(native_patch, "aarch64_insn_patch_text", msu_native_patch_text);
 #define IMPORT(name) RESOLVE_TYPED(msu_native_##name, #name, ref_##name)
+#define IMPORT_OPTIONAL(name) RESOLVE_OPTIONAL(msu_native_##name, #name, ref_##name)
 #else
 #define IMPORT(name) do { msu_native_##name = ref_##name; } while (0)
+#define IMPORT_OPTIONAL(name) do { msu_native_##name = ref_##name; } while (0)
 #endif
 #if defined(MSU_MANAGEMENT_RESIDENT_TEXT_OWNER) && MSU_MANAGEMENT_RESIDENT_TEXT_OWNER
-    IMPORT(__module_address);
-    IMPORT(get_kprobe);
+    IMPORT_OPTIONAL(__module_address);
+    IMPORT_OPTIONAL(get_kprobe);
     address = msu_init_bridge_lookup("kprobe_mutex");
-    if (!address || address % __alignof__(struct mutex)) return -EOPNOTSUPP;
-    msu_native_kprobe_mutex = (struct mutex *)address;
+    msu_native_kprobe_mutex = (address && !(address % __alignof__(struct mutex))) ?
+        (struct mutex *)address : NULL;
 #endif
     IMPORT(__module_text_address);
     IMPORT(__vfs_getxattr);
@@ -392,12 +407,12 @@ int msu_init_bridge_imports_init(void)
     IMPORT(task_work_add);
 #endif
 #if defined(MSU_SU_NONROOT_NATIVE) || (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
-    IMPORT(path_mount);
+    IMPORT_OPTIONAL(path_mount);
 #endif
 #ifdef MSU_SU_NONROOT_NATIVE
-    IMPORT(path_umount);
-    IMPORT(our_mnt);
-    IMPORT(fsnotify_get_mark);
+    IMPORT_OPTIONAL(path_umount);
+    IMPORT_OPTIONAL(our_mnt);
+    IMPORT_OPTIONAL(fsnotify_get_mark);
     /* Legacy components bind this typed call with path_mount/path_umount.
      * A kernel body need not have an address-taken .cfi_jt entry. */
 #if MSU_INIT_BRIDGE_CFI_LEGACY && defined(MODULE)
@@ -416,11 +431,11 @@ int msu_init_bridge_imports_init(void)
     IMPORT(__arm64_sys_finit_module);
     IMPORT(__arm64_sys_newfstat);
 #if (defined(MSU_SU_NAMESPACE_NATIVE) && MSU_SU_NAMESPACE_NATIVE)
-    IMPORT(__arm64_sys_setns);
-    IMPORT(__arm64_sys_unshare);
-    IMPORT(__arm64_sys_close);
-    IMPORT(ns_get_path);
-    IMPORT(set_fs_pwd);
+    IMPORT_OPTIONAL(__arm64_sys_setns);
+    IMPORT_OPTIONAL(__arm64_sys_unshare);
+    IMPORT_OPTIONAL(__arm64_sys_close);
+    IMPORT_OPTIONAL(ns_get_path);
+    IMPORT_OPTIONAL(set_fs_pwd);
 #endif
     IMPORT(fsnotify_get_group);
     IMPORT(fsnotify_destroy_group);
@@ -455,12 +470,14 @@ int msu_init_bridge_imports_init(void)
     IMPORT(execmem_free);
 #endif
 #undef IMPORT
+#undef IMPORT_OPTIONAL
 #if defined(CONFIG_PROC_FS) && defined(CONFIG_SECURITY)
     msu_native_procattr_marker = NULL;
     if (!msu_init_bridge_resolve_cfi("proc_pid_attr_write",
             (void *)msu_native_procattr_type, &address))
         msu_native_procattr_marker = (typeof(msu_native_procattr_marker))address;
 #endif
+#undef RESOLVE_OPTIONAL
 #undef RESOLVE_TYPED
 #ifdef MSU_SU_NONROOT_NATIVE
     address = msu_init_bridge_lookup("init_nsproxy");

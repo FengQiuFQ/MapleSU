@@ -131,6 +131,30 @@ class DaemonManagerUninstall(
                 if printf '%s\n' "${'$'}PACKAGES" | tr -d '\r' | grep -qx 'package:$PACKAGE'; then
                   VALUE='$MARKER PREPARED uid='"${'$'}UID_SAVED"' data=retained'
                   save_receipt
+                  escape_cg() {
+                    TP="${'$'}1"
+                    case "${'$'}TP" in ''|*[!0-9]*) return 0;; esac
+                    if [ -d /sys/fs/cgroup/uid_0 ]; then
+                      mkdir -p "/sys/fs/cgroup/uid_0/pid_${'$'}TP" 2>/dev/null && printf '%s\n' "${'$'}TP" > "/sys/fs/cgroup/uid_0/pid_${'$'}TP/cgroup.procs" 2>/dev/null || :
+                    fi
+                    for CG in /sys/fs/cgroup/cgroup.procs /sys/fs/cgroup/uid_0/cgroup.procs /sys/fs/cgroup/system/cgroup.procs /dev/freezer/cgroup.procs /dev/cpuctl/cgroup.procs /acct/uid_0/cgroup.procs /acct/cgroup.procs; do
+                      grep -qE '(^|/)uid_[1-9][0-9]{4,}(/|$)' "/proc/${'$'}TP/cgroup" 2>/dev/null || break
+                      [ -w "${'$'}CG" ] && printf '%s\n' "${'$'}TP" > "${'$'}CG" 2>/dev/null || :
+                    done
+                  }
+                  escape_cg "${'$'}${'$'}"
+                  if [ -r '${RecoveryPaths.DIR}/liteweb.pid' ]; then
+                    escape_cg "${'$'}(cat '${RecoveryPaths.DIR}/liteweb.pid' 2>/dev/null || true)"
+                  fi
+                  if [ -x '${RecoveryPaths.DIR}/parasite-start.sh' ]; then
+                    for SC in '/system/bin/setsid' 'setsid' 'toybox setsid' ''; do
+                      if [ -z "${'$'}SC" ] || ${'$'}SC /system/bin/sh -c ':' >/dev/null 2>&1; then
+                        nohup ${'$'}SC /system/bin/sh -c "sleep 2; /system/bin/sh '${RecoveryPaths.DIR}/parasite-start.sh' >/dev/null 2>&1" </dev/null >/dev/null 2>&1 &
+                        escape_cg "${'$'}!"
+                        break
+                      fi
+                    done
+                  fi
                   STAGE=pm_uninstall
                   RESULT=${'$'}(pm uninstall -k '$PACKAGE' 2>&1 || cmd package uninstall -k '$PACKAGE' 2>&1)
                   CODE=${'$'}?

@@ -139,39 +139,55 @@ fun HomePager(
     // 大卡在临时越狱运行中是真入口：即使入口事实尚未发布（known-mode 快照滞后），也允许打开。
     val workModeEntryOpenable = !suppressEntries &&
         (workModeSwitch.visible || displayState.jailbreakRuntimeActive)
-    val onOpenWorkMode: () -> Unit = {
-        if (UltraSdkUpgradeRequirement.current() != null) {
-            onRequiredSdkUpgrade()
-        } else if (workModeEntryOpenable) {
-            showWorkModeSheet = true
+    val latestSdkNotice by rememberUpdatedState(sdkNotice)
+    val latestWorkModeEntryOpenable by rememberUpdatedState(workModeEntryOpenable)
+    val latestUltraEnvironment by rememberUpdatedState(ultraEnvironment)
+    val latestDiagnostic by rememberUpdatedState(displayState.ultraComponentDiagnostic)
+    val onOpenWorkMode: () -> Unit = remember(navigator) {
+        {
+            if (UltraSdkUpgradeRequirement.current() != null) {
+                latestSdkNotice?.takeIf { it.enabled }?.onClick?.invoke()
+            } else if (latestWorkModeEntryOpenable) {
+                showWorkModeSheet = true
+            }
         }
     }
 
-    val actions = HomeActions(
-        onInstallClick = { navigator.push(Route.Install) },
-        onOpenUrl = uriHandler::openUri,
-        onJailbreakClick = {
-            if (UltraSdkUpgradeRequirement.current() != null) onRequiredSdkUpgrade()
-            else showJailbreakSelection = true
-        },
-        onEnvironmentRetry = {
-            viewModel.refresh()
-            ultraEnvironment.refresh()
-        },
-        onOpenEnvironmentSettings = {
-            if (UltraSdkUpgradeRequirement.current() != null) onRequiredSdkUpgrade() else {
-                UltraComponentDiagnosticRequests.open(displayState.ultraComponentDiagnostic)
-                if (Route.Settings in navigator.backStack) navigator.popUntil { it == Route.Settings }
-                else navigator.push(Route.Settings)
-            }
-        },
-        onManageModules = {
-            if (UltraSdkUpgradeRequirement.current() != null) onRequiredSdkUpgrade()
-            else navigator.push(Route.Module)
-        },
-        onFeedbackClick = { openFeedbackInBrowser(context) },
-        onOpenWorkMode = onOpenWorkMode,
-    )
+    val actions = remember(navigator, uriHandler, viewModel, context, onOpenWorkMode) {
+        HomeActions(
+            onInstallClick = { navigator.push(Route.Install) },
+            onOpenUrl = uriHandler::openUri,
+            onJailbreakClick = {
+                if (UltraSdkUpgradeRequirement.current() != null) {
+                    latestSdkNotice?.takeIf { it.enabled }?.onClick?.invoke()
+                } else {
+                    showJailbreakSelection = true
+                }
+            },
+            onEnvironmentRetry = {
+                viewModel.refresh()
+                latestUltraEnvironment.refresh()
+            },
+            onOpenEnvironmentSettings = {
+                if (UltraSdkUpgradeRequirement.current() != null) {
+                    latestSdkNotice?.takeIf { it.enabled }?.onClick?.invoke()
+                } else {
+                    UltraComponentDiagnosticRequests.open(latestDiagnostic)
+                    if (Route.Settings in navigator.backStack) navigator.popUntil { it == Route.Settings }
+                    else navigator.push(Route.Settings)
+                }
+            },
+            onManageModules = {
+                if (UltraSdkUpgradeRequirement.current() != null) {
+                    latestSdkNotice?.takeIf { it.enabled }?.onClick?.invoke()
+                } else {
+                    navigator.push(Route.Module)
+                }
+            },
+            onFeedbackClick = { openFeedbackInBrowser(context) },
+            onOpenWorkMode = onOpenWorkMode,
+        )
+    }
 
     // W20/W21 外部 Root 迁移入口：有 root、未识别本机模式且非安全模式时显示；
     // 隐身时 HomeUiState 已被 asStealthKernelNotReady 归一化 ⇒ 条件自然为 false（00 §3.8 隐身互斥）。
@@ -195,7 +211,6 @@ fun HomePager(
     ) {
     when (LocalUiMode.current) {
         UiMode.Miuix -> HomePagerMiuix(
-            onOpenSettings = { navigator.push(Route.Settings) },
             state = statusState,
             ultra = ultra,
             aboutShowsModes = aboutShowsModes,
@@ -209,7 +224,6 @@ fun HomePager(
         )
 
         UiMode.Material -> HomePagerMaterial(
-            onOpenSettings = { navigator.push(Route.Settings) },
             state = statusState,
             ultra = ultra,
             aboutShowsModes = aboutShowsModes,

@@ -517,16 +517,6 @@ public final class UltraInitBootProducer {
             }
         }
         long cursor = bodyEnd;
-        if (layout.headerVersion >= 3 && originalEnd - cursor >= 16384) {
-            byte[] avb = new byte[4];
-            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(image, "r")) {
-                raf.seek(cursor);
-                raf.readFully(avb);
-            }
-            if (avb[0] == 'A' && avb[1] == 'V' && avb[2] == 'B' && avb[3] == '0') {
-                cursor += 16384;
-            }
-        }
         Files.copy(image.toPath(), outputCopy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         if (cursor < originalEnd) {
             try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(outputCopy, "rw")) {
@@ -571,16 +561,6 @@ public final class UltraInitBootProducer {
             }
         }
         long cursor = bodyEnd;
-        if (layout.headerVersion >= 3 && originalEnd - cursor >= 16384) {
-            byte[] avb = new byte[4];
-            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(image, "r")) {
-                raf.seek(cursor);
-                raf.readFully(avb);
-            }
-            if (avb[0] == 'A' && avb[1] == 'V' && avb[2] == 'B' && avb[3] == '0') {
-                cursor += 16384;
-            }
-        }
         if (cursor >= originalEnd) return image;
         File copy = work.resolve("sanitized-carrier.img").toFile();
         Files.copy(image.toPath(), copy.toPath());

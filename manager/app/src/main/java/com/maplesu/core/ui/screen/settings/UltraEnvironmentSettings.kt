@@ -457,6 +457,15 @@ class UltraEnvironmentPanel internal constructor(
 
     fun loadInitialState() {
         if (diagnosticsOnly || busy) return
+        val cached = lastFacts
+        val now = System.currentTimeMillis()
+        if (cached != null &&
+            cached.activation === ModeRuntime.activation &&
+            (cached.versionObservedNow || cached.hookEnvironment || cached.state == UltraEnvironmentProbe.State.Running) &&
+            now - cached.observedAt in 0L until 30_000L
+        ) {
+            return
+        }
         busy = true
         scope.launch {
             try {

@@ -185,17 +185,20 @@ public final class BootImageRebuilder {
         try (FileChannel original = FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             BootImageInspector.Report layout = BootImageInspector.inspect(sourceFile);
             if (layout.fileSize != identity.size()) throw error("SOURCE_CHANGED");
-            validateSourceLayout(original, layout);
+            validateSourceLayout(original, layout, policy);
             recoveryMetadata(original, layout, policy);
             unchanged(source, identity, original, layout.sha256);
         }
     }
 
-    private static void validateSourceLayout(FileChannel original, BootImageInspector.Report layout) throws IOException {
+    private static void validateSourceLayout(FileChannel original, BootImageInspector.Report layout,
+                                             OutputPolicy policy) throws IOException {
         int version = layout.headerVersion;
-        if (layout.headerSize != new int[]{1632, 1648, 1660, 1580, 1584}[version])
+        int minHeader = new int[]{1632, 1648, 1660, 1580, 1584}[version];
+        if (version >= 3 ? layout.headerSize != minHeader
+                : (layout.headerSize < minHeader || layout.headerSize > layout.pageSize))
             throw error("EXPECTED_AOSP_BOOT_HEADER");
-        if (version >= 3) canonicalHeader(read(original, 0, PAGE), version == 4 ? 1584 : 1580);
+        if (version >= 3) canonicalHeader(read(original, 0, PAGE), version == 4 ? 1584 : 1580, policy == OutputPolicy.STRICT);
         long next = layout.pageSize;
         long[][] components = {{layout.kernelOffset, layout.kernelSize}, {layout.ramdiskOffset, layout.ramdiskSize},
                 {layout.secondOffset, layout.secondSize}, {layout.recoveryDtboOffset, layout.recoveryDtboSize},
@@ -317,15 +320,18 @@ public final class BootImageRebuilder {
                 BootImageInspector.Report before = BootImageInspector.inspect(sourceFile);
                 int version = before.headerVersion, page = (int) before.pageSize;
                 if (before.fileSize != sourceIdentity.size() || !sourceHash.equals(before.sha256)) throw error("SOURCE_CHANGED");
+                int minHeader = new int[]{1632, 1648, 1660, 1580}[version];
                 if (version > 3 || (!replacingRamdisk && before.kernelSize == 0) ||
-                        before.headerSize != new int[]{1632, 1648, 1660, 1580}[version]) throw error("EXPECTED_AOSP_BOOT_HEADER");
+                        (version == 3 ? before.headerSize != minHeader
+                                : (before.headerSize < minHeader || before.headerSize > page)))
+                    throw error("EXPECTED_AOSP_BOOT_HEADER");
                 byte[] header = read(original, 0, page);
-                if (version == 3) canonicalHeader(header, 1580);
+                if (version == 3) canonicalHeader(header, 1580, policy == OutputPolicy.STRICT);
                 long[] offsets = {before.kernelOffset, before.ramdiskOffset, before.secondOffset,
                         before.recoveryDtboOffset, before.dtbOffset};
                 long[] sizes = {before.kernelSize, before.ramdiskSize, before.secondSize,
                         before.recoveryDtboSize, before.dtbSize};
-                int components = version == 3 ? 2 : version + 3;
+                int components = version == 3 ? 2 : (version == 0 && before.dtbSize > 0 ? 5 : version + 3);
                 int replacementIndex = replacingRamdisk ? 1 : 0;
                 int sizeField = replacingRamdisk ? (version < 3 ? 16 : 12) : 8;
                 long bodyEnd = page;
@@ -369,6 +375,7 @@ public final class BootImageRebuilder {
                     try { id = MessageDigest.getInstance("SHA-1"); }
                     catch (NoSuchAlgorithmException exception) { throw new IllegalStateException(exception); }
                     for (int index = 0; index < components; index++) {
+                        if (version == 0 && index == 3) continue;
                         boolean replaced = index == replacementIndex;
                         updateId(id, replaced ? replacement : original, replaced ? 0 : offsets[index],
                                 replaced ? componentIdentity.size() : sizes[index]);
@@ -491,7 +498,7 @@ public final class BootImageRebuilder {
                 if (before.headerVersion != 4 || before.headerSize != 1584 || (!replacingRamdisk && before.kernelSize == 0))
                     throw error("EXPECTED_BOOT_V4");
                 byte[] header = read(original, 0, PAGE);
-                canonicalHeader(header);
+                canonicalHeader(header, 1584, policy == OutputPolicy.STRICT);
                 long bodyEnd = align(before.signatureOffset + before.signatureSize);
                 if (bodyEnd > before.fileSize) throw error("COMPONENT_OUT_OF_BOUNDS");
                 requireZero(original, before.signatureOffset + before.signatureSize, bodyEnd, "NONCANONICAL_BOOT_PADDING");
@@ -627,11 +634,13 @@ public final class BootImageRebuilder {
         }
     }
 
-    private static void canonicalHeader(byte[] header) throws IOException {
-        canonicalHeader(header, 1584);
-    }
-
-    private static void canonicalHeader(byte[] header, int headerSize) throws IOException {
+    private static void canonicalHeader(byte[] header, int headerSize, boolean strict) throws IOException {
+        if (!strict) {
+            int end = 44;
+            while (end < 1580 && header[end] != 0) end++;
+            if (end == 1580) throw error("NONCANONICAL_CMDLINE");
+            return;
+        }
         for (int i = 24; i < 40; i++) if (header[i] != 0) throw error("NONCANONICAL_BOOT_PADDING");
         for (int i = headerSize; i < PAGE; i++) if (header[i] != 0) throw error("NONCANONICAL_BOOT_PADDING");
         int end = 44;
@@ -646,6 +655,8 @@ public final class BootImageRebuilder {
 
     private static final class Metadata {
         int declared, gki;
+        long gkiBytes;
+        long legacyTrailerOffset, legacyTrailerBytes;
         boolean footer, sourceFooter;
         String discardedFooterReason;
         /** A declared signature slot that is entirely zero, i.e. carries no signature blob. */
@@ -682,7 +693,10 @@ public final class BootImageRebuilder {
         if (metadata.declared > 0) {
             journal.add(BootImageEquivalence.DROPPED_SIGNATURE, before.signatureOffset, before.signatureSize);
         }
-        if (metadata.gki > 0) journal.add(BootImageEquivalence.DROPPED_GKI, bodyEnd, GKI_PAIR_BYTES);
+        if (metadata.gki > 0) journal.add(BootImageEquivalence.DROPPED_GKI, bodyEnd, metadata.gkiBytes);
+        if (metadata.legacyTrailerBytes > 0) {
+            journal.add(BootImageEquivalence.DROPPED_SIGNATURE, metadata.legacyTrailerOffset, metadata.legacyTrailerBytes);
+        }
         if (metadata.recoveryLength > 0)
             journal.add(BootImageEquivalence.RECOVERY_RECORD, metadata.recoveryOffset, metadata.recoveryLength);
         if (metadata.outputRecovery != null) {
@@ -794,17 +808,67 @@ public final class BootImageRebuilder {
             result.declared = 1;
         }
         long cursor = bodyEnd;
-        if (originalEnd - cursor >= GKI_PAIR_BYTES && layout.headerVersion >= 3 &&
-                magic(read(input, cursor, 4), "AVB0")) {
-            vbmetaRegion(input, cursor, GKI_PAIR_BYTES, 2);
-            result.gki = 2;
-            cursor += GKI_PAIR_BYTES;
+        if (layout.headerVersion >= 3 && originalEnd - cursor >= 4096 && magic(read(input, cursor, 4), "AVB0")) {
+            if (originalEnd - cursor >= GKI_PAIR_BYTES) {
+                vbmetaRegion(input, cursor, GKI_PAIR_BYTES, 2);
+                result.gki = 2;
+                result.gkiBytes = GKI_PAIR_BYTES;
+                cursor += GKI_PAIR_BYTES;
+            } else if (originalEnd - cursor == 4096) {
+                vbmetaRegion(input, cursor, 4096, 1);
+                result.gki = 1;
+                result.gkiBytes = 4096;
+                cursor += 4096;
+            }
+        }
+        if (layout.headerVersion < 3 && originalEnd - cursor >= 16) {
+            long sigBytes = recognizedLegacyBootTrailer(input, cursor, originalEnd);
+            if (sigBytes > 0) {
+                result.legacyTrailerOffset = cursor;
+                result.legacyTrailerBytes = sigBytes;
+                cursor += sigBytes;
+            }
         }
         cursor = readRecoveryRegion(input, cursor, originalEnd, result);
         requireZero(input, cursor, originalEnd, "UNRECOGNIZED_BOOT_TRAILER");
         if (result.footer) result.removedBytes = originalEnd -
                 (layout.headerVersion >= 3 ? layout.signatureOffset : bodyEnd);
         return result;
+    }
+
+    /** Recognizes Verified Boot 1.0 ASN.1 DER BootSignature, Samsung SEANDROIDENFORCE, and LG BUMP trailers. */
+    private static long recognizedLegacyBootTrailer(FileChannel input, long cursor, long end) throws IOException {
+        long rem = end - cursor;
+        int probe = (int) Math.min(rem, 32);
+        byte[] head = read(input, cursor, probe);
+        // 1. Verified Boot 1.0 BootSignature ASN.1 DER SEQUENCE (0x30 0x81/0x82 <len> 0x02 0x01 <ver>)
+        if ((head[0] & 255) == 0x30) {
+            int lenByte = head[1] & 255;
+            long derTotal = -1;
+            int innerAt = -1;
+            if (lenByte == 0x81 && probe >= 6) {
+                derTotal = 3L + (head[2] & 255);
+                innerAt = 3;
+            } else if (lenByte == 0x82 && probe >= 7) {
+                derTotal = 4L + (((head[2] & 255) << 8) | (head[3] & 255));
+                innerAt = 4;
+            }
+            if (innerAt > 0 && derTotal >= 64 && derTotal <= Math.min(rem, 16384L)
+                    && (head[innerAt] & 255) == 0x02 && (head[innerAt + 1] & 255) == 0x01) {
+                return derTotal;
+            }
+        }
+        // 2. Samsung SEANDROIDENFORCE (16-byte magic, optionally followed by SignerVer02/03 block up to 1024 bytes)
+        if (probe >= 16 && magic(head, "SEANDROIDENFORCE")) {
+            return Math.min(rem, 1024L);
+        }
+        // 3. LG BUMP 16-byte magic
+        byte[] lgBump = {0x41, (byte) 0xa9, (byte) 0xe4, 0x67, 0x74, 0x4d, 0x1d, 0x1b,
+                (byte) 0xa4, 0x29, (byte) 0xf2, (byte) 0xec, (byte) 0xea, 0x65, 0x52, 0x79};
+        if (probe >= 16 && Arrays.equals(Arrays.copyOf(head, 16), lgBump)) {
+            return 16L;
+        }
+        return 0L;
     }
 
     /** One bounded payload: small legacy bytes, a held source region, or a bound ordinary file. */

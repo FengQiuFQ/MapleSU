@@ -92,10 +92,11 @@ internal class UltraKernelKallsymsTable private constructor(
     private val offsetsAt: Int,
 ) : UltraKernelSymbols {
 
-    // Clang LTO gives internal functions a $<32-hex> suffix. Resolve only a unique
-    // body address; .cfi_jt entries and competing definitions remain distinct.
+    // Clang LTO / ThinLTO / GCC clones give internal functions a $<32-hex>, .llvm.<hex>,
+    // .isra.<n>, or .constprop.<n> suffix. Resolve only a unique body address; .cfi_jt entries
+    // and competing definitions remain distinct.
     private val ltoAliases: Map<String, Int> = run {
-        val suffix = Regex("""^(.+)\$[0-9a-f]{32}$""")
+        val suffix = Regex("""^(.+?)(?:\$[0-9a-f]{32}|\.llvm\.[0-9a-f]+|\.isra\.\d+|\.constprop\.\d+)$""")
         byName.keys.mapNotNull { name ->
             suffix.matchEntire(name)?.groupValues?.get(1)?.let { it to name }
         }.groupBy({ it.first }, { it.second }).mapNotNull { (name, originals) ->
@@ -223,24 +224,25 @@ internal class UltraKernelKallsymsTable private constructor(
                     )
                 }
             }
-            if (offsets.relativeBase == 0L) {
+            if (offsets.relativeBase == 0L && !offsets.directAddresses) {
                 check(counted.names == UltraKernelA64.alignUp(counted.numSymsAt + 4, 8)) {
                     "KALLSYMS_NUM_SYMS_ALIGNMENT"
                 }
-                check(tokenTable == UltraKernelA64.alignUp(
+                check(tokenTable >= UltraKernelA64.alignUp(
                     markers.at + (counted.count + 255) / 256 * markers.elementSize, 8)) {
                     "KALLSYMS_MARKER_TABLE_MISMATCH"
                 }
             }
             val symbolNames = probe.readNames(counted.names, counted.count, tokens,
-                if (offsets.relativeBase == 0L) markers else null)
-            val addresses = probe.readAddresses(offsets.at, counted.count, offsets.relativeBase)
-            if (offsets.relativeBase == 0L) {
+                if (offsets.relativeBase == 0L && !offsets.directAddresses) markers else null)
+            val addresses = probe.readAddresses(offsets.at, counted.count, offsets.relativeBase, offsets.directAddresses)
+            if (offsets.relativeBase == 0L && !offsets.directAddresses) {
                 check(symbolNames.indices.any { symbolNames[it].drop(1) == "_text" && addresses[it] == 0L }) {
                     "KALLSYMS_IMAGE_RELATIVE_TEXT_MISMATCH"
                 }
             }
 
+            val explicitTextIdx = symbolNames.indices.firstOrNull { symbolNames[it].drop(1) == "_text" }
             var firstText = 0L
             for (index in symbolNames.indices) {
                 val name = symbolNames[index]
@@ -250,15 +252,29 @@ internal class UltraKernelKallsymsTable private constructor(
                     break
                 }
             }
+            val bannerAddrIdx = symbolNames.indices.firstOrNull { symbolNames[it].drop(1) == "linux_banner" }
+            val bannerFileOff = probe.findLinuxBannerOffset()
             // Unsigned comparison: kernel text addresses are in the top half of the address space.
-            val textBase = if (java.lang.Long.compareUnsigned(offsets.relativeBase, firstText) < 0) {
-                offsets.relativeBase and 0x1FFF.inv().toLong()
-            } else {
-                firstText and 0x1FFF.inv().toLong()
+            val textBase = when {
+                explicitTextIdx != null -> addresses[explicitTextIdx]
+                bannerAddrIdx != null && bannerFileOff >= 0 -> addresses[bannerAddrIdx] - bannerFileOff.toLong()
+                !offsets.directAddresses && java.lang.Long.compareUnsigned(offsets.relativeBase, firstText) < 0 ->
+                    offsets.relativeBase and 0x1FFF.inv().toLong()
+                else -> firstText and 0x1FFF.inv().toLong()
             }
-            // _text is the start of the raw Image. A plausible base alone does not
-            // detect a one-entry shift of the address table before generating hooks.
-            check(symbolNames.indices.any { symbolNames[it].drop(1) == "_text" && addresses[it] == textBase }) {
+            // Verify exact anchor via _text when exported, or via linux_banner file offset / _stext alignment.
+            val anchored = if (explicitTextIdx != null) {
+                addresses[explicitTextIdx] == textBase
+            } else if (bannerAddrIdx != null && bannerFileOff >= 0) {
+                addresses[bannerAddrIdx] - textBase == bannerFileOff.toLong()
+            } else {
+                symbolNames.indices.any {
+                    symbolNames[it].drop(1) == "_stext" &&
+                        addresses[it] >= textBase &&
+                        addresses[it] - textBase <= 0x100000L
+                }
+            }
+            check(anchored) {
                 "KALLSYMS_TEXT_BASE_MISMATCH"
             }
 
@@ -325,7 +341,7 @@ internal class UltraKernelKallsymsTable private constructor(
 
     private class Counted(val count: Int, val names: Int, val numSymsAt: Int)
 
-    private class Offsets(val at: Int, val relativeBase: Long)
+    private class Offsets(val at: Int, val relativeBase: Long, val directAddresses: Boolean = false)
 
     private class Probe(private val image: ByteArray) {
 
@@ -485,18 +501,17 @@ internal class UltraKernelKallsymsTable private constructor(
             throw UltraKernelGenerateException("ULTRA_KERNEL_GENERATE_KALLSYMS", "KALLSYMS_TOKEN_INDEX_NOT_FOUND")
         }
 
-        /** Locate `kallsyms_markers`: a repeated zero run whose entries ascend by <= 0x200. */
+        /** Locate `kallsyms_markers`: a repeated zero run whose entries ascend by <= 0x40000. */
         fun findMarkers(tokenTable: Int): Markers {
+            val minFloor = maxOf(0, tokenTable - 4 * 1024 * 1024)
             for (elementSize in intArrayOf(8, 4, 2)) {
                 var position = tokenTable
-                var attempt = 0
-                while (attempt < 32) {
-                    attempt++
+                while (position > minFloor) {
                     val found = lastIndexOfZeros(elementSize, position)
-                    if (found < 0) break
+                    if (found < minFloor) break
                     val aligned = found - (found % elementSize)
                     position = aligned
-                    if (aligned + 4 * elementSize > size) continue
+                    if (aligned + 4 * elementSize > tokenTable || aligned + 4 * elementSize > size) continue
                     val entries = LongArray(4) { readUnsigned(aligned + it * elementSize, elementSize) }
                     if (entries[0] != 0L) continue
                     var monotone = true
@@ -662,9 +677,23 @@ internal class UltraKernelKallsymsTable private constructor(
             return Offsets(offsetsAt, relativeBase)
         }
 
-        /** Kernel < 6.4: `kallsyms_relative_base` precedes `kallsyms_num_syms`. */
+        /** Kernel < 6.4: `kallsyms_relative_base` or direct u64 `kallsyms_addresses` precedes `kallsyms_num_syms`. */
         fun findOffsetsLegacy(count: Int, numSymsAt: Int, elementSize: Int): Offsets {
             val addressSize = 8
+            // Kernel < 4.6 (Android 4.4) or CONFIG_KALLSYMS_BASE_RELATIVE=n: u64 kallsyms_addresses[count]
+            // immediately precedes kallsyms_num_syms with NO kallsyms_relative_base.
+            val directEnd = numSymsAt - (numSymsAt % addressSize)
+            val directStart = directEnd - count * addressSize
+            if (directStart >= 0 && count >= 16) {
+                val tail1 = readUnsigned(directEnd - addressSize, addressSize)
+                val tail2 = readUnsigned(directEnd - 2 * addressSize, addressSize)
+                val mid = readUnsigned(directStart + (count / 2) * addressSize, addressSize)
+                if (isPlausibleBase(mid) && isPlausibleBase(tail1) &&
+                    java.lang.Long.compareUnsigned(mid, tail1) <= 0 &&
+                    java.lang.Long.compareUnsigned(tail2, tail1) <= 0) {
+                    return Offsets(directStart, 0L, directAddresses = true)
+                }
+            }
             val offsetSize = minOf(4, elementSize)
             // Each label is eight-byte aligned and the base is a complete u64. A zero
             // base slot is data, not padding to skip into the final symbol offsets.
@@ -688,15 +717,21 @@ internal class UltraKernelKallsymsTable private constructor(
             return Offsets(offsetsAt, relativeBase)
         }
 
+        private fun isPlausibleBase(address: Long): Boolean =
+            address >= -(1L shl 52) && address < 0
+
         private fun checkPlausibleBase(relativeBase: Long) {
-            // 0xFFFF000000000000.., i.e. a kernel-space address. Compared signed: every u64 in that
-            // range lands in [-2^48, -1].
-            check(relativeBase >= -(1L shl 48) && relativeBase < 0) {
+            // 0xFFF0000000000000.. (VA_BITS 39/42/47/48/52). Compared signed: [-2^52, -1].
+            check(isPlausibleBase(relativeBase)) {
                 "KALLSYMS_RELATIVE_BASE_IMPLAUSIBLE:0x${java.lang.Long.toHexString(relativeBase)}"
             }
         }
 
-        fun readAddresses(offsetsAt: Int, count: Int, relativeBase: Long): LongArray {
+        fun readAddresses(offsetsAt: Int, count: Int, relativeBase: Long, directAddresses: Boolean = false): LongArray {
+            if (directAddresses) {
+                check(offsetsAt >= 0 && offsetsAt + count * 8 <= size) { "KALLSYMS_OFFSETS_TRUNCATED" }
+                return LongArray(count) { index -> readUnsigned(offsetsAt + index * 8, 8) }
+            }
             check(offsetsAt >= 0 && offsetsAt + count * 4 <= size) { "KALLSYMS_OFFSETS_TRUNCATED" }
             val addresses = LongArray(count)
             for (index in 0 until count) {
@@ -704,6 +739,19 @@ internal class UltraKernelKallsymsTable private constructor(
                 addresses[index] = relativeBase + raw.toLong()
             }
             return addresses
+        }
+
+        fun findLinuxBannerOffset(): Int {
+            val needle = "Linux version ".toByteArray(Charsets.US_ASCII)
+            var at = 0
+            while (at + needle.size < size) {
+                val found = indexOf(needle, at, size)
+                if (found < 0 || found + needle.size >= size) return -1
+                val next = byteAt(found + needle.size)
+                if (next in '0'.code..'9'.code) return found
+                at = found + 1
+            }
+            return -1
         }
 
         private fun isAsciiAlphanumeric(value: Int): Boolean =

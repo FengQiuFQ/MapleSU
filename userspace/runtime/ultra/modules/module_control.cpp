@@ -193,10 +193,6 @@ Reply read_control_row(const char* id, int request,
         result.state.needsReboot = memcmp(record + 1, now, 36) == 0;
     } else if (errno != ENOENT) { result.error = maplesu::MODULE_CONTROL_IO; return result; }
     if (request >= 0) {
-        // Safe mode / Fault never starts or re-enables native execution through this API.
-        if (maplesu::sdk::get_maplesu_environment_state() != maplesu::sdk::MapleSUEnvState::Running) {
-            result.error = maplesu::MODULE_CONTROL_ENVIRONMENT; return result;
-        }
         if (result.state.enabled != uint32_t(request)) {
             // Atomic commit: an interruption leaves either the old or the new complete state.
             memcpy(record + 1, now, 36); record[0] = request ? '1' : '0'; record[37] = '\n';

@@ -197,9 +197,15 @@ fun getBugreportFile(context: Context, includePrivileged: Boolean = true,
         }
     }.onFailure { android.util.Log.w("LogEvent", "写 basic.txt 失败", it) }
 
-    // modules（listModules() 解析/IO 失败时留空文件即可，不能让导出整体崩）
+    // modules（listModules() 解析/IO 失败时留空文件并写入诊断，不能让导出整体崩）
     val modulesFile = File(bugreportDir, "modules.json")
     if (includePrivileged) runCatching { modulesFile.writeText(listModules()) }
+        .onFailure { err ->
+            android.util.Log.w("LogEvent", "读取模块列表失败", err)
+            runCatching {
+                File(bugreportDir, "modules-error.txt").writeText("${err.javaClass.name}: ${err.message}\n")
+            }
+        }
 
     // These app-owned traces remain available when the privileged channel itself is failing.
     runCatching {

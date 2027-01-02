@@ -1,7 +1,5 @@
 package com.maplesu.core.core.tasks
 
-import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream
-import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.apache.commons.io.IOUtils
 import com.maplesu.core.core.utils.DataSourceChannel
 import dev.maplesu.image.KernelCompression
@@ -29,8 +27,10 @@ object BootKernelVersion {
     private const val REMOTE_PROBE_GROWTH = 4L
     private const val KMI_SCAN_OVERLAP = 64
 
-    /** 解压输出的硬上限（64MB）：防解压炸弹把内存吃光（v2.19，见 [decompressPrefix]） */
-    private const val MAX_DECOMPRESSED_BYTES = 64L * 1024 * 1024
+    /** 解压输出的硬上限（与 image-core MAX_KERNEL_BYTES 128MB 对齐）：防解压炸弹把内存吃光 */
+    private const val MAX_DECOMPRESSED_BYTES = KernelCompression.MAX_KERNEL_BYTES.toLong()
+
+    private val SUPPORTED_LEGACY_PAGE_SIZES = setOf(2048L, 4096L, 8192L, 16384L, 32768L)
 
     // Boot header total sizes per header version (android_bootimg layouts)
     private val HEADER_TOTAL_SIZE = mapOf(
@@ -42,8 +42,6 @@ object BootKernelVersion {
     )
 
     private val gzipMagic = byteArrayOf(0x1F, 0x8B.toByte())
-    private val xzMagic = byteArrayOf(0xFD.toByte(), 0x37, 0x7A, 0x58, 0x5A, 0x00)
-    private val lz4FrameMagic = byteArrayOf(0x04, 0x22, 0x4D, 0x18)
 
     fun parseKmiFromBoot(file: File): String? {
         FileChannel.open(file.toPath(), StandardOpenOption.READ).use { channel ->
@@ -138,10 +136,13 @@ object BootKernelVersion {
         if (data.size < HEADER_READ_SIZE) return null
         if (!startsWith(data, BOOT_MAGIC.toByteArray())) return null
         val kernelSize = data.u32le(8)
-        val headerVersion = data.u32le(40)
         if (kernelSize <= 0) return null
+        val rawVersion = data.u32le(40)
+        val legacyPage = data.u32le(36)
+        val headerVersion = if (rawVersion >= 40L && legacyPage in SUPPORTED_LEGACY_PAGE_SIZES) 0L else rawVersion
         val headerTotal = HEADER_TOTAL_SIZE[headerVersion] ?: return null
-        val pageSize = if (headerVersion >= 3) 4096L else data.u32le(36)
+        val pageSize = if (headerVersion >= 3L) 4096L else legacyPage
+        if (headerVersion < 3L && pageSize !in SUPPORTED_LEGACY_PAGE_SIZES) return null
         if (pageSize <= 0) return null
         return align(headerTotal, pageSize).toInt() to kernelSize.toInt()
     }
@@ -170,18 +171,15 @@ object BootKernelVersion {
     }
 
     private fun parseKmi(buffer: ByteArray, from: Int = 0, to: Int = buffer.size): String? {
-        val end = minOf(to, buffer.size)
-        for (i in maxOf(0, from) until end - 3) {
+        val limit = minOf(to, buffer.size)
+        for (i in maxOf(0, from) until limit - 3) {
             val b0 = buffer[i].toInt() and 0xFF
             val b1 = buffer[i + 1].toInt() and 0xFF
             val b2 = buffer[i + 2].toInt() and 0xFF
-            val b3 = buffer[i + 3].toInt() and 0xFF
             if (b1 != '.'.code || b2 < '0'.code || b2 > '9'.code) continue
-            if (b0 != '5'.code || b3 < '0'.code || b3 > '9'.code) {
-                if (b0 < '6'.code || b0 > '9'.code) continue
-            }
-            val end = minOf(buffer.size, i + 100)
-            val nul = (i until end).firstOrNull { buffer[it] == 0.toByte() } ?: end
+            if (b0 < '4'.code || b0 > '9'.code) continue
+            val sliceEnd = minOf(buffer.size, i + 100)
+            val nul = (i until sliceEnd).firstOrNull { buffer[it] == 0.toByte() } ?: sliceEnd
             val text = String(buffer, i, nul - i, StandardCharsets.UTF_8)
             val kmi = KernelIdentity.kmiOfText(text)
             if (!kmi.isNullOrEmpty()) return kmi
@@ -190,27 +188,26 @@ object BootKernelVersion {
     }
 
     /**
-     * 解压内核块。[KernelIdentity] 判格式；lz4-legacy 与 zstd（W2 新增的纯 Java 解码器）没有
-     * 流式前缀入口，只能整块解压 —— 调用点传进来的已经是完整内核块，截断由解码器抛异常兜住。
+     * 解压内核块：统一走 image-core 零外部依赖解码器（覆盖 GZIP / LZ4_LEGACY(+size/+dtb) /
+     * LZ4_FRAME / ZSTD / XZ / LZMA / BZIP2 / UNCOMPRESSED_IMG，彻底避免 commons-codec XXHash32 缺失）；
+     * 若输入为 HTTP Range 截断的 GZIP 前缀，再回退流式 GZIPInputStream 提取已解压前缀。
      */
     private fun decompressPartial(data: ByteArray): ByteArray? {
         val format = KernelIdentity.formatOf(data)
-        if (format == KernelIdentity.FORMAT_LZ4_LEGACY || format == KernelIdentity.FORMAT_ZSTD) {
-            return try {
-                KernelCompression.decode(data, format, MAX_DECOMPRESSED_BYTES.toInt())
-            } catch (_: Exception) {
-                null
+        if (KernelIdentity.isCompressedFormat(format)) {
+            try {
+                return KernelCompression.decode(data, format, MAX_DECOMPRESSED_BYTES.toInt())
+            } catch (_: Throwable) {
+                // Fall through to streaming prefix fallback for partial Range probes (e.g. GZIP).
             }
         }
         return try {
             val stream = when {
                 startsWith(data, gzipMagic) -> GZIPInputStream(ByteArrayInputStream(data))
-                startsWith(data, xzMagic) -> XZCompressorInputStream(ByteArrayInputStream(data))
-                startsWith(data, lz4FrameMagic) -> FramedLZ4CompressorInputStream(ByteArrayInputStream(data))
                 else -> return null
             }
             stream.use { decompressPrefix(it) }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -218,26 +215,16 @@ object BootKernelVersion {
     private fun decompressPrefix(input: InputStream): ByteArray? {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
-        // 🔴（v2.19）两道护栏，只影响这条离线刷机解析路径：
-        // ① 解压输出**必须封顶**。压缩流是"炸弹友好"的，一个畸形 boot（或高压缩比内核）
-        //    解压放大几百上千倍，旧写法会把输出整份堆进 ByteArrayOutputStream ⇒ 直接 OOM。
-        //    超过 64MB 说明这不是正常的 KMI 前缀，按"解不出来"返回 null。
-        // ② 旧写法只 `catch (IOException)`：OOM / StackOverflow 这类 **Error** 会直接穿出去，
-        //    把整条离线刷机流程带崩。现在用 runCatching（捕 Throwable）兜住，
-        //    截断的流照旧保留已经解出来的前缀，超限则整体放弃。
-        var overLimit = false
         runCatching {
             while (true) {
                 val read = input.read(buffer)
                 if (read < 0) break
-                if (output.size().toLong() + read > MAX_DECOMPRESSED_BYTES) {
-                    overLimit = true
-                    break
-                }
-                output.write(buffer, 0, read)
+                val allowed = (MAX_DECOMPRESSED_BYTES - output.size().toLong()).toInt()
+                if (allowed <= 0) break
+                output.write(buffer, 0, minOf(read, allowed))
+                if (read >= allowed) break
             }
         }
-        if (overLimit) return null
         return if (output.size() > 0) output.toByteArray() else null
     }
 

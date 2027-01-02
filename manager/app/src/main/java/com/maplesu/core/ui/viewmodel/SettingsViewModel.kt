@@ -63,6 +63,9 @@ class SettingsViewModel(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var lastFullRefreshElapsedMs = 0L
+    private var lastFullRefreshMode: dev.maplesu.manager.workmode.WorkMode? = null
+    private var lastFullRefreshActivation: dev.maplesu.manager.workmode.ModeActivation? = null
     private var startupHiddenRead = false
     private val localRevision = AtomicLong()
     private val activeToggleWrites = AtomicInteger()
@@ -81,6 +84,8 @@ class SettingsViewModel(
     private val jailbreakSelinuxHideMutex = Mutex()
     private val jailbreakSelinuxReads = BoundedPageRead<dev.maplesu.manager.policy.SelinuxStatusHideState>()
     private var jailbreakSelinuxHideGeneration = 0L
+    private var jailbreakSelinuxHideRead: Job? = null
+    private var jailbreakSelinuxHidePreparedScope: Pair<String?, Any>? = null
     private var jailbreakSelinuxHidePending = 0
     private var jailbreakSelinuxHideCommitted = dev.maplesu.manager.policy.SelinuxStatusHideState()
     private val importedThemeMutex = Mutex()
@@ -253,12 +258,36 @@ class SettingsViewModel(
             )
         }.getOrDefault(prev)
 
+    /** 仅刷新外观与壁纸相关本地偏好/文件状态，避免外观改动触发整页 root/SDK 重读。 */
+    fun refreshAppearanceOnly() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val revision = localRevision.get()
+            val prev = _uiState.value
+            val appearance = readAppearance(prev.appearance)
+            if (revision == localRevision.get() && activeToggleWrites.get() == 0) {
+                _uiState.update { it.copy(appearance = appearance) }
+            }
+        }
+    }
+
     /**
      * 后台刷新（全程 IO）。并发调用合并：模式判定与「页面变为当前页」可能前后脚触发，
      * 不需要把 root 读取跑两遍。
      */
-    fun refresh() {
+    fun refresh(force: Boolean = true) {
         if (refreshJob?.isActive == true) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val activeMode = dev.maplesu.manager.workmode.ModeRuntime.active
+        val activeActivation = dev.maplesu.manager.workmode.ModeRuntime.activation
+        if (!force &&
+            lastFullRefreshElapsedMs > 0L &&
+            activeMode == lastFullRefreshMode &&
+            activeActivation === lastFullRefreshActivation &&
+            now - lastFullRefreshElapsedMs in 0L until 30_000L
+        ) {
+            refreshAppearanceOnly()
+            return
+        }
         refreshJailbreakSelinuxHide()
         refreshUltraModulePolicy()
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
@@ -382,7 +411,13 @@ class SettingsViewModel(
             val liteHiddenCard = if (policy.mayRead(SettingsDataSource.LITE_HIDDEN)) {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        val state = if (startupHiddenRead) LiteHiddenRuntimeProxy.readState() else {
+                        val state = if (startupHiddenRead) {
+                            // Reuse in-memory LiteHiddenRuntime state on passive refreshes; explicit
+                            // toggles and startup confirmation update LiteHiddenRuntime directly.
+                            if (com.maplesu.core.ui.security.LiteHiddenRuntime.hasRealObservation()) {
+                                LiteHiddenRuntimeProxy.currentState()
+                            } else LiteHiddenRuntimeProxy.readState()
+                        } else {
                             com.maplesu.core.ui.security.HiddenStartupConfirm.ensureConfirmedOnce(ksuApp)
                             startupHiddenRead = true
                             if (com.maplesu.core.ui.security.LiteHiddenRuntime.hasRealObservation()) {
@@ -497,6 +532,9 @@ class SettingsViewModel(
                 )
             }
             SettingsSnapshotCache.store(_uiState.value)
+            lastFullRefreshElapsedMs = android.os.SystemClock.elapsedRealtime()
+            lastFullRefreshMode = policy.mode
+            lastFullRefreshActivation = readActivation
         }
     }
 
@@ -540,19 +578,25 @@ class SettingsViewModel(
     }
 
     private fun refreshJailbreakSelinuxHide() {
-        if (jailbreakSelinuxHidePending != 0) return
+        if (jailbreakSelinuxHidePending != 0 || jailbreakSelinuxHideRead?.isActive == true) return
         val generation = jailbreakSelinuxHideGeneration
         val mode = dev.maplesu.manager.workmode.ModeRuntime.active
         val activation = dev.maplesu.manager.workmode.ModeRuntime.activation
-        viewModelScope.launch {
+        jailbreakSelinuxHideRead = viewModelScope.launch {
             jailbreakSelinuxHideMutex.withLock {
                 if (generation != jailbreakSelinuxHideGeneration || jailbreakSelinuxHidePending != 0 ||
                     activation !== dev.maplesu.manager.workmode.ModeRuntime.activation) return@withLock
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val preparation = runCatching {
-                            dev.maplesu.manager.policy.SelinuxStatusHide.prepareNormal(ksuApp)
-                            dev.maplesu.manager.policy.SelinuxStatusHide.prepareHook(ksuApp)
+                        val scopeKey = dev.maplesu.manager.runtime.BootId.read() to activation
+                        val preparation = if (jailbreakSelinuxHidePreparedScope == scopeKey) {
+                            Result.success(Unit)
+                        } else {
+                            runCatching {
+                                dev.maplesu.manager.policy.SelinuxStatusHide.prepareNormal(ksuApp)
+                                dev.maplesu.manager.policy.SelinuxStatusHide.prepareHook(ksuApp)
+                                jailbreakSelinuxHidePreparedScope = scopeKey
+                            }
                         }
                         preparation.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                         val state = jailbreakSelinuxReads.read(activation to generation, retryIf = {

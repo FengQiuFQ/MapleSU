@@ -18,7 +18,7 @@
 #include <vector>
 
 #include <dirent.h>
-#include <sys/stat.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -218,7 +218,13 @@ KModErr unsafe_clean_older_hide_dir() {
             continue;
         }
         if (entry->d_type != DT_DIR) {
-            continue;
+            if (entry->d_type != DT_UNKNOWN) {
+                continue;
+            }
+            struct stat st{};
+            if (::fstatat(::dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) {
+                continue;
+            }
         }
         if (std::strlen(name) < kernel_file_dir_name.size()) {
             continue;

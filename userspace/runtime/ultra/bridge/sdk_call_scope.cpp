@@ -104,8 +104,10 @@ CallPolicy call_policy(const char* operation) {
         return {Access::Exclusive, Environment, Modules | Policy | WebUi};
     if (named(operation, {"get_module_policy_settings"}))
         return {Access::Read, Environment | Policy};
-    if (named(operation, {"publish_policy_backend", "set_module_policy_settings"}))
+    if (named(operation, {"publish_policy_backend"}))
         return {Access::Exclusive, Environment | Modules, Policy};
+    if (named(operation, {"set_module_policy_settings"}))
+        return {Access::Exclusive, 0, Policy};
     if (named(operation, {"start_module_web_ui_server_async"}))
         return {Access::Exclusive, Environment | Modules, WebUi};
     if (named(operation, {"is_boot_fail_protect_enabled", "is_adb_forced_disabled"}))
@@ -121,7 +123,7 @@ CallPolicy call_policy(const char* operation) {
     if (named(operation, {"oneplus_bypass_stage1_and_2"}))
         return {Access::Exclusive, Environment, Vendor};
     if (named(operation, {"parasite_precheck_app"}))
-        return {Access::Exclusive, Environment, Parasite};
+        return {Access::Read, Environment | Parasite};
     if (named(operation, {"parasite_implant_app", "parasite_implant_su_env"}))
         return {Access::Exclusive, Environment, Parasite};
     // Diagnostic item names include kernel writes; retain conservative exclusion.
@@ -159,6 +161,7 @@ struct QueryPipe {
 struct QueryPipes {
     std::mutex mutex;
     std::atomic<QueryPipe*> entries{nullptr};
+    std::atomic<unsigned> active_entries{0};
     std::atomic<unsigned> readers{0};
     QueryPipe* retired = nullptr;
 };
@@ -286,6 +289,7 @@ void drain_registry_locked() {
         auto* next = entry->next.load();
         if (terminal(entry->input) && terminal(entry->output)) {
             link->store(next);
+            pipes.active_entries.fetch_sub(1, std::memory_order_release);
             entry->retired_next = pipes.retired;
             pipes.retired = entry;
         } else link = &entry->next;
@@ -443,6 +447,9 @@ int64_t sdk_call_deadline_nanos() noexcept { return maplesu_request_operation_de
 
 void sdk_call_trace_event(const char* operation, uint64_t call_id, const char* phase,
                          int64_t code, int error_number) noexcept {
+    // Only emit error diagnostics unconditionally; avoid flooding logd with 6 IPC
+    // writes per normal healthy SDK call on the UI hot path.
+    if (code == 0 && (error_number == 0 || error_number == -1)) return;
     const int saved_errno = errno;
     timespec now{};
     if (__android_log_print && !clock_gettime(CLOCK_MONOTONIC, &now))
@@ -691,6 +698,7 @@ extern "C" pid_t __wrap_fork() {
         // Only this thread survives fork. Inherited readers, queue references
         // and worker flags belong to the parent; do not free copied heap state.
         pipes.entries.store(nullptr);
+        pipes.active_entries.store(0, std::memory_order_relaxed);
         pipes.retired = nullptr;
         pipes.readers.store(0);
         pending_owners.store(nullptr);
@@ -728,11 +736,13 @@ extern "C" int __wrap_pipe2(int* fds, int flags) {
         entry->owner->fds.fetch_add(2);
         entry->next.store(pipes.entries.load());
         pipes.entries.store(entry.release());
+        pipes.active_entries.fetch_add(1, std::memory_order_release);
     } else record_process_error(errno);
     return result;
 }
 extern "C" int __wrap_close(int fd) {
-    if (current_call && current_call->owner_pid != getpid()) return __real_close(fd);
+    if (fd < 0 || (current_call && current_call->owner_pid != getpid())) return __real_close(fd);
+    if (query_pipes().active_entries.load(std::memory_order_acquire) == 0) return __real_close(fd);
     RegistryRead read;
     for (auto* entry = query_pipes().entries.load(); entry; entry = entry->next.load()) {
         for (auto* end : {&entry->input, &entry->output}) {

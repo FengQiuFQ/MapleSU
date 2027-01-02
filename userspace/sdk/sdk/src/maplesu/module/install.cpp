@@ -8,6 +8,7 @@
 #include "maplesu_module_control.h"
 #include "maplesu_storage_private.h"
 #include "maplesu_storage_worker_private.h"
+#include "module_base_kernel_request.h"
 #include "lifecycle.h"
 #include "path_contract.h"
 #include <algorithm>
@@ -698,9 +699,39 @@ static KModErr unzip_module_file(const char* archive_path, const maplesu::module
 
 // It never expands variables or interprets metacharacters.
 static KModErr run_single_module_command(const char* command) {
+    int cred_pipe[2] = {-1, -1};
+    const bool legacy_mode = kernel_module::maplesu_request_auth_legacy(
+        kernel_module::maplesu_request_auth_state());
+    if (legacy_mode) {
+        const char* key = kernel_module::current_module_root_key();
+        if (!key || strnlen(key, 49) != 48) return KModErr::ERR_MODULE_ROOT_KEY;
+        if (pipe(cred_pipe) != 0) return KModErr::ERR_READ_CHILD_ERRCODE;
+        (void)fcntl(cred_pipe[1], F_SETFD, FD_CLOEXEC);
+        size_t written = 0;
+        while (written < 48) {
+            const ssize_t n = write(cred_pipe[1], key + written, 48 - written);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                close(cred_pipe[0]);
+                close(cred_pipe[1]);
+                return KModErr::ERR_READ_CHILD_ERRCODE;
+            }
+            written += static_cast<size_t>(n);
+        }
+        close(cred_pipe[1]);
+        cred_pipe[1] = -1;
+    }
     pid_t pid = fork();
-    if (pid < 0) return KModErr::ERR_READ_CHILD_ERRCODE;
+    if (pid < 0) {
+        if (cred_pipe[0] >= 0) close(cred_pipe[0]);
+        return KModErr::ERR_READ_CHILD_ERRCODE;
+    }
     if (pid == 0) {
+        if (cred_pipe[0] >= 0) {
+            char fd_buf[16];
+            snprintf(fd_buf, sizeof(fd_buf), "%d", cred_pipe[0]);
+            setenv("MAPLESU_HOTLOAD_CRED_FD", fd_buf, 1);
+        }
         if (!command || !*command) maplesu_module_worker_exit(127);
         char* text = strdup(command);
         if (!text) maplesu_module_worker_exit(127);
@@ -732,6 +763,7 @@ static KModErr run_single_module_command(const char* command) {
         if (count) { args[count] = nullptr; execve(args[0], args, environ); }
         free(args); free(text); maplesu_module_worker_exit(127);
     }
+    if (cred_pipe[0] >= 0) close(cred_pipe[0]);
     int status = 0;
     pid_t waited;
     do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);

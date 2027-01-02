@@ -40,6 +40,27 @@ internal object KernelSeries {
      */
     val TIERS: List<String> = listOf("5.10", "5.15", "6.1", "6.6", "6.12", "6.18")
 
+    /** Dynamic raw/non-GKI kernel range supported across 4.4–6.18. */
+    fun supportsDynamicRange(release: String): Boolean {
+        val match = PREFIX.find(release.trim()) ?: return false
+        val major = match.groupValues[1].toIntOrNull() ?: return false
+        val minor = match.groupValues[2].toIntOrNull() ?: return false
+        return when (major) {
+            4 -> minor in 4..20
+            5 -> minor in 0..19
+            6 -> minor in 0..18
+            else -> false
+        }
+    }
+
+    /** True strictly for Linux < 5.10 (4.x and 5.0–5.9); 5.10–6.18 always returns false. */
+    fun isPre510(release: String): Boolean {
+        val match = PREFIX.find(release.trim()) ?: return false
+        val major = match.groupValues[1].toIntOrNull() ?: return false
+        val minor = match.groupValues[2].toIntOrNull() ?: return false
+        return major == 4 || (major == 5 && minor < 10)
+    }
+
     /** `^([0-9]+)\.([0-9]+)` - the series is a prefix parse, never a substring search. */
     private val PREFIX = Regex("^([0-9]+)\\.([0-9]+)")
 

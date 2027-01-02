@@ -23,7 +23,7 @@ internal object UltraKernelRequestV2 {
     private const val VERSION_LENGTH = 0x00300002L
 
     fun generate(a: UltraKernelAsm, r: UltraKernelSymbolResolver, f: UltraKernelFields) {
-        val kernelRead = r.exact("copy_from_kernel_nofault")
+        val kernelRead = r.exact("copy_from_kernel_nofault") ?: r.exact("probe_kernel_read")
         val capabilities = if (kernelRead != null) 7L else 3L
         // Old setter clients retain the exact eight-byte saved-ID write.
         a.emit(UltraKernelA64.ldAuto("ldrb", 12, 11, 67, 1))

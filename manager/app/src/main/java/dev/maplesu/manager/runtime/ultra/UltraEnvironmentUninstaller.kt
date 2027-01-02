@@ -24,6 +24,11 @@ internal object UltraEnvironmentUninstaller {
 
     fun uninstall(context: Context, permanent: Boolean): Outcome {
         val app = context.applicationContext
+        // Hard partition-safety guard: temporary jailbreak mode never restores block
+        // partitions or triggers an SDK teardown reboot.
+        if (runCatching { dev.maplesu.manager.runtime.HookRootExecutor.production(app).available() }.getOrDefault(false)) {
+            return Outcome(ok = false, stockRestored = false, sdkError = "JAILBREAK_PARTITION_WRITE_FORBIDDEN")
+        }
         val boot = UltraEnvironmentAutoSetup.currentBootId()
         val activation = ModeRuntime.activation
         val deadline = PageReadDeadline.currentNanos()

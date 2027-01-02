@@ -127,6 +127,7 @@ class SuperUserViewModel(
         fun invalidatePackageCache() {
             packageCacheDirty = true
             packageChangeEpoch.incrementAndGet()
+            dev.maplesu.manager.runtime.authorization.SuperuserControl.invalidateCrossUserCache()
             synchronized(appsLock) {
                 cachedApps = emptyList()
                 cachedAppsActivation = null
@@ -190,6 +191,8 @@ class SuperUserViewModel(
     private val appListRevision = AtomicLong()
     private var pageDeliveryRead: ManagerAuthorizations.CurrentDeliveryRead? = null
     private val forceRequestRevision = AtomicLong(-1L)
+    private var lastSuccessfulRefreshAtMs = 0L
+    private var lastSuccessfulActivation: ModeActivation? = null
     private val startupLoader = SuperuserStartupLoader(
         currentMode = { ModeRuntime.active },
     )
@@ -239,7 +242,18 @@ class SuperUserViewModel(
     private fun suEnabledForRead(revision: Long, enabled: Boolean?, current: Boolean?): Boolean? =
         if (!suEnablePending() && suStateRevision.get() == revision) enabled else current
 
-    fun refreshSuState() {
+    fun refreshSuState(force: Boolean = false) {
+        val state = _uiState.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force &&
+            !isNeedRefresh &&
+            state.hasLoaded &&
+            state.error == null &&
+            lastSuccessfulActivation === ModeRuntime.activation &&
+            now - lastSuccessfulRefreshAtMs in 0L until 30_000L
+        ) {
+            return
+        }
         // Page entry and resume join the same read instead of starting a detached probe.
         loadAppList(resort = false)
     }
@@ -318,7 +332,7 @@ class SuperUserViewModel(
                 enableSuJob = null
                 enableSuActivation = null
             }
-            if (ModeRuntime.activation === activation && owner() && session() && receipt?.succeeded == true) refreshSuState()
+            if (ModeRuntime.activation === activation && owner() && session() && receipt?.succeeded == true) refreshSuState(force = true)
         }
         job.start()
     }
@@ -682,6 +696,10 @@ class SuperUserViewModel(
                 }
                 updateCachedGroupedApps(cachedGroups, activation)
                 pageDeliveryRead = delivery
+                if (deliveryError == null) {
+                    lastSuccessfulRefreshAtMs = android.os.SystemClock.elapsedRealtime()
+                    lastSuccessfulActivation = activation
+                }
                 if (BuildConfig.DEBUG) Log.i("MapleSUStartup",
                     "superusers_fetch ready elapsedMs=${android.os.SystemClock.elapsedRealtime() - startupAt} appsCount=${newApps.size}")
                 _uiState.update {
@@ -774,6 +792,10 @@ class SuperUserViewModel(
                 }
                 updateCachedGroupedApps(cachedGroups, activation)
                 pageDeliveryRead = delivery
+                if (deliveryError == null) {
+                    lastSuccessfulRefreshAtMs = android.os.SystemClock.elapsedRealtime()
+                    lastSuccessfulActivation = activation
+                }
                 _uiState.update { it.withVisibleApps(visible).copy(
                     suEnabled = suEnabledForRead(suRevision, enabled, it.suEnabled),
                     isRefreshing = false, error = deliveryError,
@@ -808,6 +830,7 @@ class SuperUserViewModel(
         }
         val effectiveForce = force || dirtyPackages
         if (effectiveForce) {
+            dev.maplesu.manager.runtime.authorization.SuperuserControl.invalidateSnapshotCache()
             forceRequestRevision.set(appListRevision.incrementAndGet())
             isNeedRefresh = true
         }

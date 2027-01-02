@@ -126,7 +126,7 @@ internal class RootModuleTree(
             }
             if (discover) {
                 appendLine("for d in ${q(root)}/*; do")
-                appendLine("  [ -d \"\$d\" ] && [ ! -L \"\$d\" ] && [ -f \"\$d/module.prop\" ] || continue")
+                appendLine("  [ -d \"\$d\" ] && [ ! -L \"\$d\" ] || continue")
                 appendLine("  id=\${d##*/}; case \"\$id\" in [a-zA-Z][a-zA-Z0-9._-]*) ;; *) continue ;; esac")
                 appendLine("  case \"\$id\" in *[!a-zA-Z0-9._-]*) continue ;; esac")
                 if (ids.isNotEmpty()) appendLine("  case \"\$id\" in ${ids.distinct().joinToString("|", transform = ::q)}) continue ;; esac")

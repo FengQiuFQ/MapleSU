@@ -69,6 +69,10 @@ public:
         if (fd < 0) return;
         struct stat st{};
         if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid || st.st_nlink != 1) { close(fd); return; }
+        if (st.st_size >= 256 * 1024) {
+            (void)ftruncate(fd, 0);
+            (void)lseek(fd, 0, SEEK_SET);
+        }
         fflush(nullptr);
         out_ = dup(STDOUT_FILENO); err_ = dup(STDERR_FILENO);
         if (out_ >= 0 && err_ >= 0) { dup2(fd, STDOUT_FILENO); dup2(fd, STDERR_FILENO); }
@@ -109,6 +113,52 @@ helper_i64 locate(helper_context& context) {
         !helper_streq(expected, context.self_path)) return HELPER_E_ACCES;
     const KModErr selected = kernel_module::maplesu_request_set_auth_mode(kernel_module::RequestAuthMode::EarlyHelper);
     if (is_failed(selected)) return static_cast<helper_i64>(selected);
+    return HELPER_OK;
+}
+helper_i64 locate_hotload_legacy(helper_context& context, bool& used_legacy) {
+    used_legacy = false;
+    const char* fd_env = std::getenv("MAPLESU_HOTLOAD_CRED_FD");
+    if (!fd_env || !*fd_env) return HELPER_OK;
+    char* end = nullptr;
+    const long fd_val = std::strtol(fd_env, &end, 10);
+    unsetenv("MAPLESU_HOTLOAD_CRED_FD");
+    if (!end || *end != '\0' || fd_val < 3 || fd_val > 65535) return HELPER_E_INVAL;
+    const int fd = static_cast<int>(fd_val);
+    char credential[49]{};
+    size_t done = 0;
+    while (done < 48) {
+        const ssize_t n = ::read(fd, credential + done, 48 - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += static_cast<size_t>(n);
+    }
+    ::close(fd);
+    auto scrub = [&]() {
+        volatile char* p = credential;
+        for (size_t i = 0; i < sizeof(credential); ++i) p[i] = 0;
+    };
+    if (done != 48) { scrub(); return HELPER_E_INVAL; }
+    credential[48] = '\0';
+    const KModErr selected = kernel_module::maplesu_request_select_legacy(credential);
+    scrub();
+    if (is_failed(selected)) return static_cast<helper_i64>(selected);
+    std::string dir;
+    const KModErr dir_err = maplesu::storage::current_kernel_directory(dir);
+    if (is_failed(dir_err) || dir.empty() || dir.size() >= sizeof(context.env_dir)) {
+        kernel_module::maplesu_request_clear_legacy();
+        return static_cast<helper_i64>(is_failed(dir_err) ? dir_err : KModErr::ERR_MODULE_ROOT_KEY);
+    }
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    helper_memcopy(context.module_id, HELPER_MODULE_ID, sizeof(HELPER_MODULE_ID));
+    helper_memzero(context.env_dir, sizeof(context.env_dir));
+    helper_memcopy(context.env_dir, dir.c_str(), dir.size());
+    char expected[HELPER_PATH_MAX];
+    if (snprintf(expected, sizeof(expected), "%s/init", context.env_dir) <= 0 ||
+        !helper_streq(expected, context.self_path)) {
+        kernel_module::maplesu_request_clear_legacy();
+        return HELPER_E_ACCES;
+    }
+    used_legacy = true;
     return HELPER_OK;
 }
 int take_lock(helper_context& context, bool wait) {
@@ -751,14 +801,26 @@ int helper_run_boot(const helper_ops* ops, int argc, char* const argv[], char* c
         return HELPER_EXIT_PROTECTED;
     }
     const bool single = !original_target && argc == 3 && helper_streq(argv[1], "--load-single-module");
+    const bool hotload_batch = !original_target && argc == 2 && helper_streq(argv[1], "--hotload-modules");
     const bool event = !original_target && argc == 3 && helper_streq(argv[1], "--boot-event") &&
         (helper_streq(argv[2], "post-fs-data") || helper_streq(argv[2], "post-mount") ||
          helper_streq(argv[2], "service") || helper_streq(argv[2], "boot-completed"));
-    if (!original_target && argc > 1 && argv[1][0] == '-' && !single && !event) return HELPER_EXIT_USAGE;
-    const helper_i64 located = locate(g_context);
-    if (located) {
-        helper_log_error(&g_context, "bootstrap-location rc=", located);
-        return original_target ? passthrough(g_context, argv, envp) : HELPER_EXIT_ENVIRONMENT;
+    if (!original_target && argc > 1 && argv[1][0] == '-' && !single && !hotload_batch && !event) return HELPER_EXIT_USAGE;
+    bool legacy_hotload = false;
+    helper_i64 located = HELPER_OK;
+    if (single || hotload_batch) {
+        located = locate_hotload_legacy(g_context, legacy_hotload);
+        if (located) {
+            helper_log_error(&g_context, "bootstrap-hotload-location rc=", located);
+            return HELPER_EXIT_ENVIRONMENT;
+        }
+    }
+    if (!legacy_hotload) {
+        located = locate(g_context);
+        if (located) {
+            helper_log_error(&g_context, "bootstrap-location rc=", located);
+            return original_target ? passthrough(g_context, argv, envp) : HELPER_EXIT_ENVIRONMENT;
+        }
     }
     LogFile log(g_context.self_path);
     char boot_context[MAPLESU_PROCATTR_MAX_BYTES]{};
@@ -771,7 +833,16 @@ int helper_run_boot(const helper_ops* ops, int argc, char* const argv[], char* c
     }
     const auto version = maplesu::bootstrap::sdk_version();
     fprintf(stderr, "[helper] MapleSU: %u.%u.%u source bootstrap\n", version.major, version.minor, version.patch);
-    if (single) return maplesu::bootstrap::load_single(g_context, argv[2]);
+    if (single) {
+        const int rc = maplesu::bootstrap::load_single(g_context, argv[2]);
+        if (legacy_hotload) kernel_module::maplesu_request_clear_legacy();
+        return rc;
+    }
+    if (hotload_batch) {
+        const int rc = maplesu::bootstrap::load_hotload_batch(g_context);
+        if (legacy_hotload) kernel_module::maplesu_request_clear_legacy();
+        return rc;
+    }
     fflush(nullptr);
     const pid_t child = fork();
     if (child == 0) {

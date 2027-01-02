@@ -111,6 +111,8 @@ class UltraEnvironmentUpdatePanel internal constructor(
     private var upgrading: Job? = null
     private var foreground = false
     private var readGeneration = 0L
+    private var lastReadCompletedAtMs = 0L
+    private var lastReadActivation: ModeActivation? = null
     private var latestFacts: UltraEnvFacts? = null
     private var operationRevision = UltraEnvironmentUpgrade.operationFlow.value.completedRevision
 
@@ -129,7 +131,19 @@ class UltraEnvironmentUpdatePanel internal constructor(
         }
     }
 
-    internal fun resume() { environmentChanged(); foreground = true; refresh() }
+    internal fun resume() {
+        environmentChanged()
+        foreground = true
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!readUnknown &&
+            lastReadActivation === ModeRuntime.activation &&
+            lastReadCompletedAtMs > 0L &&
+            now - lastReadCompletedAtMs in 0L until 30_000L
+        ) {
+            return
+        }
+        refresh()
+    }
 
     internal fun operationChanged(operation: UltraEnvironmentUpgrade.OperationState) =
         operationChanged(operation, EmptyCoroutineContext)
@@ -188,7 +202,13 @@ class UltraEnvironmentUpdatePanel internal constructor(
                     installedVersion = readVersion
                     lastVersion = activation to readVersion
                 }
-                if (facts != null) apply(facts) else readUnknown = true
+                if (facts != null) {
+                    apply(facts)
+                    if (!readUnknown) {
+                        lastReadCompletedAtMs = android.os.SystemClock.elapsedRealtime()
+                        lastReadActivation = activation
+                    }
+                } else readUnknown = true
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

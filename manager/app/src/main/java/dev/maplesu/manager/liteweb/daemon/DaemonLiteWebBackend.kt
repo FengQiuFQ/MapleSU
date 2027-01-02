@@ -109,10 +109,11 @@ class DaemonLiteWebBackend(
     override fun status(): LiteWebStatusView {
         val hidden = hiddenPortValue.currentHidden()
         val runtime = runtimeSnapshot()
+        val mode = effectiveMode(runtime)
         val modules = modules(runtime)
         val count = LiteWebModuleList.count(modules.json)
         return LiteWebStatusView(
-            mode = runtime.mode,
+            mode = mode,
             rootAvailable = rootAvailable(),
             moduleCount = count.count,
             hidden = hidden ?: false,
@@ -147,11 +148,38 @@ class DaemonLiteWebBackend(
         }
     }
 
+    private fun effectiveRootBackend(runtime: DaemonRuntimeSnapshot, mode: String): String = when {
+        runtime.rootBackend.isNotBlank() && runtime.rootBackend != "NONE" -> runtime.rootBackend
+        mode == LiteWebMode.LITE -> "ULTRA_ENV"
+        mode == LiteWebMode.KSU -> "KSU"
+        else -> runtime.rootBackend
+    }
+
     private fun modules(runtime: DaemonRuntimeSnapshot): DaemonModulesSnapshot = when (effectiveMode(runtime)) {
-        LiteWebMode.LITE -> runCatching { runtimeSource.ultraModules() }
-            .getOrElse { DaemonModulesSnapshot(error = "ULTRA_MODULES_UNAVAILABLE") }
+        LiteWebMode.LITE -> {
+            val ultra = runCatching { runtimeSource.ultraModules() }
+                .getOrElse { DaemonModulesSnapshot(error = "ULTRA_MODULES_UNAVAILABLE") }
+            val scriptCatalog = runCatching { moduleCatalog.listJson() }.getOrDefault("[]")
+            if (ultra.error.isNotEmpty()) {
+                if (runtime.probe != "Running") DaemonModulesSnapshot(scriptCatalog) else ultra
+            } else {
+                DaemonModulesSnapshot(mergeModuleArrays(ultra.json, scriptCatalog))
+            }
+        }
         LiteWebMode.KSU -> DaemonModulesSnapshot(moduleCatalog.listJson())
         else -> DaemonModulesSnapshot(error = "DAEMON_MODE_UNRESOLVED")
+    }
+
+    private fun mergeModuleArrays(primaryJson: String, secondaryJson: String): String {
+        val p = primaryJson.trim()
+        val s = secondaryJson.trim()
+        if (s == "[]" || !s.startsWith("[") || !s.endsWith("]")) return p.ifEmpty { "[]" }
+        if (p == "[]" || !p.startsWith("[") || !p.endsWith("]")) return s
+        val pBody = p.substring(1, p.length - 1).trim()
+        val sBody = s.substring(1, s.length - 1).trim()
+        if (sBody.isEmpty()) return p
+        if (pBody.isEmpty()) return s
+        return "[$pBody,$sBody]"
     }
 
     /**
@@ -166,7 +194,12 @@ class DaemonLiteWebBackend(
     override fun toggleModule(moduleId: String, enabled: Boolean): LiteWebToggleView =
         when (effectiveMode(runtimeSnapshot())) {
             LiteWebMode.KSU -> moduleCatalog.setEnabled(moduleId, enabled)
-            LiteWebMode.LITE -> runtimeSource.toggleUltraModule(moduleId, enabled)
+            LiteWebMode.LITE -> if (DaemonModuleCatalog.MODULE_ID.matches(moduleId) &&
+                runCatching { File(File(modulesRoot, moduleId), "module.prop").isFile }.getOrDefault(false)) {
+                moduleCatalog.setEnabled(moduleId, enabled)
+            } else {
+                runtimeSource.toggleUltraModule(moduleId, enabled)
+            }
             else -> LiteWebToggleView.Unavailable("DAEMON_MODE_UNRESOLVED")
         }
 
@@ -174,9 +207,10 @@ class DaemonLiteWebBackend(
         object : LiteWebHiddenModeBackend by UnavailableHiddenModeBackend {
             override fun mode(): LiteWebModeInfo {
                 val runtime = runtimeSnapshot()
+                val mode = effectiveMode(runtime)
                 return LiteWebModeInfo(
-                    mode = runtime.mode,
-                    rootBackend = runtime.rootBackend,
+                    mode = mode,
+                    rootBackend = effectiveRootBackend(runtime, mode),
                     daemonRunning = true,
                     daemonPort = configuredPort(),
                 )
@@ -190,10 +224,11 @@ class DaemonLiteWebBackend(
     override fun diagnosticsPort(): LiteWebDiagnosticsPort = object : LiteWebDiagnosticsPort {
         override fun read(): LiteWebDiagnosticsView {
             val runtime = runtimeSnapshot()
+            val mode = effectiveMode(runtime)
             return LiteWebDiagnosticsView(
                 probe = "${runtime.probe}:${runtime.source}",
-                rootBackend = runtime.rootBackend,
-                mode = runtime.mode,
+                rootBackend = effectiveRootBackend(runtime, mode),
+                mode = mode,
                 port = configuredPort(),
                 apkBackupPresent = runCatching { File(managerApkPath).isFile }.getOrNull(),
                 daemonUptimeSeconds = (System.nanoTime() - startedAtNanos).coerceAtLeast(0) / 1_000_000_000,
@@ -202,7 +237,7 @@ class DaemonLiteWebBackend(
     }
 
     override fun workModePort(): LiteWebWorkModePort = object : LiteWebWorkModePort {
-        override fun read(): LiteWebWorkModeView = LiteWebWorkModeView(mode = runtimeSnapshot().mode)
+        override fun read(): LiteWebWorkModeView = LiteWebWorkModeView(mode = effectiveMode(runtimeSnapshot()))
     }
 
     override fun assets(): LiteWebAssets = assetsReader

@@ -134,13 +134,57 @@ static int btf_open(const void *blob, u32 length)
     return 0;
 }
 
+static int btf_scan_rodata(unsigned long (*lookup)(const char *),
+    unsigned long *out_start, u32 *out_bytes)
+{
+    unsigned long ro_start = lookup("__start_rodata");
+    unsigned long ro_end = lookup("__end_rodata");
+    unsigned long pos;
+    if (!ro_start || ro_end <= ro_start || (ro_start & 3) ||
+        ro_end - ro_start > 128UL * 1024UL * 1024UL)
+        return -ENOENT;
+    for (pos = ro_start; pos + 24 <= ro_end; pos += 4) {
+        u8 hdr[24];
+        u32 hdr_len, type_off, type_len, str_off, str_len;
+        u64 total;
+        u8 first_str = 1;
+        if (copy_from_kernel_nofault(hdr, (const void *)pos, sizeof(hdr)))
+            break;
+        if (btf_half(hdr) != 0xeb9fU || hdr[2] != 1 || hdr[3] != 0)
+            continue;
+        hdr_len = btf_word(hdr + 4);
+        type_off = btf_word(hdr + 8);
+        type_len = btf_word(hdr + 12);
+        str_off = btf_word(hdr + 16);
+        str_len = btf_word(hdr + 20);
+        if (hdr_len != 24 || (type_off & 3) || type_len < 12 || str_len < 2 ||
+            str_off < type_off + type_len)
+            continue;
+        total = (u64)hdr_len + (u64)str_off + (u64)str_len;
+        if (total > MSU_BTF_MAX_BYTES || pos + total > ro_end)
+            continue;
+        if (copy_from_kernel_nofault(&first_str, (const void *)(pos + hdr_len + str_off), 1) ||
+            first_str != 0)
+            continue;
+        *out_start = pos;
+        *out_bytes = (u32)total;
+        return 0;
+    }
+    return -ENOENT;
+}
+
 noinline __used __visible int msu_runtime_btf_init(unsigned long (*lookup)(const char *))
 {
     unsigned long start, end;
+    u32 bytes = 0;
     if (!lookup) return -EINVAL;
     if (running.offsets) return -EALREADY;
     start = lookup("__start_BTF"); end = lookup("__stop_BTF");
-    if (!start && !end) return -ENOENT;
+    if (!start && !end) {
+        if (btf_scan_rodata(lookup, &start, &bytes) == 0)
+            return btf_open((const void *)start, bytes);
+        return -ENOENT;
+    }
     if (!start || end <= start || end - start > MSU_BTF_MAX_BYTES || (start & 3)) return -EINVAL;
     return btf_open((const void *)start, (u32)(end - start));
 }
@@ -404,53 +448,102 @@ int msu_runtime_btf_prototype(u32 id, struct msu_runtime_btf_function *output)
     *output = next;
     return 0;
 }
+static bool btf_symbol_matches(const char *symbol, const char *name, size_t len, bool *exact)
+{
+    char tail;
+    if (!symbol) return false;
+    if (!strcmp(symbol, name)) {
+        if (exact) *exact = true;
+        return true;
+    }
+    if (strncmp(symbol, name, len) != 0) return false;
+    tail = symbol[len];
+    if (tail == '$' || !strncmp(symbol + len, ".llvm.", 6) ||
+        !strncmp(symbol + len, ".isra.", 6) || !strncmp(symbol + len, ".constprop.", 11)) {
+        if (exact) *exact = false;
+        return true;
+    }
+    return false;
+}
 int msu_runtime_btf_function_id(const char *name, u32 *output)
 {
-    u32 id, selected = 0;
+    u32 id, selected = 0, suffix_selected = 0;
+    size_t len;
     if (!name || !*name || !output) return -EINVAL;
     if (!smp_load_acquire(&running_ready)) return -ENOENT;
+    len = strlen(name);
     for (id = 1; id <= running.count; ++id) {
         const u8 *t = btf_type(id);
         const char *symbol;
+        bool exact = false;
+        u32 *slot;
         if (msu_btf_kind(t) != 12) continue;
         symbol = btf_name(btf_word(t));
         if (!symbol) return -EINVAL;
-        if (strcmp(symbol, name)) continue;
-        if (selected && btf_word(btf_type(selected) + 8) != btf_word(t + 8)) {
+        if (!btf_symbol_matches(symbol, name, len, &exact)) continue;
+        slot = exact ? &selected : &suffix_selected;
+        if (*slot == ~0U) continue;
+        if (*slot && btf_word(btf_type(*slot) + 8) != btf_word(t + 8)) {
             struct msu_runtime_btf_function previous, candidate;
-            int error = msu_runtime_btf_prototype(selected, &previous);
+            int error = msu_runtime_btf_prototype(*slot, &previous);
             if (error) return error;
             error = msu_runtime_btf_prototype(id, &candidate);
             if (error) return error;
-            if (memcmp(&previous, &candidate, sizeof(candidate))) return -ENOTUNIQ;
+            if (memcmp(&previous, &candidate, sizeof(candidate))) {
+                if (exact) return -ENOTUNIQ;
+                suffix_selected = ~0U;
+                continue;
+            }
         }
-        selected = id;
+        *slot = id;
     }
-    if (!selected) return -ENOENT;
+    if (!selected) {
+        if (suffix_selected == ~0U) return -ENOTUNIQ;
+        if (!suffix_selected) return -ENOENT;
+        selected = suffix_selected;
+    }
     *output = selected;
     return 0;
 }
 int msu_runtime_btf_function(const char *name, struct msu_runtime_btf_function *output)
 {
-    struct msu_runtime_btf_function selected = {0};
-    u32 id, matches = 0;
+    struct msu_runtime_btf_function selected = {0}, suffix_selected = {0};
+    u32 id, matches = 0, suffix_matches = 0;
+    bool suffix_ambiguous = false;
+    size_t len;
     if (!name || !*name || !output) return -EINVAL;
     if (!smp_load_acquire(&running_ready)) return -ENOENT;
+    len = strlen(name);
     for (id = 1; id <= running.count; ++id) {
         const u8 *t = btf_type(id);
         const char *symbol;
         struct msu_runtime_btf_function next;
+        bool exact = false;
         int error;
         if (msu_btf_kind(t) != 12) continue;
         symbol = btf_name(btf_word(t));
         if (!symbol) return -EINVAL;
-        if (strcmp(symbol, name)) continue;
+        if (!btf_symbol_matches(symbol, name, len, &exact)) continue;
         error = msu_runtime_btf_prototype(id, &next);
         if (error) return error;
-        if (matches && memcmp(&selected, &next, sizeof(next))) return -ENOTUNIQ;
-        selected = next; matches++;
+        if (exact) {
+            if (matches && memcmp(&selected, &next, sizeof(next))) return -ENOTUNIQ;
+            selected = next;
+            matches++;
+        } else if (!suffix_ambiguous) {
+            if (suffix_matches && memcmp(&suffix_selected, &next, sizeof(next)))
+                suffix_ambiguous = true;
+            else {
+                suffix_selected = next;
+                suffix_matches++;
+            }
+        }
     }
-    if (!matches) return -ENOENT;
+    if (!matches) {
+        if (suffix_ambiguous) return -ENOTUNIQ;
+        if (!suffix_matches) return -ENOENT;
+        selected = suffix_selected;
+    }
     *output = selected;
     return 0;
 }

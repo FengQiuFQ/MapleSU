@@ -99,16 +99,62 @@ object SuperuserControl {
     internal data class SnapshotReadResult(val snapshot: AuthorizationSnapshot?, val code: String? = null,
                                           val detail: String = "")
 
+    private data class SnapshotCache(
+        val activation: Any,
+        val bootId: String?,
+        val atElapsedMs: Long,
+        val snapshot: AuthorizationSnapshot,
+    )
+    private data class CrossUserCache(
+        val activation: Any,
+        val atElapsedMs: Long,
+        val result: Pair<List<Int>, List<android.content.pm.PackageInfo>>,
+    )
+
+    @Volatile private var snapshotCache: SnapshotCache? = null
+    @Volatile private var crossUserCache: CrossUserCache? = null
+    @Volatile private var deferredHookMirrorScope: Triple<String?, Any, Long>? = null
+
+    internal fun invalidateSnapshotCache() {
+        snapshotCache = null
+        deferredHookMirrorScope = null
+    }
+
+    internal fun invalidateCrossUserCache() {
+        crossUserCache = null
+    }
+
     private fun snapshot(context: Context, scope: UltraAuthorization.Scope?): AuthorizationSnapshot? =
         snapshotDetailed(context, scope).snapshot
 
-    internal fun snapshotDetailed(context: Context, scope: UltraAuthorization.Scope? = null): SnapshotReadResult {
+    internal fun snapshotDetailed(
+        context: Context,
+        scope: UltraAuthorization.Scope? = null,
+        force: Boolean = false,
+    ): SnapshotReadResult {
         if (!scopeCurrent(scope)) return SnapshotReadResult(null, "SU_AUTH_SCOPE_CHANGED")
+        val activation = dev.maplesu.manager.workmode.ModeRuntime.activation
+        val bootId = dev.maplesu.manager.runtime.BootId.read()
+        if (!force) {
+            val cached = snapshotCache
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (cached != null &&
+                cached.activation === activation &&
+                cached.bootId == bootId &&
+                now - cached.atElapsedMs in 0L until 15_000L
+            ) {
+                return SnapshotReadResult(cached.snapshot)
+            }
+        }
         val reply = runTool(context, scope, "snapshot")
         if (!scopeCurrent(scope)) return SnapshotReadResult(null, "SU_AUTH_SCOPE_CHANGED")
         val result = when (reply) {
-            is RootToolOutcome.Ok -> snapshotOf(reply)?.let { SnapshotReadResult(it) }
-                ?: SnapshotReadResult(null, SuCodes.SU_STORE_READ_FAILED, "invalid-snapshot")
+            is RootToolOutcome.Ok -> snapshotOf(reply)?.let { snap ->
+                if (!snap.corrupt) {
+                    snapshotCache = SnapshotCache(activation, bootId, android.os.SystemClock.elapsedRealtime(), snap)
+                }
+                SnapshotReadResult(snap)
+            } ?: SnapshotReadResult(null, SuCodes.SU_STORE_READ_FAILED, "invalid-snapshot")
             is RootToolOutcome.Failed -> SnapshotReadResult(null, reply.code, reply.detail)
         }
         if (scope == null) dev.maplesu.manager.runtime.NativeSuAdmission.update(context, result.snapshot)
@@ -157,15 +203,39 @@ object SuperuserControl {
     internal fun readCrossUserPackages(
         context: Context,
         scope: UltraAuthorization.Scope? = null,
+        hasCrossUserEntries: Boolean = false,
+        force: Boolean = false,
     ): Pair<List<Int>, List<android.content.pm.PackageInfo>>? {
         if (!scopeCurrent(scope)) return null
+        val activation = dev.maplesu.manager.workmode.ModeRuntime.activation
+        val myUserId = context.applicationInfo.uid / 100_000
+        if (!force) {
+            val cached = crossUserCache
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (cached != null && cached.activation === activation && now - cached.atElapsedMs in 0L until 60_000L) {
+                return cached.result
+            }
+            // Fast path: single-user devices with no secondary profiles or cross-user grants
+            // do not need to boot an app_process ART VM to enumerate nonexistent users.
+            val profileCount = runCatching {
+                context.getSystemService(android.os.UserManager::class.java)?.userProfiles?.size
+            }.getOrNull()
+            if (!hasCrossUserEntries && profileCount != null && profileCount <= 1) {
+                val single = listOf(myUserId) to emptyList<android.content.pm.PackageInfo>()
+                crossUserCache = CrossUserCache(activation, now, single)
+                return single
+            }
+        }
         val reply = runTool(context, scope, "cross-user-packages") as? RootToolOutcome.Ok ?: return null
         if (!scopeCurrent(scope)) return null
         val usersToken = reply.payload.substringAfter("users=", "").substringBefore(' ')
         val packagesToken = reply.payload.substringAfter("packages=", "").substringBefore(' ')
         val users = usersToken.split(',').mapNotNull { it.trim().toIntOrNull() }.distinct().sorted()
         val packages = CrossUserPackagesWire.decode(packagesToken)
-        return if (scopeCurrent(scope)) (users.ifEmpty { listOf(0) } to packages) else null
+        if (!scopeCurrent(scope)) return null
+        val result = users.ifEmpty { listOf(0) } to packages
+        crossUserCache = CrossUserCache(activation, android.os.SystemClock.elapsedRealtime(), result)
+        return result
     }
 
     @JvmStatic
@@ -181,8 +251,22 @@ object SuperuserControl {
         commit(context, scope, "initialize-installation")
 
     /** Manager startup may create its first entry, but never undo a disable or revocation. */
-    internal fun ensureManagerGrant(context: Context, scope: UltraAuthorization.Scope): Result =
-        commit(context, scope, "ensure-manager-grant")
+    internal fun ensureManagerGrant(context: Context, scope: UltraAuthorization.Scope): Result {
+        if (!scopeCurrent(scope)) return Result(false, code = "SU_AUTH_SCOPE_CHANGED", submissionPrevented = true)
+        val app = context.applicationContext
+        val ownUid = app.applicationInfo.uid
+        val snap = snapshotDetailed(app, scope).snapshot
+        if (snap != null && !snap.corrupt && snap.enabled && !snap.revoked(ownUid)) {
+            val live = runCatching {
+                PackageIdentityReader(ContextPackageSnapshotSource(app)).read(ownUid)
+            }.getOrNull()
+            val hookRoute = runCatching { HookRootExecutor.production(app).available() }.getOrDefault(false)
+            if (live != null && snap.grantOf(ownUid)?.matches(live) == true && (hookRoute || !snap.pendingApply())) {
+                return Result(true, snap.rev, detail = "manager-grant-already-current")
+            }
+        }
+        return commit(context, scope, "ensure-manager-grant")
+    }
 
     @JvmStatic
     fun saveProfile(context: Context, profile: SuProfile): Result = saveProfile(context, profile, null)
@@ -291,6 +375,7 @@ object SuperuserControl {
             is RootToolOutcome.Ok -> outcome.payload
             is RootToolOutcome.Failed -> return@withPageDeadline outcome.result()
         }
+        invalidateSnapshotCache()
         val outcome = parseOutcome(reply, defaultRev = current.rev)
         if (!outcome.ok) return@withPageDeadline outcome
         if (!scopeCurrent(scope)) return@withPageDeadline outcome.copy(pendingApply = true)
@@ -461,6 +546,14 @@ object SuperuserControl {
             return@withPageDeadline if (scopeCurrent(scope)) Result(true, current.rev)
                 else Result.failure("SU_AUTH_SCOPE_CHANGED")
         }
+        val hookRoute = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
+        val bootId = dev.maplesu.manager.runtime.BootId.read()
+        val activation = dev.maplesu.manager.workmode.ModeRuntime.activation
+        if (!force && hookRoute && targetUid == null &&
+            deferredHookMirrorScope == Triple(bootId, activation, current.rev)
+        ) {
+            return@withPageDeadline Result(true, current.rev, detail = "hookRouteApplied=true mirrorPending=DEFERRED_CACHED")
+        }
         val sdkTargetUid = targetUid.takeIf { scope != null }
         val mirror = if (scope == null) SuperuserMirrors.current(context)
             else SuperuserMirrors.forSdkScope(context, scope, sdkTargetUid)
@@ -478,14 +571,23 @@ object SuperuserControl {
         // Hook route, whose HookSuEndpoint reads the Manager authority directly. Keep the
         // pending watermark so the mirror is retried when storage exists, but do not report
         // the committed decision as unapplied where the route enforces it.
-        val hookRoute = runCatching { HookRootExecutor.production(context).available() }.getOrDefault(false)
         val applied = SuperuserAppliedDelivery.decisionApplied(
             completed = outcome, recordedCurrent = recordedCurrent,
             // recordedCurrent already binds the applied record to current.rev.
             decisionRevMatches = true, hookRoute = hookRoute)
         if (!scopeCurrent(scope)) return@withPageDeadline recorded.copy(pendingApply = true,
             code = recorded.code ?: "SU_AUTH_SCOPE_CHANGED")
-        if (recordedCurrent && outcome.globalApplied) clearPending(context) else markPending(context)
+        if (recordedCurrent && outcome.globalApplied) {
+            deferredHookMirrorScope = null
+            clearPending(context)
+        } else if (hookRoute && applied) {
+            // Hook route enforces this revision; avoid repeating -19964 SDK mirror + markApplied
+            // app_process spawns on every resume for the exact same revision in this boot.
+            deferredHookMirrorScope = Triple(bootId, activation, current.rev)
+            clearPending(context)
+        } else {
+            markPending(context)
+        }
         recorded.copy(pendingApply = !applied,
             code = recorded.code ?: SuCodes.SU_AUTH_APPLY_PENDING.takeUnless { applied },
             detail = listOf(outcome.detail, recorded.detail,
@@ -550,6 +652,7 @@ object SuperuserControl {
         val transactionScope = scope
         if (!scopeCurrent(transactionScope)) return@withPageDeadline Result(false,
             code = "SU_AUTH_SCOPE_CHANGED", submissionPrevented = true)
+        invalidateSnapshotCache()
         val reply = when (val outcome = runTool(context, transactionScope, *arguments)) {
             is RootToolOutcome.Ok -> outcome.payload
             is RootToolOutcome.Failed -> return@withPageDeadline outcome.result()
@@ -628,13 +731,23 @@ object SuperuserControl {
                                        decisionRev: Long, outcome: MirrorOutcome): MirrorOutcome {
         if (!outcome.ok || targetUid == null) return outcome
         val previous = snapshot.applied.asReversed().firstOrNull {
-            it.backend == backend && it.rev == decisionRev - 1
+            it.backend == backend && it.rev < decisionRev
         }
+        val targetPackage = snapshot.grants[targetUid]?.packageName
+            ?: snapshot.profiles[targetUid]?.identity?.packageName
+        val priorRev = previous?.rev ?: 0L
+        val onlyTargetTouched = previous?.ok == true &&
+            snapshot.uidRev.entries.all { (uid, rev) -> uid == targetUid || rev <= priorRev } &&
+            snapshot.profileRev.entries.all { (uid, rev) -> uid == targetUid || rev <= priorRev } &&
+            snapshot.tombs.all { tomb ->
+                tomb.uid == targetUid || tomb.rev <= priorRev ||
+                    (targetPackage != null && tomb.uid !in snapshot.grants && tomb.packageName == targetPackage)
+            }
         val targetRev = maxOf(snapshot.uidRevOf(targetUid), snapshot.tombRev(targetUid),
             snapshot.profileRev[targetUid] ?: 0L)
         val complete = outcome.globalApplied && decisionRev > 0 && snapshot.rev == decisionRev && targetRev == decisionRev &&
             !snapshot.switchPending && snapshot.pendingApplyRev == decisionRev &&
-            previous?.ok == true
+            onlyTargetTouched
         return if (complete) outcome else outcome.copy(globalApplied = false,
             detail = "SDK_UID_TARGET_APPLIED_GLOBAL_PENDING:$targetUid ${outcome.detail}".trimEnd())
     }

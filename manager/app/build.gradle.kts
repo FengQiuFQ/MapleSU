@@ -399,6 +399,7 @@ abstract class PackageMapleSuRuntime : DefaultTask() {
     @get:InputFile abstract val moduleToolsExecutable: RegularFileProperty
     @get:InputFile abstract val ultraBridgeLibrary: RegularFileProperty
     @get:InputFile abstract val busyboxExecutable: RegularFileProperty
+    @get:Optional @get:InputFile abstract val ksudExecutable: RegularFileProperty
     @get:OutputDirectory abstract val jniDirectory: DirectoryProperty
 
     @TaskAction fun packageExecutables() {
@@ -417,6 +418,9 @@ abstract class PackageMapleSuRuntime : DefaultTask() {
         moduleToolsExecutable.get().asFile.copyTo(dir.resolve("libmaplesu_tools.so"), overwrite = true)
         busyboxExecutable.get().asFile.copyTo(dir.resolve("libmaplesu_busybox.so"), overwrite = true)
         ultraBridgeLibrary.get().asFile.copyTo(dir.resolve("libmaplesu_ultra_bridge.so"), overwrite = true)
+        if (ksudExecutable.isPresent) {
+            ksudExecutable.get().asFile.copyTo(dir.resolve("libksud.so"), overwrite = true)
+        }
     }
 }
 
@@ -435,6 +439,9 @@ val packageMapleSuRuntime = tasks.register<PackageMapleSuRuntime>("packageMapleS
     moduleToolsExecutable.set(moduleToolsBuild.map { it.file("native/maplesu-tools") })
     ultraBridgeLibrary.set(runtimeBuild.map { it.file("libmaplesu_ultra_bridge.so") })
     busyboxExecutable.set(repoRoot.resolve("third_party/busybox/aarch64/busybox"))
+    file("src/main/jniLibs/arm64-v8a/libksud_ksu.so").takeIf { it.isFile }?.let {
+        ksudExecutable.set(it)
+    }
     jniDirectory.set(layout.buildDirectory.dir("generated/maplesuRuntimeJni"))
 }
 

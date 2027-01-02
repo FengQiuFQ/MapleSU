@@ -32,8 +32,14 @@ internal data class UltraKernelFields(
     /** Reply channel is the target's adjacent SUID/SGID words, not a fixed cred offset. */
     val credSuid: Int? = null,
     val credEuid: Int? = null,
-    /** Native instruction replayed after a PAC/SCS prefix retained at its original address. */
+    /** Native instruction replayed after hook_wrap (displaced at entry + execveHookDelta). */
     val execvePrologue: Int? = null,
+    /** Offset of displaced execve instruction: 4 on >= 5.10 (and pre-5.10 hint), 0 on pre-5.10 non-hint. */
+    val execveHookDelta: Int = 4,
+    /** True only on pre-5.10 do_execve_common(struct filename *, ...) where filename arrives in X0. */
+    val execveFilenameInX0: Boolean = false,
+    /** False only on pre-5.10 CONFIG_THREAD_INFO_IN_TASK=n where SP_EL0 holds thread_info*. */
+    val threadInfoInTask: Boolean = true,
     /** Native page size decoded from this target's arm64 Image flags. */
     val pageShift: Int = 12,
     /** An installed SDK identity whose locator is relocated before execution. */
@@ -174,6 +180,8 @@ internal object UltraKernelA64Verify {
         return masked(0x7C000000, 0x14000000) ||      // b / bl
             masked(0xFF000010, 0x54000000) ||         // b.cond
             masked(0x7E000000, 0x34000000) ||         // cbz / cbnz
+            masked(0x7E000000, 0x36000000) ||         // tbz / tbnz
+            masked(0x3B000000, 0x18000000) ||         // ldr literal
             masked(0x9F000000, 0x10000000) ||         // adr
             masked(0x9F000000, 0x90000000) ||         // adrp
             masked(0x7F800000, 0x12800000) ||         // movn
@@ -531,6 +539,38 @@ internal object UltraKernelStructOffsets {
         val commTerminated: Set<CommCopy> = emptySet(),
     )
     private enum class Subject { GROUPS, ALLOCATE_GROUPS, ALLOCATE_EMPTY_GROUPS, GET_CRED, PUT_CRED, RCU_FORWARD, ALTERNATIVE, SECUREBITS, CAPGET, EXIT_FILES, CAPABLE, SET_FS, EXIT_FS, GET_MM, MNT_PUT, SET_POSITION, TRUNCATE_SIZE, SIMPLE_GETATTR, POSIX_FILE_LOCK, COMM_LOCATION, TRACE_LOCATION }
+
+    /**
+     * Detect whether SP_EL0 directly holds `task_struct *` (`CONFIG_THREAD_INFO_IN_TASK=y`) or
+     * `struct thread_info *` (`=n`, Android 4.4/4.9 where `thread_info->task` sits at `+0x10`).
+     */
+    fun detectThreadInfoInTask(symbols: UltraKernelSymbols, kernel: ByteArray): Boolean {
+        val start = UID.firstNotNullOfOrNull { symbols.offsetOf(it) } ?: return true
+        val end = (symbols.nextOffset(start) ?: kernel.size).coerceAtMost(minOf(kernel.size, start + 128))
+        var spEl0Reg = -1
+        var tiTaskReg = -1
+        var at = start
+        while (at + 4 <= end) {
+            val word = UltraKernelA64.le32Bits(kernel, at)
+            val rd = word and 31
+            val rn = (word ushr 5) and 31
+            if ((word and 0xFFFFFFE0.toInt()) == UltraKernelA64.MRS_SP_EL0) {
+                spEl0Reg = rd
+                tiTaskReg = -1
+            } else if ((word and 0x3B000000) == 0x39000000 && (word and (1 shl 26)) == 0) {
+                val size = 1 shl ((word ushr 30) and 3)
+                val op = (word ushr 22) and 3
+                val off = ((word ushr 10) and 0xFFF) * size
+                if (op == 1 && size == 8 && rn == spEl0Reg && off == 0x10) {
+                    tiTaskReg = rd
+                } else if (op == 1 && size == 8 && rn == tiTaskReg && off >= 0x40) {
+                    return false
+                }
+            }
+            at += 4
+        }
+        return true
+    }
 
     fun resolve(symbols: UltraKernelSymbols, kernel: ByteArray, needed: Set<String>,
                 overrides: Map<String, Int>,
@@ -2027,8 +2067,14 @@ internal object UltraKernelStructOffsets {
                 is RegisterFrame -> if (size == 8 && signedToBytes == 0 && destination.offset in setOf(0, 8, 16))
                     UserPointer(destination.offset / 8) else null
                 is Task -> if (size == 8) Pointer(destination.offset) else Scalar(null, destination.offset, size, signedToBytes)
-                is Pointer -> if (size == 4 || subject == Subject.CAPGET && size == 8)
-                    Scalar(destination.field, destination.offset, size, signedToBytes) else null
+                is Pointer -> when {
+                    size == 4 || subject == Subject.CAPGET && size == 8 ->
+                        Scalar(destination.field, destination.offset, size, signedToBytes)
+                    // CONFIG_THREAD_INFO_IN_TASK=n (4.4/4.9): SP_EL0 -> +0x10 (task_struct*) -> +cred_off.
+                    size == 8 && subject == null && destination.field == 0x10 && destination.offset >= 0x40 ->
+                        Pointer(destination.offset)
+                    else -> null
+                }
                 is Address -> if (size == 4 && destination.offset in overflow) IdOverflow else
                     if (subject == Subject.EXIT_FS && size == 8 && destination.offset == fsCache) ObjectValue("fs-cache") else null
                 is ReadOnlyAddress -> {
@@ -3049,7 +3095,7 @@ internal object UltraKernelBodies {
         }
         if (f.execvePrologue != null) {
             replayExecvePrologue(a, r, f)
-            a.bAbs(r.require("do_execveat_common") + 8)
+            a.bAbs(r.require("do_execveat_common") + f.execveHookDelta + 4)
         } else {
             a.bAbs(r.require("do_execveat_common") + 4)
             a.emit(UltraKernelA64.PACIA1716)
@@ -3057,26 +3103,31 @@ internal object UltraKernelBodies {
         for (pair in listOf(0 to 1, 2 to 3, 4 to 5, 6 to 7, 29 to 30)) {
             a.emit(UltraKernelA64.stpPre(pair.first, pair.second, SP, -2))
         }
-        a.bAbs(r.require("die"))
+        if (f.execveFilenameInX0) {
+            a.bAbs(r.require("arm64_notify_die") + 52)
+        } else {
+            a.bAbs(r.require("die"))
+        }
     }
 
     /** File-backed execs have no filename; preserve X7 and bypass all filename dereferences. */
     private fun execveNullGuard(a: UltraKernelAsm, r: UltraKernelSymbolResolver, f: UltraKernelFields) {
+        if (f.execveFilenameInX0) {
+            a.emit(UltraKernelA64.movReg(1, 0))
+            a.bAbs(r.require("die"))
+            return
+        }
         a.cbz(1, "native")
         a.bAbs(r.require("arm64_notify_die") + 28)
         a.mark("native")
         replayExecvePrologue(a, r, f)
-        a.bAbs(r.require("do_execveat_common") + 8)
+        a.bAbs(r.require("do_execveat_common") + f.execveHookDelta + 4)
     }
 
     private fun replayExecvePrologue(a: UltraKernelAsm, r: UltraKernelSymbolResolver, f: UltraKernelFields) {
         val word = requireNotNull(f.execvePrologue)
-        if (word and 0xFC000000.toInt() == 0x14000000) {
-            a.emit(UltraKernelA64.relocateB(word, r.require("do_execveat_common").toLong() + 4,
-                a.here().toLong()))
-        } else {
-            a.emit(word)
-        }
+        val originalPc = r.require("do_execveat_common").toLong() + f.execveHookDelta
+        a.emit(UltraKernelA64.relocateInstruction(word, originalPc, a.here().toLong()))
     }
 
     /** Lookup the replacement init using a stack path, releasing the acquired VFS reference. */
@@ -3194,6 +3245,9 @@ internal object UltraKernelBodies {
         a.emit(UltraKernelA64.DSB_ISH)
         a.bAbs(r.require("arm64_notify_die"))
         a.emit(UltraKernelA64.mrs(11, UltraKernelA64.MRS_SP_EL0))
+        if (!f.threadInfoInTask) {
+            a.emit(UltraKernelA64.ldAuto("ldr", 11, 11, 0x10, 8))
+        }
         a.emit(UltraKernelA64.ldAuto("ldr", 12, 11, f.requireOffset(f.cred, UltraKernelStructOffsets.CRED), 8))
         a.emit(UltraKernelA64.ldAuto("ldr", 13, 12, f.requireOffset(f.credEuid, UltraKernelStructOffsets.CRED_EUID), 4))
         a.cbnz(13, "out", sf = false)

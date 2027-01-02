@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -74,7 +75,8 @@ fun SnowfallOverlay(
 
     val sizeScaleState = rememberUpdatedState(sizeScale)
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    // Isolate overlay redraws onto their own GPU layer so ticks never invalidate the underlying UI.
+    Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
         field.w = size.width
         field.h = size.height
         field.ensureReady()
@@ -113,7 +115,7 @@ fun SnowfallOverlay(
                     dstOffset = IntOffset((x - px / 2f).roundToInt(), (y - px / 2f).roundToInt()),
                     dstSize = IntSize(sizePx, sizePx),
                     alpha = shade,
-                    filterQuality = FilterQuality.Medium,
+                    filterQuality = FilterQuality.Low,
                 )
             }
         }

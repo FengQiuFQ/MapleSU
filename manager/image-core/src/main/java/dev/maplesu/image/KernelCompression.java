@@ -25,9 +25,16 @@ public final class KernelCompression {
         cancelled();
         if (limit <= 0 || limit > MAX_KERNEL_BYTES) throw new IOException("INVALID_DECODE_LIMIT");
         switch (format) {
-            case "RAW_ARM64":
-                if (compressed.length > limit) throw new IOException("DECOMPRESSION_LIMIT");
-                return compressed.clone();
+            case "RAW_ARM64": {
+                int rawLen = rawArm64Length(compressed);
+                if (rawLen > limit) throw new IOException("DECOMPRESSION_LIMIT");
+                return Arrays.copyOf(compressed, rawLen);
+            }
+            case "UNCOMPRESSED_IMG": {
+                int rawLen = uncompressedImgKernelLength(compressed);
+                if (rawLen > limit) throw new IOException("DECOMPRESSION_LIMIT");
+                return Arrays.copyOfRange(compressed, 20, 20 + rawLen);
+            }
             case "GZIP":
                 try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
                     return readBounded(in, limit);
@@ -40,6 +47,10 @@ public final class KernelCompression {
                 return ZstdCodec.decode(compressed, limit);
             case "XZ":
                 return XzCodec.decode(compressed, limit);
+            case "LZMA":
+                return XzCodec.decodeLzmaAlone(compressed, limit, null);
+            case "BZIP2":
+                return Bzip2Codec.decode(compressed, limit, null);
             default:
                 throw new IOException("UNSUPPORTED_COMPRESSION:" + format);
         }
@@ -56,7 +67,7 @@ public final class KernelCompression {
         } catch (NoSuchAlgorithmException error) {
             throw new IOException("SHA256_UNAVAILABLE", error);
         }
-        legacyBlocks(compressed, limit, scratch, digest);
+        legacyBlocks(compressed, limit, scratch, digest, null, null);
         StringBuilder hex = new StringBuilder(64);
         for (byte value : digest.digest()) {
             hex.append(Character.forDigit((value >>> 4) & 15, 16));
@@ -73,6 +84,14 @@ public final class KernelCompression {
         cancelled();
         if (raw.length == 0 || raw.length > MAX_KERNEL_BYTES) throw new IOException("INVALID_KERNEL_SIZE");
         if ("RAW_ARM64".equals(format)) return raw.clone();
+        if ("UNCOMPRESSED_IMG".equals(format)) {
+            byte[] wrapped = new byte[20 + raw.length];
+            byte[] hdr = "UNCOMPRESSED_IMG".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            System.arraycopy(hdr, 0, wrapped, 0, 16);
+            for (int i = 0; i < 4; i++) wrapped[16 + i] = (byte) ((raw.length >>> (i * 8)) & 255);
+            System.arraycopy(raw, 0, wrapped, 20, raw.length);
+            return wrapped;
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         if ("GZIP".equals(format)) {
             try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
@@ -96,6 +115,10 @@ public final class KernelCompression {
             return ZstdCodec.encode(raw);
         } else if ("XZ".equals(format)) {
             return XzCodec.encode(raw);
+        } else if ("LZMA".equals(format)) {
+            return XzCodec.encodeLzmaAlone(raw);
+        } else if ("BZIP2".equals(format)) {
+            return Bzip2Codec.encode(raw);
         } else {
             throw new IOException("UNSUPPORTED_COMPRESSION:" + format);
         }
@@ -106,20 +129,94 @@ public final class KernelCompression {
     public static byte[] encodeKernelComponent(byte[] raw, byte[] original, String format) throws IOException {
         cancelled();
         int[] consumed = {original.length};
+        boolean[] lz4SizeTrailer = {false};
         switch (format) {
+            case "RAW_ARM64": consumed[0] = rawArm64Length(original); break;
+            case "UNCOMPRESSED_IMG": consumed[0] = 20 + uncompressedImgKernelLength(original); break;
             case "GZIP": consumed[0] = gzipMembersEnd(original); break;
             case "LZ4_FRAME": Lz4FrameCodec.decode(original, MAX_KERNEL_BYTES, consumed); break;
             case "XZ": XzCodec.decode(original, MAX_KERNEL_BYTES, consumed); break;
+            case "LZMA": XzCodec.decodeLzmaAlone(original, MAX_KERNEL_BYTES, consumed); break;
+            case "BZIP2": Bzip2Codec.decode(original, MAX_KERNEL_BYTES, consumed); break;
             case "ZSTD": ZstdCodec.decode(original, MAX_KERNEL_BYTES, consumed); break;
-            // Legacy LZ4 has no end marker; EOF must be a validated block boundary.
-            case "LZ4_LEGACY": legacyBlocks(original, MAX_KERNEL_BYTES, null, null); break;
+            case "LZ4_LEGACY": legacyBlocks(original, MAX_KERNEL_BYTES, null, null, consumed, lz4SizeTrailer); break;
+            default: throw new IOException("UNSUPPORTED_COMPRESSION:" + format);
         }
         int end = consumed[0];
         byte[] encoded = encode(raw, format);
+        if (lz4SizeTrailer[0]) {
+            int base = encoded.length;
+            encoded = Arrays.copyOf(encoded, base + 4);
+            for (int i = 0; i < 4; i++) encoded[base + i] = (byte) ((raw.length >>> (i * 8)) & 255);
+        }
         if (end == original.length) return encoded;
         byte[] component = Arrays.copyOf(encoded, encoded.length + original.length - end);
         System.arraycopy(original, end, component, encoded.length, original.length - end);
         return component;
+    }
+
+    /** Exact raw ARM64 Image byte length before any appended Flattened Device Tree (Image-dtb) tail. */
+    public static int rawArm64Length(byte[] input) {
+        if (input == null || input.length < 104) return input == null ? 0 : input.length;
+        for (int pos = 64; pos <= input.length - 40; pos++) {
+            if (input[pos] == (byte) 0xD0 && input[pos + 1] == 0x0D
+                    && input[pos + 2] == (byte) 0xFE && input[pos + 3] == (byte) 0xED) {
+                if (isValidFdtChain(input, pos)) return pos;
+            }
+        }
+        return input.length;
+    }
+
+    private static int uncompressedImgKernelLength(byte[] input) throws IOException {
+        if (input == null || input.length < 20 || !KernelIdentity.FORMAT_UNCOMPRESSED_IMG.equals(KernelIdentity.formatOf(input, 0))) {
+            throw new IOException("INVALID_UNCOMPRESSED_IMG_HEADER");
+        }
+        long len = readU32(input, 16);
+        if (len <= 0 || len > input.length - 20) throw new IOException("INVALID_UNCOMPRESSED_IMG_SIZE");
+        return (int) len;
+    }
+
+    /** True iff {@code input[start..input.length)} is one or more valid FDT blobs tiling to EOF. */
+    static boolean isValidFdtChain(byte[] input, int start) {
+        if (start < 0 || input.length - start < 40) return false;
+        int cursor = start;
+        int count = 0;
+        while (cursor < input.length) {
+            if (input.length - cursor < 40) {
+                for (int i = cursor; i < input.length; i++) if (input[i] != 0) return false;
+                return count > 0;
+            }
+            if ((input[cursor] & 255) != 0xD0 || (input[cursor + 1] & 255) != 0x0D
+                    || (input[cursor + 2] & 255) != 0xFE || (input[cursor + 3] & 255) != 0xED) {
+                for (int i = cursor; i < input.length; i++) if (input[i] != 0) return false;
+                return count > 0;
+            }
+            long totalSize = readBeU32(input, cursor + 4);
+            long offStruct = readBeU32(input, cursor + 8);
+            long offStrings = readBeU32(input, cursor + 12);
+            long offRsvMap = readBeU32(input, cursor + 16);
+            long version = readBeU32(input, cursor + 20);
+            long lastComp = readBeU32(input, cursor + 24);
+            if (totalSize < 40 || totalSize > input.length - cursor) return false;
+            if (version < 16 || version > 20 || lastComp < 16 || lastComp > version) return false;
+            if (offStruct < 40 || offStruct >= totalSize || (offStruct & 3) != 0) return false;
+            if (offStrings < 40 || offStrings > totalSize) return false;
+            if (offRsvMap < 40 || offRsvMap >= totalSize) return false;
+            cursor += (int) totalSize;
+            count++;
+            // Optional zero alignment padding (up to 16 bytes) between concatenated DTBs.
+            int pad = 0;
+            while (cursor < input.length && input[cursor] == 0 && pad < 16) {
+                cursor++;
+                pad++;
+            }
+        }
+        return count > 0;
+    }
+
+    private static long readBeU32(byte[] input, int pos) {
+        return ((input[pos] & 255L) << 24) | ((input[pos + 1] & 255L) << 16)
+                | ((input[pos + 2] & 255L) << 8) | (input[pos + 3] & 255L);
     }
 
     /** Finds the boundary from deflate consumption, never from a guessed footer or DTB signature. */
@@ -202,18 +299,23 @@ public final class KernelCompression {
                 | ((input[position + 2] & 255L) << 16) | ((input[position + 3] & 255L) << 24);
     }
 
-    private static byte[] decodeLegacy(byte[] input, int limit) throws IOException {
-        // Legacy streams have no decoded-size field. Validate and count first so
-        // decoding needs only its exact final array, without growing/copying it.
-        int length = legacyBlocks(input, limit, null, null);
+    static byte[] decodeLegacy(byte[] input, int limit, int[] consumedOut) throws IOException {
+        int length = legacyBlocks(input, limit, null, null, consumedOut, null);
         cancelled();
         byte[] output = new byte[length];
-        if (legacyBlocks(input, length, output, null) != length) throw new IOException("INVALID_LZ4_DECODED_SIZE");
+        if (legacyBlocks(input, length, output, null, null, null) != length) {
+            throw new IOException("INVALID_LZ4_DECODED_SIZE");
+        }
         return output;
     }
 
+    private static byte[] decodeLegacy(byte[] input, int limit) throws IOException {
+        return decodeLegacy(input, limit, null);
+    }
+
     /** A null output validates the same block grammar without retaining decoded bytes. */
-    private static int legacyBlocks(byte[] input, int limit, byte[] output, MessageDigest digest) throws IOException {
+    private static int legacyBlocks(byte[] input, int limit, byte[] output, MessageDigest digest,
+                                    int[] consumedOut, boolean[] hasSizeTrailerOut) throws IOException {
         if (input.length < 4 || input[0] != LZ4_MAGIC[0] || input[1] != LZ4_MAGIC[1]
                 || input[2] != LZ4_MAGIC[2] || input[3] != LZ4_MAGIC[3]) {
             throw new IOException("INVALID_LZ4_MAGIC");
@@ -221,9 +323,18 @@ public final class KernelCompression {
         int position = 4, count = 0;
         while (position < input.length) {
             cancelled();
+            if (count > 0 && isValidFdtChain(input, position)) {
+                break;
+            }
             if (input.length - position < 4) throw new IOException("TRUNCATED_LZ4_BLOCK_HEADER");
             long size = (input[position] & 255L) | ((input[position + 1] & 255L) << 8)
                     | ((input[position + 2] & 255L) << 16) | ((input[position + 3] & 255L) << 24);
+            if (count > 0 && size == (count & 0xFFFFFFFFL)
+                    && (position + 4 == input.length || isValidFdtChain(input, position + 4))) {
+                position += 4;
+                if (hasSizeTrailerOut != null) hasSizeTrailerOut[0] = true;
+                break;
+            }
             position += 4;
             if (count > 0 && size == 0x184C2102L) {
                 continue;
@@ -232,6 +343,7 @@ public final class KernelCompression {
                 for (int i = position; i < input.length; i++) {
                     if (input[i] != 0) throw new IOException("INVALID_LZ4_BLOCK_SIZE");
                 }
+                position = input.length;
                 break;
             }
             if (size == 0 || size > BLOCK_SIZE + BLOCK_SIZE / 255 + 16
@@ -243,6 +355,7 @@ public final class KernelCompression {
             position += (int) size;
         }
         if (count == 0) throw new IOException("EMPTY_KERNEL");
+        if (consumedOut != null) consumedOut[0] = position;
         return count;
     }
 

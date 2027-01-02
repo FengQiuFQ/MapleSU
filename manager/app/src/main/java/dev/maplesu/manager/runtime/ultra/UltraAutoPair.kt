@@ -33,7 +33,7 @@ object UltraAutoPair {
                 result.receipt?.authorizationDiagnosticSummary()?.let(failures::add)
             }
             result.succeeded
-        }, maintain = { if (maintenance) UltraPairingMaintenance.request(app) },
+        }, maintain = { if (maintenance) UltraPairingMaintenance.request(app, whitelistAlreadyVerified = true) },
             failureDetail = { failures.distinct().joinToString("\n").takeIf(String::isNotBlank) })
             .also { result ->
                 UltraEnvironmentProbe.publishManagerSuDiagnostic(app, observation,

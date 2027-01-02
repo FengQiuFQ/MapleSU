@@ -15,6 +15,8 @@ internal fun interface RootScriptRunner {
     fun run(script: String): SuExecResult?
 }
 
+@Volatile private var cachedSdkVersionReceipt: NativeReceipt? = null
+
 class UltraRuntimeClient() {
     private var rootCommands: RootScriptRunner? = null
     private var legacyCredential: UltraLegacyCredential? = null
@@ -131,20 +133,26 @@ class UltraRuntimeClient() {
     fun decodeText(value: String?): String? =
         value?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
 
-    internal fun logPolicyScope(): String? = queryManagerOwnerIdentity().identity?.let {
-        "${it.fullUid}:${it.epoch}:${it.hostInstance}"
-    }
+    internal fun logPolicyScope(): String? =
+        UltraEnvironmentProbe.currentSnapshot().managerOwnerIdentity?.let {
+            "${it.fullUid}:${it.epoch}:${it.hostInstance}"
+        } ?: legacyCredential?.fingerprint?.let { "legacy:$it" }
+            ?: "activation:${System.identityHashCode(dev.maplesu.manager.workmode.ModeRuntime.activation)}"
 
     // --- Environment and version -----------------------------------------------------
 
     fun sdkBuildIdentity(): NativeReceipt = localCall("get_sdk_build_identity") { NativeBridge.getSdkBuildIdentity() }
 
-    fun sdkVersion(): NativeReceipt = localCall("get_sdk_version") { NativeBridge.getSdkVersion() }
-        .also { receipt ->
-            if (receipt.succeeded) {
-                receipt.string("version")?.let { cachedSdkVersion = it }
+    fun sdkVersion(): NativeReceipt {
+        cachedSdkVersionReceipt?.let { return it }
+        return localCall("get_sdk_version") { NativeBridge.getSdkVersion() }
+            .also { receipt ->
+                if (receipt.succeeded) {
+                    receipt.string("version")?.let { cachedSdkVersion = it }
+                    cachedSdkVersionReceipt = receipt
+                }
             }
-        }
+    }
 
     fun environmentState(): NativeReceipt {
         val receipt = callWithIdentity("get_maplesu_environment_state") {

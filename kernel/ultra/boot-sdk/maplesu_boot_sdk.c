@@ -280,6 +280,8 @@ static struct {
 static u32 state, control_busy;
 #ifdef MSU_BOOT_SDK_NATIVE
 static int native_host_started;
+static int arena_execmem;
+static int arena_append64;
 #endif
 static struct {
     maplesu_metadata_v2 common;
@@ -406,8 +408,12 @@ static void request_v2_init(int audit_published)
     sdk_request_metadata.length = sizeof sdk_request_metadata;
     sdk_request_metadata.capabilities = MAPLESU_REQUEST_CAPABILITIES |
         (audit_published ? MAPLESU_CAP_APPEND_AUDIT : 0)
-#if defined(MSU_BOOT_SDK_NATIVE) && MSU_INIT_BRIDGE_CFI_LEGACY
+#ifdef MSU_BOOT_SDK_NATIVE
+#if MSU_INIT_BRIDGE_CFI_LEGACY
         | MAPLESU_CAP_APPEND64
+#else
+        | (arena_append64 ? MAPLESU_CAP_APPEND64 : 0)
+#endif
 #endif
         ;
     sdk_request_metadata.kernel_base_displacement =
@@ -899,7 +905,7 @@ static MSU_PH_NOCFI int sdk_copy_from_user(void *to, uptr raw_user, unsigned lon
 #else
     if (!copy_in(to, (const void *)raw_user, bytes))
         return 0;
-    if (((u64)raw_user >> 60) != 0)
+    if ((uptr)raw_user != untagged)
         return copy_in(to, (const void *)untagged, bytes) ? -14 : 0;
     return -14;
 #endif
@@ -916,7 +922,7 @@ static MSU_PH_NOCFI int sdk_copy_to_user(uptr raw_user, const void *from, unsign
 #else
     if (!copy_out((void *)raw_user, from, bytes))
         return 0;
-    if (((u64)raw_user >> 60) != 0)
+    if ((uptr)raw_user != untagged)
         return copy_out((void *)untagged, from, bytes) ? -14 : 0;
     return -14;
 #endif
@@ -1258,11 +1264,14 @@ extern void msu_l3_su_escape_abort(void);
  * Manager-delivered path (substituted by the redirect); the escape is the L3
  * module's pre-allocated root credential.
  *
- * If the exec returns at all it failed (`execve` only returns on error): the
- * caller must not continue with the escaped credential, so the identity record
- * is dropped and the task is terminated with SIGKILL. `task_dead` is NULL only
- * on an image that exposes neither `make_task_dead` nor `do_exit`; in that case
- * no escape is attempted and the syscall behaves exactly as before this change.
+ * In the Linux kernel, `__arm64_sys_execve` / `__arm64_sys_execveat` always
+ * returns to its C caller: `0` on success (having updated `pt_regs->pc` to the
+ * new ELF entry point for `ret_to_user`), and a negative `-errno` on failure.
+ * Only when the exec failed (`result != 0`) would the original unprivileged
+ * caller resume in userspace with the escaped credential, so only on failure do
+ * we drop the origin record and terminate the task with SIGKILL. `task_dead` is
+ * NULL only on an image that exposes neither `make_task_dead` nor `do_exit`; in
+ * that case no escape is attempted and the syscall behaves as before.
  */
 static MSU_PH_NOCFI long msu_su_compat_escaped_exec(uptr target, const void *args,
                                                     void (*task_dead)(int))
@@ -1273,7 +1282,7 @@ static MSU_PH_NOCFI long msu_su_compat_escaped_exec(uptr target, const void *arg
     MSU_SU_TRACE("maplesu_l3: sucompat escape=%d task_dead=%d\n",
         (int)escaped, (int)(task_dead != 0));
     result = msu_sdk_call_original(target, args);
-    if (escaped) {
+    if (escaped && result != 0) {
         MSU_SU_TRACE("maplesu_l3: sucompat escaped exec failed=%ld kill=1\n",
             (long)result);
         msu_l3_su_escape_abort();
@@ -1303,11 +1312,19 @@ static u32 msu_su_building_count;
 /* An entry is (uid, absolute .../su path). Everything else is refused before
  * it can reach a bank: uid outside the app range, relative or truncated path,
  * control bytes, and the ambiguous "//", "/./" and "/../" spellings. */
+static int msu_su_uid_is_app(u32 uid)
+{
+    u32 app;
+    if (uid > 0x7fffffffu) return 0;
+    app = uid % 100000u;
+    return app >= 10000u && app <= 19999u;
+}
+
 static int msu_su_entry_valid(const struct msu_boot_sdk_su_entry *entry)
 {
     unsigned int n, length;
     if (!entry) return 0;
-    if (entry->uid < 10000u || entry->uid >= 100000u) return 0;
+    if (!msu_su_uid_is_app(entry->uid)) return 0;
     length = entry->length;
     if (length < 4u || length >= MSU_SU_PATH_MAX) return 0;
     if (entry->path[0] != '/') return 0;
@@ -1341,7 +1358,7 @@ static MSU_PH_NOCFI u32 msu_su_current_uid(void)
     cred = sdk_untag_kernel(cred);
     if (!cred || !msu_sdk_is_kernel_va(cred)) return 0;
     if (read_kernel(&uid, (const void *)(cred + MSU_BS_CRED_UID), sizeof uid)) return 0;
-    return uid >= 10000u && uid < 100000u ? uid : 0;
+    return msu_su_uid_is_app(uid) ? uid : 0;
 }
 
 /* Is the syscall's filename the standard su spelling? The name is read one
@@ -2447,6 +2464,7 @@ clear:
 
 static MSU_PH_NOCFI int configure(const struct msu_boot_sdk_layout *layout)
 {
+    struct msu_boot_sdk_layout effective;
     struct msu_sdk_vm vm;
 #ifndef MSU_BOOT_SDK_NATIVE
     unsigned char header[64];
@@ -2463,20 +2481,25 @@ static MSU_PH_NOCFI int configure(const struct msu_boot_sdk_layout *layout)
     if (state != MSU_BOOT_SDK_EMPTY || sdk_dynamic_ready) return -16;
     sdk_config_stage = MSU_BS_CONFIG_LAYOUT;
     if (!msu_boot_sdk_layout_valid(layout, MSU_BS_PAGE_BYTES)) return -22;
+    effective = *layout;
 #if !MSU_BS_ENVIRONMENT
     sdk_config_stage = MSU_BS_CONFIG_ENVIRONMENT;
-    if (layout->environment) return -95;
+    if (effective.environment) return -95;
 #endif
     sdk_config_stage = MSU_BS_CONFIG_ALLOCATOR;
-    allocator = lookup_name(layout->allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_NOPROF ? "vmalloc_noprof" : "vmalloc");
-    range = lookup_name(sdk_allocator_name(layout->allocator_noprof, 0));
+    allocator = lookup_name(effective.allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_NOPROF ? "vmalloc_noprof" : "vmalloc");
+    range = lookup_name(sdk_allocator_name(effective.allocator_noprof, 0));
     /* vmalloc may return from Android's vendor bypass before either range
      * entry. vmalloc_user needs a real, user-mappable area and enters the range
      * allocator directly. The helper qualifies its ABI before setting this bit. */
-    sampler = layout->allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_USER_SAMPLE ?
-        lookup_name(layout->allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_NOPROF ? "vmalloc_user_noprof" : "vmalloc_user") : allocator;
-    observe_range = sdk_observation_entry(sdk_allocator_name(layout->allocator_noprof, 1));
+    sampler = effective.allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_USER_SAMPLE ?
+        lookup_name(effective.allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_NOPROF ? "vmalloc_user_noprof" : "vmalloc_user") : allocator;
+    observe_range = sdk_observation_entry(sdk_allocator_name(effective.allocator_noprof, 1));
+#if !defined(MSU_BOOT_SDK_NATIVE) || MSU_INIT_BRIDGE_CFI_LEGACY
     if (!allocator || !sampler || !range || !observe_range) return -95;
+#else
+    if (!allocator) return -95;
+#endif
 #ifdef MSU_BOOT_SDK_NATIVE
     /* The final ARM64 mapping can omit the boot header before _stext. Only
      * the live image bounds are needed; neither boundary is a callable. */
@@ -2498,27 +2521,61 @@ static MSU_PH_NOCFI int configure(const struct msu_boot_sdk_layout *layout)
     /* ARM64 kernel pointers can carry a top-byte allocation tag. Classify by
      * bit 55, as for an untagged address; retain the original pointer for use. */
     sdk_config_stage = MSU_BS_CONFIG_CREDENTIAL;
-    if (read_kernel(&cred, (const void *)(sdk_untag_kernel(sdk_current_task()) + layout->task_cred), sizeof cred) ||
+    if (read_kernel(&cred, (const void *)(sdk_untag_kernel(sdk_current_task()) + effective.task_cred), sizeof cred) ||
         !(cred & (1UL << 55)) || (cred & 7)) return -95;
 #if MSU_BS_ENVIRONMENT
     sdk_config_stage = MSU_BS_CONFIG_ENV_SYMBOLS;
-    module_free = lookup_name(layout->execmem_free ? "execmem_free" : "module_memfree");
-    if (layout->environment && (!native_avc || !module_free ||
+    module_free = lookup_name(effective.execmem_free ? "execmem_free" : "module_memfree");
+    if (effective.environment && (!native_avc || !module_free ||
         msu_sdk_metadata_offset(kernel_base, lookup_name("do_execveat_common"), &execve) ||
         msu_sdk_metadata_offset(kernel_base, lookup_name("filldir64"), &filldir) ||
         msu_sdk_metadata_offset(kernel_base, lookup_name("slow_avc_audit"), &audit))) return -95;
 #endif
-    error = sample_allocator(layout, sampler, observe_range, image_bytes, &vm);
-    if (error) return error;
-#if MSU_BS_ENVIRONMENT
-    if (layout->environment) {
-        sdk_execve_offset=execve; sdk_filldir_offset=filldir; sdk_audit_offset=audit;
-        sdk_seccomp_offset=layout->seccomp; release_module=(void *)module_free;
+    error = (sampler && range && observe_range) ?
+        sample_allocator(&effective, sampler, observe_range, image_bytes, &vm) : -95;
+    if (error && !(effective.allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_INNER)) {
+        struct msu_boot_sdk_layout inner = effective;
+        uptr inner_range, inner_observe;
+        inner.allocator_noprof |= MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED;
+        inner_range = lookup_name(sdk_allocator_name(inner.allocator_noprof, 0));
+        inner_observe = sdk_observation_entry(sdk_allocator_name(inner.allocator_noprof, 1));
+        if (sampler && inner_range && inner_observe) {
+            error = sample_allocator(&inner, sampler, inner_observe, image_bytes, &vm);
+            if (!error) {
+                effective = inner;
+                range = inner_range;
+                observe_range = inner_observe;
+            }
+        }
+    }
+    if (error && (effective.allocator_noprof & MSU_BOOT_SDK_ALLOCATOR_USER_SAMPLE)) {
+        struct msu_boot_sdk_layout plain = effective;
+        plain.allocator_noprof &= ~MSU_BOOT_SDK_ALLOCATOR_USER_SAMPLE;
+        if (range && observe_range) {
+            error = sample_allocator(&plain, allocator, observe_range, image_bytes, &vm);
+            if (!error) effective = plain;
+        }
+    }
+#if defined(MSU_BOOT_SDK_NATIVE) && !MSU_INIT_BRIDGE_CFI_LEGACY
+    if (error) {
+        pr_warn("MapleSU boot_sdk vmalloc probe failed (err=%d stage=%u); using execmem arena\n",
+            error, sdk_config_stage);
+        zero(&vm, sizeof vm);
+        vm.image_bytes = image_bytes;
+        arena_execmem = 1;
+        error = 0;
     }
 #endif
-    sdk_layout = *layout; sdk_vm = vm; sdk_kallsyms = kallsyms;
+    if (error) return error;
+#if MSU_BS_ENVIRONMENT
+    if (effective.environment) {
+        sdk_execve_offset=execve; sdk_filldir_offset=filldir; sdk_audit_offset=audit;
+        sdk_seccomp_offset=effective.seccomp; release_module=(void *)module_free;
+    }
+#endif
+    sdk_layout = effective; sdk_vm = vm; sdk_kallsyms = kallsyms;
     allocate = (void *)allocator;
-    if ((layout->allocator_noprof & (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) ==
+    if ((effective.allocator_noprof & (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) ==
         (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) {
         allocate_segmented_range = (void *)range;
         allocate_range = 0;
@@ -2584,29 +2641,62 @@ static MSU_PH_NOCFI int bootstrap(void)
     error = memory_rw(arena, MSU_BS_ARENA_PAGES);
     if (error) goto failed;
 #else
-    if (msu_sdk_arena_range(kernel_base, sdk_vm.image_bytes, vm_start, vm_end, MSU_BS_PAGE_BYTES,
-        MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES, &start, &end)) goto failed;
-    if ((!sdk_dynamic_ready || sdk_vm.flag) &&
-        read_kernel(&prot_flag, (const void *)(sdk_dynamic_ready ? sdk_vm.flag : kernel_base + sdk_vm.flag), 1)) {
-        error = -14; goto failed;
+#ifdef MSU_BOOT_SDK_NATIVE
+retry_execmem:
+    code_bytes = (uptr)msu_sdk_call_template_end - (uptr)MSU_SDK_CODE_START;
+    arena_append64 = 0;
+    if (arena_execmem) {
+        arena_raw = msu_init_bridge_alloc_exec_arena(
+            MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES);
+        if (!arena_raw) { error = -12; goto failed; }
+        arena = sdk_untag_kernel((uptr)arena_raw);
+        error = memory_nx(arena, MSU_BS_ARENA_PAGES);
+        if (error) goto failed;
+        error = memory_rw(arena, MSU_BS_ARENA_PAGES);
+        if (error) goto failed;
+    } else
+#endif
+    {
+        int range_err = msu_sdk_arena_range(kernel_base, sdk_vm.image_bytes, vm_start, vm_end,
+            MSU_BS_PAGE_BYTES, MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES, &start, &end);
+        if (!range_err && ((!sdk_dynamic_ready || sdk_vm.flag) &&
+            read_kernel(&prot_flag, (const void *)(sdk_dynamic_ready ? sdk_vm.flag : kernel_base + sdk_vm.flag), 1))) {
+            error = -14; goto failed;
+        }
+        if (!range_err) {
+            prot.pgprot = prot_flag ? sdk_vm.prot_set : sdk_vm.prot;
+            if ((sdk_layout.allocator_noprof & (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) ==
+                (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) {
+                arena_raw = allocate_segmented_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES,
+                    sdk_vm.align, 0, MSU_BS_ARENA_PAGES, 0, MSU_BS_ARENA_PAGES,
+                    start, end, sdk_vm.gfp, prot, 0, -1, (const void *)bootstrap);
+            } else {
+                arena_raw = allocate_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES, sdk_vm.align,
+                    start, end, sdk_vm.gfp, prot, 0, -1, (const void *)bootstrap);
+            }
+        }
+#ifdef MSU_BOOT_SDK_NATIVE
+        if (range_err || !arena_raw) {
+            pr_warn("MapleSU boot_sdk vmalloc arena failed (range=%d); retrying execmem arena\n", range_err);
+            arena_execmem = 1;
+            goto retry_execmem;
+        }
+#else
+        if (range_err) goto failed;
+        if (!arena_raw) { error = -12; goto failed; }
+#endif
+        arena = sdk_untag_kernel((uptr)arena_raw);
     }
-    prot.pgprot = prot_flag ? sdk_vm.prot_set : sdk_vm.prot;
-    if ((sdk_layout.allocator_noprof & (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) ==
-        (MSU_BOOT_SDK_ALLOCATOR_INNER | MSU_BOOT_SDK_ALLOCATOR_SEGMENTED)) {
-        arena_raw = allocate_segmented_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES,
-            sdk_vm.align, 0, MSU_BS_ARENA_PAGES, 0, MSU_BS_ARENA_PAGES,
-            start, end, sdk_vm.gfp, prot, 0, -1, (const void *)bootstrap);
-    } else {
-        arena_raw = allocate_range(MSU_BS_PAGE_BYTES * (unsigned long)MSU_BS_ARENA_PAGES, sdk_vm.align,
-            start, end, sdk_vm.gfp, prot, 0, -1, (const void *)bootstrap);
-    }
-    if (!arena_raw) { error = -12; goto failed; }
-    arena = sdk_untag_kernel((uptr)arena_raw);
 #endif
     metadata = (void *)(arena + MSU_BS_PAGE_BYTES);
     if (arena & (MSU_BS_PAGE_BYTES - 1)) goto failed;
 #if defined(MSU_BOOT_SDK_NATIVE) && MSU_INIT_BRIDGE_CFI_LEGACY
     offset = 0; /* Signed descriptor/append64 is mandatory for this carrier. */
+#elif defined(MSU_BOOT_SDK_NATIVE)
+    if (arena_execmem || msu_sdk_metadata_offset(kernel_base, (uptr)metadata, &offset)) {
+        offset = 0;
+        arena_append64 = 1;
+    }
 #else
     if (msu_sdk_metadata_offset(kernel_base, (uptr)metadata, &offset)) goto failed;
 #endif
@@ -2627,11 +2717,18 @@ static MSU_PH_NOCFI int bootstrap(void)
 #endif
     msu_sdk_store(metadata, offset, 4);
     msu_sdk_store(metadata + 4, sdk_kallsyms, 4);
-#if defined(MSU_BOOT_SDK_NATIVE) && MSU_INIT_BRIDGE_CFI_LEGACY
-    msu_sdk_store(metadata + MAPLESU_APPEND64_HEADER, MAPLESU_APPEND64_MAGIC, 4);
-    msu_sdk_store(metadata + MAPLESU_APPEND64_HEADER + 4, MAPLESU_APPEND64_BYTES, 2);
-    msu_sdk_store(metadata + MAPLESU_APPEND64_BASE, (u64)(uptr)metadata - (u64)kernel_base, 8);
-    msu_sdk_store(metadata + MAPLESU_APPEND64_LOOKUP, sdk_kallsyms, 8);
+#ifdef MSU_BOOT_SDK_NATIVE
+#if MSU_INIT_BRIDGE_CFI_LEGACY
+    if (1)
+#else
+    if (arena_append64)
+#endif
+    {
+        msu_sdk_store(metadata + MAPLESU_APPEND64_HEADER, MAPLESU_APPEND64_MAGIC, 4);
+        msu_sdk_store(metadata + MAPLESU_APPEND64_HEADER + 4, MAPLESU_APPEND64_BYTES, 2);
+        msu_sdk_store(metadata + MAPLESU_APPEND64_BASE, (u64)(uptr)metadata - (u64)kernel_base, 8);
+        msu_sdk_store(metadata + MAPLESU_APPEND64_LOOKUP, sdk_kallsyms, 8);
+    }
 #endif
     for (n = 0; n < 6; ++n) metadata[8 + n] = (const unsigned char[]){'/','d','a','t','a','/'}[n];
 #ifdef MSU_BOOT_SDK_NATIVE
@@ -2671,6 +2768,16 @@ static MSU_PH_NOCFI int bootstrap(void)
         offset = 0;
         msu_sdk_store(metadata + MAPLESU_APPEND64_LOOKUP,
             (u64)(arena + lookup_at) - (u64)kernel_base, 8);
+#elif defined(MSU_BOOT_SDK_NATIVE)
+        for (n = 0; n < lookup_bytes; ++n)
+            ((unsigned char *)arena)[lookup_at + n] = msu_sdk_lookup_template[n];
+        if (arena_append64) {
+            offset = 0;
+            msu_sdk_store(metadata + MAPLESU_APPEND64_LOOKUP,
+                (u64)(arena + lookup_at) - (u64)kernel_base, 8);
+        } else if (msu_sdk_metadata_offset(kernel_base, arena + lookup_at, &offset)) {
+            error = -34; goto failed;
+        }
 #else
         if (msu_sdk_metadata_offset(kernel_base, arena + lookup_at, &offset)) {
             error = -34; goto failed;
@@ -2685,6 +2792,16 @@ static MSU_PH_NOCFI int bootstrap(void)
         offset = 0;
         msu_sdk_store(metadata + MAPLESU_APPEND64_AVC,
             (u64)(arena + avc_at) - (u64)kernel_base, 8);
+#elif defined(MSU_BOOT_SDK_NATIVE)
+        for (n = 0; n < avc_bytes; ++n)
+            ((unsigned char *)arena)[avc_at + n] = msu_sdk_avc_template[n];
+        if (arena_append64) {
+            offset = 0;
+            msu_sdk_store(metadata + MAPLESU_APPEND64_AVC,
+                (u64)(arena + avc_at) - (u64)kernel_base, 8);
+        } else if (msu_sdk_metadata_offset(kernel_base, arena + avc_at, &offset)) {
+            error = -34; goto failed;
+        }
 #else
         for (n = 0; n < avc_bytes; ++n)
             ((unsigned char *)arena)[avc_at + n] = msu_sdk_avc_template[n];
@@ -2718,9 +2835,35 @@ static MSU_PH_NOCFI int bootstrap(void)
     if (error) goto failed;
     flush_code(arena, arena + code_bytes);
     error = memory_x(arena, 1);
+#if defined(MSU_BOOT_SDK_NATIVE) && !MSU_INIT_BRIDGE_CFI_LEGACY
+    if (error && !arena_execmem) {
+        pr_warn("MapleSU boot_sdk set_memory_x(code) failed (%d); retrying execmem arena\n", error);
+        if (!memory_nx(arena, MSU_BS_ARENA_PAGES) && !memory_rw(arena, MSU_BS_ARENA_PAGES)) {
+            release(arena_raw ? arena_raw : (void *)arena);
+            arena_raw = 0;
+            arena = 0;
+            avc_result = 0;
+            arena_execmem = 1;
+            goto retry_execmem;
+        }
+    }
+#endif
     if (error) goto failed;
 #if MSU_BS_ENVIRONMENT
     error = memory_x(arena + 2UL * MSU_BS_PAGE_BYTES, MSU_BS_IDLE_PAGES);
+#if defined(MSU_BOOT_SDK_NATIVE) && !MSU_INIT_BRIDGE_CFI_LEGACY
+    if (error && !arena_execmem) {
+        pr_warn("MapleSU boot_sdk set_memory_x(idle) failed (%d); retrying execmem arena\n", error);
+        if (!memory_nx(arena, MSU_BS_ARENA_PAGES) && !memory_rw(arena, MSU_BS_ARENA_PAGES)) {
+            release(arena_raw ? arena_raw : (void *)arena);
+            arena_raw = 0;
+            arena = 0;
+            avc_result = 0;
+            arena_execmem = 1;
+            goto retry_execmem;
+        }
+    }
+#endif
     if (error) goto failed;
 #endif
 #ifdef MSU_BOOT_SDK_NATIVE
@@ -2729,7 +2872,8 @@ static MSU_PH_NOCFI int bootstrap(void)
 #if MSU_INIT_BRIDGE_CFI_LEGACY
         MAPLESU_APPEND64_BYTES);
 #else
-        audit_published ? MAPLESU_LEGACY_METADATA_AUDIT_BYTES : MAPLESU_LEGACY_METADATA_V2_BYTES);
+        arena_append64 ? MAPLESU_APPEND64_BYTES :
+        (audit_published ? MAPLESU_LEGACY_METADATA_AUDIT_BYTES : MAPLESU_LEGACY_METADATA_V2_BYTES));
 #endif
     if (error) goto failed;
 #endif
@@ -2961,7 +3105,10 @@ failed:
     }
 #endif
     if (arena && !memory_nx(arena, MSU_BS_ARENA_PAGES) && !memory_rw(arena, MSU_BS_ARENA_PAGES)) {
-#if !defined(MSU_BOOT_SDK_NATIVE) || !MSU_INIT_BRIDGE_CFI_LEGACY
+#if defined(MSU_BOOT_SDK_NATIVE) && !MSU_INIT_BRIDGE_CFI_LEGACY
+        if (arena_execmem) msu_init_bridge_free_exec_arena(arena_raw ? arena_raw : (void *)arena);
+        else release(arena_raw ? arena_raw : (void *)arena);
+#elif !defined(MSU_BOOT_SDK_NATIVE) || !MSU_INIT_BRIDGE_CFI_LEGACY
         release(arena_raw ? arena_raw : (void *)arena);
 #else
         /* The real module loader alone frees this linked carrier section. */
@@ -3315,9 +3462,17 @@ int msu_boot_sdk_native_start(const struct msu_boot_sdk_layout *layout)
         return -EPROTO;
 #endif
     error = msu_boot_sdk_init(msu_init_bridge_checked_lookup, NULL, NULL);
-    if (error) return error;
+    if (error) {
+        pr_err("MapleSU boot_sdk init failed: %d\n", error);
+        return error;
+    }
     error = configure(layout);
-    if (!error) error = bootstrap();
+    if (error) {
+        pr_err("MapleSU boot_sdk configure failed: %d stage=%u\n", error, sdk_config_stage);
+        return error;
+    }
+    error = bootstrap();
+    if (error) pr_err("MapleSU boot_sdk bootstrap failed: %d\n", error);
     return error;
 }
 
