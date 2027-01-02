@@ -103,6 +103,8 @@ class LiteWebDaemonCoreTest {
             for (rawProbe in listOf(
                 "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
                 "GET /x7k9f/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /x7k9f/ping?token=${config.token} HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+                "GET /x7k9f/ping HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nX-MapleSU-Token: ${config.token}\r\n\r\n",
                 "GET /x7k9f/${config.token}/ping HTTP/1.1\r\nHost: evil.example\r\n\r\n",
             )) {
                 java.net.Socket("127.0.0.1", port).use { socket ->
@@ -125,21 +127,27 @@ class LiteWebDaemonCoreTest {
     }
 
     @Test
-    fun tokenAcceptedFromQueryOrHeader() {
-        val query = core().handle("GET", "/x7k9f/ping?token=${config.token}", emptyMap(), "")
-        assertEquals(200, query.status)
-        assertTrue(query.body.contains("\"ok\":true"))
-        val header = core().handle(
-            "GET", "/x7k9f/ping", mapOf("X-MapleSU-Token" to config.token), "",
-        )
-        assertEquals(200, header.status)
+    fun queryAndHeaderCannotAuthorizeRestore() {
+        val service = core(restore = { error("Unauthenticated restore reached the backend") })
+        val header = mapOf("X-MapleSU-Token" to config.token)
+        for ((path, headers) in listOf(
+            "/x7k9f/api/restore?token=${config.token}" to emptyMap(),
+            "/x7k9f/api/restore" to header,
+            "/x7k9f/api/restore?token=${config.token}" to header,
+            "/x7k9f/${"f".repeat(32)}/api/restore?token=${config.token}" to header,
+        )) {
+            val response = service.handle("POST", path, headers, """{"action":"full"}""")
+            assertEquals(404, response.status)
+            assertEquals("", response.body)
+            assertTrue(response.dropConnection)
+        }
     }
 
     @Test
     fun pingAndStatusRoutes() {
-        val ping = core().handle("GET", "/x7k9f/ping?token=${config.token}", emptyMap(), "")
+        val ping = core().handle("GET", "/x7k9f/${config.token}/ping", emptyMap(), "")
         assertTrue(ping.body.contains("maplesu-liteweb-daemon"))
-        val status = core().handle("GET", "/x7k9f/status?token=${config.token}", emptyMap(), "")
+        val status = core().handle("GET", "/x7k9f/${config.token}/status", emptyMap(), "")
         assertEquals(200, status.status)
         assertTrue(status.body.contains("\"running\":true"))
     }
@@ -151,18 +159,18 @@ class LiteWebDaemonCoreTest {
             action = value
             """{"ok":true,"steps":["verify:ok"]}"""
         })
-        val missing = service.handle("POST", "/x7k9f/api/restore?token=${config.token}", emptyMap(), "{}")
+        val missing = service.handle("POST", "/x7k9f/${config.token}/api/restore", emptyMap(), "{}")
         assertEquals(400, missing.status)
         assertTrue(missing.body.contains("RESTORE_ACTION_MISSING"))
 
         val ok = service.handle(
-            "POST", "/x7k9f/api/restore?token=${config.token}", emptyMap(), """{"action":"full"}""",
+            "POST", "/x7k9f/${config.token}/api/restore", emptyMap(), """{"action":"full"}""",
         )
         assertEquals(200, ok.status)
         assertEquals("full", action)
         assertTrue(ok.body.contains("verify:ok"))
 
-        val wrongMethod = service.handle("GET", "/x7k9f/api/restore?token=${config.token}", emptyMap(), "")
+        val wrongMethod = service.handle("GET", "/x7k9f/${config.token}/api/restore", emptyMap(), "")
         assertEquals(404, wrongMethod.status)
     }
 
@@ -170,11 +178,11 @@ class LiteWebDaemonCoreTest {
     fun pathTraversalAndUnknownRoutesAreRejected() {
         assertEquals(
             400,
-            core().handle("GET", "/x7k9f/../etc/passwd?token=${config.token}", emptyMap(), "").status,
+            core().handle("GET", "/x7k9f/${config.token}/../etc/passwd", emptyMap(), "").status,
         )
         assertEquals(
             404,
-            core().handle("GET", "/x7k9f/nope?token=${config.token}", emptyMap(), "").status,
+            core().handle("GET", "/x7k9f/${config.token}/nope", emptyMap(), "").status,
         )
     }
 
@@ -229,7 +237,7 @@ class LiteWebDaemonCoreTest {
 
     @Test
     fun mismatchTokenIsUnauthorized() {
-        val mismatch = core().handle("GET", "/x7k9f/ping?token=ffffffffffffffffffffffffffffffff", emptyMap(), "")
+        val mismatch = core().handle("GET", "/x7k9f/ffffffffffffffffffffffffffffffff/ping", emptyMap(), "")
         assertEquals(404, mismatch.status)
         assertEquals("", mismatch.body)
     }
