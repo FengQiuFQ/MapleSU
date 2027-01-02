@@ -195,6 +195,21 @@ internal class HookSuEndpoint(
             val session = Session(caller, pid, owner, SuAuditLog.argv0(argv), status, decision.rev)
             created = session
 
+            // Reserve before the final read so a concurrent revoke can always
+            // find the blocked child, even if the read still sees the old grant.
+            when (val admission = registry.admit(
+                caller, pid,
+                terminate = session::revoke,
+                kill = { session.signalChild(SIGKILL) },
+            )) {
+                is SuSessionRegistry.Admission.Admitted -> {
+                    session.bindRegistryId(admission.session.id)
+                }
+                is SuSessionRegistry.Admission.Refused -> {
+                    throw IllegalStateException(admission.reason)
+                }
+            }
+
             // 8. The commit window: re-read the decision while the child exists but is
             // not yet root. A revoke, a switch-off or an identity change that landed
             // during setup aborts the child instead of admitting it.
@@ -218,22 +233,7 @@ internal class HookSuEndpoint(
                 throw SecurityException(SuCodes.AUTH_REVOKED)
             }
 
-            when (val admission = registry.admit(
-                caller, pid,
-                terminate = { session.signalChild(SIGTERM) },
-                kill = { session.signalChild(SIGKILL) },
-            )) {
-                is SuSessionRegistry.Admission.Admitted -> {
-                    session.bindRegistryId(admission.session.id)
-                }
-                is SuSessionRegistry.Admission.Refused -> {
-                    throw IllegalStateException(admission.reason)
-                }
-            }
             // 9. Release: the child arms the gate, proves uid 0 and execs.
-            if (!runner.commit(pid)) {
-                throw IllegalStateException(SuCodes.SU_GATE_NOT_ARMED)
-            }
             session.begin()
             audit(
                 SuAuditEvent(
@@ -308,6 +308,7 @@ internal class HookSuEndpoint(
         private val rev: Long,
     ) : INativeSuSession.Stub(), IBinder.DeathRecipient {
         private val closed = AtomicBoolean(false)
+        private var revoked = false
         private val exited = CountDownLatch(1)
         @Volatile private var exit: Int? = null
         // True only when stopChild observed the native SIGKILL path burn
@@ -328,10 +329,19 @@ internal class HookSuEndpoint(
             registryId = value
         }
 
+        @Synchronized fun revoke() {
+            revoked = true
+            signalChild(SIGTERM)
+        }
+
         @Synchronized fun begin() {
             enforceOpen()
+            if (revoked || exit != null) throw SecurityException(SuCodes.AUTH_REVOKED)
             owner.linkToDeath(this, 0)
             linked = true
+            if (!runner.commit(pid)) {
+                throw IllegalStateException(SuCodes.SU_GATE_NOT_ARMED)
+            }
             // One monitor per session: its only job is to reap (or time the child out) and
             // to publish the exit exactly once.
             val monitor = Thread({ awaitExitAndPublish() }, "maplesu-hook-su-$pid").apply { isDaemon = true }

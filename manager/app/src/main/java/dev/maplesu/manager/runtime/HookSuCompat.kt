@@ -82,7 +82,7 @@ internal object HookSuCompat {
             val app = context.applicationContext
             val snapshot = dev.maplesu.manager.runtime.authorization.SuperuserControl.snapshot(app)
                 ?: return REFUSAL(REASON_AUTH_UNREADABLE)
-            val enabled = snapshot.enabled
+            val enabled = snapshot.enabled && !snapshot.switchPending
             val granted = snapshot.grants
             val ownUid = app.applicationInfo.uid
             val previous = readRecord(app)
@@ -90,6 +90,7 @@ internal object HookSuCompat {
             val current = ArrayList<Published>(granted.size)
             var firstDeliveryFailure: String? = null
             for (uid in granted.keys.sorted()) {
+                if (snapshot.revoked(uid)) continue
                 if (uid == ownUid) continue // the Manager is not delivered to itself
                 if (!HookSuCompatCodec.acceptedUid(uid)) {
                     Log.w(TAG, "HOOK_SU_COMPAT_SKIP_UID_INVALID:$uid")
@@ -151,19 +152,12 @@ internal object HookSuCompat {
                 wanted += entry
                 current += Published(uid, packageName, path)
             }
-            if (enabled && wanted.isEmpty() && firstDeliveryFailure != null) {
-                return REFUSAL(firstDeliveryFailure)
-            }
-
+            // Replace the kernel allowlist even if an individual UID delivery failed,
+            // so revoked grants are immediately removed from the kernel list.
             val token = suToken(app) ?: return REFUSAL(REASON_TOKEN_UNAVAILABLE)
-            val requests = HookSuCompatCodec.replace(if (enabled) wanted else emptyList())
-                ?: return REFUSAL(REASON_LIST_INVALID)
-            for (request in requests) {
-                val result = runCatching { NativeSuControl.apply(token.first, token.second, request) }
-                    .getOrElse { return REFUSAL("HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}") }
-                if (result == -22) return REFUSAL(REASON_UNSUPPORTED) // older L3 artifact
-                if (!NativeSuControl.applied(result)) return REFUSAL("HOOK_SU_COMPAT_SYNC_FAILED:$result")
-            }
+            replaceKernelList(if (enabled) wanted else emptyList()) {
+                NativeSuControl.apply(token.first, token.second, it)
+            }?.let { return REFUSAL(it) }
 
             // Only after the kernel published the new list: withdraw images for
             // grants that are gone, then commit the bookkeeping record.
@@ -171,8 +165,29 @@ internal object HookSuCompat {
             writeRecord(app, current)
             lastPublishedCount = wanted.size
             Log.i(TAG, "HOOK_SU_COMPAT uid=${wanted.size} enabled=$enabled")
+            if (enabled && wanted.isEmpty() && firstDeliveryFailure != null) {
+                return REFUSAL(firstDeliveryFailure)
+            }
             return null
         }
+    }
+
+    internal fun activeGrantedUids(snapshot: dev.maplesu.manager.runtime.authorization.AuthorizationSnapshot): List<Int> =
+        if (snapshot.enabled && !snapshot.switchPending) {
+            snapshot.grants.keys.filterNot(snapshot::revoked).sorted()
+        } else {
+            emptyList()
+        }
+
+    internal fun replaceKernelList(wanted: List<HookSuCompatCodec.Entry>, send: (ByteArray) -> Int): String? {
+        val requests = HookSuCompatCodec.replace(wanted) ?: return REASON_LIST_INVALID
+        for (request in requests) {
+            val result = runCatching { send(request) }
+                .getOrElse { return "HOOK_SU_COMPAT_NATIVE_FAILED:${it.javaClass.simpleName}" }
+            if (result == -22) return REASON_UNSUPPORTED // older L3 artifact
+            if (!NativeSuControl.applied(result)) return "HOOK_SU_COMPAT_SYNC_FAILED:$result"
+        }
+        return null
     }
 
     /** A named refusal: logged with its exact token and returned to publication. */
